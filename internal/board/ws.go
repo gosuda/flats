@@ -1330,7 +1330,7 @@ func (in *Instance) serveWS(w http.ResponseWriter, r *http.Request) {
 	if !public {
 		in.meas.warm()
 	}
-	opts := wsconn.Options{QueuedBytes: wsQueuedBytes}
+	opts := wsconn.Options{QueuedBytes: wsQueuedBytes, WriteTimeout: in.writeTimeout}
 	if public {
 		opts.Shared = publicBudget
 	}

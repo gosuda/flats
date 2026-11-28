@@ -168,6 +168,9 @@ func TestUpgradeAndDial(t *testing.T) {
 	if client.Budget().Limit() != DefaultQueuedBytes || client.readIdleTimeout != 0 || client.pingInterval != 0 {
 		t.Fatal("the test client has a deadline or pings")
 	}
+	if client.writeTimeout != DefaultWriteTimeout {
+		t.Fatalf("the test client's write timeout is %v", client.writeTimeout)
+	}
 	if err := server.Send("hello"); err != nil {
 		t.Fatal(err)
 	}
@@ -205,12 +208,32 @@ func TestUpgradeRefusesBadHandshake(t *testing.T) {
 	}
 }
 
+// Options.WriteTimeout sets the server's frame write deadline. Zero and
+// negative values take the default, so no option turns the deadline off.
+func TestUpgradeWriteTimeout(t *testing.T) {
+	for _, tc := range []struct{ set, want time.Duration }{
+		{0, DefaultWriteTimeout},
+		{-time.Second, DefaultWriteTimeout},
+		{250 * time.Millisecond, 250 * time.Millisecond},
+	} {
+		if _, server := dialPairWith(t, Options{WriteTimeout: tc.set}); server.writeTimeout != tc.want {
+			t.Errorf("WriteTimeout %v: the server's write timeout is %v, want %v", tc.set, server.writeTimeout, tc.want)
+		}
+	}
+}
+
 // dialPair returns a Dial client and the server Conn it reached.
 func dialPair(t *testing.T) (client, server *Conn) {
 	t.Helper()
+	return dialPairWith(t, Options{})
+}
+
+// dialPairWith is dialPair with the server's options.
+func dialPairWith(t *testing.T, opts Options) (client, server *Conn) {
+	t.Helper()
 	conns := make(chan *Conn, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, err := Upgrade(w, r, Options{})
+		c, err := Upgrade(w, r, opts)
 		if err != nil {
 			t.Error(err)
 			close(conns)

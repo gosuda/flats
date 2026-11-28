@@ -44,11 +44,14 @@ const (
 	// live clients (browsers answer pings automatically) are not closed.
 	DefaultReadIdleTimeout = 2 * time.Minute
 	DefaultPingInterval    = 30 * time.Second
+
+	// A message or ping that the peer does not take within
+	// DefaultWriteTimeout closes the connection without a close frame (1006).
+	DefaultWriteTimeout = 10 * time.Second
 )
 
 const (
 	handshakeTimeout = 5 * time.Second
-	writeTimeout     = 10 * time.Second
 	// closeGrace bounds how long a closing connection may take to send its
 	// close frame to a peer that stopped reading.
 	closeGrace = 2 * time.Second
@@ -89,6 +92,10 @@ type Options struct {
 	Shared          *Budget
 	ReadIdleTimeout time.Duration
 	PingInterval    time.Duration
+	// WriteTimeout bounds each frame write. Zero or a negative value takes
+	// DefaultWriteTimeout. Unlike a negative ReadIdleTimeout or PingInterval,
+	// a negative WriteTimeout does not turn its deadline off.
+	WriteTimeout time.Duration
 }
 
 // Conn is one WebSocket connection (server or client side).
@@ -99,6 +106,7 @@ type Conn struct {
 	readBroken      bool          // a read failed other than by an idle timeout; only the reader touches it
 	readIdleTimeout time.Duration // 0: no read deadline
 	pingInterval    time.Duration // 0: the writer sends no pings
+	writeTimeout    time.Duration // the deadline of each frame write
 
 	qmu          sync.Mutex // serializes Send and Close; never held during socket writes
 	budget       Budget
@@ -117,6 +125,7 @@ type Conn struct {
 func newConn(c net.Conn, br *bufio.Reader, client bool) *Conn {
 	ws := &Conn{c: c, br: br, client: client, sendQ: make(chan string, 256), done: make(chan struct{}), gone: make(chan struct{}), writerDone: make(chan struct{})}
 	ws.budget.limit.Store(DefaultQueuedBytes)
+	ws.writeTimeout = DefaultWriteTimeout
 	return ws
 }
 
@@ -155,6 +164,7 @@ func Upgrade(w http.ResponseWriter, r *http.Request, opts Options) (*Conn, error
 	ws.sharedBudget = opts.Shared
 	ws.readIdleTimeout = cmp.Or(opts.ReadIdleTimeout, DefaultReadIdleTimeout)
 	ws.pingInterval = cmp.Or(opts.PingInterval, DefaultPingInterval)
+	ws.writeTimeout = cmp.Or(max(opts.WriteTimeout, 0), DefaultWriteTimeout)
 	go ws.writer()
 	return ws, nil
 }
@@ -206,7 +216,7 @@ func (ws *Conn) WriteFrame(op byte, payload []byte) error {
 		payload = masked
 		defer putFrameBuf(mbp)
 	}
-	ws.c.SetWriteDeadline(time.Now().Add(writeTimeout))
+	ws.c.SetWriteDeadline(time.Now().Add(ws.writeTimeout))
 	if _, err := ws.c.Write(hdr[:n]); err != nil {
 		return err
 	}
