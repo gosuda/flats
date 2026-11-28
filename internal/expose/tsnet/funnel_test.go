@@ -188,6 +188,40 @@ func TestServeFunnelRoutesIngressAndLeavesPrivate(t *testing.T) {
 	if got := fetchBody(t, tailClient, "https://flat."+testDomain+"/"); !strings.HasPrefix(got, "private") {
 		t.Fatal(got)
 	}
+	// StopPrivate frees the private listeners even before their HTTP servers
+	// start: closing the servers alone leaves a listener that Serve has not
+	// reached open on the node, and the next listen there fails.
+	hold := make(chan struct{})
+	defer close(hold)
+	setBeforeServe := func(f func()) {
+		n.mu.Lock()
+		n.beforePrivateServe = f
+		n.mu.Unlock()
+	}
+	setBeforeServe(func() { <-hold })
+	if err := n.StopPrivate("flat"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.Serve(ctx, "flat", private, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.WaitReady(ctx, "flat"); err != nil {
+		t.Fatal("Private listener with Serve held back", err)
+	}
+	setBeforeServe(nil)
+	if err := n.StopPrivate("flat"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.Serve(ctx, "flat", private, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.WaitReady(ctx, "flat"); err != nil {
+		t.Fatal("Private listener could not reopen after a StopPrivate before Serve", err)
+	}
+	tailClient.CloseIdleConnections()
+	if got := fetchBody(t, tailClient, "https://flat."+testDomain+"/"); !strings.HasPrefix(got, "private") {
+		t.Fatal(got)
+	}
 
 	if err := n.StopFunnel("flat"); err != nil {
 		t.Fatal(err)

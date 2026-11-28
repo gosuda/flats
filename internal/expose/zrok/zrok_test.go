@@ -157,6 +157,12 @@ func (f *fakeBackend) Close() error {
 	return nil
 }
 
+func (f *fakeBackend) listener(token string) net.Listener {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lns[token]
+}
+
 func (f *fakeBackend) addr(token string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -237,7 +243,7 @@ func TestStopKeepsNameAndReservesSameURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitState(t, n, "blog", stateReady)
-	addr := f.addr("tok1")
+	ln := f.listener("tok1")
 	if err := n.Stop("blog"); err != nil {
 		t.Fatal(err)
 	}
@@ -250,8 +256,8 @@ func TestStopKeepsNameAndReservesSameURL(t *testing.T) {
 	if n.URL("blog") != "" || len(n.Status().Hosts) != 0 {
 		t.Fatalf("stopped slug still reported: %+v", n.Status())
 	}
-	if _, err := http.Get("http://" + addr + "/"); err == nil {
-		t.Fatal("listener still serves after Stop")
+	if !ostest.ListenerClosed(t, ln) {
+		t.Fatal("the share listener is still open after Stop")
 	}
 	url, err := n.Serve(context.Background(), "blog", hello("v1"))
 	if err != nil || url != "https://blog.public.example" {
@@ -418,8 +424,8 @@ func TestStopDuringSlowBindDoesNotLeaveListener(t *testing.T) {
 	if got == nil {
 		t.Fatal("listener was never created")
 	}
-	if _, err := http.Get("http://" + got.Addr().String() + "/"); err == nil {
-		t.Fatal("listener bound after Stop still serves")
+	if !ostest.ListenerClosed(t, got) {
+		t.Fatal("the listener bound during Stop is still open")
 	}
 }
 

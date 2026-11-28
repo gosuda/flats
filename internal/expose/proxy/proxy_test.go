@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/gosuda/flats/internal/config"
+	"github.com/gosuda/flats/internal/ostest"
 )
 
 func mustTemplate(t *testing.T, s string) config.Template {
@@ -246,15 +247,28 @@ func TestServeStatusClose(t *testing.T) {
 		}
 	}
 
-	addr := n.Addr()
 	if err := n.Close(); err != nil {
 		t.Fatal(err)
 	}
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		t.Fatalf("address still taken after Close: %v", err)
+	if !ostest.ListenerClosed(t, n.ln) {
+		t.Fatal("the listener is still open after Close")
 	}
-	ln.Close()
+}
+
+// A Net whose Serve goroutine has not run yet is the one Shutdown alone
+// leaves bound: it closes only the listeners Serve tracks.
+func TestCloseClosesTheListenerBeforeServeRuns(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := newNet(ln, func() config.Template { return config.Template{} })
+	if err := n.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !ostest.ListenerClosed(t, ln) {
+		t.Fatal("Close left the listener open")
+	}
 }
 
 func TestListenTaken(t *testing.T) {

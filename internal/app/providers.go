@@ -230,6 +230,9 @@ func (h *Host) SetNetworkProvider(ctx context.Context, raw string, enabled bool,
 			return "", fmt.Errorf("%w: %v", core.ErrConflict, err)
 		}
 		bound, h.proxyNet = n, n
+		if h.testProxyBound != nil {
+			h.testProxyBound(n)
+		}
 		h.Providers.AttachProxy(n)
 	}
 	if enabled {

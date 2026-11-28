@@ -17,6 +17,8 @@ import (
 	"github.com/gosuda/flats/internal/bundle"
 	"github.com/gosuda/flats/internal/core"
 	"github.com/gosuda/flats/internal/expose/provider"
+	"github.com/gosuda/flats/internal/expose/proxy"
+	"github.com/gosuda/flats/internal/ostest"
 	"github.com/gosuda/flats/internal/store"
 )
 
@@ -57,7 +59,9 @@ func startConfigHost(t *testing.T, path string) (*Host, *http.Client) {
 	return h, &http.Client{Transport: transport}
 }
 
-// freeAddr returns a loopback address no listener holds right now.
+// freeAddr returns a loopback address no listener holds right now. Another
+// socket can take the port as soon as freeAddr returns, so use it only where
+// nothing binds the port or the host must bind that exact port.
 func freeAddr(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -77,6 +81,20 @@ func listening(addr string) bool {
 	}
 	c.Close()
 	return true
+}
+
+// boundProxies records each reverse proxy listener a console turn-on binds
+// on h, and returns a function that lists them.
+func boundProxies(h *Host) func() []*proxy.Net {
+	var got []*proxy.Net
+	h.pmu.Lock()
+	h.testProxyBound = func(n *proxy.Net) { got = append(got, n) }
+	h.pmu.Unlock()
+	return func() []*proxy.Net {
+		h.pmu.Lock()
+		defer h.pmu.Unlock()
+		return slices.Clone(got)
+	}
 }
 
 func (h *Host) proxyBackend() any {
@@ -177,10 +195,11 @@ func TestProxyProviderTurnsOnAndOff(t *testing.T) {
 	if err := h.Svc.SetProviderPermission(ctx, "site", "proxy", false, core.ViaConsole); err != nil {
 		t.Fatal(err)
 	}
+	on := h.proxyBackend().(*proxy.Net)
 	if code, out := setHost(t, h, client, "proxy", false); code != 200 {
 		t.Fatalf("turn off: %d %v", code, out)
 	}
-	if listening(addr) || h.proxyBackend() != nil || len(configPermitted(t, h)) != 0 {
+	if !ostest.ListenerClosed(t, on.Listener()) || h.proxyBackend() != nil || len(configPermitted(t, h)) != 0 {
 		t.Fatal("the listener outlived turning the provider off")
 	}
 	// The other kind can be turned on once the first is off.
@@ -210,8 +229,8 @@ func TestProxyTurnOnRefusalsLeaveNoListener(t *testing.T) {
 		}
 	})
 	t.Run("failed save", func(t *testing.T) {
-		addr := freeAddr(t)
-		h, client := startConfigHost(t, proxyConfig(t, "proxy.url_template", testProxyTemplate, "proxy.addr", addr))
+		h, client := startConfigHost(t, proxyConfig(t, "proxy.url_template", testProxyTemplate, "proxy.addr", "127.0.0.1:0"))
+		bound := boundProxies(h)
 		base := "http://" + h.Addr()
 		req, _ := http.NewRequest("PUT", base+"/console/api/providers/proxy", strings.NewReader(`{"enabled":true}`))
 		req.Header.Set("X-Flats-Console", "1")
@@ -224,29 +243,42 @@ func TestProxyTurnOnRefusalsLeaveNoListener(t *testing.T) {
 			t.Fatal(err)
 		}
 		res.Body.Close()
-		if res.StatusCode < 400 {
-			t.Fatalf("saved against a stale ETag: %d", res.StatusCode)
+		if res.StatusCode != http.StatusPreconditionFailed {
+			t.Fatalf("turn-on against a stale ETag: %d, want 412", res.StatusCode)
 		}
 		if len(configPermitted(t, h)) != 0 || h.proxyBackend() != nil || h.Providers.HostAllows("proxy") {
 			t.Fatal("a failed save changed the host")
 		}
-		ln, err := net.Listen("tcp", addr)
-		if err != nil {
-			t.Fatalf("the port stayed bound: %v", err)
+		got := bound()
+		if len(got) != 1 {
+			t.Fatalf("the turn-on bound %d listeners, want 1", len(got))
 		}
-		ln.Close()
+		if !ostest.ListenerClosed(t, got[0].Listener()) {
+			t.Fatal("the listener the turn-on bound stayed open")
+		}
 	})
 }
 
 // Rule 12: a changed proxy.addr applies the next time the listener binds.
+// The first turn-on binds a free port. The changed address is one this test
+// holds open, so the next turn-on proves it binds the saved address by being
+// refused with that address: a turn-on that kept the old 127.0.0.1:0 would
+// bind and succeed. Showing a successful bind at a second fixed port would
+// need a port released for the host, which another socket can take first.
 func TestProxyAddrChangeAppliesOnNextTurnOn(t *testing.T) {
-	first, second := freeAddr(t), freeAddr(t)
-	path := proxyConfig(t, "proxy.url_template", testProxyTemplate, "proxy.addr", first)
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	second := taken.Addr().String()
+	path := proxyConfig(t, "proxy.url_template", testProxyTemplate, "proxy.addr", "127.0.0.1:0")
 	h, client := startConfigHost(t, path)
 	if code, out := setHost(t, h, client, "proxy", true); code != 200 {
 		t.Fatalf("turn on: %d %v", code, out)
 	}
-	if p := providerByID(t, h, client, "proxy"); p.Address != "http://"+first || !listening(first) {
+	first := h.proxyBackend().(*proxy.Net)
+	if p := providerByID(t, h, client, "proxy"); p.Address != "http://"+first.Addr() || !listening(first.Addr()) {
 		t.Fatalf("first address: %+v", p)
 	}
 	if code, out := setHost(t, h, client, "proxy", false); code != 200 {
@@ -255,23 +287,36 @@ func TestProxyAddrChangeAppliesOnNextTurnOn(t *testing.T) {
 	if err := h.Close(); err != nil {
 		t.Fatal(err)
 	}
+	if !ostest.ListenerClosed(t, first.Listener()) {
+		t.Fatal("the first listener outlived turning the provider off")
+	}
 	setConfig(t, path, "proxy.addr", second)
 	h, client = startConfigHost(t, path)
-	if code, out := setHost(t, h, client, "proxy", true); code != 200 {
-		t.Fatalf("turn on again: %d %v", code, out)
+	if p := providerByID(t, h, client, "proxy"); p.Address != "http://"+second {
+		t.Fatalf("changed address before the turn-on: %+v", p)
 	}
-	if p := providerByID(t, h, client, "proxy"); p.Address != "http://"+second || !listening(second) || listening(first) {
-		t.Fatalf("second address: %+v", p)
+	if code, out := setHost(t, h, client, "proxy", true); code != http.StatusConflict || !strings.Contains(fmt.Sprint(out["error"]), second) {
+		t.Fatalf("turn on again: %d %v, want the bind of %s refused", code, out, second)
+	}
+	if len(configPermitted(t, h)) != 0 || h.proxyBackend() != nil {
+		t.Fatal("the refused turn-on changed the host")
 	}
 }
 
 // Rule 15: a host whose proxy address is taken still starts, and every
 // proxy route reports the bind error; a restart binds it again.
+// The test holds addr for its whole run. The middle restart moves proxy.addr
+// to a free port and proves that a restart that can bind clears the bind
+// error and serves the granted flat, and that closing the host closes that
+// listener. The last restart moves it back to addr, still taken, and proves
+// the route reports the error again. Releasing addr for the host to bind
+// would let another socket take it first.
 func TestProxyStartWithTakenAddress(t *testing.T) {
 	taken, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer taken.Close()
 	addr := taken.Addr().String()
 	path := proxyConfig(t, "proxy.addr", addr, "proxy.url_template", testProxyTemplate, "network.permitted", "proxy")
 	h, client := startConfigHost(t, path)
@@ -316,16 +361,21 @@ func TestProxyStartWithTakenAddress(t *testing.T) {
 		}
 	}
 	failedRoute(h)
-	// A restart with the address free serves the granted flat.
+	// A restart with an address it can bind serves the granted flat.
 	if err := h.Close(); err != nil {
 		t.Fatal(err)
 	}
-	taken.Close()
+	setConfig(t, path, "proxy.addr", "127.0.0.1:0")
 	h, client = startConfigHost(t, path)
-	if p := providerByID(t, h, client, "proxy"); p.BindError != "" || !listening(addr) {
+	p = providerByID(t, h, client, "proxy")
+	if p.BindError != "" {
 		t.Fatalf("after the restart: %+v", p)
 	}
-	req, _ := http.NewRequest("GET", "http://"+addr+"/", nil)
+	restarted := h.proxyBackend().(*proxy.Net)
+	if p.Address != "http://"+restarted.Addr() {
+		t.Fatalf("after the restart: %+v, want the address %s", p, restarted.Addr())
+	}
+	req, _ := http.NewRequest("GET", "http://"+restarted.Addr()+"/", nil)
 	req.Host = "site.site.example.org"
 	res, err := client.Do(req)
 	if err != nil {
@@ -340,10 +390,10 @@ func TestProxyStartWithTakenAddress(t *testing.T) {
 	if err := h.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if taken, err = net.Listen("tcp", addr); err != nil {
-		t.Fatal(err)
+	if !ostest.ListenerClosed(t, restarted.Listener()) {
+		t.Fatal("closing the host left its reverse proxy listener open")
 	}
-	defer taken.Close()
+	setConfig(t, path, "proxy.addr", addr)
 	h, client = startConfigHost(t, path)
 	if p := providerByID(t, h, client, "proxy"); !strings.Contains(p.BindError, addr) {
 		t.Fatalf("after the second restart: %+v", p)
@@ -372,7 +422,9 @@ func TestProxyNonLoopbackWarning(t *testing.T) {
 // proxy.addr change does not.
 func TestProxyApprovalPolicy(t *testing.T) {
 	ctx := context.Background()
-	path := proxyConfig(t, "proxy.addr", freeAddr(t), "proxy.url_template", testProxyTemplate, "network.permitted", "proxy")
+	// Both proxy.addr values bind a free port (config accepts port 0 written
+	// as 0 or 00), and they differ, so the second is a proxy.addr change.
+	path := proxyConfig(t, "proxy.addr", "127.0.0.1:0", "proxy.url_template", testProxyTemplate, "network.permitted", "proxy")
 	h, _ := startConfigHost(t, path)
 	request := func(svc *core.Service, slug string) string {
 		t.Helper()
@@ -397,7 +449,7 @@ func TestProxyApprovalPolicy(t *testing.T) {
 	if err := h.Close(); err != nil {
 		t.Fatal(err)
 	}
-	setConfig(t, path, "proxy.addr", freeAddr(t))
+	setConfig(t, path, "proxy.addr", "127.0.0.1:00")
 	h, client := startConfigHost(t, path)
 	if _, err := h.Svc.Decide(ctx, kept, true); err != nil {
 		t.Fatalf("approval after a proxy.addr change: %v", err)
@@ -510,9 +562,11 @@ func failGrants(h *Host, fail func(id string, permitted bool) error) {
 // binds or closes nothing.
 func TestProxyRefusedChangeKeepsState(t *testing.T) {
 	ctx := context.Background()
-	addr := freeAddr(t)
-	h, client := startConfigHost(t, proxyConfig(t, "proxy.url_template", testProxyTemplate, "proxy.addr", addr))
+	h, client := startConfigHost(t, proxyConfig(t, "proxy.url_template", testProxyTemplate, "proxy.addr", "127.0.0.1:0"))
+	bound := boundProxies(h)
 	refused := errors.New("grant refused")
+	// state checks the host and the listener the last turn-on bound, which is
+	// open exactly while the provider is on.
 	state := func(name string, on bool) {
 		t.Helper()
 		if got := configPermitted(t, h); slices.Contains(got, "proxy") != on {
@@ -521,8 +575,13 @@ func TestProxyRefusedChangeKeepsState(t *testing.T) {
 		if h.Providers.HostAllows("proxy") != on {
 			t.Errorf("%s: grant %t", name, !on)
 		}
-		if (h.proxyBackend() != nil) != on || listening(addr) != on {
-			t.Errorf("%s: listener %v, listening %t", name, h.proxyBackend(), listening(addr))
+		got := bound()
+		if len(got) == 0 {
+			t.Fatalf("%s: no turn-on bound a listener", name)
+		}
+		last := got[len(got)-1]
+		if open := !ostest.ListenerClosed(t, last.Listener()); (h.proxyBackend() != nil) != on || open != on {
+			t.Errorf("%s: backend %v, listener %s open %t", name, h.proxyBackend(), last.Addr(), open)
 		}
 	}
 
@@ -553,7 +612,7 @@ func TestProxyRefusedChangeKeepsState(t *testing.T) {
 		t.Fatalf("turn off with a registered route: %d %v", code, out)
 	}
 	state("registered route", true)
-	req, _ := http.NewRequest("GET", "http://"+addr+"/", nil)
+	req, _ := http.NewRequest("GET", "http://"+h.proxyBackend().(*proxy.Net).Addr()+"/", nil)
 	req.Host = "stray.site.example.org"
 	res, err := client.Do(req)
 	if err != nil {

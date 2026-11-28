@@ -32,6 +32,7 @@ import (
 	"github.com/gosuda/flats/internal/expose/local"
 	"github.com/gosuda/flats/internal/expose/portal"
 	"github.com/gosuda/flats/internal/expose/provider"
+	"github.com/gosuda/flats/internal/expose/proxy"
 	tsnetx "github.com/gosuda/flats/internal/expose/tsnet"
 	"github.com/gosuda/flats/internal/expose/zrok"
 	"github.com/gosuda/flats/internal/forkwatch"
@@ -82,6 +83,10 @@ type Options struct {
 	// may be overridden (see config.Document.Effective), in both modes.
 	// They are never stored or compared with the config.
 	Overrides map[string]string
+	// testServeGate, when set, runs as the management server goroutine and
+	// must call serve, which runs Serve and logs its error. A test uses it to
+	// hold Serve back or to see it return.
+	testServeGate func(serve func())
 }
 
 // DefaultDataDir returns $FLATS_DATA or Flats in config.UserDataRoot, as an
@@ -258,6 +263,9 @@ type Host struct {
 	// testReloadGate, when set, runs in Close at the reload gate, before
 	// Close waits out an in-flight reload.
 	testReloadGate func()
+	// testProxyBound, when set, sees each reverse proxy listener a console
+	// turn-on binds. h.pmu is held.
+	testProxyBound func(*proxy.Net)
 	// testNetbirdConsole replaces netbirdNet for console peers in tests.
 	testNetbirdConsole netbirdConsoleNet
 	portalNet          *portal.Net
@@ -639,11 +647,16 @@ func Start(ctx context.Context, o Options) (*Host, error) {
 	}
 	// Requests are counted outside the guard, so refused ones count too.
 	h.srv = &http.Server{Handler: h.metrics.Management(loopbackGuard(h.ln.Addr(), mux, h.Svc.ExternalConsoleOrigins)), ReadHeaderTimeout: 15 * time.Second}
-	go func() {
+	serve := func() {
 		if err := h.srv.Serve(h.ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logf("management server: %v", err)
 		}
-	}()
+	}
+	if gate := o.testServeGate; gate != nil {
+		go gate(serve)
+	} else {
+		go serve()
+	}
 	// Each console domain is its own tailnet node. The tsnet identity
 	// middleware sets Tailscale-User-Login from WhoIs on it, so console
 	// decisions there record who made them.
@@ -868,9 +881,6 @@ func (h *Host) Close() error {
 		if h.bgCancel != nil {
 			h.bgCancel()
 		}
-		if h.srv == nil && h.ln != nil {
-			collect("management listener", h.ln.Close())
-		}
 		if h.srv != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			err := h.srv.Shutdown(ctx)
@@ -878,6 +888,13 @@ func (h *Host) Close() error {
 			collect("management shutdown", err)
 			if err != nil {
 				collect("management close", h.srv.Close())
+			}
+		}
+		// Shutdown and Close close only the listeners Serve already tracks;
+		// the Serve goroutine may not have reached h.ln yet.
+		if h.ln != nil {
+			if err := h.ln.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				collect("management listener", err)
 			}
 		}
 		if h.metrics != nil {

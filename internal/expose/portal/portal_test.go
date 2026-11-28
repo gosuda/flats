@@ -532,7 +532,6 @@ func TestStopIdempotentAndClose(t *testing.T) {
 	}
 	f := ff.last(t)
 	f.set(ready("https://s-h.day", "https://blog.s-h.day"))
-	addr := f.Addr().String()
 
 	// RunHTTP's shutdown closes only the drain listener; Stop closes
 	// (unregisters) the exposure itself, exactly once.
@@ -551,8 +550,8 @@ func TestStopIdempotentAndClose(t *testing.T) {
 	if n.URL("blog") != "" || len(n.Status().Hosts) != 0 {
 		t.Fatal("status kept after Stop")
 	}
-	if _, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
-		t.Fatal("handler still reachable after Stop")
+	if !ostest.ListenerClosed(t, f.Listener) {
+		t.Fatal("the exposure's listener is still open after Stop")
 	}
 
 	// Close stops every exposure and refuses new ones.

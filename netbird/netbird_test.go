@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gosuda/flats/internal/ostest"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -303,8 +304,11 @@ func TestEachNameRunsItsOwnPeer(t *testing.T) {
 	if !exists(f.opts.ConfigPath) {
 		t.Fatal("stop deleted the identity")
 	}
-	if _, err := http.Get("http://" + f.listeners[0].Addr().String()); err == nil {
-		t.Fatal("listener still open after stop")
+	f.mu.Lock()
+	ln := f.listeners[0]
+	f.mu.Unlock()
+	if !ostest.ListenerClosed(t, ln) {
+		t.Fatal("the overlay listener is still open after stop")
 	}
 	if err := n.StopPrivate("unknown"); err != nil {
 		t.Fatal(err)

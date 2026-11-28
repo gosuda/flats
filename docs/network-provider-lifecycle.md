@@ -253,7 +253,8 @@ and does not set identity.
 checks these listener rules against the testcontrol harness, not a live
 tailnet: listen-on-both collides with private HTTPS, a failed FunnelOnly
 attempt is rolled back, ingress reaches the public handler while tailnet
-clients reach the private one, and `StopFunnel` leaves private HTTPS serving.
+clients reach the private one, `StopPrivate` frees the private listeners even
+before their HTTP servers start, and `StopFunnel` leaves private HTTPS serving.
 
 ## Cloudflare quick tunnels
 
