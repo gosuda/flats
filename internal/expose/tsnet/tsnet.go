@@ -118,6 +118,9 @@ type Net struct {
 	afterFunnelListen   func() error
 	beforePrivateListen func()
 	logoutNode          func(context.Context, *node) error
+	// beforePrivateServe, when set, runs in each private HTTP server
+	// goroutine before Serve. Guarded by mu.
+	beforePrivateServe func()
 
 	acmeMu sync.Mutex // serializes creating the shared ACME account key
 
@@ -182,6 +185,7 @@ type node struct {
 	wasUp         bool   // reached Running at least once (later NeedsLogin means re-auth)
 	identityState []byte // last persisted state observed while Running, for failure-atomic logout
 	https         []*http.Server
+	httpsLn       []net.Listener // what https serve, in the same order
 
 	booted       chan struct{} // closed once Up has finished or the node has given up
 	bootSignaled bool
@@ -449,6 +453,7 @@ func (n *Net) listen(nd *node, srv *ts.Server, lc *local.Client, st *ipnstate.St
 		return nil
 	}
 	nd.listenStarted = true
+	beforeServe := n.beforePrivateServe
 	n.mu.Unlock()
 	n.applyStatus(nd, st)
 	app := servedHosts(n.identity(nd, lc.WhoIs), func() []string {
@@ -458,6 +463,7 @@ func (n *Net) listen(nd *node, srv *ts.Server, lc *local.Client, st *ipnstate.St
 	})
 	useTLS := st.CurrentTailnet != nil && st.CurrentTailnet.MagicDNSEnabled && len(st.CertDomains) > 0
 	var servers []*http.Server
+	var listeners []net.Listener
 	start := func(ln net.Listener, h http.Handler) {
 		hs := &http.Server{
 			Handler:           h,
@@ -466,7 +472,13 @@ func (n *Net) listen(nd *node, srv *ts.Server, lc *local.Client, st *ipnstate.St
 			ErrorLog:          log.New(logWriter{n.logf, nd.host}, "", 0),
 		}
 		servers = append(servers, hs)
-		go hs.Serve(ln)
+		listeners = append(listeners, ln)
+		go func() {
+			if beforeServe != nil {
+				beforeServe()
+			}
+			hs.Serve(ln)
+		}()
 	}
 	if useTLS {
 		base := n.getCert
@@ -504,6 +516,7 @@ func (n *Net) listen(nd *node, srv *ts.Server, lc *local.Client, st *ipnstate.St
 	}
 	n.mu.Lock()
 	nd.https = servers
+	nd.httpsLn = listeners
 	nd.serving = true
 	nd.plain = !useTLS
 	if !useTLS {
@@ -1030,6 +1043,7 @@ func (n *Net) stop(host string, privateOnly bool) error {
 		nd.handler.Store(nil)
 		if privateOnly && nd.funnelH.Load() != nil {
 			servers := append([]*http.Server(nil), nd.https...)
+			listeners := append([]net.Listener(nil), nd.httpsLn...)
 			n.mu.Unlock()
 			var errs []error
 			for _, hs := range servers {
@@ -1037,10 +1051,18 @@ func (n *Net) stop(host string, privateOnly bool) error {
 					errs = append(errs, err)
 				}
 			}
+			// Close closes only the listeners Serve already tracks; a Serve
+			// goroutine that has not started yet would keep its port open
+			// on the node, and the next listen there would fail.
+			for _, ln := range listeners {
+				if err := ln.Close(); err != nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, context.Canceled) {
+					errs = append(errs, err)
+				}
+			}
 			err := errors.Join(errs...)
 			n.mu.Lock()
 			if err == nil && n.nodes[host] == nd {
-				nd.https = nil
+				nd.https, nd.httpsLn = nil, nil
 				nd.serving, nd.listenStarted = false, false
 			}
 			n.notifyLocked()

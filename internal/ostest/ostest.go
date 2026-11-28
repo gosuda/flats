@@ -4,9 +4,11 @@ package ostest
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"runtime"
+	"syscall"
 	"testing"
 )
 
@@ -83,4 +85,26 @@ func Symlink(t testing.TB, target, link string) error {
 		t.Skip("Windows: creating a symlink needs a privilege")
 	}
 	return err
+}
+
+// ListenerClosed reports whether ln is closed, which holds as soon as a Close
+// of ln has begun. It asks the listener's own socket, not its port number:
+// once a port is free another socket can take it, so a dial or a bind of that
+// number says nothing about ln. ln must have SyscallConn, as a
+// *net.TCPListener has; any other listener fails the test.
+func ListenerClosed(t testing.TB, ln net.Listener) bool {
+	t.Helper()
+	sc, ok := ln.(syscall.Conn)
+	if !ok {
+		t.Fatalf("%T has no socket to check", ln)
+	}
+	rc, err := sc.SyscallConn()
+	if err != nil {
+		t.Fatalf("listener %s: %v", ln.Addr(), err)
+	}
+	err = rc.Control(func(uintptr) {})
+	if err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("check listener %s: %v", ln.Addr(), err)
+	}
+	return err != nil
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -161,7 +162,7 @@ func TestHostCloseReportsErrorsAndContinues(t *testing.T) {
 	if _, err := h.Store.GetSetting(context.Background(), "anything", ""); err == nil {
 		t.Fatal("store still open after network errors")
 	}
-	if _, err := net.Dial("tcp", h.Addr()); err == nil {
+	if !ostest.ListenerClosed(t, h.ln) {
 		t.Fatal("management listener still open")
 	}
 	lock, err := lockDataDir(h.Opts.DataDir)
@@ -169,6 +170,86 @@ func TestHostCloseReportsErrorsAndContinues(t *testing.T) {
 		t.Fatalf("directory lock not released: %v", err)
 	}
 	lock.Close()
+}
+
+// Shutdown closes only the listeners Serve already tracks, so Close closes
+// the management listener itself for a Serve that has not run yet (#281).
+func TestHostCloseClosesTheListenerBeforeServeRuns(t *testing.T) {
+	release, served := make(chan struct{}), make(chan struct{})
+	o := localOptions(t.TempDir())
+	o.Overrides["host.server_runtime"] = "false"
+	o.testServeGate = func(serve func()) {
+		<-release
+		serve()
+		close(served)
+	}
+	h, err := Start(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { close(release); <-served }()
+	if err := h.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !ostest.ListenerClosed(t, h.ln) {
+		t.Fatal("Close returned with the management listener open")
+	}
+}
+
+// lockedLog collects the process log, written and read from different
+// goroutines.
+type lockedLog struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// Close closes the management listener only after Shutdown. Closed first,
+// it fails the Accept of a running Serve before the server is shutting
+// down: Serve returns that error and the server goroutine logs it, or
+// Shutdown fails closing the listener a second time. The test reads the
+// process log, so it does not run in parallel.
+func TestHostCloseClosesTheListenerAfterShutdown(t *testing.T) {
+	var logs lockedLog
+	prev := log.Writer()
+	log.SetOutput(&logs)
+	defer log.SetOutput(prev)
+	served := make(chan struct{})
+	o := localOptions(t.TempDir())
+	o.Overrides["host.server_runtime"] = "false"
+	o.testServeGate = func(serve func()) {
+		serve()
+		close(served)
+	}
+	h, err := Start(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A response shows that Serve accepts on the listener.
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	res, err := client.Get("http://" + h.Addr() + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if err := h.Close(); err != nil {
+		t.Fatal(err)
+	}
+	<-served
+	if strings.Contains(logs.String(), "management server:") {
+		t.Fatalf("closing the host made the management server log:\n%s", logs.String())
+	}
 }
 
 type shutdownTail struct {
