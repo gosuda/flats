@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gosuda/flats/internal/core"
+	"github.com/gosuda/flats/internal/httpshutdown"
 )
 
 // Net is a Host-routed loopback server.
@@ -49,6 +50,7 @@ func Listen(addr string) (*Net, error) {
 func newNet(ln net.Listener) *Net {
 	n := &Net{ln: ln, port: ln.Addr().(*net.TCPAddr).Port, hosts: map[string]entry{}}
 	n.srv = &http.Server{Handler: n, ReadHeaderTimeout: 10 * time.Second}
+	httpshutdown.CloseUnstarted(n.srv)
 	return n
 }
 
