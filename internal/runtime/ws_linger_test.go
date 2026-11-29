@@ -1,0 +1,344 @@
+package runtime
+
+import (
+	"bufio"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gosuda/flats/internal/wsconn"
+)
+
+// After ws.close() the flat gets no message for frames that arrive later,
+// its close callback reports the code and reason it sent, and the slot is
+// held until the connection is closed.
+func TestWsCloseDropsLaterMessagesAndKeepsItsCode(t *testing.T) {
+	h := &wsHub{conns: make(map[int64]*wsconn.Conn), events: make(chan wsEvent, 8), stop: make(chan struct{})}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.serve(w, r, r.URL.String(), nil)
+	}))
+	defer server.Close()
+	address := strings.TrimPrefix(server.URL, "http://")
+	client, err := wsconn.Dial(t.Context(), func(ctx context.Context) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", address)
+	}, address, "/ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close(1006, "")
+	var id int64
+	select {
+	case ev := <-h.events:
+		if ev.Type != "open" {
+			t.Fatalf("first event %q", ev.Type)
+		}
+		id = ev.ID
+	case <-time.After(10 * time.Second):
+		t.Fatal("no open event")
+	}
+	h.close(id, 1008, "cross-origin connection")
+	if err := client.WriteFrame(wsconn.OpText, []byte("late")); err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.ReadMessage(MaxWSMessage)
+	if ce, ok := errors.AsType[*wsconn.CloseError](err); !ok || ce.Code != 1008 || ce.Reason != "cross-origin connection" {
+		t.Fatalf("client read %v", err)
+	}
+	select {
+	case ev := <-h.events:
+		if ev.Type != "close" || ev.Code != 1008 || ev.Reason != "cross-origin connection" {
+			t.Fatalf("event after close(): %q %d %q", ev.Type, ev.Code, ev.Reason)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no close event")
+	}
+	waitNoSlots(t, h)
+}
+
+func waitNoSlots(t *testing.T, h *wsHub) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		h.mu.Lock()
+		active := h.active
+		h.mu.Unlock()
+		if active == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the slot stayed charged after the client left")
+		}
+	}
+}
+
+// once is a signal set at most once.
+type once struct {
+	o    sync.Once
+	done chan struct{}
+}
+
+func newOnce() *once { return &once{done: make(chan struct{})} }
+func (s *once) set() { s.o.Do(func() { close(s.done) }) }
+func (s *once) is() bool {
+	select {
+	case <-s.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// workerSide is the worker's end of its socket. settled is set once the
+// worker closed it or read from it after its close frame; arrived once a
+// read after the close frame returned bytes.
+type workerSide struct {
+	net.Conn
+	closeSent        atomic.Bool
+	settled, arrived *once
+}
+
+func (c *workerSide) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b)
+	if len(b) > 0 && b[0] == 0x80|wsconn.OpClose {
+		c.closeSent.Store(true)
+	}
+	return n, err
+}
+
+func (c *workerSide) Read(b []byte) (int, error) {
+	after := c.closeSent.Load()
+	if after {
+		c.settled.set()
+	}
+	n, err := c.Conn.Read(b)
+	if after && n > 0 {
+		c.arrived.set()
+	}
+	return n, err
+}
+
+func (c *workerSide) Close() error {
+	c.settled.set()
+	return c.Conn.Close()
+}
+
+// visitorSide is the proxy's end of the visitor's connection. It holds the
+// proxy's write of a close frame until the worker has read the visitor's
+// frame, or until the proxy closes this connection; then the write fails,
+// as a write on a closed connection does.
+type visitorSide struct {
+	net.Conn
+	arrived, closed *once
+}
+
+func (c *visitorSide) Write(b []byte) (int, error) {
+	if len(b) > 0 && b[0] == 0x80|wsconn.OpClose {
+		select {
+		case <-c.arrived.done:
+		case <-c.closed.done:
+		}
+		if !c.arrived.is() {
+			return 0, net.ErrClosed
+		}
+	}
+	return c.Conn.Write(b)
+}
+
+func (c *visitorSide) Close() error {
+	c.closed.set()
+	return c.Conn.Close()
+}
+
+// visitorSideCW also offers CloseWrite, as a TCP connection on a Public
+// route does, so the proxy half-closes toward the visitor.
+type visitorSideCW struct{ *visitorSide }
+
+func (c visitorSideCW) CloseWrite() error { return c.Conn.(*net.TCPConn).CloseWrite() }
+
+type wrapListener struct {
+	net.Listener
+	wrap func(net.Conn) net.Conn
+}
+
+func (l wrapListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return l.wrap(c), nil
+}
+
+// The flat refuses a socket with ws.close(1008) while the visitor's first
+// frame is on its way, behind the host's own proxy to the worker
+// (instance.connect, with the platform's workerConn). The order is fixed:
+// the visitor sends after the worker closed its socket or reads after its
+// close frame, and the proxy forwards the close frame only after the worker
+// read the visitor's frame or the proxy closed the visitor's connection.
+func TestCloseFrameSurvivesTheWorkerProxy(t *testing.T) {
+	for _, cw := range []bool{false, true} {
+		t.Run(fmt.Sprintf("visitor CloseWrite %t", cw), func(t *testing.T) {
+			dir, err := os.MkdirTemp("", "wsp")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.RemoveAll(dir) })
+			sock := filepath.Join(dir, "w")
+			ln, err := net.Listen("unix", sock)
+			if err != nil {
+				t.Skipf("no Unix socket: %v", err)
+			}
+			settled, arrived, visitorClosed := newOnce(), newOnce(), newOnce()
+			h := &wsHub{conns: make(map[int64]*wsconn.Conn), events: make(chan wsEvent, 8), stop: make(chan struct{})}
+			worker := newWorkerServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				h.serve(w, r, r.URL.String(), nil)
+			}))
+			go worker.Serve(wrapListener{ln, func(c net.Conn) net.Conn { return &workerSide{Conn: c, settled: settled, arrived: arrived} }})
+			t.Cleanup(func() { worker.Close() })
+			in := &instance{sock: sock}
+			in.spec.Log = func(level, msg string) { t.Logf("%s: %s", level, msg) }
+			in.connect()
+			t.Cleanup(in.tr.CloseIdleConnections)
+			rl, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			proxy := &http.Server{Handler: in.proxy}
+			go proxy.Serve(wrapListener{rl, func(c net.Conn) net.Conn {
+				v := &visitorSide{Conn: c, arrived: arrived, closed: visitorClosed}
+				if cw {
+					return visitorSideCW{v}
+				}
+				return v
+			}})
+			t.Cleanup(func() { proxy.Close() })
+
+			c, err := net.Dial("tcp", rl.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			c.SetDeadline(time.Now().Add(10 * time.Second))
+			fmt.Fprintf(c, "GET /_docs/ws HTTP/1.1\r\nHost: notes\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")
+			br := bufio.NewReader(c)
+			res, err := http.ReadResponse(br, nil)
+			if err != nil || res.StatusCode != http.StatusSwitchingProtocols {
+				t.Fatalf("upgrade: %v %v", res, err)
+			}
+			var ev wsEvent
+			select {
+			case ev = <-h.events:
+			case <-time.After(10 * time.Second):
+				t.Fatal("no open event")
+			}
+			h.close(ev.ID, 1008, "cross-origin connection") // the flat's open() refuses
+			select {
+			case <-settled.done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the worker neither closed its socket nor read after its close frame")
+			}
+			msg := []byte(`{"t":"hello"}`)
+			if _, err := c.Write(append([]byte{0x81, 0x80 | byte(len(msg)), 0, 0, 0, 0}, msg...)); err != nil {
+				t.Fatal(err)
+			}
+			var hd [2]byte
+			if _, err := io.ReadFull(br, hd[:]); err != nil {
+				t.Fatalf("the visitor lost the close frame: %v", err)
+			}
+			p := make([]byte, hd[1]&0x7F)
+			if _, err := io.ReadFull(br, p); err != nil || hd[0] != 0x80|wsconn.OpClose || len(p) < 2 {
+				t.Fatalf("frame %x %q: %v", hd, p, err)
+			}
+			if code, reason := binary.BigEndian.Uint16(p), string(p[2:]); code != 1008 || reason != "cross-origin connection" {
+				t.Fatalf("close %d %q", code, reason)
+			}
+			c.Close()
+			waitNoSlots(t, h)
+		})
+	}
+}
+
+// At the JS level: message() still runs for a message the host received
+// before the flat called ws.close(), with readyState 2, and does not run
+// for a frame that arrives after it; the close callback gets the code the
+// flat sent.
+func TestJSMessagesAroundClose(t *testing.T) {
+	start := time.Now()
+	phase := func(name string) { t.Logf("phase %s at %v", name, time.Since(start).Round(time.Millisecond)) }
+	t.Cleanup(func() { phase("cleanup done") })
+	f := mustStart(t, newManager(t), "ws-close", map[string]string{"index.js": `
+export default { websocket: {
+  message(ws, data, env) {
+    console.log("message " + data + " readyState " + ws.readyState);
+    if (data === "hold") { while (env.FILES.get("go") === null) {} return; }
+    if (data === "close") ws.close(4000, "bye");
+  },
+  close(ws) { console.log("close " + ws.closeCode + " " + ws.closeReason); },
+}};`}, "index.js", nil)
+	phase("started")
+	addr := strings.TrimPrefix(f.srv.URL, "http://")
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(30 * time.Second))
+	fmt.Fprintf(c, "GET / HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n", addr)
+	br := bufio.NewReader(c)
+	if res, err := http.ReadResponse(br, nil); err != nil || res.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("upgrade: %v %v; logs:\n%s", res, err, f.logs)
+	}
+	frame := func(op byte, payload string) []byte {
+		return append([]byte{0x80 | op, 0x80 | byte(len(payload)), 0, 0, 0, 0}, payload...)
+	}
+	readFrame := func() (byte, string) {
+		t.Helper()
+		var hd [2]byte
+		if _, err := io.ReadFull(br, hd[:]); err != nil {
+			t.Fatalf("read: %v; logs:\n%s", err, f.logs)
+		}
+		p := make([]byte, hd[1]&0x7F)
+		if _, err := io.ReadFull(br, p); err != nil {
+			t.Fatal(err)
+		}
+		return hd[0] & 0x0F, string(p)
+	}
+	c.Write(frame(wsconn.OpText, "hold"))
+	f.logs.waitFor(t, "message hold readyState 1") // the WebSocket VM is busy
+	phase("holding")
+	// The host reads both messages and the ping; the pong shows that it read
+	// them, so both wait in the event queue behind "hold".
+	c.Write(append(append(frame(wsconn.OpText, "close"), frame(wsconn.OpText, "queued")...), frame(wsconn.OpPing, "p")...))
+	if op, p := readFrame(); op != wsconn.OpPong || p != "p" {
+		t.Fatalf("frame %d %q", op, p)
+	}
+	if err := os.MkdirAll(filepath.Join(f.dataDir, "files"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.dataDir, "files", "go"), []byte("1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if op, p := readFrame(); op != wsconn.OpClose || binary.BigEndian.Uint16([]byte(p)) != 4000 || p[2:] != "bye" {
+		t.Fatalf("frame %d %q", op, p)
+	}
+	c.Write(frame(wsconn.OpText, "late"))
+	c.Write(frame(wsconn.OpClose, "\x0f\xa0"))
+	f.logs.waitFor(t, "close 4000 bye")
+	phase("closed")
+	if !f.logs.find("message queued readyState 2") {
+		t.Fatalf("the message received before close() did not reach message(); logs:\n%s", f.logs)
+	}
+	if f.logs.find("message late") {
+		t.Fatalf("a frame sent after close() reached message(); logs:\n%s", f.logs)
+	}
+}
