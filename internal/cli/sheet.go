@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -78,6 +79,8 @@ func sheetColumn(address string) string {
 }
 
 // sheetGet reads every page of a sheet read and prints them as one result.
+// A non-JSON CSV export streams each page to its destination as it arrives,
+// so a large sheet never sits in memory whole.
 func (a *app) sheetGet(c sheetClient, slug string, q url.Values, output string) error {
 	path := "/api/flats/" + pathEscape(slug) + "/sheet"
 	revision := q.Get("revision")
@@ -85,10 +88,12 @@ func (a *app) sheetGet(c sheetClient, slug string, q url.Values, output string) 
 	var rows, shown [][]json.RawMessage
 	var formats []json.RawMessage
 	var csv strings.Builder
+	var out *csvExport
 	seen := map[string]bool{}
 	for {
 		var page map[string]json.RawMessage
 		if _, err := c.call(a.ctx, http.MethodGet, path, q, nil, &page); err != nil {
+			out.abort()
 			return err
 		}
 		var part struct {
@@ -105,6 +110,7 @@ func (a *app) sheetGet(c sheetClient, slug string, q url.Values, output string) 
 		for name, dst := range map[string]any{"range": &part.Range, "start": &part.Start, "rows": &part.Rows, "shown": &part.Shown, "formats": &part.Format, "csv": &part.CSV, "next": &part.Next} {
 			if raw, ok := page[name]; ok {
 				if err := json.Unmarshal(raw, dst); err != nil {
+					out.abort()
 					return fmt.Errorf("unexpected sheet reply: %s: %w", name, err)
 				}
 			}
@@ -119,16 +125,27 @@ func (a *app) sheetGet(c sheetClient, slug string, q url.Values, output string) 
 			}
 			return append(all, more...)
 		}
-		rows, shown = join(rows, part.Rows), join(shown, part.Shown)
-		formats = append(formats, part.Format...)
-		csv.WriteString(part.CSV)
 		if merged == nil {
 			merged = page
+			var err error
+			if out, err = a.openCSVExport(page, output); err != nil {
+				return err
+			}
+		}
+		if out != nil {
+			if err := out.write(part.CSV); err != nil {
+				return err
+			}
+		} else {
+			rows, shown = join(rows, part.Rows), join(shown, part.Shown)
+			formats = append(formats, part.Format...)
+			csv.WriteString(part.CSV)
 		}
 		if part.Next == nil {
 			break
 		}
 		if part.Next.Cursor == "" || seen[part.Next.Cursor] {
+			out.abort()
 			return fmt.Errorf("sheet returned a repeated continuation cursor")
 		}
 		seen[part.Next.Cursor] = true
@@ -139,11 +156,11 @@ func (a *app) sheetGet(c sheetClient, slug string, q url.Values, output string) 
 			q.Set("revision", revision)
 		}
 	}
+	if out != nil {
+		return out.close(a.out)
+	}
 	delete(merged, "next")
 	if _, ok := merged["csv"]; ok {
-		if !a.jsonOut {
-			return a.sheetWriteCSV(csv.String(), output)
-		}
 		merged["csv"], _ = json.Marshal(csv.String())
 	}
 	if _, ok := merged["rows"]; ok {
@@ -162,22 +179,94 @@ func (a *app) sheetGet(c sheetClient, slug string, q url.Values, output string) 
 	return nil
 }
 
-// sheetWriteCSV writes the CSV file. A file and a pipe get its exact bytes;
-// a terminal gets them through the escaping writer, because cell text comes
-// from other people and agents.
-func (a *app) sheetWriteCSV(text, output string) error {
+// csvExport streams a non-JSON CSV export page by page to its destination,
+// emitting the byte-order mark once, instead of holding every page in
+// memory. A file export stages in a temporary file beside its path and
+// moves into place only when every page arrived, so a failed export leaves
+// no partial file behind.
+type csvExport struct {
+	w    io.Writer
+	file *os.File
+	tmp  string
+	path string
+}
+
+// openCSVExport opens the destination of a sheet read whose first page
+// holds CSV, or nil when the read stays in memory: JSON output, or a read
+// without CSV.
+func (a *app) openCSVExport(page map[string]json.RawMessage, output string) (*csvExport, error) {
+	if a.jsonOut {
+		return nil, nil
+	}
+	if _, ok := page["csv"]; !ok {
+		return nil, nil
+	}
 	if output == "" {
 		w := a.out
 		if f, ok := a.env.Stdout.(*os.File); a.env.Stdout != nil && (!ok || !term.IsTerminal(int(f.Fd()))) {
 			w = a.env.Stdout
 		}
-		_, err := io.WriteString(w, csvByteOrderMark+text)
+		if _, err := io.WriteString(w, csvByteOrderMark); err != nil {
+			return nil, err
+		}
+		return &csvExport{w: w}, nil
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(output), "."+filepath.Base(output)+".*.tmp")
+	if err != nil {
+		return nil, err
+	}
+	e := &csvExport{w: tmp, file: tmp, tmp: tmp.Name(), path: output}
+	if _, err := io.WriteString(tmp, csvByteOrderMark); err != nil {
+		e.abort()
+		return nil, err
+	}
+	return e, nil
+}
+
+// write appends one page of CSV to the export. A nil export drops it.
+func (e *csvExport) write(page string) error {
+	if e == nil {
+		return nil
+	}
+	if _, err := io.WriteString(e.w, page); err != nil {
+		e.abort()
 		return err
 	}
-	if err := os.WriteFile(output, []byte(csvByteOrderMark+text), 0o644); err != nil {
+	return nil
+}
+
+// abort drops a failed export: its temporary file never reaches its path.
+// A nil export, or one writing to standard output, needs nothing.
+func (e *csvExport) abort() {
+	if e == nil || e.file == nil {
+		return
+	}
+	e.file.Close()
+	os.Remove(e.tmp)
+	e.file = nil
+}
+
+// close ends the export: a file moves into place and is named. A nil
+// export, or one writing to standard output, ends silently.
+func (e *csvExport) close(w io.Writer) error {
+	if e == nil || e.file == nil {
+		return nil
+	}
+	if err := e.file.Close(); err != nil {
+		os.Remove(e.tmp)
+		e.file = nil
 		return err
 	}
-	fmt.Fprintf(a.out, "Wrote %s\n", output)
+	e.file = nil
+	if err := os.Chmod(e.tmp, 0o644); err != nil {
+		os.Remove(e.tmp)
+		return err
+	}
+	if err := os.Rename(e.tmp, e.path); err != nil {
+		os.Remove(e.tmp)
+		return err
+	}
+	fmt.Fprintf(w, "Wrote %s\n", e.path)
 	return nil
 }
 
