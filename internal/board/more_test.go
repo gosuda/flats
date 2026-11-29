@@ -71,6 +71,7 @@ func TestBatchPartsAndLargeDeltas(t *testing.T) {
 
 func TestSlowEditorSwitchesToSnapshot(t *testing.T) {
 	b := newTB(t)
+	b.in.writeTimeout = time.Hour // see below
 	slow, err := dial(t, b.priv, origin(b.priv))
 	if err != nil {
 		t.Fatal(err)
@@ -89,10 +90,11 @@ func TestSlowEditorSwitchesToSnapshot(t *testing.T) {
 	})
 	slow.gate.Lock() // the client stops reading
 	// Once the socket buffers are full, the server's writer stalls on one
-	// frame and drops the socket after its 10-second write deadline. With a
-	// cap below two deltas (about 180 KB each), the delta after the stalled
-	// one switches the socket to the snapshot long before that. The writes
-	// come from the agent, so no other socket is under this cap.
+	// frame. The write timeout, raised above, outlasts the test, so the
+	// socket stays open however slow the host. With a cap below two deltas
+	// (about 180 KB each), the delta after the stalled one switches the
+	// socket to the snapshot. The writes come from the agent, so no other
+	// socket is under this cap.
 	b.in.privateQueue = 256 << 10
 	n := 1
 	for sc.currentGen() == 0 && n < 80 {

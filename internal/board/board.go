@@ -23,6 +23,7 @@ import (
 
 	"github.com/gosuda/flats/internal/board/engine"
 	"github.com/gosuda/flats/internal/board/model"
+	"github.com/gosuda/flats/internal/wsconn"
 )
 
 //go:embed web/index.html web/*.js web/*.css web/tools/*.js
@@ -222,6 +223,10 @@ type Instance struct {
 	resetsMax             int
 	tickEvery             time.Duration
 	ticks                 int
+	// writeTimeout is each socket's frame write deadline (6, Limits). Tests
+	// raise it where it must not expire on a slow host, and lower it to
+	// check the drop.
+	writeTimeout time.Duration
 	// hook, for crash tests, runs in the apply loop just before and just
 	// after each COMMIT ("commit", "committed").
 	hook func(stage string)
@@ -261,7 +266,7 @@ func Open(dir string, b Backend, opts Options) (in *Instance, created bool, err 
 		hub: newHub(), assets: newAssetView(), snaps: newPageCache(), shares: &shareList{},
 		privateMax: 64, publicMax: 256, privateQueue: privateQueueMax, publicStarts: newStartLimiter(8),
 		deltaMaxEntries: 20000, deltaMaxBytes: 16 << 20, deltaMaxAge: 3600, resetsMax: 1000,
-		tickEvery: cmp.Or(opts.tickEvery, 5*time.Second),
+		tickEvery: cmp.Or(opts.tickEvery, 5*time.Second), writeTimeout: wsconn.DefaultWriteTimeout,
 	}
 	in.meas = newMeasurer(in)
 	in.pub = newPublicLimits()

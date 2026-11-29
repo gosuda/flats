@@ -1053,7 +1053,11 @@ images' `assets` rows (`held_until`, then `refs`) protect the blobs.
   the maximum message size per use), 500
   operations per batch, 30 batches per second per connection (burst 60),
   presence 20 per second. A ping every 30 seconds; the connection closes
-  after 2 minutes without a response.
+  after 2 minutes without a response. A message or ping that the server
+  has not finished writing 10 seconds after it started closes the
+  connection without a close frame (1006). A client that stops reading is
+  therefore closed by this deadline or by its queue cap (1008), whichever
+  comes first, and reconnects.
 - **Separate connection pools.** Private connections have their own pool of
   64 per board, and Public connections a pool of 256 per board. Public
   traffic reaches the host through proxying providers (Portal, Funnel,

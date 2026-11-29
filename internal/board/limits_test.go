@@ -95,9 +95,13 @@ func TestWebPConflictingHeadersAreRefusedBeforeDecoding(t *testing.T) {
 // Replies to a client that sends faster than it reads go through the queue
 // cap. Here a large snapshot keeps the socket's in-flight bytes above the
 // feed threshold, so the pump waits while rate-limit rejections pile up:
-// the socket is closed instead of the queue growing.
+// the socket is closed instead of the queue growing. Only the queue cap may
+// close the socket, however slow the host: the write timeout outlasts the
+// test (TestAStalledSocketIsDroppedAfterTheWriteTimeout covers it), and the
+// flood is bounded in frames and paced by the server's answers, not by time.
 func TestRepliesToASlowReaderStayWithinTheQueueCap(t *testing.T) {
 	b := newTB(t)
+	b.in.writeTimeout = time.Hour
 	fillBoard(t, b, 2000, 4000) // about 8 MB of snapshot
 	c, err := dial(t, b.priv, origin(b.priv))
 	if err != nil {
@@ -116,7 +120,6 @@ func TestRepliesToASlowReaderStayWithinTheQueueCap(t *testing.T) {
 		return sc != nil
 	})
 	msg, _ := json.Marshal(map[string]any{"t": "ops", "n": 1, "ops": []any{}})
-	deadline := time.Now().Add(30 * time.Second)
 	done := func() bool {
 		select {
 		case <-sc.ws.Done():
@@ -125,23 +128,102 @@ func TestRepliesToASlowReaderStayWithinTheQueueCap(t *testing.T) {
 			return false
 		}
 	}
-	maxQueued := int64(0)
-	for i := 0; i < 400_000 && time.Now().Before(deadline) && !done(); i++ {
+	// The client's own writes keep the 10-second deadline. So that they
+	// never wait for socket buffers, however slow the server is, the client
+	// stays at most 1,024 frames ahead of the frames the server has
+	// answered. The answer counters are host-wide, so the pacing assumes
+	// that no other board test answers batches during the flood, which
+	// holds while the board tests do not run in parallel.
+	answered := func() int64 { return hostStats.retried.Load() + hostStats.applied.Load() + hostStats.rejected.Load() }
+	base := answered()
+	var maxQueued, maxFlight, maxHeld int64
+	for i := 0; i < 400_000 && !done(); i++ {
+		last, at := answered(), time.Now()
+		for int64(i) > answered()-base+1024 && !done() {
+			time.Sleep(time.Millisecond)
+			if a := answered(); a != last {
+				last, at = a, time.Now()
+			} else if time.Since(at) > 30*time.Second {
+				t.Fatal("the server answered no frame for 30 seconds")
+			}
+		}
 		if c.ws.WriteFrame(wsconn.OpText, msg) != nil {
 			break
 		}
 		if i%64 == 0 {
 			sc.mu.Lock()
+			flight := sc.ws.Budget().Used()
 			maxQueued = max(maxQueued, sc.qBytes)
+			maxFlight = max(maxFlight, flight)
+			maxHeld = max(maxHeld, sc.qBytes+flight)
 			sc.mu.Unlock()
 		}
+	}
+	t.Logf("maxQueued %d, maxFlight %d, maxHeld %d, cap %d", maxQueued, maxFlight, maxHeld, b.in.privateQueue)
+	if maxFlight < feedBelow {
+		t.Fatalf("at most %d bytes were in flight: the socket did not stall", maxFlight)
 	}
 	if maxQueued > b.in.privateQueue {
 		t.Fatalf("the queue reached %d bytes, over the cap of %d", maxQueued, b.in.privateQueue)
 	}
+	// The Private cap counts the bytes in flight. The two stay within it
+	// together here only because the stalled writer finishes no frame once
+	// the queue fills: a snapshot part is charged when the pump hands it to
+	// the socket, after the queue's last check.
+	if maxHeld > b.in.privateQueue {
+		t.Fatalf("queued and in-flight bytes reached %d, over the cap of %d", maxHeld, b.in.privateQueue)
+	}
 	waitFor(t, done)
 	if code, reason := sc.ws.CloseStatus(); code != 1008 {
 		t.Fatalf("closed with %d %q", code, reason)
+	}
+}
+
+// A socket whose client stops taking frames is dropped without a close
+// frame (1006) once a frame has waited the write timeout, 10 seconds by
+// default (6, Limits), Private and Public alike. The test lowers the timeout
+// so it runs fast. The client reads the welcome and the snapshot of the
+// empty board before it stops, so the short timeout only meets frames it
+// never reads. Nothing else closes the socket: the deltas stay under the
+// Private queue cap, and a Public socket, whose 1 MiB cap they pass,
+// switches to a snapshot (resync) that stalls the same way.
+func TestAStalledSocketIsDroppedAfterTheWriteTimeout(t *testing.T) {
+	for _, kind := range []string{"private", "public"} {
+		t.Run(kind, func(t *testing.T) {
+			public := kind == "public"
+			b := newTB(t)
+			if b.in.writeTimeout != 10*time.Second {
+				t.Fatalf("the default write timeout is %v, not 10 seconds", b.in.writeTimeout)
+			}
+			b.in.writeTimeout = time.Second
+			var c *client
+			if public {
+				c, _ = joinViewer(t, b, "", nil)
+			} else {
+				c = connect(t, b.priv, map[string]any{"editor": "stall"}, nil)
+			}
+			c.snapshot()
+			var sc *conn
+			waitFor(t, func() bool {
+				for _, o := range b.in.hub.list() {
+					if o.public == public {
+						sc = o
+					}
+				}
+				return sc != nil
+			})
+			c.gate.Lock() // the client stops reading
+			defer c.gate.Unlock()
+			fillBoard(t, b, 600, 4000) // about 2.4 MB of deltas, past the socket buffers
+			select {
+			case <-sc.ws.Done():
+			case <-time.After(5 * time.Second): // half the default
+				t.Fatal("the stalled socket stayed open")
+			}
+			if code, reason := sc.ws.CloseStatus(); code != 1006 {
+				t.Fatalf("closed with %d %q", code, reason)
+			}
+		})
 	}
 }
 
@@ -174,6 +256,9 @@ func heapInUse() uint64 {
 func TestSlowPublicViewersShareTheSnapshot(t *testing.T) {
 	b := newTB(t)
 	fillBoard(t, b, 2000, 4000) // about 8 MB of encoded elements
+	// The stalled viewers must still be connected at the reading, however
+	// long a slow host takes to get there: the write timeout outlasts the test.
+	b.in.writeTimeout = time.Hour
 	base := heapInUse()
 	const viewers = 16
 	var clients []*client
