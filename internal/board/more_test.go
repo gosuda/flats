@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -92,9 +94,10 @@ func TestSlowEditorSwitchesToSnapshot(t *testing.T) {
 	// Once the socket buffers are full, the server's writer stalls on one
 	// frame. The write timeout, raised above, outlasts the test, so the
 	// socket stays open however slow the host. With a cap below two deltas
-	// (about 180 KB each), the delta after the stalled one switches the
-	// socket to the snapshot. The writes come from the agent, so no other
-	// socket is under this cap.
+	// (about 200 KB each), the delta after the stalled one switches the
+	// socket to the snapshot: the cap counts a delta the pump holds as well
+	// as the bytes in flight, so the resync frame always fits. The writes
+	// come from the agent, so no other socket is under this cap.
 	b.in.privateQueue = 256 << 10
 	n := 1
 	for sc.currentGen() == 0 && n < 80 {
@@ -131,6 +134,210 @@ func TestSlowEditorSwitchesToSnapshot(t *testing.T) {
 		}
 		if m["part"] == m["parts"] {
 			break
+		}
+	}
+}
+
+// slowSetup connects an editor that has read the board's snapshot and then
+// stops reading, under a 256 KiB queue cap, as in
+// TestSlowEditorSwitchesToSnapshot. It returns the editor's socket and
+// resume, which lets the client read again.
+func slowSetup(t *testing.T) (b *tb, slow *client, sc *conn, resume func()) {
+	t.Helper()
+	b = newTB(t)
+	b.in.writeTimeout = time.Hour
+	slow, err := dial(t, b.priv, origin(b.priv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow.send(map[string]any{"t": "hello", "v": 1, "pending": map[string]any{"count": 0}, "editor": "slow"})
+	slow.expect("welcome")
+	slow.snapshot()
+	waitFor(t, func() bool {
+		for _, c := range b.in.hub.list() {
+			if c.key == "browser:slow" {
+				sc = c
+			}
+		}
+		return sc != nil
+	})
+	slow.gate.Lock()
+	var once sync.Once
+	resume = func() { once.Do(slow.gate.Unlock) }
+	t.Cleanup(resume)
+	b.in.privateQueue = 256 << 10
+	return b, slow, sc, resume
+}
+
+// heldCounts reads what the Private cap counts for c.
+func heldCounts(c *conn) (queued, hand, inFlight int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.qBytes, c.hand, c.ws.Budget().Used()
+}
+
+// stickyDelta commits one agent batch of k stickies with size characters
+// of text each.
+func stickyDelta(t *testing.T, b *tb, n, k, size int) {
+	t.Helper()
+	var ops []engine.AgentOp
+	for i := 0; i < k; i++ {
+		el, _ := json.Marshal(map[string]any{"type": "sticky", "text": noise(size, n*1000+i), "x": n*1000 + i, "y": 500})
+		ops = append(ops, engine.AgentOp{Op: "add", El: el})
+	}
+	if _, err := b.in.UpdateBoard(context.Background(), UpdateRequest{OpID: "delta-" + strconv.Itoa(n) + "-" + randomToken(), Label: "Agent", Ops: ops}, 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// readSnapshot reads every part of the snapshot of generation gen.
+func readSnapshot(t *testing.T, c *client, gen float64) {
+	t.Helper()
+	for {
+		m, ok := c.next(func(m map[string]any) bool { return m["t"] == "snapshot" && m["gen"] == gen })
+		if !ok {
+			t.Fatalf("no complete snapshot of generation %v", gen)
+		}
+		if m["part"] == m["parts"] {
+			return
+		}
+	}
+}
+
+// A delta the pump has taken off the queue keeps counting toward the
+// Private cap until the socket holds it, so the next delta switches the
+// socket to a snapshot instead of passing the cap.
+func TestAHeldDeltaCountsTowardTheCap(t *testing.T) {
+	b, slow, sc, resume := slowSetup(t)
+	held, release := make(chan int64), make(chan struct{})
+	var once, releaseOnce sync.Once
+	hook := func(c *conn, m outMsg) {
+		if c != sc || m.kind != frameDelta {
+			return
+		}
+		once.Do(func() {
+			held <- int64(len(m.frame))
+			<-release
+		})
+	}
+	pumpHook.Store(&hook)
+	t.Cleanup(func() {
+		pumpHook.Store(nil)
+		releaseOnce.Do(func() { close(release) })
+	})
+	stickyDelta(t, b, 1, 60, 3000)
+	var n int64
+	select {
+	case n = <-held:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the pump took no delta")
+	}
+	if q, h, _ := heldCounts(sc); h != n || q != 0 {
+		t.Fatalf("the pump holds a %d-byte delta: queued %d, held %d", n, q, h)
+	}
+	stickyDelta(t, b, 2, 60, 3000)
+	if g := sc.currentGen(); g != 1 {
+		t.Fatalf("generation %d: the next delta passed the cap while the pump held %d bytes", g, n)
+	}
+	if q, h, u := heldCounts(sc); q+h+u > b.in.privateQueue {
+		t.Fatalf("queued %d, held %d, in flight %d: over the cap of %d", q, h, u, b.in.privateQueue)
+	}
+	releaseOnce.Do(func() { close(release) })
+	resume()
+	if r := slow.expect("resync"); r["gen"] != 1.0 {
+		t.Fatalf("resync %v", r)
+	}
+	readSnapshot(t, slow, 1)
+	waitFor(t, func() bool { q, h, _ := heldCounts(sc); return q == 0 && h == 0 })
+}
+
+// A frame another goroutine queues while deliver encodes a delta is part of
+// the view deliver decides on: a delta that no longer fits switches the
+// socket to a snapshot instead of closing it. The pump is held on that
+// frame until deliver has decided, so the writer cannot release it first.
+func TestADeltaDecidesOnFramesQueuedMeanwhile(t *testing.T) {
+	b, slow, sc, resume := slowSetup(t)
+	waitFor(t, func() bool { return sc.ws.Budget().Used() == 0 })
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+	hold := func(c *conn, m outMsg) {
+		if c == sc && m.snap == nil && strings.HasPrefix(string(m.frame), `{"p":`) {
+			<-release
+		}
+	}
+	pumpHook.Store(&hold)
+	t.Cleanup(func() { pumpHook.Store(nil) })
+	var hit atomic.Bool
+	var other int64
+	hook := func(c *conn, size int64) {
+		if c != sc || hit.Swap(true) {
+			return
+		}
+		q, h, u := heldCounts(c)
+		other = c.in.privateQueue - (q + h + u + size) + 1
+		f, _ := json.Marshal(map[string]any{"t": "pad", "p": strings.Repeat("x", int(other)-len(`{"p":"","t":"pad"}`))})
+		other = int64(len(f))
+		if !c.enqueue(f) {
+			t.Error("the other frame was refused")
+		}
+	}
+	deliverHook.Store(&hook)
+	t.Cleanup(func() { deliverHook.Store(nil) })
+	stickyDelta(t, b, 1, 60, 3000)
+	releaseOnce.Do(func() { close(release) })
+	if !hit.Load() {
+		t.Fatal("deliver ran no hook")
+	}
+	if code, why := sc.ws.CloseStatus(); code != 0 {
+		t.Fatalf("closed with %d %q", code, why)
+	}
+	if g := sc.currentGen(); g != 1 {
+		t.Fatalf("generation %d after a delta that did not fit beside a %d-byte frame", g, other)
+	}
+	resume()
+	if _, ok := slow.next(func(m map[string]any) bool { return m["t"] == "pad" }); !ok {
+		t.Fatal("the other frame was not sent")
+	}
+	if r := slow.expect("resync"); r["gen"] != 1.0 {
+		t.Fatalf("resync %v", r)
+	}
+	readSnapshot(t, slow, 1)
+}
+
+// A frame the pump holds while it waits for the bytes in flight to fall
+// below feedBelow stays counted. The client is gated, so once the socket
+// holds more than its capped buffers take, the pump waits in feed with the
+// next frame. The frames are queued straight onto the socket, one at a
+// time, so the client, silent since its hello, waits for no commit.
+func TestAFrameWaitingInFeedCounts(t *testing.T) {
+	b, _, sc, _ := slowSetup(t)
+	b.in.privateQueue = privateQueueMax
+	pad, _ := json.Marshal(map[string]any{"t": "pad", "p": strings.Repeat("x", 256<<10-len(`{"p":"","t":"pad"}`))})
+	size := int64(len(pad))
+	for n := 1; ; n++ {
+		if n > 32 {
+			t.Fatal("the pump never waited in feed: the socket did not stall")
+		}
+		if !sc.enqueue(pad) {
+			t.Fatalf("frame %d was refused", n)
+		}
+		deadline := time.Now().Add(30 * time.Second)
+		for {
+			q, h, u := heldCounts(sc)
+			if q == 0 && h == 0 {
+				break // handed to the socket
+			}
+			if q == 0 && h > 0 && u >= feedBelow {
+				if h != size || q+h+u > sc.in.privateQueue {
+					t.Fatalf("waiting with a %d-byte frame: held %d, in flight %d, cap %d", size, h, u, sc.in.privateQueue)
+				}
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("frame %d: queued %d, held %d, in flight %d", n, q, h, u)
+			}
+			time.Sleep(time.Millisecond)
 		}
 	}
 }
