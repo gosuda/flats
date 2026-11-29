@@ -88,7 +88,7 @@ the `netbird` job on Linux, and linux/amd64 and linux/arm64 by the
 
 `scripts/ci-race.sh` runs all seven race lanes sequentially on each main push
 and manual dispatch: the core service in two lanes; the API, app, MCP, store, Portal,
-HTTP shutdown and WebSocket packages with the runtime's FILES, WASI and WebSocket limit tests
+HTTP shutdown and WebSocket packages and the heap sampler with the runtime's FILES, WASI and WebSocket limit tests
 and the board engine; the whole notebook package with its default model seed
 count in two lanes; and the board server in two lanes. Each two-lane package
 is split by test name like the runtime and docs shards: the first lane runs

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/gosuda/flats/internal/heaptest"
 )
 
 // collectedAttempts is the number of collected live-heap samples per payload
@@ -38,7 +40,7 @@ func TestMarkdownRetainedMemory(t *testing.T) {
 				sizes = append(sizes, 16<<20)
 			}
 			// Whole-read heap samples and the growth comparison must stay sequential.
-			schemaPeaks := map[int]collectedGrowth{}
+			schemaPeaks := map[int]heaptest.Growth{}
 			type memoryCase struct {
 				size      int
 				collected bool
@@ -174,7 +176,7 @@ func TestMarkdownRetainedMemory(t *testing.T) {
 						// heap until all three reads have contributed to retention.
 						responsePath := filepath.Join(t.TempDir(), "response.json")
 						peak, firstBaseline := measureMarkdownLiveReads(t, f.in, raw, responsePath)
-						lastBaseline := settledReaderHeap()
+						lastBaseline := heaptest.Settled()
 						shift := collectedRetentionShift(firstBaseline, lastBaseline)
 						t.Logf("retained=%d collected live-heap baseline shift=%d first=%d last=%d", size, shift, firstBaseline, lastBaseline)
 						if shift > collectedGrowthBudget {
@@ -182,7 +184,7 @@ func TestMarkdownRetainedMemory(t *testing.T) {
 						}
 						body, err = os.ReadFile(responsePath)
 						schemaPeaks[size] = peak
-						t.Logf("retained=%d sampled collected live-heap growth=%d raw=%d response=%d fixture=%s read=%s", size, peak.net, peak.raw, len(body), fixtureElapsed, time.Since(readStart))
+						t.Logf("retained=%d sampled collected live-heap growth=%d raw=%d response=%d fixture=%s read=%s", size, peak.Net, peak.Raw, len(body), fixtureElapsed, time.Since(readStart))
 					} else {
 						var peak, retained uint64
 						body, peak, retained, err = measureReaderHeap(t, f.in, raw)
@@ -238,8 +240,8 @@ func TestMarkdownRetainedMemory(t *testing.T) {
 						}
 					}
 					small, large := schemaPeaks[1<<20], schemaPeaks[16<<20]
-					delta := int64(large.net) - int64(small.net)
-					t.Logf("option-schema collected live-heap growth: 1 MiB=%d 16 MiB=%d delta=%d (raw 1 MiB=%d 16 MiB=%d)", small.net, large.net, delta, small.raw, large.raw)
+					delta := int64(large.Net) - int64(small.Net)
+					t.Logf("option-schema collected live-heap growth: 1 MiB=%d 16 MiB=%d delta=%d (raw 1 MiB=%d 16 MiB=%d)", small.Net, large.Net, delta, small.Raw, large.Raw)
 					if delta > collectedGrowthBudget {
 						t.Errorf("Markdown read materialized retained option schema: heap growth increased by %d bytes from 1 to 16 MiB, exceeds 1 MiB", delta)
 					}
@@ -252,22 +254,22 @@ func TestMarkdownRetainedMemory(t *testing.T) {
 // measureMarkdownLiveReads keeps response slices within this frame so the
 // caller's final heap sample excludes them. The file preserves the response
 // from the smallest sampled peak for the continuation assertions.
-func measureMarkdownLiveReads(t *testing.T, in *Instance, query []byte, responsePath string) (peak collectedGrowth, firstBaseline uint64) {
+func measureMarkdownLiveReads(t *testing.T, in *Instance, query []byte, responsePath string) (peak heaptest.Growth, firstBaseline uint64) {
 	t.Helper()
 	for attempt := 0; attempt < collectedAttempts; attempt++ {
 		body, sample, err := measureReaderLiveHeap(t, in, query)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("collected live-heap sample %d/%d growth=%d raw=%d baseline=%d", attempt+1, collectedAttempts, sample.net, sample.raw, sample.baseline)
-		if attempt == 0 || sample.net < peak.net {
+		t.Logf("collected live-heap sample %d/%d growth=%d raw=%d baseline=%d", attempt+1, collectedAttempts, sample.Net, sample.Raw, sample.Baseline)
+		if attempt == 0 || sample.Net < peak.Net {
 			peak = sample
 			if err := os.WriteFile(responsePath, body, 0600); err != nil {
 				t.Fatalf("store measured Markdown response: %v", err)
 			}
 		}
 		if attempt == 0 {
-			firstBaseline = sample.baseline
+			firstBaseline = sample.Baseline
 		}
 	}
 	return peak, firstBaseline

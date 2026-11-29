@@ -33,11 +33,11 @@ test is a defect report: find the cause before changing the test.
   margin: lower it, or raise or make configurable the other one.
 - [ ] Heap. A heap reading taken while other goroutines allocate counts their
   allocation, and contention changes how much. Subtract the bytes allocated
-  during the sample, as `collectedHeapSampler` in
-  `internal/notebook/reader_entry_test.go` does. A whole-read ceiling counts
-  only what survives a forced collection; the Markdown retained-memory
-  paragraph of the [CI baseline](../../../../docs/gates.md#pull-request-baseline)
-  describes both readings.
+  during the sample, as `heaptest.Sampler` in `internal/heaptest` does. A
+  whole-read ceiling counts only what survives a forced collection; the
+  Markdown retained-memory paragraph of the
+  [CI baseline](../../../../docs/gates.md#pull-request-baseline) describes both
+  readings.
 - [ ] Random values. When an assertion depends on random ids, derive a bound
   that holds for every assignment, or pin the ids.
 - [ ] Closing a review finding. The evidence depends on the kind. For random
