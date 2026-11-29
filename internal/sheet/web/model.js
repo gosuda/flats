@@ -234,7 +234,7 @@ export class Model {
   cellAt(r, c) { return this.cell(this.tab.rows[r], this.tab.cols[c]); }
   rowCells(row) { return this.tab.cells.get(row) || null; }
   format(cell) { return (cell && this.tab.styles[cell.style]) || NO_FORMAT; }
-  filledAt(r, c) { const x = this.cellAt(r, c); return !!x && !!x.kind; }
+  filledAt(r, c) { const x = this.cellAt(r, c); return !!x && (!!x.kind || !!x.formula); }
 
   widthOf(col) { return this.pendingWidths.get(col)?.width ?? this.tab.widths.get(col) ?? DEFAULT_WIDTH; }
 
@@ -263,7 +263,7 @@ export class Model {
     for (const [row, cells] of this.tab.cells) {
       let any = false;
       for (const [col, cell] of cells) {
-        if (!cell.kind) continue;
+        if (!cell.kind && !cell.formula) continue;
         any = true;
         c = Math.max(c, this.colIndex(col));
       }
@@ -280,7 +280,7 @@ export class Model {
       const r = this.rowIndex(row);
       if (r < box.r1 || r > box.r2) continue;
       for (const [col, cell] of cells) {
-        if (!cell.kind) continue;
+        if (!cell.kind && !cell.formula) continue;
         const c = this.colIndex(col);
         if (c >= box.c1 && c <= box.c2) fn(r, c, cell);
       }

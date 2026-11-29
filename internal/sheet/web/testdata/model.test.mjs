@@ -166,6 +166,23 @@ test('eachCell walks the filled cells of a range without walking the tab', () =>
   assert.deepEqual(seen.sort(), [[0, 1, 'Amount'], [1, 1, '$1,200.00'], [4, 1, '$1,200.00']]);
 });
 
+test('a formula whose result is blank still holds its row and column', () => {
+  const m = new Model();
+  m.setTabs(TABS);
+  m.openHead(head());
+  m.addRows({ generation: 1, tab: 1, part: 0, rows: [
+    [100, [[200, 't', 'Item']]],
+    [104, [[201, 'f', null, '']]],
+  ] });
+  m.done();
+  assert.deepEqual(m.usedRange(), { r: 4, c: 1 });
+  assert.equal(m.filledAt(4, 1), true);
+  assert.equal(m.filledAt(4, 0), false);
+  const seen = [];
+  m.eachCell({ r1: 0, c1: 0, r2: 4, c2: 2 }, (r, c) => seen.push([r, c]));
+  assert.deepEqual(seen.sort(), [[0, 0], [4, 1]]);
+});
+
 test('a new snapshot replaces the style list, and a grid that waits for one adds nothing to it', () => {
   const m = loaded();
   m.apply({ seq: '11', styles: [{ italic: true }], cells: [[101, [[200, 't', 'Venue', null, null, 2]]]] });
