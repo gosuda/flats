@@ -18,6 +18,16 @@ import (
 // the line is then a copy. The work is linear in the source and the target.
 // A text of the series is not checked against the length limit.
 func FillSeries(src []Content, n int, back, step bool) ([]Content, bool) {
+	return FillSeriesLive(src, n, nil, back, step)
+}
+
+// FillSeriesLive is FillSeries for a line of which only some target cells
+// survive: alive tells for each target index, counted from the cell next
+// to the source outward, whether the cell is still there. Only the
+// contents of surviving cells are generated; the returned slice still
+// holds all n targets, so a content keeps the index of its target. A nil
+// alive generates every target.
+func FillSeriesLive(src []Content, n int, alive func(k int) bool, back, step bool) ([]Content, bool) {
 	if len(src) == 0 || n <= 0 {
 		return nil, false
 	}
@@ -29,14 +39,14 @@ func FillSeries(src []Content, n int, back, step bool) ([]Content, bool) {
 	}
 	switch kind {
 	case ContentNumber:
-		return fillNumbers(src, n, back, step)
+		return fillNumbers(src, n, alive, back, step)
 	case ContentDate, ContentTime, ContentDateTime:
-		return fillDates(src, n, back)
+		return fillDates(src, n, alive, back)
 	case ContentText:
-		if out, ok := fillNames(src, n, back); ok {
+		if out, ok := fillNames(src, n, alive, back); ok {
 			return out, true
 		}
-		return fillNumbered(src, n, back)
+		return fillNumbered(src, n, alive, back)
 	}
 	return nil, false
 }
@@ -98,8 +108,9 @@ func seriesLine(y func(i int) float64, m int, unit float64, back bool) func(k in
 	return func(k int) float64 { return t.at(position(k, m, back)) }
 }
 
-// fillNumbers continues plain numbers. Their trend is not rounded.
-func fillNumbers(src []Content, n int, back, step bool) ([]Content, bool) {
+// fillNumbers continues plain numbers. Their trend is not rounded. alive
+// tells which targets survive; only their contents are stored.
+func fillNumbers(src []Content, n int, alive func(k int) bool, back, step bool) ([]Content, bool) {
 	m := len(src)
 	if m == 1 && !step {
 		return nil, false // one plain number is copied
@@ -111,7 +122,9 @@ func fillNumbers(src []Content, n int, back, step bool) ([]Content, bool) {
 		if math.IsInf(v, 0) || math.IsNaN(v) {
 			return nil, false
 		}
-		out[k] = Content{Kind: ContentNumber, Num: v}
+		if alive == nil || alive(k) {
+			out[k] = Content{Kind: ContentNumber, Num: v}
+		}
 	}
 	return out, true
 }
@@ -124,7 +137,7 @@ func fillNumbers(src []Content, n int, back, step bool) ([]Content, bool) {
 // content is built from its whole counts as typed entry builds it, so a
 // filled time holds the number of the same time typed. A line that comes
 // before 1900-01-01 or after 9999-12-31 has no series.
-func fillDates(src []Content, n int, back bool) ([]Content, bool) {
+func fillDates(src []Content, n int, alive func(k int) bool, back bool) ([]Content, bool) {
 	kind := src[0].Kind
 	count := func(i int) float64 { return math.Round(src[i].Num) } // whole days
 	unit := 1.0
@@ -166,7 +179,9 @@ func fillDates(src []Content, n int, back bool) ([]Content, bool) {
 			total := int64(v)
 			num = float64(total/daySeconds) + float64(total%daySeconds)/daySeconds
 		}
-		out[k] = Content{Kind: kind, Num: num}
+		if alive == nil || alive(k) {
+			out[k] = Content{Kind: kind, Num: num}
+		}
 	}
 	return out, true
 }
@@ -224,7 +239,7 @@ func asciiEqualFold(s, name string) bool {
 // fillNames continues weekday and month names. One name steps by one, and
 // two or more by the distance from one to the next in the cycle, which must
 // be the same each time; equal names step by none and repeat the name.
-func fillNames(src []Content, n int, back bool) ([]Content, bool) {
+func fillNames(src []Content, n int, alive func(k int) bool, back bool) ([]Content, bool) {
 	at := make([]int, len(src))
 	var form nameForm // the three-letter form unless a cell says otherwise
 	for i, c := range src {
@@ -261,18 +276,20 @@ func fillNames(src []Content, n int, back bool) ([]Content, bool) {
 	out := make([]Content, n)
 	for k := range out {
 		place := ((from+(k+1)*dir)%cycle + cycle) % cycle
-		var name string
-		switch {
-		case form.months && form.full:
-			name = monthFullNames[place]
-		case form.months:
-			name = monthNames[place]
-		case form.full:
-			name = weekdayNames[place]
-		default:
-			name = weekdayNames[place][:3]
+		if alive == nil || alive(k) {
+			var name string
+			switch {
+			case form.months && form.full:
+				name = monthFullNames[place]
+			case form.months:
+				name = monthNames[place]
+			case form.full:
+				name = weekdayNames[place]
+			default:
+				name = weekdayNames[place][:3]
+			}
+			out[k] = Content{Kind: ContentText, Text: caps(name)}
 		}
-		out[k] = Content{Kind: ContentText, Text: caps(name)}
 	}
 	return out, true
 }
@@ -306,7 +323,7 @@ func capitalsOf(s string) func(name string) string {
 
 // fillNumbered continues texts that end in a number: all with the same
 // text before it and with a number of at most 15 digits.
-func fillNumbered(src []Content, n int, back bool) ([]Content, bool) {
+func fillNumbered(src []Content, n int, alive func(k int) bool, back bool) ([]Content, bool) {
 	stem, width := "", 0
 	values := make([]float64, len(src))
 	for i, c := range src {
@@ -331,13 +348,15 @@ func fillNumbered(src []Content, n int, back bool) ([]Content, bool) {
 		if math.IsInf(v, 0) || math.IsNaN(v) {
 			return nil, false
 		}
-		buf = append(buf[:0], stem...)
-		if v < 1e18 {
-			buf = appendPadded(buf, int64(v), width)
-		} else {
-			buf = strconv.AppendFloat(buf, v, 'f', 0, 64) // more digits than width
+		if alive == nil || alive(k) {
+			buf = append(buf[:0], stem...)
+			if v < 1e18 {
+				buf = appendPadded(buf, int64(v), width)
+			} else {
+				buf = strconv.AppendFloat(buf, v, 'f', 0, 64) // more digits than width
+			}
+			out[k] = Content{Kind: ContentText, Text: string(buf)}
 		}
-		out[k] = Content{Kind: ContentText, Text: string(buf)}
 	}
 	return out, true
 }

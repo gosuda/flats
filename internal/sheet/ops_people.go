@@ -872,14 +872,25 @@ func (x *txn) fillLines(t *Tab, source, target *rectSpec, step bool) (applied, i
 		if whole {
 			// The preflight counts only the targets the fill writes:
 			// deleted rows and columns stay in the target as zeros
-			// that the write below skips.
+			// that the write below skips. The series counts from the
+			// cell next to the source outward, while the target is
+			// named in order, so a target before the source reads
+			// its content from the other end.
+			alive := func(k int) bool {
+				i := k
+				if back {
+					i = n - 1 - k
+				}
+				row, col := at(dstRows, dstCols, line, i)
+				return row != 0 && col != 0
+			}
 			live := 0
-			for i := 0; i < n; i++ {
-				if row, col := at(dstRows, dstCols, line, i); row != 0 && col != 0 {
+			for k := 0; k < n; k++ {
+				if alive(k) {
 					live++
 				}
 			}
-			if series, werr = x.series(contents, n, live, back, step, &text); werr != nil {
+			if series, werr = x.series(contents, n, live, alive, back, step, &text); werr != nil {
 				return 0, 0, werr
 			}
 		}
@@ -958,14 +969,15 @@ func (x *txn) side(a *axis, src, dst []uint64) (back, ok bool) {
 }
 
 // series is formula.FillSeries for the source contents of one line and n
-// target cells, or nil for a line without a series. Every text of a series
-// of texts that end in a number holds the text before that number, and
-// text counts those code points over the lines of the fill, for the live
-// targets the fill writes. A fill whose series pass the typed text of a
-// sheet is refused before they are built, with the limit its end would
-// find. The series still holds all n targets, so a value keeps the index
-// of its target.
-func (x *txn) series(src []formula.Content, n, live int, back, step bool, text *int64) ([]formula.Content, *WriteError) {
+// target cells, or nil for a line without a series. Only the contents of
+// the surviving targets alive reports are generated, but the series still
+// holds all n targets, so a value keeps the index of its target. Every
+// text of a series of texts that end in a number holds the text before
+// that number, and text counts those code points over the lines of the
+// fill, for the live targets the fill writes. A fill whose series pass
+// the typed text of a sheet is refused before they are built, with the
+// limit its end would find.
+func (x *txn) series(src []formula.Content, n, live int, alive func(k int) bool, back, step bool, text *int64) ([]formula.Content, *WriteError) {
 	if _, ok := formula.FillSeries(src, 1, back, step); !ok {
 		return nil, nil
 	}
@@ -977,7 +989,7 @@ func (x *txn) series(src []formula.Content, n, live int, back, step bool, text *
 		}
 	}
 	// A date series can pass the last date further out: no series then.
-	out, _ := formula.FillSeries(src, n, back, step)
+	out, _ := formula.FillSeriesLive(src, n, alive, back, step)
 	return out, nil
 }
 

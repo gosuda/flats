@@ -413,6 +413,43 @@ func TestFillOpsSeriesPastDeletedTargets(t *testing.T) {
 	}
 }
 
+// TestFillOpsSeriesPastDeletedTargetsUp fills upward over targets most of
+// which were deleted after the screen named them: the surviving target
+// keeps the value of its place in the named target, counted from the
+// source outward, so a target before the source reads its content from the
+// other end of the series.
+func TestFillOpsSeriesPastDeletedTargetsUp(t *testing.T) {
+	const rows = 2000
+	e := start(t)
+	tallTab(e, rows)
+	stem := strings.Repeat("x", 32000)
+	e.mustAgent(jsonf(`{"ops":[{"op":"write","tab":"Sheet1","at":"A2000","rows":[[%q]]}]}`, stem+"2000"))
+	tab := e.tabID("Sheet1")
+	source := e.rowsOf("Sheet1", rows, 1)
+	target := e.rowsOf("Sheet1", 2, rows-2)
+	col := e.colsOf("Sheet1", 1, 1)
+	alice := e.person("Alice")
+	e.in.mu.RLock()
+	gone := make([]string, 0, rows-3)
+	for _, id := range e.in.wb.tab("Sheet1").rows.ids[2 : rows-1] {
+		gone = append(gone, fmt.Sprint(id))
+	}
+	e.in.mu.RUnlock()
+	if ack := alice.do(jsonf(`{"op":"delete_rows","tab":%d,"ids":[%s]}`, tab, strings.Join(gone, ","))); status(ack) != "applied" {
+		t.Fatalf("the delete was answered %s", status(ack))
+	}
+	for _, mode := range []string{"auto", "series"} {
+		fill := jsonf(`{"op":"fill","tab":%d,"source":{"rows":%s,"cols":%s},"target":{"rows":%s,"cols":%s},"mode":%q}`,
+			tab, source, col, target, col, mode)
+		if ack := alice.do(fill); status(ack) != "applied" {
+			t.Fatalf("the fill in %s was answered %s, want applied", mode, status(ack))
+		}
+	}
+	if got := e.text("A2"); got != stem+"0002" {
+		t.Fatalf("the surviving target holds %q, want the series of its place", got[max(0, len(got)-8):])
+	}
+}
+
 // contents is the dump of the sheet without its sequences: two ways to the
 // same cells compare equal.
 func (e *env) contents() string {

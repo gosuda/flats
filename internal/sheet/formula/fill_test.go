@@ -308,3 +308,52 @@ func TestFillSeriesIsLinear(t *testing.T) {
 		t.Fatalf("the series of %d texts: %v, %d contents", len(src), ok, len(got))
 	}
 }
+
+// FillSeriesLive generates contents only for the surviving targets of a
+// line, keeping the index of each target: a fill over targets most of
+// which were deleted builds no text for the deleted ones.
+func TestFillSeriesLiveBuildsOnlySurvivors(t *testing.T) {
+	const n = 500
+	alive := func(k int) bool { return k%7 == 0 }
+	sources := map[string][]Content{
+		"numbers":  nums(1, 2),
+		"dates":    {dateC(2026, 3, 15)},
+		"names":    texts("Mon"),
+		"numbered": texts(strings.Repeat("x", 1000) + "1"),
+	}
+	for name, src := range sources {
+		for _, back := range []bool{false, true} {
+			full, ok := FillSeries(src, n, back, false)
+			if !ok || len(full) != n {
+				t.Fatalf("%s back %v: no series of %d", name, back, n)
+			}
+			got, ok := FillSeriesLive(src, n, alive, back, false)
+			if !ok || len(got) != n {
+				t.Fatalf("%s back %v: no live series of %d", name, back, n)
+			}
+			for k := range got {
+				if !alive(k) {
+					if got[k] != (Content{}) {
+						t.Fatalf("%s back %v: dead target %d holds %q", name, back, k, got[k].Text)
+					}
+					continue
+				}
+				if got[k] != full[k] {
+					t.Fatalf("%s back %v: target %d holds %v, want %v", name, back, k, got[k], full[k])
+				}
+			}
+		}
+	}
+	// The deleted targets cost no text: with two survivors of 2,000 the
+	// live series allocates a fraction of the full one.
+	const wide = 2000
+	src := texts(strings.Repeat("x", 1000) + "1")
+	ends := func(k int) bool { return k == 0 || k == wide-1 }
+	if allocs := testing.AllocsPerRun(10, func() {
+		if _, ok := FillSeriesLive(src, wide, ends, false, false); !ok {
+			t.Error("no live series")
+		}
+	}); allocs > 100 {
+		t.Errorf("the live series of %d targets with two survivors allocates %v times, want at most 100", wide, allocs)
+	}
+}
