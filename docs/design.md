@@ -58,8 +58,15 @@ start when it cannot.
 
 Shutdown drains the management server (5 s; force-close on failure), stops
 core workers, closes public then private networks, closes SQLite and releases
-the lock. Failures are joined with component names and returned to the caller;
-`flats serve` reports them as command errors. Host and Portal Close are
+the lock. The management server, the Local listener and the reverse proxy
+listener close a connection that has not yet sent the headers of its first
+request as soon as their shutdown starts. A request whose headers have
+arrived, including one whose body is still arriving, is in progress and gets
+the drain period: 5 s for the management server and 2 s for the two
+listeners. A request still running at the end is reported as an exceeded
+deadline; on host shutdown that keeps the directory lock, as any shutdown
+deadline does. Failures are joined with component names and returned to the
+caller; `flats serve` reports them as command errors. Host and Portal Close are
 idempotent, including concurrent calls. Portal has one outer 30 s network
 bound and a 30 s per-exposure bound spanning HTTP/watch drain, SDK close and
 listener pump. Normal Portal shutdown drains HTTP and explicitly closes

@@ -36,6 +36,7 @@ import (
 	tsnetx "github.com/gosuda/flats/internal/expose/tsnet"
 	"github.com/gosuda/flats/internal/expose/zrok"
 	"github.com/gosuda/flats/internal/forkwatch"
+	"github.com/gosuda/flats/internal/httpshutdown"
 	"github.com/gosuda/flats/internal/mcpx"
 	"github.com/gosuda/flats/internal/metrics"
 	"github.com/gosuda/flats/internal/runtime"
@@ -647,6 +648,7 @@ func Start(ctx context.Context, o Options) (*Host, error) {
 	}
 	// Requests are counted outside the guard, so refused ones count too.
 	h.srv = &http.Server{Handler: h.metrics.Management(loopbackGuard(h.ln.Addr(), mux, h.Svc.ExternalConsoleOrigins)), ReadHeaderTimeout: 15 * time.Second}
+	httpshutdown.CloseUnstarted(h.srv)
 	serve := func() {
 		if err := h.srv.Serve(h.ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logf("management server: %v", err)

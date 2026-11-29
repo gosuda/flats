@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"github.com/gosuda/flats/internal/core"
 	"github.com/gosuda/flats/internal/expose/local"
 	"github.com/gosuda/flats/internal/expose/provider"
+	"github.com/gosuda/flats/internal/expose/proxy"
 	"github.com/gosuda/flats/internal/ostest"
 )
 
@@ -249,6 +251,108 @@ func TestHostCloseClosesTheListenerAfterShutdown(t *testing.T) {
 	<-served
 	if strings.Contains(logs.String(), "management server:") {
 		t.Fatalf("closing the host made the management server log:\n%s", logs.String())
+	}
+}
+
+// dialSilent opens a connection to the HTTP server at addr that sends
+// nothing, and returns once the server has accepted it: Serve accepts in
+// order, so an answer to a request on a later connection proves it. It
+// reports errors instead of calling t, for callers off the test goroutine,
+// and bounds each step, because one caller holds h.pmu.
+func dialSilent(addr string) (net.Conn, error) {
+	c, err := net.DialTimeout("tcp", addr, 10*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 10 * time.Second}
+	res, err := client.Get("http://" + addr + "/")
+	if err != nil {
+		c.Close()
+		return nil, err
+	}
+	io.Copy(io.Discard, res.Body)
+	res.Body.Close()
+	return c, nil
+}
+
+// silentConn is dialSilent for the test goroutine. The connection closes
+// with the test.
+func silentConn(t *testing.T, addr string) net.Conn {
+	t.Helper()
+	c, err := dialSilent(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	return c
+}
+
+// closedByServer reports whether the server closed c: a read sees EOF or a
+// reset rather than its deadline.
+func closedByServer(c net.Conn) bool {
+	c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, err := c.Read(make([]byte, 1))
+	var ne net.Error
+	return err != nil && !(errors.As(err, &ne) && ne.Timeout())
+}
+
+// The management server's ConnState hook tracks a connection that has not
+// sent the headers of a request, and Host.Close closes it.
+func TestManagementCloseClosesUnstartedConnection(t *testing.T) {
+	h := startLocal(t)
+	if h.srv.ConnState == nil {
+		t.Fatal("the management server tracks no connection states")
+	}
+	c, peer := net.Pipe()
+	defer peer.Close()
+	h.srv.ConnState(c, http.StateNew)
+	if err := h.Close(); err != nil {
+		t.Fatal(err)
+	}
+	peer.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := peer.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("Close left the unstarted connection open: %v", err)
+	}
+}
+
+// A connection that sent nothing on any of the host's three HTTP servers
+// does not hold up Host.Close (#288). Shutdown alone counts it as busy until
+// it is more than 5 s old, which outlasts the 2 s drain of the reverse proxy
+// and Local listeners and, for a connection this young, the 5 s drain of the
+// management server; Close then reported the deadline and kept the data
+// directory lock. The connection is judged after Close returns, so the
+// earlier stages of Close do not matter.
+func TestHostCloseClosesSilentConnections(t *testing.T) {
+	for _, s := range []struct {
+		name string
+		addr func(*Host) string
+	}{
+		{"reverse proxy", func(h *Host) string { return h.proxyBackend().(*proxy.Net).Addr() }},
+		{"local", func(h *Host) string { return fmt.Sprintf("127.0.0.1:%d", h.localNet.Port()) }},
+		{"management", func(h *Host) string { return h.Addr() }},
+	} {
+		t.Run(s.name, func(t *testing.T) {
+			path := proxyConfig(t, "proxy.addr", "127.0.0.1:0", "proxy.url_template", testProxyTemplate, "network.permitted", "proxy")
+			h, err := Start(context.Background(), configModeOptions(path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { h.Close() })
+			c := silentConn(t, s.addr(h))
+			if err := h.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+			if !closedByServer(c) {
+				t.Fatal("Close left the silent connection open")
+			}
+			again, err := Start(context.Background(), configModeOptions(path))
+			if err != nil {
+				t.Fatalf("start again on the same data directory: %v", err)
+			}
+			if err := again.Close(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
