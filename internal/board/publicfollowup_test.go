@@ -301,7 +301,7 @@ func TestResyncLeavesClosingSocket(t *testing.T) {
 	c := &conn{in: b.in, ws: stalledWS(t), public: true, guest: true, chargeGuest: true, wake: make(chan struct{}, 1)}
 	delta := []byte(`{"t":"delta","gen":0,"seq":5,"changes":[]}`)
 	ack := []byte(`{"t":"ack","n":1,"seq":5}`)
-	if !c.enqueueDelta(5, [][]byte{delta}) || !c.enqueueAs(frameReply, ack) {
+	if c.enqueueDelta(5, [][]byte{delta}) != deltaQueued || !c.enqueueAs(frameReply, ack) {
 		t.Fatal("a frame was refused")
 	}
 	c.fatal(FatalEditingEnded)
@@ -342,7 +342,7 @@ func TestFatalAndResyncInEitherOrder(t *testing.T) {
 	ack := []byte(`{"t":"ack","n":1,"seq":5}`)
 	setup := func() *conn {
 		c := &conn{in: b.in, ws: stalledWS(t), public: true, guest: true, chargeGuest: true, wake: make(chan struct{}, 1)}
-		if !c.enqueueDelta(5, [][]byte{[]byte(`{"t":"delta","gen":0,"seq":5,"changes":[]}`)}) || !c.enqueueAs(frameReply, ack) {
+		if c.enqueueDelta(5, [][]byte{[]byte(`{"t":"delta","gen":0,"seq":5,"changes":[]}`)}) != deltaQueued || !c.enqueueAs(frameReply, ack) {
 			t.Fatal("a frame was refused")
 		}
 		return c
