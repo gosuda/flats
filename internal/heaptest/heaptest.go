@@ -40,34 +40,38 @@ func NewSampler(baseline uint64) *Sampler {
 	return &Sampler{baseline: baseline, net: baseline, raw: baseline}
 }
 
-// Sample forces a collection and records the heap that survived it.
-func (s *Sampler) Sample() {
+// Sample forces a collection and records the heap that survived it. It
+// reports false when the sample was skipped because the allocation while it
+// ran reached the heap.
+func (s *Sampler) Sample() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var start, end runtime.MemStats
 	runtime.ReadMemStats(&start)
 	runtime.GC()
 	runtime.ReadMemStats(&end)
-	s.record(start, end)
+	return s.record(start, end)
 }
 
 // record takes the snapshots before and after one forced collection; Sample
 // calls it with s.mu held.
-func (s *Sampler) record(start, end runtime.MemStats) {
+func (s *Sampler) record(start, end runtime.MemStats) bool {
 	s.raw = max(s.raw, end.HeapAlloc)
 	net, ok := netHeap(start.TotalAlloc, end.TotalAlloc, end.HeapAlloc)
 	if !ok {
 		s.skipped++
-		return
+		return false
 	}
 	s.net = max(s.net, net)
+	return true
 }
 
 // Every samples on a timer until the returned function is called; that
-// function returns the number of timer samples.
-func (s *Sampler) Every(interval time.Duration) func() int {
+// function returns the number of timer samples and how many of them were not
+// skipped.
+func (s *Sampler) Every(interval time.Duration) func() (timer, usable int) {
 	stop, joined := make(chan struct{}), make(chan struct{})
-	var count int
+	var timer, usable int
 	go func() {
 		defer close(joined)
 		ticker := time.NewTicker(interval)
@@ -77,15 +81,17 @@ func (s *Sampler) Every(interval time.Duration) func() int {
 			case <-stop:
 				return
 			case <-ticker.C:
-				s.Sample()
-				count++
+				timer++
+				if s.Sample() {
+					usable++
+				}
 			}
 		}
 	}()
-	return func() int {
+	return func() (int, int) {
 		close(stop)
 		<-joined
-		return count
+		return timer, usable
 	}
 }
 

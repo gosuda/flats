@@ -108,7 +108,7 @@ func TestCollectedHeapSamplerCountsHeldHeapNotChurn(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 		runtime.KeepAlive(blocks)
-		periodic := stopTimer()
+		periodic, _ := stopTimer()
 		close(stop)
 		<-churned
 		churnSink = nil

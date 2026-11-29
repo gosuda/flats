@@ -31,13 +31,20 @@ test is a defect report: find the cause before changing the test.
   [test-parallelism](test-parallelism.md)). When two limits race, for example a
   queue cap and a write deadline, make the one the test exercises win with
   margin: lower it, or raise or make configurable the other one.
-- [ ] Heap. A heap reading taken while other goroutines allocate counts their
-  allocation, and contention changes how much. Subtract the bytes allocated
-  during the sample, as `heaptest.Sampler` in `internal/heaptest` does. A
-  whole-read ceiling counts only what survives a forced collection; the
-  Markdown retained-memory paragraph of the
-  [CI baseline](../../../../docs/gates.md#pull-request-baseline) describes both
-  readings.
+- [ ] Heap. A `HeapAlloc` reading taken without a collection counts garbage
+  up to the collector's heap goal, and the goal grows with everything else the
+  process holds, so a bound on it depends on the tests that ran before.
+  Collect in each sample. Confirming a breach with a collection, as the
+  whole-read ceiling does, only bounds the peak: what the code released
+  before that sample is gone, so it cannot show that a value was held.
+  A collected reading is a lower bound: a value that lives and dies between
+  two samples is not counted, so sample on a timer as well as at the points
+  where the code waits. A heap reading taken while other goroutines
+  allocate counts their allocation, and contention changes how much.
+  Subtract the bytes allocated during the sample, as `heaptest.Sampler` in
+  `internal/heaptest` does. The Markdown retained-memory paragraph of the
+  [CI baseline](../../../../docs/gates.md#pull-request-baseline) and the
+  paragraphs after it describe the readings.
 - [ ] Random values. When an assertion depends on random ids, derive a bound
   that holds for every assignment, or pin the ids.
 - [ ] Closing a review finding. The evidence depends on the kind. For random

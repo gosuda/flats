@@ -134,6 +134,22 @@ forced collection. Under host CPU contention the Go GC CPU limiter can turn
 off mutator assists, and the heap then outgrows the pacer's goal with garbage
 that the read no longer holds.
 
+Three more memory tests use the net reading of the live reads, from the
+`internal/heaptest` sampler, and do not read `HeapAlloc` without a
+collection: such a reading counts garbage up to the collector's heap goal,
+and the goal grows with everything else the test process holds.
+`TestReaderQueryMemory`, `TestReaderSchemaMemory` and
+`TestReaderRetainedMemoryAndContinuations` measure one spill capture from
+when it opens its output until it returns: a sample at the first output
+write, at every 64 KiB of output, every 2 ms and once after the capture
+returns. The timer matters because a database view evaluates its filter and
+sort between writes, so a cell the capture materializes for that evaluation
+can be unreachable again before the next write. Each permits at most 3 MiB
+above the settled baseline. Every reading is a lower bound: a structure
+counts only while it is reachable when a sample's collection marks it, so one
+that lives and dies between two samples is not counted. The tests fail when
+no timer sample was usable.
+
 On main pushes and manual dispatch, the `notebook-memory` CI job runs `scripts/ci-memory.sh` for `reader`,
 `markdown` and `source` sequentially, without race instrumentation. Every
 group runs even if an earlier group fails, and any failure fails the job.
