@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -61,22 +60,12 @@ func TestReaderQueryMemory(t *testing.T) {
 						view.Filter = []Filter{{Property: Target{Ref: &Ref{ID: property, Inc: 7}}, Op: Contains, Value: []byte(`"x"`)}}
 					}
 					manager := spillManager(t, 1<<30, newSpillClock())
-					var heap readerHeapWriter
-					manager.wrapWriter = func(out io.Writer) io.Writer {
-						runtime.GC()
-						var stats runtime.MemStats
-						runtime.ReadMemStats(&stats)
-						heap = readerHeapWriter{out: out, base: stats.HeapAlloc}
-						return &heap
-					}
-					captured, err := manager.Capture(t.Context(), read, Scope{Database: db, View: &view}, OrderRows)
-					if err != nil {
-						t.Fatal(err)
-					}
+					captured, growth := measureCaptureHeap(t, manager, func() (*Spill, error) {
+						return manager.Capture(t.Context(), read, Scope{Database: db, View: &view}, OrderRows)
+					})
 					defer captured.Close()
-					t.Logf("sampled capture heap: %d", heap.peak)
-					if heap.peak > 6<<20 {
-						t.Fatalf("capture materializes retained query cells: %d", heap.peak)
+					if growth.Net > captureHeapLimit {
+						t.Fatalf("capture materializes retained query cells: %d", growth.Net)
 					}
 					c, closeFiles, err := agentFiles(captured)
 					if err != nil {
@@ -106,22 +95,12 @@ func TestReaderSchemaMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := spillManager(t, 1<<30, newSpillClock())
-	var heap readerHeapWriter
-	manager.wrapWriter = func(out io.Writer) io.Writer {
-		runtime.GC()
-		var stats runtime.MemStats
-		runtime.ReadMemStats(&stats)
-		heap = readerHeapWriter{out: out, base: stats.HeapAlloc}
-		return &heap
-	}
-	captured, err := manager.Capture(t.Context(), read, Scope{Database: db}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	captured, growth := measureCaptureHeap(t, manager, func() (*Spill, error) {
+		return manager.Capture(t.Context(), read, Scope{Database: db}, nil)
+	})
 	defer captured.Close()
-	t.Logf("sampled schema heap: %d", heap.peak)
-	if heap.peak > 6<<20 {
-		t.Fatalf("capture materializes retained schema: %d", heap.peak)
+	if growth.Net > captureHeapLimit {
+		t.Fatalf("capture materializes retained schema: %d", growth.Net)
 	}
 }
 

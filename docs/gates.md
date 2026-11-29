@@ -88,7 +88,7 @@ the `netbird` job on Linux, and linux/amd64 and linux/arm64 by the
 
 `scripts/ci-race.sh` runs all seven race lanes sequentially on each main push
 and manual dispatch: the core service in two lanes; the API, app, MCP, store, Portal,
-HTTP shutdown and WebSocket packages with the runtime's FILES, WASI and WebSocket limit tests
+HTTP shutdown and WebSocket packages and the heap sampler with the runtime's FILES, WASI and WebSocket limit tests
 and the board engine; the whole notebook package with its default model seed
 count in two lanes; and the board server in two lanes. Each two-lane package
 is split by test name like the runtime and docs shards: the first lane runs
@@ -133,6 +133,36 @@ whole-read heap sample above the 4 MiB ceiling counts only what survives a
 forced collection. Under host CPU contention the Go GC CPU limiter can turn
 off mutator assists, and the heap then outgrows the pacer's goal with garbage
 that the read no longer holds.
+
+Five more memory tests use the net reading of the live reads, from the
+`internal/heaptest` sampler, and do not read `HeapAlloc` without a
+collection: such a reading counts garbage up to the collector's heap goal,
+and the goal grows with everything else the test process holds.
+`TestReaderQueryMemory`, `TestReaderSchemaMemory` and
+`TestReaderRetainedMemoryAndContinuations` measure one spill capture from
+when it opens its output until it returns: a sample at the first output
+write, at every 64 KiB of output, every 2 ms and once after the capture
+returns. The timer matters because a database view evaluates its filter and
+sort between writes, so a cell the capture materializes for that evaluation
+can be unreachable again before the next write. Each permits at most 3 MiB
+above the settled baseline. `TestReaderHistoricalSourceMemory` and
+`TestNotebookSourceHistoryMemory` measure a paged historical read: a sample
+at every source read (except in core's host mode, where the service reads
+its own source), after every response page, every 2 ms and once after the
+last page. Each permits at most 2 MiB above the settled baseline. At the
+default 1 and 1.5 MiB payloads that catches a read that holds about two
+copies of the payload. A read that holds one copy across its samples measured
+1.40 to 1.54 MB at 1 MiB and 2.06 MB at 1.5 MiB, under the limit; the 8 and
+32 MiB payloads of the notebook-memory job catch it. Detection also depends
+on how long the copy lives: a copy held only while one query comparison runs
+measured 0.43 to 0.48 MB up to 8 MiB, which passes, and is caught only at
+32 MiB (33.7 MB). The sampler's collections slow a capture, so the notebook
+test and core's observed mode give the spill manager a clock that does not
+move, and the capture floor of 1 MiB per 10-second window cannot end the
+read; core's host mode keeps the service clock. Every reading
+is a lower bound: a structure counts only while it is reachable when a
+sample's collection marks it, so one that lives and dies between two samples
+is not counted. The tests fail when no timer sample was usable.
 
 On main pushes and manual dispatch, the `notebook-memory` CI job runs `scripts/ci-memory.sh` for `reader`,
 `markdown` and `source` sequentially, without race instrumentation. Every

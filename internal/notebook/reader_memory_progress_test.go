@@ -8,26 +8,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"runtime"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 )
-
-type readerHeapWriter struct {
-	out        io.Writer
-	base, peak uint64
-}
-
-func (w *readerHeapWriter) Write(p []byte) (int, error) {
-	var stats runtime.MemStats
-	runtime.ReadMemStats(&stats)
-	if stats.HeapAlloc > w.base {
-		w.peak = max(w.peak, stats.HeapAlloc-w.base)
-	}
-	return w.out.Write(p)
-}
 
 func TestReaderRetainedMemoryAndContinuations(t *testing.T) {
 	sizes := []int{1, 2, 4}
@@ -65,21 +50,11 @@ func TestReaderRetainedMemoryAndContinuations(t *testing.T) {
 						scope := scope
 						scope.Public = public
 						m := spillManager(t, 1<<30, newSpillClock())
-						var heap readerHeapWriter
-						m.wrapWriter = func(out io.Writer) io.Writer {
-							runtime.GC()
-							var stats runtime.MemStats
-							runtime.ReadMemStats(&stats)
-							heap = readerHeapWriter{out: out, base: stats.HeapAlloc}
-							return &heap
-						}
-						captured, err := m.Capture(t.Context(), read, scope, nil)
-						if err != nil {
-							t.Fatal(err)
-						}
-						t.Logf("peak capture Go heap above baseline: %d bytes", heap.peak)
-						if heap.peak > 6<<20 {
-							t.Errorf("capture heap grows with retained record: %d bytes", heap.peak)
+						captured, growth := measureCaptureHeap(t, m, func() (*Spill, error) {
+							return m.Capture(t.Context(), read, scope, nil)
+						})
+						if growth.Net > captureHeapLimit {
+							t.Errorf("capture heap grows with retained record: %d bytes", growth.Net)
 						}
 						text := strings.Repeat("x", size<<20)
 						windows := spillWindows(t, captured)
