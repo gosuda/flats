@@ -125,7 +125,7 @@ func TestCallRequestIdentity(t *testing.T) {
 			`{"state":"$state","guard":{"ranges":[],"unchanged":false},"ops":[` + sort + `]}`,
 		}},
 		{"a number, a formula and a text in two spellings", []string{
-			`{"state":"$state","ops":[{"op":"write","tab":"Sheet1","at":"B1","rows":[[1,"=A1","x",null,{"time":"10:00"}]]}]}`,
+			`{"state":"$state","ops":[{"op":"write","tab":"Sheet1","at":"B1","rows":[[1,"=A1","x","",{"time":"10:00"}]]}]}`,
 			`{"state":"$state","ops":[{"op":"write","tab":"Sheet1","at":"B1","rows":[[1.0,{"formula":"=A1","value":3},"'x","",{"time":"10:00:00"}]]}]}`,
 			`{"state":"$state","ops":[{"op":"write","tab":"Sheet1","at":"B1","rows":[[1e0,{"formula":"=A1","error":"#REF!"},"\u0078","'",{"time":"10:00"}]]}]}`,
 		}},
@@ -156,6 +156,12 @@ func TestCallRequestIdentity(t *testing.T) {
 	}
 	if hashOf(`{"state":"$state","ops":[{"op":"write","tab":"Sheet1","at":"B1","rows":[["1"]]}]}`) == hashOf(`{"state":"$state","ops":[{"op":"write","tab":"Sheet1","at":"B1","rows":[[1]]}]}`) {
 		t.Error("a text and a number are one request")
+	}
+	// Rule 43 of docs/spec/sheet-as-built.md: null clears the cell while
+	// a string is text, so clearing a cell and writing an empty text ask
+	// differently of the sheet and are not one request.
+	if hashOf(`{"state":"$state","ops":[{"op":"write","tab":"Sheet1","at":"B1","rows":[[null]]}]}`) == hashOf(`{"state":"$state","ops":[{"op":"write","tab":"Sheet1","at":"B1","rows":[[""]]}]}`) {
+		t.Error("clearing a cell and writing an empty text are one request")
 	}
 
 	// The sheet answers a second spelling under the same op_id with the
@@ -371,4 +377,52 @@ func TestWholeNumberDetail(t *testing.T) {
 	if werr := refusal(err); werr.Reason != "count" || !strings.HasSuffix(werr.Detail, "count has a value of the wrong JSON type") {
 		t.Errorf("a count written as text: %s %q", werr.Reason, werr.Detail)
 	}
+}
+
+// TestAgentWriteKeepsEmptyText writes back a cell that reads as "": an
+// empty string writes an empty text, as a lone apostrophe does when typed,
+// and only null clears the cell. The read after the write still shows "",
+// COUNTA still counts the cell and ISBLANK stays false; writing null then
+// clears it.
+func TestAgentWriteKeepsEmptyText(t *testing.T) {
+	e := start(t)
+	cell := func(rng string) string {
+		t.Helper()
+		out := e.read(ReadQuery{Tab: "Sheet1", Range: rng})
+		rows, _ := out["rows"].([]any)
+		if len(rows) != 1 {
+			t.Fatalf("a read of %s has %d rows", rng, len(rows))
+		}
+		raw := rows[0].([]any)[0]
+		if m, ok := raw.(map[string]any); ok {
+			delete(m, "formula")
+		}
+		data, _ := json.Marshal(raw)
+		return string(data)
+	}
+	live := func(isBlank string, count string) {
+		t.Helper()
+		e.mustAgent(`{"ops":[{"op":"write","tab":"Sheet1","at":"C1","rows":[["=ISBLANK(A1)"],["=COUNTA(A1)"]]}]}`)
+		if got := cell("C1:C1"); got != isBlank {
+			t.Errorf("ISBLANK(A1) is %s, want %s", got, isBlank)
+		}
+		if got := cell("C2:C2"); got != count {
+			t.Errorf("COUNTA(A1) is %s, want %s", got, count)
+		}
+	}
+	e.mustAgent(`{"ops":[{"op":"write","tab":"Sheet1","at":"A1","rows":[["'"]]}]}`)
+	if got := cell("A1:A1"); got != `""` {
+		t.Fatalf("a lone apostrophe reads as %s, want %s", got, `""`)
+	}
+	live(`{"value":false}`, `{"value":1}`)
+	e.mustAgent(`{"ops":[{"op":"write","tab":"Sheet1","at":"A1","rows":[[""]]}]}`)
+	if got := cell("A1:A1"); got != `""` {
+		t.Fatalf("writing back %s reads as %s, want %s", `""`, got, `""`)
+	}
+	live(`{"value":false}`, `{"value":1}`)
+	e.mustAgent(`{"ops":[{"op":"write","tab":"Sheet1","at":"A1","rows":[[null]]}]}`)
+	if out := e.read(ReadQuery{Tab: "Sheet1", Range: "A1:A1"}); len(out["rows"].([]any)) != 0 {
+		t.Fatalf("writing null still reads %v", out["rows"])
+	}
+	live(`{"value":true}`, `{"value":0}`)
 }
