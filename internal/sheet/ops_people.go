@@ -870,7 +870,16 @@ func (x *txn) fillLines(t *Tab, source, target *rectSpec, step bool) (applied, i
 		}
 		var series []formula.Content
 		if whole {
-			if series, werr = x.series(contents, n, back, step, &text); werr != nil {
+			// The preflight counts only the targets the fill writes:
+			// deleted rows and columns stay in the target as zeros
+			// that the write below skips.
+			live := 0
+			for i := 0; i < n; i++ {
+				if row, col := at(dstRows, dstCols, line, i); row != 0 && col != 0 {
+					live++
+				}
+			}
+			if series, werr = x.series(contents, n, live, back, step, &text); werr != nil {
 				return 0, 0, werr
 			}
 		}
@@ -951,17 +960,19 @@ func (x *txn) side(a *axis, src, dst []uint64) (back, ok bool) {
 // series is formula.FillSeries for the source contents of one line and n
 // target cells, or nil for a line without a series. Every text of a series
 // of texts that end in a number holds the text before that number, and
-// text counts those code points over the lines of the fill. A fill whose
-// series pass the typed text of a sheet is refused before they are built,
-// with the limit its end would find.
-func (x *txn) series(src []formula.Content, n int, back, step bool, text *int64) ([]formula.Content, *WriteError) {
+// text counts those code points over the lines of the fill, for the live
+// targets the fill writes. A fill whose series pass the typed text of a
+// sheet is refused before they are built, with the limit its end would
+// find. The series still holds all n targets, so a value keeps the index
+// of its target.
+func (x *txn) series(src []formula.Content, n, live int, back, step bool, text *int64) ([]formula.Content, *WriteError) {
 	if _, ok := formula.FillSeries(src, 1, back, step); !ok {
 		return nil, nil
 	}
 	if last := src[len(src)-1].Text; src[len(src)-1].Kind == formula.ContentText && last != "" && last[len(last)-1] >= '0' && last[len(last)-1] <= '9' {
 		stem := strings.TrimRight(last, "0123456789")
 		x.spend(len(stem))
-		if *text += int64(n) * int64(utf8.RuneCountInString(stem)); *text > maxSheetText {
+		if *text += int64(live) * int64(utf8.RuneCountInString(stem)); *text > maxSheetText {
 			return nil, capacity("sheet_text", maxSheetText, *text)
 		}
 	}
