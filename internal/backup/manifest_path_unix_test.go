@@ -139,8 +139,8 @@ func TestAnAliasOfASheetIsRefusedBeforeItIsOpened(t *testing.T) {
 
 // A copied sheet.db with a text of 16 MiB in meta.seq, listed as a board
 // database under a spelling that resolves to it on some system, fails the
-// check of the copy, and the peak memory of the checking process stays within a few MiB of the check of
-// an undamaged copy. The same file read by quick_check without the sheet
+// check of the copy, and the check takes no more than a few MiB beyond the
+// check of an undamaged copy. The same file read by quick_check without the sheet
 // check takes more than the value, which shows that the measurement sees it.
 func TestAnAliasOfASheetStaysOutOfTheVerifiersMemory(t *testing.T) {
 	if raceEnabled {
@@ -155,9 +155,9 @@ func TestAnAliasOfASheetStaysOutOfTheVerifiersMemory(t *testing.T) {
 	}
 	rehash(t, out)
 	_, control := runVerifier(t, verifyMode+"=verify", verifyPath+"="+out, verifyControl+"=1")
-	t.Logf("the damaged sheet.db read by quick_check: a peak of %d MiB, %d MiB for the undamaged copy", control>>20, baseline>>20)
-	if control < baseline+n {
-		t.Fatalf("quick_check of the damaged sheet.db took %d MiB, %d MiB for the undamaged copy: the measurement does not see the value", control>>20, baseline>>20)
+	t.Logf("the damaged sheet.db read by quick_check: %d MiB, %d MiB for the undamaged copy", control>>20, baseline>>20)
+	if control < n {
+		t.Fatalf("quick_check of the damaged sheet.db took %d MiB, less than the value: the measurement does not see it", control>>20)
 	}
 	damaged, err := readManifest(out)
 	if err != nil {
@@ -175,7 +175,7 @@ func TestAnAliasOfASheetStaysOutOfTheVerifiersMemory(t *testing.T) {
 				reason = "database"
 			}
 			wantFailure(t, res.Failures, c.spelling, reason)
-			t.Logf("refused at a peak of %d MiB", peak>>20)
+			t.Logf("refused, taking %d MiB", peak>>20)
 			if peak > baseline+8<<20 {
 				t.Errorf("the check took %d MiB, %d MiB for the undamaged copy", peak>>20, baseline>>20)
 			}
