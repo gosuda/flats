@@ -224,6 +224,39 @@ func TestFillSeries(t *testing.T) {
 	}
 }
 
+// TestFillSeriesKeepsConstantDecimals fills the cell past a long run of
+// one decimal: the trend has no slope, so the filled value is the source
+// itself, not the rounding error of the sums of the fit.
+func TestFillSeriesKeepsConstantDecimals(t *testing.T) {
+	for _, tc := range []struct {
+		src  float64
+		n    int
+		want string
+	}{
+		{0.1, 100, "0.1"},
+		{99.99, 50, "99.99"},
+	} {
+		src := make([]Content, tc.n)
+		for i := range src {
+			src[i] = numC(tc.src)
+		}
+		for _, back := range []bool{false, true} {
+			got, ok := FillSeries(src, 2, back, false)
+			if !ok || len(got) != 2 {
+				t.Fatalf("%v %d deep gives %d contents %v", tc.src, tc.n, len(got), ok)
+			}
+			for _, g := range got {
+				if g.Kind != ContentNumber || math.Float64bits(g.Num) != math.Float64bits(tc.src) {
+					t.Fatalf("%v %d deep fills %v, want %s", tc.src, tc.n, got, tc.want)
+				}
+			}
+			if s := shownSeries(got); s != tc.want+", "+tc.want {
+				t.Fatalf("%v %d deep shows %q, want %q", tc.src, tc.n, s, tc.want+", "+tc.want)
+			}
+		}
+	}
+}
+
 // Every date and time a series writes is stored content of technical
 // design section 4.3: the content that typed entry gives for the text it
 // shows. The sources start at every quarter hour of a day and fill ten

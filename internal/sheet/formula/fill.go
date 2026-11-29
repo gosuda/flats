@@ -44,20 +44,25 @@ func FillSeries(src []Content, n int, back, step bool) ([]Content, bool) {
 // trend is the line fitted by least squares through the values y at the
 // positions 1 to m. Its value at position p is
 //
-//	((m²-1)·Σy + 3·(2p-m-1)·Σ(2x-m-1)·y) / (m·(m²-1))
+//	base + ((m²-1)·Σd + 3·(2p-m-1)·Σ(2x-m-1)·d) / (m·(m²-1))
 //
-// which keeps the integers apart from the values and divides once, so that
-// small whole values give the correctly rounded result: 1, 2, 4 gives 16/3
-// and 41/6.
+// where d is y past its first value. The offsets of the positions stay
+// apart from the values and divide once, so that small whole values give
+// the correctly rounded result: 1, 2, 4 gives 16/3 and 41/6. Fitting the
+// deviations past the baseline keeps a constant series exact: its
+// deviations are zero, so the slope is zero and the value is the source
+// itself, even when the values are decimals, such as 0.1, whose sums
+// alone carry enough rounding error to show.
 type trend struct {
 	m        float64
-	sum, mom float64 // Σy and Σ(2x-m-1)·y
+	base     float64 // y(0): the deviations are past it
+	sum, mom float64 // Σd and Σ(2x-m-1)·d
 }
 
 func fitTrend(y func(i int) float64, m int) trend {
-	t := trend{m: float64(m)}
+	t := trend{m: float64(m), base: y(0)}
 	for i := 0; i < m; i++ {
-		v := y(i)
+		v := y(i) - t.base
 		t.sum += v
 		t.mom += float64(2*(i+1)-m-1) * v
 	}
@@ -66,7 +71,7 @@ func fitTrend(y func(i int) float64, m int) trend {
 
 func (t trend) at(p float64) float64 {
 	sq := t.m*t.m - 1
-	return (sq*t.sum + 3*(2*p-t.m-1)*t.mom) / (t.m * sq)
+	return t.base + (sq*t.sum+3*(2*p-t.m-1)*t.mom)/(t.m*sq)
 }
 
 // position returns the position of the k-th target cell, counted from 0
