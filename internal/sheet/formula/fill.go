@@ -54,25 +54,46 @@ func FillSeriesLive(src []Content, n int, alive func(k int) bool, back, step boo
 // trend is the line fitted by least squares through the values y at the
 // positions 1 to m. Its value at position p is
 //
-//	base + ((m²-1)·Σd + 3·(2p-m-1)·Σ(2x-m-1)·d) / (m·(m²-1))
+//	base + scale·((m²-1)·Σq + 3·(2p-m-1)·Σ(2x-m-1)·q) / (m·(m²-1))
 //
-// where d is y past its first value. The offsets of the positions stay
-// apart from the values and divide once, so that small whole values give
-// the correctly rounded result: 1, 2, 4 gives 16/3 and 41/6. Fitting the
-// deviations past the baseline keeps a constant series exact: its
-// deviations are zero, so the slope is zero and the value is the source
-// itself, even when the values are decimals, such as 0.1, whose sums
-// alone carry enough rounding error to show.
+// where q is d, the values past the first one, divided by scale. scale is
+// 1 unless the largest deviation is huge, in which case it is the exact
+// power of two above it, so the sums stay far from overflowing while every
+// finite result the unscaled sums give stays bit for bit the same: scaling
+// by a power of two is exact, and rounding commutes with it. The offsets
+// of the positions stay apart from the values and divide once, so that
+// small whole values give the correctly rounded result: 1, 2, 4 gives 16/3
+// and 41/6. Fitting the deviations past the baseline keeps a constant
+// series exact: its deviations are zero, so the slope is zero and the
+// value is the source itself, even when the values are decimals, such as
+// 0.1, whose sums alone carry enough rounding error to show.
 type trend struct {
 	m        float64
 	base     float64 // y(0): the deviations are past it
-	sum, mom float64 // Σd and Σ(2x-m-1)·d
+	scale    float64 // exact power of two dividing the deviations
+	sum, mom float64 // Σq and Σ(2x-m-1)·q
 }
 
+// maxPlainDeviation is the largest deviation past the first source value
+// a trend fits without scaling. Below it no intermediate product can
+// overflow for any line that fits in a sheet: the numerator stays under
+// about 6·p·m² times the deviation, with p targets past m sources.
+const maxPlainDeviation = 1e150
+
 func fitTrend(y func(i int) float64, m int) trend {
-	t := trend{m: float64(m), base: y(0)}
+	t := trend{m: float64(m), base: y(0), scale: 1}
+	peak := 0.0
 	for i := 0; i < m; i++ {
-		v := y(i) - t.base
+		if v := math.Abs(y(i) - t.base); v > peak {
+			peak = v
+		}
+	}
+	if peak > maxPlainDeviation && !math.IsInf(peak, 0) {
+		_, exp := math.Frexp(peak)
+		t.scale = math.Ldexp(1, exp-1)
+	}
+	for i := 0; i < m; i++ {
+		v := (y(i) - t.base) / t.scale
 		t.sum += v
 		t.mom += float64(2*(i+1)-m-1) * v
 	}
@@ -81,7 +102,9 @@ func fitTrend(y func(i int) float64, m int) trend {
 
 func (t trend) at(p float64) float64 {
 	sq := t.m*t.m - 1
-	return t.base + (sq*t.sum+3*(2*p-t.m-1)*t.mom)/(t.m*sq)
+	// The quotient is divided before it is scaled back: scaling back
+	// first would overflow again on the way to a finite result.
+	return t.base + (sq*t.sum+3*(2*p-t.m-1)*t.mom)/(t.m*sq)*t.scale
 }
 
 // position returns the position of the k-th target cell, counted from 0

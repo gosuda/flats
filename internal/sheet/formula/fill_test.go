@@ -257,6 +257,35 @@ func TestFillSeriesKeepsConstantDecimals(t *testing.T) {
 	}
 }
 
+// TestFillSeriesKeepsHugeFiniteTrend continues a finite trend past huge
+// sources: the fit scales its deviations by an exact power of two, so no
+// intermediate product overflows into a copy where every requested value
+// is representable.
+func TestFillSeriesKeepsHugeFiniteTrend(t *testing.T) {
+	cases := []struct {
+		name string
+		src  []Content
+		want []float64
+	}{
+		{"two sources", nums(1e307, 2e307), []float64{3e307, 4e307}},
+		{"three sources", nums(1e307, 2e307, 3e307), []float64{4e307, 5e307}},
+	}
+	for _, c := range cases {
+		got, ok := FillSeries(c.src, len(c.want), false, false)
+		if !ok || len(got) != len(c.want) {
+			t.Fatalf("%s: %d contents %v, want a series", c.name, len(got), ok)
+		}
+		for k, g := range got {
+			if math.IsNaN(g.Num) || math.IsInf(g.Num, 0) {
+				t.Fatalf("%s: cell %d holds %v, want %v", c.name, k, g.Num, c.want[k])
+			}
+			if d := math.Abs(g.Num - c.want[k]); d > 1e-15*math.Abs(c.want[k]) {
+				t.Fatalf("%s: cell %d holds %v, want %v", c.name, k, g.Num, c.want[k])
+			}
+		}
+	}
+}
+
 // Every date and time a series writes is stored content of technical
 // design section 4.3: the content that typed entry gives for the text it
 // shows. The sources start at every quarter hour of a day and fill ten
