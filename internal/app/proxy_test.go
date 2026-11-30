@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gosuda/flats/internal/bundle"
+	"github.com/gosuda/flats/internal/config"
 	"github.com/gosuda/flats/internal/core"
 	"github.com/gosuda/flats/internal/expose/provider"
 	"github.com/gosuda/flats/internal/expose/proxy"
@@ -256,6 +257,91 @@ func TestProxyTurnOnRefusalsLeaveNoListener(t *testing.T) {
 		if !ostest.ListenerClosed(t, got[0].Listener()) {
 			t.Fatal("the listener the turn-on bound stayed open")
 		}
+	})
+}
+
+// Every path that closes the reverse proxy listener of a running host
+// closes a connection that sent nothing on it, without waiting out the 2 s
+// drain or logging a shutdown error (#288): a console turn-off, a reload
+// that drops the provider, and a turn-on refused after it bound the
+// listener.
+func TestProxyCloseClosesSilentConnection(t *testing.T) {
+	check := func(t *testing.T, c net.Conn, logs string) {
+		t.Helper()
+		if !closedByServer(c) {
+			t.Error("the silent connection stayed open")
+		}
+		if strings.Contains(logs, "reverse proxy listener shutdown") {
+			t.Errorf("closing the listener logged a shutdown error:\n%s", logs)
+		}
+	}
+	t.Run("console turn-off", func(t *testing.T) {
+		h, client := startConfigHost(t, proxyConfig(t, "proxy.url_template", testProxyTemplate, "proxy.addr", "127.0.0.1:0"))
+		if code, out := setHost(t, h, client, "proxy", true); code != http.StatusOK {
+			t.Fatalf("turn on: %d %v", code, out)
+		}
+		c := silentConn(t, h.proxyBackend().(*proxy.Net).Addr())
+		logs := captureLog(h)
+		if code, out := setHost(t, h, client, "proxy", false); code != http.StatusOK {
+			t.Fatalf("turn off: %d %v", code, out)
+		}
+		check(t, c, logs())
+	})
+	t.Run("config reload", func(t *testing.T) {
+		h, _ := startConfigHost(t, proxyConfig(t, "proxy.url_template", testProxyTemplate, "proxy.addr", "127.0.0.1:0", "network.permitted", "proxy"))
+		c := silentConn(t, h.proxyBackend().(*proxy.Net).Addr())
+		logs := captureLog(h)
+		editHostConfig(t, h, func(d *config.Document) error { return d.Set("network.permitted", "") })
+		if err := h.ReloadConfig(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if h.proxyBackend() != nil {
+			t.Fatal("the reload kept the listener")
+		}
+		check(t, c, logs())
+	})
+	t.Run("refused turn-on", func(t *testing.T) {
+		h, client := startConfigHost(t, proxyConfig(t, "proxy.url_template", testProxyTemplate, "proxy.addr", "127.0.0.1:0"))
+		type dialled struct {
+			c   net.Conn
+			err error
+		}
+		bound := make(chan dialled, 1)
+		h.pmu.Lock()
+		// The hook runs in the console request's goroutine, so it reports
+		// to the test through bound.
+		h.testProxyBound = func(n *proxy.Net) {
+			c, err := dialSilent(n.Addr())
+			bound <- dialled{c, err}
+		}
+		h.pmu.Unlock()
+		logs := captureLog(h)
+		base := "http://" + h.Addr()
+		req, _ := http.NewRequest("PUT", base+"/console/api/providers/proxy", strings.NewReader(`{"enabled":true}`))
+		req.Header.Set("X-Flats-Console", "1")
+		req.Header.Set("Origin", base)
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("If-Match", `"an older etag"`)
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusPreconditionFailed {
+			t.Fatalf("turn-on against a stale ETag: %d, want 412", res.StatusCode)
+		}
+		var d dialled
+		select {
+		case d = <-bound:
+		default:
+			t.Fatal("the turn-on bound no listener")
+		}
+		if d.err != nil {
+			t.Fatal(d.err)
+		}
+		defer d.c.Close()
+		check(t, d.c, logs())
 	})
 }
 

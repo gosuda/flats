@@ -17,15 +17,18 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"runtime/debug"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/gosuda/flats/internal/heaptest"
 	"github.com/gosuda/flats/internal/notebook"
 	"github.com/gosuda/flats/internal/store"
 )
+
+// historicalReadHeapLimit bounds the net heap growth of one paged historical
+// read.
+const historicalReadHeapLimit = 2 << 20
 
 func notebookSourceID(kind notebook.Kind, n uint64) notebook.ID {
 	var b [16]byte
@@ -392,7 +395,10 @@ func TestNotebookSourceHistoryMemory(t *testing.T) {
 							scratch := t.TempDir()
 							var handler http.Handler = s.siteHandler("notes", false)
 							if mode == "observed" {
-								spills := notebook.NewSpillManager(scratch, 0, time.Now)
+								// A spill clock that does not move: the sampler's collections slow the
+								// capture, and under CPU contention it fell below the capture floor of
+								// 1 MiB per 10-second window, which the spill tests cover.
+								spills := notebook.NewSpillManager(scratch, 0, func() time.Time { return time.Unix(1, 0) })
 								defer spills.Close()
 								in, _, err := notebook.Open(t.TempDir(), backend, notebook.Options{Slug: "notes", Title: "Current", Spills: spills})
 								if err != nil {
@@ -409,14 +415,10 @@ func TestNotebookSourceHistoryMemory(t *testing.T) {
 							if src.Open == nil {
 								t.Fatal("production revision source does not supply a bounded opener")
 							}
-							var peak atomic.Uint64
+							var heap *heaptest.Sampler
 							sample := func() {
-								var stats runtime.MemStats
-								runtime.ReadMemStats(&stats)
-								for old := peak.Load(); stats.HeapAlloc > old; old = peak.Load() {
-									if peak.CompareAndSwap(old, stats.HeapAlloc) {
-										break
-									}
+								if heap != nil {
+									heap.Sample()
 								}
 							}
 							streamedProgress := false
@@ -446,39 +448,25 @@ func TestNotebookSourceHistoryMemory(t *testing.T) {
 								t.Fatal(err)
 							}
 							defer assembled.Close()
-							// Keep host-wide GC headroom independent of the service fixture's larger live heap.
-							oldGC := debug.SetGCPercent(10)
-							defer debug.SetGCPercent(oldGC)
-							runtime.GC()
-							var before runtime.MemStats
-							runtime.ReadMemStats(&before)
-							peak.Store(before.HeapAlloc)
-							stop := make(chan struct{})
-							joined := make(chan struct{})
-							go func() {
-								defer close(joined)
-								ticker := time.NewTicker(2 * time.Millisecond)
-								defer ticker.Stop()
-								for {
-									select {
-									case <-stop:
-										return
-									case <-ticker.C:
-										sample()
-									}
-								}
-							}()
+							heap = heaptest.NewSampler(heaptest.Settled())
+							stopTimer := heap.Every(2 * time.Millisecond)
 							seen := map[notebook.ID]bool{}
 							query := url.Values{"database": {string(fixture.database)}, "limit": {"1"}, "sort": {fmt.Sprintf(`[{"property":{"id":%q,"inc":"1"},"direction":"asc"}]`, fixture.property)}}
 							var callErr error
+							var firstCapture time.Duration
 							complete := false
 							for page := 0; page < 1000; page++ {
 								request := httptest.NewRequest("GET", "http://example.test/_notebook/api/revisions/7?"+query.Encode(), nil)
 								request.Header.Set("X-Flats-Access", "private")
 								response := httptest.NewRecorder()
+								started := time.Now()
 								handler.ServeHTTP(response, request)
+								elapsed := time.Since(started)
+								if page == 0 {
+									firstCapture = elapsed
+								}
 								if response.Code != 200 {
-									callErr = fmt.Errorf("history status %d: %s", response.Code, response.Body)
+									callErr = fmt.Errorf("history status %d after %s: %s", response.Code, elapsed, response.Body)
 									break
 								}
 								var result struct {
@@ -527,10 +515,9 @@ func TestNotebookSourceHistoryMemory(t *testing.T) {
 								}
 								query = url.Values{"cursor": {result.Next}}
 							}
-							close(stop)
-							<-joined
+							timer, usable := stopTimer()
 							sample()
-							growth := peak.Load() - min(peak.Load(), before.HeapAlloc)
+							growth, skipped := heap.Result()
 							if callErr != nil {
 								t.Fatal(callErr)
 							}
@@ -566,11 +553,15 @@ func TestNotebookSourceHistoryMemory(t *testing.T) {
 									t.Errorf("source release calls=%d, want 1", backend.released)
 								}
 							}
-							// This is sampled peak Go heap above the pre-call live heap, including
-							// source acquisition, import, query comparison and every HTTP continuation.
-							t.Logf("%d-byte %s: peak heap growth=%d; all %d records visited", size, kind, growth, len(seen))
-							if growth > 4<<20 {
-								t.Errorf("historical read heap grew %d bytes above baseline; bound is 4 MiB independent of source size", growth)
+							// This is the sampled peak net Go heap above the settled heap before the
+							// first page, including source acquisition, import, query comparison and
+							// every HTTP continuation.
+							t.Logf("%d-byte %s: peak heap growth=%d raw=%d timer samples=%d usable=%d skipped=%d first capture=%s; all %d records visited", size, kind, growth.Net, growth.Raw, timer, usable, skipped, firstCapture, len(seen))
+							if growth.Net > historicalReadHeapLimit {
+								t.Errorf("historical read heap grew %d bytes above baseline; bound is 2 MiB independent of source size", growth.Net)
+							}
+							if usable == 0 {
+								t.Errorf("none of %d timer samples was usable at GOMAXPROCS=%d", timer, runtime.GOMAXPROCS(0))
 							}
 							// Validate the complete returned oversized payload after measurement; the
 							// verification decoder is deliberately not part of the read's heap sample.
