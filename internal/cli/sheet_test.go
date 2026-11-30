@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -221,5 +222,87 @@ func TestSheetGetJoinsARowSplitAcrossPages(t *testing.T) {
 	a, _, _ = notebookTestApp()
 	if err := a.sheetGet(loop, "wide", url.Values{"tab": {"Wide"}}, ""); err == nil || !strings.Contains(err.Error(), "repeated continuation cursor") {
 		t.Fatalf("a repeated cursor = %v", err)
+	}
+}
+
+// sheetWriteTap records how many pages the export had fetched at each
+// write, so a test can tell streaming from a final write of one string.
+type sheetWriteTap struct {
+	buf   bytes.Buffer
+	calls *int
+	at    []int
+}
+
+func (w *sheetWriteTap) Write(p []byte) (int, error) {
+	w.at = append(w.at, *w.calls)
+	return w.buf.Write(p)
+}
+
+// TestSheetGetStreamsCSVPages serves a two-page CSV read and checks that
+// the export writes each page as it arrives: the first bytes reach the
+// destination before the second page is fetched.
+func TestSheetGetStreamsCSVPages(t *testing.T) {
+	t.Parallel()
+	pages := map[string]string{
+		"":   `{"tab":"Budget","range":"A1:B3","start":"A1","csv":"Item,Amount\r\nVenue,1200\r\n","next":{"cursor":"c1"}}`,
+		"c1": `{"tab":"Budget","range":"A1:B3","start":"A2","csv":"Food,900\r\n"}`,
+	}
+	var calls int
+	client := notebookFakeClient{invoke: func(_ context.Context, _, _ string, q url.Values, _ any) (string, error) {
+		body, ok := pages[q.Get("cursor")]
+		if !ok {
+			return "", errors.New("unknown cursor")
+		}
+		calls++
+		return body, nil
+	}}
+	a, _, _ := notebookTestApp()
+	tap := &sheetWriteTap{calls: &calls}
+	a.env.Stdout = tap
+	if err := a.sheetGet(client, "budget", url.Values{"tab": {"Budget"}, "format": {"csv"}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if want := "\xef\xbb\xbfItem,Amount\r\nVenue,1200\r\nFood,900\r\n"; tap.buf.String() != want {
+		t.Fatalf("streamed csv = %q, want %q", tap.buf.String(), want)
+	}
+	if len(tap.at) < 2 || tap.at[0] != 1 {
+		t.Fatalf("writes happened after %v page fetches, want the first after 1", tap.at)
+	}
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "budget.csv")
+	a, out, _ := notebookTestApp()
+	if err := a.sheetGet(client, "budget", url.Values{"tab": {"Budget"}, "format": {"csv"}}, file); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(file)
+	if err != nil || string(got) != "\xef\xbb\xbfItem,Amount\r\nVenue,1200\r\nFood,900\r\n" {
+		t.Fatalf("csv file = %q, %v", got, err)
+	}
+	if !strings.Contains(out.String(), "Wrote "+file) {
+		t.Fatalf("file export says %q, want it to name %s", out.String(), file)
+	}
+	left, err := filepath.Glob(filepath.Join(dir, ".*.tmp"))
+	if err != nil || len(left) != 0 {
+		t.Fatalf("temporary files left behind: %v, %v", left, err)
+	}
+
+	broken := notebookFakeClient{invoke: func(_ context.Context, _, _ string, q url.Values, _ any) (string, error) {
+		if q.Get("cursor") == "" {
+			return pages[""], nil
+		}
+		return "", errors.New("the host went away")
+	}}
+	missing := filepath.Join(dir, "missing.csv")
+	a, _, _ = notebookTestApp()
+	if err := a.sheetGet(broken, "budget", url.Values{"tab": {"Budget"}, "format": {"csv"}}, missing); err == nil {
+		t.Fatal("a read that fails on its second page reports success")
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatalf("a failed export leaves %s behind: %v", missing, err)
+	}
+	left, err = filepath.Glob(filepath.Join(dir, ".*.tmp"))
+	if err != nil || len(left) != 0 {
+		t.Fatalf("temporary files left behind: %v, %v", left, err)
 	}
 }

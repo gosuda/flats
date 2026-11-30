@@ -546,7 +546,10 @@ func textCell(s string) (agentCell, *WriteError) {
 		s = s[1:]
 	}
 	if s == "" {
-		return agentCell{}, nil
+		// An empty string writes an empty text, as a lone apostrophe
+		// does when typed; only null clears the cell. This keeps a cell
+		// read as "" writable back as "".
+		return agentCell{content: formula.Content{Kind: formula.ContentText}}, nil
 	}
 	if err := checkText(s); err != nil {
 		return agentCell{}, err
