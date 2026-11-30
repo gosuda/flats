@@ -455,9 +455,6 @@ func TestHeldDeltaIsChargedAfterTheLog(t *testing.T) {
 				}
 				stops.release(0)
 				wg.Wait()
-				if got := deltaHeld.Load() - before; got != 0 {
-					t.Fatalf("after the readers took the delta %d bytes are still charged as held", got)
-				}
 				for _, r := range readers {
 					if fits {
 						for {
@@ -477,6 +474,15 @@ func TestHeldDeltaIsChargedAfterTheLog(t *testing.T) {
 					if !fits && (resyncs != 1 || r.bytes >= frames) {
 						t.Errorf("a %s reader resynced %d times and got %d bytes of parts of %d", r.route, resyncs, r.bytes, frames)
 					}
+				}
+				// A sender lets go of the delta after it queued the last part,
+				// so a reader can take that part before the charge is given
+				// back. The sender queues the next delta only after it let go,
+				// so the charge is read once every reader has that one. When
+				// the charge does not fit, the senders let go before their
+				// readers resumed.
+				if got := deltaHeld.Load() - before; got != 0 {
+					t.Fatalf("after the readers took the delta %d bytes are still charged as held", got)
 				}
 				return true
 			}
