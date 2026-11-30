@@ -380,16 +380,21 @@ func TestSortTextOrder(t *testing.T) {
 	if ack := alice.do(e.sortOp("Sheet1", 1, many, 5, false)); status(ack) != "applied" {
 		t.Fatalf("the sort of %d texts: %s", many, status(ack))
 	}
-	// A lone apostrophe is written as no text, and a blank cell sorts last.
+	// A lone apostrophe is written as an empty text (spec rules 5 and 43),
+	// which sorts first among texts; no row is blank, so no row ends the
+	// sort without text.
 	sorted := e.column("Sheet1", "E", 1, many)
+	if sorted[0] != "" {
+		t.Errorf("row 1 holds %q after the sort, want the empty text of the lone apostrophe", sorted[0])
+	}
 	end := many
 	for end > 0 && sorted[end-1] == "" {
 		end--
 	}
-	if blank := many - end; blank != 1 {
-		t.Errorf("%d rows end the sort without text, want the one lone apostrophe", blank)
+	if blank := many - end; blank != 0 {
+		t.Errorf("%d rows end the sort without text, want none: the lone apostrophe sorts first as empty text", blank)
 	}
-	for i := 1; i < end; i++ {
+	for i := 1; i < many; i++ {
 		if formula.CompareText(sorted[i-1], sorted[i]) > 0 {
 			t.Fatalf("row %d holds %q after %q", i+1, sorted[i], sorted[i-1])
 		}
