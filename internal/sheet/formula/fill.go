@@ -54,23 +54,24 @@ func FillSeriesLive(src []Content, n int, alive func(k int) bool, back, step boo
 // trend is the line fitted by least squares through the values y at the
 // positions 1 to m. Its value at position p is
 //
-//	base + scale·((m²-1)·Σq + 3·(2p-m-1)·Σ(2x-m-1)·q) / (m·(m²-1))
+//	scale·(base/scale + ((m²-1)·Σq + 3·(2p-m-1)·Σ(2x-m-1)·q) / (m·(m²-1)))
 //
-// where q is d, the values past the first one, divided by scale. scale is
-// 1 unless the largest deviation is huge, in which case it is the exact
-// power of two above it, so the sums stay far from overflowing while every
-// finite result the unscaled sums give stays bit for bit the same: scaling
-// by a power of two is exact, and rounding commutes with it. The offsets
-// of the positions stay apart from the values and divide once, so that
-// small whole values give the correctly rounded result: 1, 2, 4 gives 16/3
-// and 41/6. Fitting the deviations past the baseline keeps a constant
+// where q is each value past the baseline, both divided by scale before
+// they meet: q is y/scale - base/scale. scale is 1 unless the sources are
+// huge, in which case it is an exact power of two near them, so neither
+// the baseline subtraction nor the sums nor the way back overflow while
+// every finite result the unscaled sums give stays bit for bit the same:
+// scaling by a power of two is exact, and rounding commutes with it. The
+// offsets of the positions stay apart from the values and divide once, so
+// that small whole values give the correctly rounded result: 1, 2, 4 gives
+// 16/3 and 41/6. Fitting the deviations past the baseline keeps a constant
 // series exact: its deviations are zero, so the slope is zero and the
 // value is the source itself, even when the values are decimals, such as
 // 0.1, whose sums alone carry enough rounding error to show.
 type trend struct {
 	m        float64
 	base     float64 // y(0): the deviations are past it
-	scale    float64 // exact power of two dividing the deviations
+	scale    float64 // exact power of two dividing the sources
 	sum, mom float64 // Σq and Σ(2x-m-1)·q
 }
 
@@ -82,18 +83,29 @@ const maxPlainDeviation = 1e150
 
 func fitTrend(y func(i int) float64, m int) trend {
 	t := trend{m: float64(m), base: y(0), scale: 1}
-	peak := 0.0
+	peak, widest := 0.0, 0.0
 	for i := 0; i < m; i++ {
+		if v := math.Abs(y(i)); v > widest {
+			widest = v
+		}
 		if v := math.Abs(y(i) - t.base); v > peak {
 			peak = v
 		}
 	}
+	// The baseline subtraction itself can overflow past the largest
+	// double for finite sources of opposite signs, leaving peak infinite
+	// where the true deviation is merely huge. Then the scale comes from
+	// the widest source instead, divided out before anything meets, so a
+	// finite trend is not discarded.
 	if peak > maxPlainDeviation && !math.IsInf(peak, 0) {
 		_, exp := math.Frexp(peak)
 		t.scale = math.Ldexp(1, exp-1)
+	} else if math.IsInf(peak, 0) && widest > maxPlainDeviation && !math.IsInf(widest, 0) {
+		_, exp := math.Frexp(widest)
+		t.scale = math.Ldexp(1, exp-1)
 	}
 	for i := 0; i < m; i++ {
-		v := (y(i) - t.base) / t.scale
+		v := y(i)/t.scale - t.base/t.scale
 		t.sum += v
 		t.mom += float64(2*(i+1)-m-1) * v
 	}
@@ -102,9 +114,10 @@ func fitTrend(y func(i int) float64, m int) trend {
 
 func (t trend) at(p float64) float64 {
 	sq := t.m*t.m - 1
-	// The quotient is divided before it is scaled back: scaling back
-	// first would overflow again on the way to a finite result.
-	return t.base + (sq*t.sum+3*(2*p-t.m-1)*t.mom)/(t.m*sq)*t.scale
+	// The baseline is divided before it rejoins the quotient, and the
+	// sum is scaled back last: either meeting before the division can
+	// overflow again on the way to a finite result.
+	return (t.base/t.scale + (sq*t.sum+3*(2*p-t.m-1)*t.mom)/(t.m*sq)) * t.scale
 }
 
 // position returns the position of the k-th target cell, counted from 0

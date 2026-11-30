@@ -269,6 +269,7 @@ func TestFillSeriesKeepsHugeFiniteTrend(t *testing.T) {
 	}{
 		{"two sources", nums(1e307, 2e307), []float64{3e307, 4e307}},
 		{"three sources", nums(1e307, 2e307, 3e307), []float64{4e307, 5e307}},
+		{"opposite signs", nums(-1e308, 1e308, -1e308, 1e308), []float64{1e308, 1.4e308}},
 	}
 	for _, c := range cases {
 		got, ok := FillSeries(c.src, len(c.want), false, false)
