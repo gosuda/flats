@@ -97,7 +97,7 @@ func TestAgentSetupUsageErrors(t *testing.T) {
 		want string
 	}{
 		"unknown scope":          {[]string{"--scope", "team"}, "--scope must be user or project"},
-		"unknown agent":          {[]string{"--agent", "gemini"}, "--agent must be claude, codex, cursor or all"},
+		"unknown agent":          {[]string{"--agent", "gemini"}, "--agent must be claude, codex, cursor, antigravity (or agy) or all"},
 		"project needs an agent": {[]string{"--scope", "project"}, "--agent is required at project scope"},
 		"json":                   {[]string{"--json"}, "text only"},
 	} {
@@ -397,7 +397,7 @@ func TestAgentSetupProjectScope(t *testing.T) {
 	if r.code != ExitOK || !strings.Contains(r.stdout, "Project directory: "+root) {
 		t.Fatalf("%+v", r)
 	}
-	for _, p := range []string{"CLAUDE.md", "AGENTS.md", filepath.Join(".cursor", "rules", "flats-documents.mdc")} {
+	for _, p := range []string{"CLAUDE.md", "AGENTS.md", filepath.Join(".cursor", "rules", "flats-documents.mdc"), filepath.Join(".agents", "rules", "flats-documents.md")} {
 		if !fileExists(filepath.Join(root, p)) {
 			t.Errorf("%s was not created at the project root", p)
 		}
@@ -408,7 +408,7 @@ func TestAgentSetupProjectScope(t *testing.T) {
 	if !strings.Contains(r.stdout, "Claude Docs stays available at project scope") {
 		t.Errorf("no project-scope note:\n%s", r.stdout)
 	}
-	if u := f.run("", "--scope", "project", "--undo", "--yes"); u.code != ExitOK || fileExists(filepath.Join(root, ".cursor", "rules", "flats-documents.mdc")) {
+	if u := f.run("", "--scope", "project", "--undo", "--yes"); u.code != ExitOK || fileExists(filepath.Join(root, ".cursor", "rules", "flats-documents.mdc")) || fileExists(filepath.Join(root, ".agents", "rules", "flats-documents.md")) || strings.Contains(u.stdout, "Claude Docs stays available") {
 		t.Errorf("project undo: %+v", u)
 	}
 
@@ -466,7 +466,7 @@ func TestAgentSetupDanglingAgentDirectoryWritesNothing(t *testing.T) {
 func TestAgentSetupCursorUserScopePrintsTheText(t *testing.T) {
 	f := newSetupFx(t)
 	r := f.run("", "--agent", "cursor", "--yes")
-	if r.code != ExitOK || !strings.Contains(r.stdout, "nothing is written; paste this") || !strings.Contains(r.stdout, "    ## Documents") || !strings.Contains(r.stdout, "Nothing to change.") {
+	if r.code != ExitOK || !strings.Contains(r.stdout, "Cursor Settings > Rules > User Rules") || !strings.Contains(r.stdout, "nothing is written; paste this") || !strings.Contains(r.stdout, "    ## Documents") || !strings.Contains(r.stdout, "Nothing to change.") {
 		t.Errorf("%+v", r)
 	}
 	u := f.run("", "--agent", "cursor", "--undo", "--yes")
@@ -593,12 +593,75 @@ func TestAgentSetupInterruptedPrompt(t *testing.T) {
 	}
 }
 
+func TestAgentSetupAntigravityAndAgyAlias(t *testing.T) {
+	// User-scope detection matches ~/.gemini/config, not ~/.gemini alone.
+	f := newSetupFx(t)
+	os.Remove(filepath.Join(f.home, ".claude"))
+	os.MkdirAll(filepath.Join(f.home, ".gemini"), 0o755)
+	if r := f.run("", "--dry-run"); r.code != ExitUsage || !strings.Contains(r.stderr, "no agent found") {
+		t.Fatalf("~/.gemini alone: %+v", r)
+	}
+	os.MkdirAll(filepath.Join(f.home, ".gemini", "config"), 0o755)
+	userRule := filepath.Join(f.home, ".gemini", "config", "rules", "flats-documents.md")
+	r := f.run("", "--yes")
+	if r.code != ExitOK || !strings.Contains(r.stdout, "Set up document routing to Flats for Antigravity at user scope.") || !strings.Contains(r.stdout, userRule+": created") {
+		t.Fatalf("detected user setup: %+v", r)
+	}
+	if got := readFile(t, userRule); got != string(agentsetup.AntigravityRule()) {
+		t.Errorf("user rule = %q", got)
+	}
+	// Default --undo cleans up Antigravity too.
+	if u := f.run("", "--undo", "--yes"); u.code != ExitOK || !strings.Contains(u.stdout, userRule+": deleted") || fileExists(userRule) {
+		t.Fatalf("default user undo: %+v", u)
+	}
+
+	// Both --agent antigravity and --agent agy work at user and project scope.
+	for _, flag := range []string{"antigravity", "agy"} {
+		t.Run(flag, func(t *testing.T) {
+			g := newSetupFx(t)
+			os.Remove(filepath.Join(g.home, ".claude"))
+			uRule := filepath.Join(g.home, ".gemini", "config", "rules", "flats-documents.md")
+			pRule := filepath.Join(g.project, ".agents", "rules", "flats-documents.md")
+
+			ru := g.run("", "--agent", flag, "--yes")
+			if ru.code != ExitOK || !strings.Contains(ru.stdout, "for Antigravity at user scope.") || !fileExists(uRule) {
+				t.Fatalf("user %s: %+v", flag, ru)
+			}
+			rp := g.run("", "--scope", "project", "--agent", flag, "--yes")
+			if rp.code != ExitOK || !strings.Contains(rp.stdout, "for Antigravity at project scope.") || !fileExists(pRule) {
+				t.Fatalf("project %s: %+v", flag, rp)
+			}
+			// Idempotent rerun changes nothing.
+			if again := g.run("", "--scope", "project", "--agent", flag, "--yes"); again.code != ExitOK || !strings.Contains(again.stdout, "Nothing to change.") {
+				t.Errorf("rerun project %s: %+v", flag, again)
+			}
+			// Undo removes both owned rule files while keeping rules/ directories.
+			if uu := g.run("", "--agent", flag, "--undo", "--yes"); uu.code != ExitOK || fileExists(uRule) || !fileExists(filepath.Dir(uRule)) {
+				t.Errorf("user undo %s: %+v", flag, uu)
+			}
+			if up := g.run("", "--scope", "project", "--agent", flag, "--undo", "--yes"); up.code != ExitOK || fileExists(pRule) || !fileExists(filepath.Dir(pRule)) {
+				t.Errorf("project undo %s: %+v", flag, up)
+			}
+		})
+	}
+
+	// A dangling ~/.gemini/config link is refused and writes nothing.
+	d := newSetupFx(t)
+	os.MkdirAll(filepath.Join(d.home, ".gemini"), 0o755)
+	if err := ostest.Symlink(t, filepath.Join(d.home, "missing"), filepath.Join(d.home, ".gemini", "config")); err != nil {
+		t.Fatal(err)
+	}
+	if dr := d.run("", "--agent", "all", "--yes"); dr.code != ExitError || !strings.Contains(dr.stdout, "(refused)") || !strings.Contains(dr.stdout, "Nothing was written") || fileExists(filepath.Join(d.home, ".claude", "CLAUDE.md")) {
+		t.Errorf("dangling ~/.gemini/config: %+v", dr)
+	}
+}
+
 func TestAgentSetupHelp(t *testing.T) {
 	r := run(t, "", "", "help", "agent-setup")
-	if r.code != ExitOK || !strings.HasPrefix(r.stdout, "usage: flats agent-setup docs [--agent claude|codex|cursor|all] [--scope user|project] [--dry-run] [--yes] [--undo]\n\n") {
+	if r.code != ExitOK || !strings.HasPrefix(r.stdout, "usage: flats agent-setup docs [--agent claude|codex|cursor|antigravity|all] [--scope user|project] [--dry-run] [--yes] [--undo]\n\n") {
 		t.Fatalf("%+v", r)
 	}
-	for _, want := range []string{"It shows every change first and asks before it writes.", "--undo reverses the setup", "see `flats mcp-config`"} {
+	for _, want := range []string{"Cursor and Antigravity: an owned rule file", "`--agent agy` is an alias for", "It shows every change first and asks before it writes.", "--undo reverses the setup", "see `flats mcp-config`"} {
 		if !strings.Contains(r.stdout, want) {
 			t.Errorf("help lacks %q:\n%s", want, r.stdout)
 		}

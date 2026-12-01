@@ -13,13 +13,14 @@ import (
 type Agent string
 
 const (
-	Claude Agent = "claude"
-	Codex  Agent = "codex"
-	Cursor Agent = "cursor"
+	Claude      Agent = "claude"
+	Codex       Agent = "codex"
+	Cursor      Agent = "cursor"
+	Antigravity Agent = "antigravity"
 )
 
 // AllAgents lists the agents in the order a plan reports them.
-var AllAgents = []Agent{Claude, Codex, Cursor}
+var AllAgents = []Agent{Claude, Codex, Cursor, Antigravity}
 
 // Scope is where the files live: the user's agent directories or a project.
 type Scope string
@@ -33,6 +34,10 @@ const (
 // Codex reads. The user-scope check uses it as a conservative bound.
 const codexLimit = 32768
 
+// antigravityLimit is the maximum raw byte size of a single Antigravity rule
+// file before Antigravity truncates it (not counting @-file includes).
+const antigravityLimit = 24000
+
 // ErrProjectIsHome is returned when the project directory is the home directory.
 var ErrProjectIsHome = errors.New("the project directory is the home directory")
 
@@ -42,7 +47,7 @@ type Kind int
 const (
 	KindBlock    Kind = iota // a Flats block in an instruction file
 	KindSettings             // Claude Code settings entries
-	KindRule                 // the Cursor rule file this package owns
+	KindRule                 // a rule file this package owns (Cursor or Antigravity)
 	KindPrint                // text for the user to paste; nothing is written
 )
 
@@ -109,14 +114,20 @@ func (p *Plan) Changes() bool {
 }
 
 // Dirs holds the directories of the agents at user scope.
-type Dirs struct{ Claude, Codex, Cursor string }
+type Dirs struct{ Claude, Codex, Cursor, Antigravity string }
 
 // UserDirs resolves the agents' user directories: $CLAUDE_CONFIG_DIR or
-// ~/.claude, $CODEX_HOME or ~/.codex, and ~/.cursor. A relative value is taken
-// from cwd, so the plan and the backups name the same absolute paths wherever
-// the command runs.
+// ~/.claude, $CODEX_HOME or ~/.codex, ~/.cursor and ~/.gemini/config
+// (Antigravity). A relative value of either environment variable is taken from
+// cwd, so the plan and the backups name the same absolute paths wherever the
+// command runs.
 func UserDirs(home, cwd string, getenv func(string) string) Dirs {
-	d := Dirs{Claude: filepath.Join(home, ".claude"), Codex: filepath.Join(home, ".codex"), Cursor: filepath.Join(home, ".cursor")}
+	d := Dirs{
+		Claude:      filepath.Join(home, ".claude"),
+		Codex:       filepath.Join(home, ".codex"),
+		Cursor:      filepath.Join(home, ".cursor"),
+		Antigravity: filepath.Join(home, ".gemini", "config"),
+	}
 	abs := func(v string) string {
 		if filepath.IsAbs(v) {
 			return filepath.Clean(v)
@@ -139,7 +150,7 @@ func Detect(home, cwd string, getenv func(string) string) []Agent {
 	for _, c := range []struct {
 		a   Agent
 		dir string
-	}{{Claude, d.Claude}, {Codex, d.Codex}, {Cursor, d.Cursor}} {
+	}{{Claude, d.Claude}, {Codex, d.Codex}, {Cursor, d.Cursor}, {Antigravity, d.Antigravity}} {
 		if fi, err := os.Stat(c.dir); err == nil && fi.IsDir() {
 			out = append(out, c.a)
 		}
@@ -235,9 +246,13 @@ func NewPlan(o Options) (*Plan, error) {
 		case a == Codex:
 			items = codexItems(o, project, 0o755)
 		case a == Cursor && o.Scope == Project:
-			items = []*Item{ruleItem(o, filepath.Join(project, ".cursor", "rules", "flats-documents.mdc"))}
+			items = []*Item{ruleItem(o, Cursor, filepath.Join(project, ".cursor", "rules", "flats-documents.mdc"), 0o755, CursorRule)}
 		case a == Cursor && !o.Undo:
 			items = []*Item{{Agent: Cursor, Kind: KindPrint, Path: "Cursor Settings > Rules > User Rules", Text: RoutingText}}
+		case a == Antigravity && o.Scope == User:
+			items = []*Item{antigravityItem(o, filepath.Join(dirs.Antigravity, "rules", "flats-documents.md"), 0o700)}
+		case a == Antigravity:
+			items = []*Item{antigravityItem(o, filepath.Join(project, ".agents", "rules", "flats-documents.md"), 0o755)}
 		}
 		for _, it := range items {
 			if it != nil {
@@ -389,9 +404,17 @@ func settingsItem(o Options, path string) *Item {
 	return it
 }
 
-// rule plans the Cursor rule file, which this package owns.
-func ruleItem(o Options, path string) *Item {
-	it := target(Cursor, KindRule, path, o, 0o644, 0o755)
+func antigravityItem(o Options, path string, dirMode fs.FileMode) *Item {
+	it := ruleItem(o, Antigravity, path, dirMode, AntigravityRule)
+	if it != nil && it.Err == nil && !o.Undo && it.Action != Unchanged && len(it.After) > antigravityLimit {
+		it.Err = fmt.Errorf("the file would be %d bytes, more than the %d-byte Antigravity per-file rule limit, so the block could be truncated", len(it.After), antigravityLimit)
+	}
+	return it
+}
+
+// ruleItem plans an owned rule file (Cursor or Antigravity).
+func ruleItem(o Options, agent Agent, path string, dirMode fs.FileMode, newRule func() []byte) *Item {
+	it := target(agent, KindRule, path, o, 0o644, dirMode)
 	if it == nil || it.Err != nil {
 		return it
 	}
@@ -413,7 +436,7 @@ func ruleItem(o Options, path string) *Item {
 		return it
 	}
 	if !it.Exists {
-		it.finish(CursorRule(), Create)
+		it.finish(newRule(), Create)
 		return it
 	}
 	has, err := HasBlock(it.Before)

@@ -12,19 +12,28 @@ of the agents the user selects, and that says what it cannot cover.
 A line in `CLAUDE.md` is not enough. Claude Code treats `CLAUDE.md` as context,
 not enforced configuration, and may follow either of two contradicting
 instructions. For Claude Code the command therefore removes the competing route
-first and adds the instruction as the tie-breaker. Codex and Cursor have no
-known competing route, so for them it adds the instruction only.
+first and adds the instruction as the tie-breaker. Codex, Cursor and Antigravity
+have no known competing route, so for them it adds the instruction only.
 
 The command keeps no state of its own. Everything it adds can be recognized in
 the file it changed, so `--undo` works from the files alone.
 
 ## Requirements
 
-1. **Command.** `flats agent-setup docs [--agent claude|codex|cursor|all]
-   [--scope user|project] [--dry-run] [--yes] [--undo]`. `--scope` defaults to
+1. **Command.** `flats agent-setup docs [--agent claude|codex|cursor|antigravity|all]
+   [--scope user|project] [--dry-run] [--yes] [--undo]`. `--agent` also accepts
+   `agy` as an alias for `antigravity`; plans and output label the agent
+   `Antigravity`. `--scope` defaults to
    `user`. At user scope `--agent` defaults to every agent whose user directory
-   exists: `$CLAUDE_CONFIG_DIR` or `~/.claude`, `$CODEX_HOME` or `~/.codex`, and
-   `~/.cursor`. A relative value of either variable is taken from the current
+   exists: `$CLAUDE_CONFIG_DIR` or `~/.claude`, `$CODEX_HOME` or `~/.codex`,
+   `~/.cursor`, and `~/.gemini/config` (Antigravity). Checking `~/.gemini/config`
+   rather than `~/.gemini` keeps standalone Gemini CLI directories from matching
+   Antigravity. Antigravity's documentation
+   (`https://antigravity.google/docs/customization-discovery`, checked
+   2026-12-01) places personal configuration in `~/.gemini/config/` in the
+   user's home directory across platforms and documents no environment-variable
+   override, so the command resolves it from the user's home directory on macOS,
+   Linux and Windows (`%USERPROFILE%\.gemini\config`). A relative value of either environment variable is taken from the current
    directory. At project scope `--agent` is required when setting up, so a
    repository gets files only for agents its owners name. With `--undo`,
    `--agent` defaults to `all` at either scope. An agent named explicitly is set
@@ -45,6 +54,15 @@ the file it changed, so `--undo` works from the files alone.
    | Claude Code | A block in `<claude dir>/CLAUDE.md` and three entries in `<claude dir>/settings.json` (requirement 5) | A block in `<project>/CLAUDE.md` |
    | Codex | A block in `<codex dir>/AGENTS.override.md` if that file has content, else in `<codex dir>/AGENTS.md` | A block in `<project>/AGENTS.override.md` if that path is a regular file, even an empty one, else in `<project>/AGENTS.md` |
    | Cursor | Prints the routing text for Cursor Settings, Rules, User Rules; writes nothing | The file `<project>/.cursor/rules/flats-documents.mdc` |
+   | Antigravity | The file `~/.gemini/config/rules/flats-documents.md` | The file `<project>/.agents/rules/flats-documents.md` |
+
+   Antigravity reads modular rules from `~/.gemini/config/rules/*.md` at user
+   scope and `<project>/.agents/rules/*.md` at project scope across Antigravity
+   App, Antigravity CLI (`agy`) and Antigravity IDE/extensions
+   (`https://antigravity.google/docs/rules`, checked 2026-12-01). Using modular
+   rule files also keeps Antigravity out of `<project>/AGENTS.md`, which Codex
+   edits during `--scope project --agent all`, and out of `~/.gemini/GEMINI.md`,
+   which Gemini CLI reads.
 
    Codex chooses between `AGENTS.override.md` and `AGENTS.md` differently in the
    two places. In the Codex home it reads the first of the two that has content,
@@ -87,13 +105,17 @@ the file it changed, so `--undo` works from the files alone.
    Undo of such a file finds no block and changes nothing. Bytes outside the markers
    never change, apart from the newline and blank line just described, and
    inserted lines use the file's line ending, CRLF if the file contains one. A
-   missing file is created holding the block. The Cursor `.mdc` file is
-   different: the command owns it, so a new file is a short front matter that
-   sets `alwaysApply: true` followed by the block. Front matter is a first line
+   missing file is created holding the block. The Cursor `.mdc` file and the
+   Antigravity `.md` rule files are different: the command owns them, so a new
+   file holds a short front matter followed by the block. Cursor's front matter
+   sets `description: Create documents in Flats` and `alwaysApply: true`.
+   Antigravity's front matter sets `trigger: always_on` and
+   `description: Create documents in Flats` (Antigravity discards `.md` files
+   inside `rules/` that omit `trigger`). Front matter is a first line
    `---` through the next line `---`, ignoring a carriage return at the end of
-   either line; a first `---` with no later one is not front matter. An existing `.mdc` file without the markers
+   either line; a first `---` with no later one is not front matter. An existing rule file without the markers
    that holds nothing but front matter and whitespace gets the block appended,
-   which is the state an undo can leave behind. An existing `.mdc` file without
+   which is the state an undo can leave behind. An existing rule file without
    the markers and with other content is refused instead of appended to, and the
    refusal tells the user to add the block by hand or move the file.
 
@@ -166,8 +188,10 @@ the file it changed, so `--undo` works from the files alone.
    The command writes a temporary file named `.<file name>.flats-<random>` in the
    target's directory and renames it over the target. It removes the temporary
    file if anything fails, and a killed process can leave one behind. An existing
-   file keeps its mode. A new settings file is `0600` and a new instruction file
-   `0644`. The command creates missing parent directories. Immediately before the
+   file keeps its mode. A new settings file is `0600` and a new instruction or
+   rule file is `0644`. The command creates missing parent directories with mode
+   `0700` at user scope (including `~/.gemini/config/rules`) and mode `0755` at
+   project scope (including `<project>/.agents/rules`). Immediately before the
    rename it reads the file again, and if the content differs from the plan it
    changes nothing in that file, reports that the file changed while the command
    ran, and exits 1. It takes no lock across processes, so another program that
@@ -199,13 +223,15 @@ the file it changed, so `--undo` works from the files alone.
    Undo never removes a key or an emptied array, and it never deletes
    `CLAUDE.md`, `AGENTS.md`, `AGENTS.override.md` or `settings.json`, even if
    nothing else is left in them. Those files belong to the user or the
-   repository, and a tracked file would show as deleted. The one file undo
-   deletes is the Cursor `.mdc` file, which only this command creates, so deleting it is intended even if it
-   was committed. It goes when nothing is left but its front matter and
-   whitespace, whatever that front matter says, and otherwise it stays with the
-   other content. If the `.mdc` path is itself a symbolic link, undo removes the
-   block from the target, keeps the link and the target, and says so. Undo does
-   not remove the directory around the file. A file returns to its earlier bytes only if
+   repository, and a tracked file would show as deleted. The files undo deletes
+   are the owned rule files (Cursor's `.cursor/rules/flats-documents.mdc` and
+   Antigravity's `flats-documents.md`), which only this command creates, so
+   deleting them is intended even if they were committed. A rule file goes when
+   nothing is left but its front matter and whitespace, whatever that front
+   matter says, and otherwise it stays with the other content. If the rule file
+   path is itself a symbolic link, undo removes the block from the target, keeps
+   the link and the target, and says so. Undo does not remove the directory
+   around the file. A file returns to its earlier bytes only if
    nothing else changed it since the setup and setup did not create it; if
    another program reformatted or edited it, undo removes the entries and keeps
    the other changes. A file that had no final newline keeps the one the setup
@@ -223,7 +249,7 @@ the file it changed, so `--undo` works from the files alone.
    claude.ai and does not remove text the user pasted into Cursor's User Rules,
    for the agents and scopes where setup would have said so.
 
-10. **Codex size.** The command refuses a setup that adds or replaces a Codex
+10. **Size limits.** The command refuses a setup that adds or replaces a Codex
     block when the resulting file would be larger than 32768 bytes, and says why.
     A file that would stay unchanged, and an undo, are never refused for size.
     In a project, Codex reads at most `project_doc_max_bytes` (32 KiB by default,
@@ -233,6 +259,15 @@ the file it changed, so `--undo` works from the files alone.
     exact at the default unless the user lowers the limit. The file in the Codex
     home does not count toward that limit. At user scope the check is a
     conservative bound, not a Codex limit.
+
+    For Antigravity, the command refuses a setup that adds or replaces the block
+    in an Antigravity rule file when the resulting file would be larger than
+    24000 bytes, with a message naming the resulting size, the 24000-byte
+    Antigravity per-file rule limit and that the block could be truncated.
+    Antigravity truncates any single rule file larger than 24000 bytes (after
+    `@[label](path)` file includes). The command checks raw bytes only and does
+    not expand `@` includes. As for Codex, an unchanged file and an undo are
+    never refused for size.
 
 11. **Installer and uninstall.** After a successful run, `install.sh` prints
     where to connect an agent (`flats mcp-config`) and that
@@ -252,9 +287,30 @@ the file it changed, so `--undo` works from the files alone.
     the agent's files and a pasted fragment would skip the preview, the
     validation and the undo.
 
-13. **Help and documentation.** `flats help agent-setup` describes the command.
-    [Connecting agents](../agents.md), [Surfaces](../surfaces.md) and the
-    [installer section](../release.md) document it.
+13. **Help and documentation.** `flats help agent-setup` describes the command,
+    including:
+    - the usage line listing `claude|codex|cursor|antigravity|all`,
+    - the `--agent` flag description and usage errors naming `claude`, `codex`,
+      `cursor`, `antigravity` (or `agy`) and `all`,
+    - the long description (`commandAbout["agent-setup"]`) naming both Cursor
+      and Antigravity as owned rule files and noting that `agy` is accepted as
+      an alias for `antigravity` (superseding the temporary scoping note in
+      [Antigravity plugin](antigravity-plugin.md) requirement 5).
+
+    Documentation updates cover:
+    - [Connecting agents](../agents.md#use-flats-for-documents): update the
+      `--agent` synopsis to include `antigravity` (noting alias `agy`), add the
+      Antigravity row to the targets table (`~/.gemini/config/rules/flats-documents.md`
+      and `<project>/.agents/rules/flats-documents.md`), describe Antigravity's
+      user directory (`~/.gemini/config`), front matter (`trigger: always_on`)
+      and 24000-byte size check, update the undo deletion sentence to name both
+      the Cursor and Antigravity rule files, and remove the statement that
+      Antigravity has no `agent-setup docs` target yet;
+    - [Surfaces](../surfaces.md): list Claude Code, Codex, Cursor or Antigravity
+      in the `agent-setup docs` CLI table row;
+    - [the spec index](README.md): keep the status and summary of this spec in
+      sync;
+    - the [installer section](../release.md) already documents the command.
 
 ## Completion criteria
 
@@ -262,14 +318,20 @@ Each requirement is checked by a test that runs the real code against
 temporary directories, except where noted.
 
 - Command and targets (1, 2, 10): defaults and detection through
-  `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, the Codex file choice in both scopes (no
+  `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `~/.cursor` and `~/.gemini/config`
+  (checking that `~/.gemini` alone without `config` does not match Antigravity),
+  `--agent antigravity` and `--agent agy` resolving to Antigravity while
+  `--agent gemini` remains a usage error, the Codex file choice in both scopes (no
   override, an override with content, an empty or whitespace-only one, which
   the two scopes treat differently, a directory or a dangling link of that
-  name), the project
-  root search from a subdirectory, outside a repository and at the home
+  name), Antigravity targets in both scopes (`~/.gemini/config/rules/flats-documents.md`
+  and `<project>/.agents/rules/flats-documents.md`), `--scope project --agent all`
+  producing disjoint files for all four agents without colliding on `AGENTS.md`,
+  the project root search from a subdirectory, outside a repository and at the home
   directory, also when the home or the working directory is spelled through a
   link, project scope with
-  and without `--undo`, a Codex file one byte under and over the limit, and an
+  and without `--undo`, a Codex file one byte under and over 32768 bytes, an
+  Antigravity rule file one byte under and over 24000 bytes, and an
   over-limit file that stays unchanged or shrinks.
 - Routing text (3): a test checks the size, that no URL or host is present, and
   that the named tools exist in the MCP tool registry.
@@ -305,10 +367,11 @@ temporary directories, except where noted.
   failed halfway; undo after another program reformatted the file; an override
   that holds only the block and an empty tracked project `CLAUDE.md` are never
   deleted;
-  an instruction file created by setup is left empty, not deleted; the Cursor
-  file is deleted when only its front matter, or nothing, is left; kept when it
-  holds other content, after which a new setup is refused with the stated
-  message; kept when its path is a symbolic link; a front-matter-only `.mdc`
+  an instruction file created by setup is left empty, not deleted; the owned
+  rule files (Cursor's `.mdc` and Antigravity's `.md` at both scopes) are
+  deleted when only their front matter, or nothing, is left; kept when they
+  hold other content, after which a new setup is refused with the stated
+  message; kept when their path is a symbolic link; a front-matter-only rule
   file accepts a new setup; undo in both Codex scopes when the override file
   appeared or got content after setup;
   undo twice; setup, undo and setup again on a settings file that held none of
@@ -320,6 +383,11 @@ temporary directories, except where noted.
   smoke script, and a CLI test of the uninstall line.
 - Console (12): the console UI test.
 - Documentation (13): `make docs-verify`.
+- Antigravity runtime discovery: verify against a live Antigravity Language
+  Server (`GetAllRules`) or `agy` session that both
+  `~/.gemini/config/rules/flats-documents.md` and
+  `<project>/.agents/rules/flats-documents.md` written by the candidate binary
+  are discovered with `always_on` activation and the exact Flats routing block.
 
 The effect on the agents themselves is not covered by these tests. For Claude
 Code, connector denial was checked in a real VS Code session on 2026-10-27: the
@@ -329,19 +397,21 @@ the skill listing was not observed. The Codex file choice and size rule follow
 Codex's source, and were checked on 2026-10-30 with codex-cli 0.162.1 through
 `codex debug prompt-input`, which prints the instructions the model receives:
 the block was present for a project with no override, an override with content,
-an empty one and a whitespace-only one. A real Codex session following the
-block, and the Cursor instruction files, are not verified. The final report
-says so.
+an empty one and a whitespace-only one. Antigravity rule discovery was checked
+on 2026-12-01 against the live Antigravity Language Server (`GetAllRules`): both
+`~/.gemini/config/rules/flats-documents.md` (`CUSTOMIZATION_SCOPE_USER_GLOBAL`)
+and `<project>/.agents/rules/flats-documents.md` (`CUSTOMIZATION_SCOPE_WORKSPACE`,
+created by `flats agent-setup docs --scope project --agent agy --yes`) loaded
+with `CORTEX_MEMORY_TRIGGER_ALWAYS_ON` and the Flats routing block, and `--undo`
+removed the workspace rule from `GetAllRules`. A live Antigravity model turn
+following the block end-to-end, like a real Codex session or Cursor instruction
+files, is not verified. The final report says so.
 
 ## Non-goals
 
 Silent edits. Managed or organization settings. The claude.ai web and desktop
-chat connectors. Agents other than the three, such as Gemini CLI, Copilot and
-Antigravity, which were not runtime-checked for document routing (Antigravity's
-rules docs at `https://antigravity.google/docs/rules`, checked 2026-12-01,
-list project `AGENTS.md`, so the block a project-scope Codex setup writes to
-`AGENTS.md` rather than `AGENTS.override.md` may also be read by Antigravity;
-not verified). Registering the Flats MCP server with an agent, which
+chat connectors. Agents other than the four, such as Gemini CLI and Copilot.
+Registering the Flats MCP server with an agent, which
 `flats mcp-config` and the plugin do. Checking that the host answers. A record
 of what earlier runs changed, which is why undo cannot tell added entries from
 identical ones already there. Console blocks that show the routing text itself.

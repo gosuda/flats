@@ -86,7 +86,8 @@ Antigravity setup across the CLI, console, `/llms.txt` and documentation.
      `internal/cli/cli.go`, and the leading `mcpBridge` comment in
      `internal/cli/mcpbridge.go`, to list Claude Code, Codex, Cursor and
      Antigravity. Keep `agent-setup` help text scoped to Claude Code, Codex and
-     Cursor.
+     Cursor (superseded by [Agent document routing](agent-document-routing.md)
+     requirement 13).
    - Update `flats mcp-config` text output (`internal/cli/ops.go`) to include:
      - Direct Antigravity registration: `agy mcp add flats <endpoint>`, plus the
        `~/.gemini/config/mcp_config.json` / `.agents/mcp_config.json` JSON
@@ -271,7 +272,8 @@ report and PR summary:
 
 ## Non-goals
 
-- Adding Antigravity to `flats agent-setup docs` (`internal/agentsetup/`).
+- Adding Antigravity to `flats agent-setup docs` (`internal/agentsetup/`;
+  implemented separately in [Agent document routing](agent-document-routing.md)).
 - Shipping a plugin logo asset or modifying `docs/assets/flats-logo.png`.
 - Submitting the plugin to the hosted Antigravity Marketplace partner catalog or
   adding `antigravity://` deep links.

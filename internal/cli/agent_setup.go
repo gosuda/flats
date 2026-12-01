@@ -19,7 +19,7 @@ import (
 // the chosen agents, after a preview and a confirmation.
 func (a *app) agentSetup(args []string) error {
 	fs := a.flags("agent-setup")
-	agentFlag := fs.String("agent", "", "`agent` to set up: claude, codex, cursor or all")
+	agentFlag := fs.String("agent", "", "`agent` to set up: claude, codex, cursor, antigravity (or agy) or all")
 	scopeFlag := fs.String("scope", "user", "where the files live: user or project")
 	dryRun := fs.Bool("dry-run", false, "print the plan and write nothing")
 	yes := fs.Bool("yes", false, "apply without asking")
@@ -117,21 +117,23 @@ func (a *app) setupAgents(name string, scope agentsetup.Scope, undo bool, home, 
 	switch name {
 	case "all":
 		return agentsetup.AllAgents, nil
-	case string(agentsetup.Claude), string(agentsetup.Codex), string(agentsetup.Cursor):
+	case string(agentsetup.Claude), string(agentsetup.Codex), string(agentsetup.Cursor), string(agentsetup.Antigravity):
 		return []agentsetup.Agent{agentsetup.Agent(name)}, nil
+	case "agy":
+		return []agentsetup.Agent{agentsetup.Antigravity}, nil
 	case "":
 	default:
-		return nil, usagef("--agent must be claude, codex, cursor or all, not %q", name)
+		return nil, usagef("--agent must be claude, codex, cursor, antigravity (or agy) or all, not %q", name)
 	}
 	switch {
 	case undo:
 		return agentsetup.AllAgents, nil
 	case scope == agentsetup.Project:
-		return nil, usagef("--agent is required at project scope: claude, codex, cursor or all")
+		return nil, usagef("--agent is required at project scope: claude, codex, cursor, antigravity (or agy) or all")
 	}
 	found := agentsetup.Detect(home, cwd, a.env.Getenv)
 	if len(found) == 0 {
-		return nil, usagef("no agent found in %s; name one with --agent claude|codex|cursor|all", home)
+		return nil, usagef("no agent found in %s; name one with --agent claude|codex|cursor|antigravity|all", home)
 	}
 	return found, nil
 }
@@ -145,7 +147,12 @@ func (a *app) backupDir() (string, error) {
 	return filepath.Join(filepath.Dir(p), "agent-setup-backups"), nil
 }
 
-var agentLabels = map[agentsetup.Agent]string{agentsetup.Claude: "Claude Code", agentsetup.Codex: "Codex", agentsetup.Cursor: "Cursor"}
+var agentLabels = map[agentsetup.Agent]string{
+	agentsetup.Claude:      "Claude Code",
+	agentsetup.Codex:       "Codex",
+	agentsetup.Cursor:      "Cursor",
+	agentsetup.Antigravity: "Antigravity",
+}
 
 func (a *app) printPlan(plan *agentsetup.Plan, agents []agentsetup.Agent, scope agentsetup.Scope, undo bool, cwd, backups string) {
 	verb := "Set up"
