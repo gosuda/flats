@@ -1,0 +1,17 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "flats",
+  "displayName": "Flats",
+  "version": "0.6.0",
+  "description": "Deploy agent-built websites to your own Flats host: versions, previews, rollback, private (Tailscale) or public (Portal) flats.",
+  "suggestedPrompts": [
+    "Deploy this site to Flats.",
+    "Open a Flats preview of my latest build.",
+    "Roll back my flat to the previous version."
+  ],
+  "author": { "name": "oesni" },
+  "homepage": "https://github.com/gosuda/flats",
+  "repository": "https://github.com/gosuda/flats",
+  "license": "MIT",
+  "keywords": ["flats", "deploy", "hosting", "preview", "tailscale", "portal"]
+}
