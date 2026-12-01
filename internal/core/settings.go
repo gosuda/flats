@@ -71,6 +71,15 @@ var settingKeys = map[string]string{
 	SetProxyTemplate:   config.ProxyTemplateKey,
 }
 
+// RestartSettings returns the editable settings that apply after a restart
+// once their backend has started, in canonical order.
+func RestartSettings() []string { return slices.Clone(restartSettings) }
+
+var (
+	restartSettings         = []string{SetPortalRelays, SetPortalDiscover, SetPortalMaxRelay}
+	portalRestartConfigKeys = []string{"portal.relays", "portal.discovery", "portal.max_active_relays"}
+)
+
 // SettingConfigKey returns the config.json key of a setting.
 func SettingConfigKey(setting string) (string, bool) {
 	k, ok := settingKeys[setting]
@@ -112,6 +121,13 @@ type SettingsSource struct {
 	mu     sync.Mutex
 	doc    *config.Document
 	values map[string]string
+	// running holds the active process's values for restart-only editable
+	// settings, initialized from the startup document (or updated when Portal
+	// first attaches).
+	running map[string]string
+	// portalDeferred is true while Portal has not attached in this process yet;
+	// Portal relay edits apply when Portal turns on rather than awaiting restart.
+	portalDeferred bool
 	// proxy is the proxy section in effect, published after each commit so
 	// readers never wait for a save that holds mu.
 	proxy atomic.Pointer[config.ProxyConfig]
@@ -135,6 +151,9 @@ type SettingsFile struct {
 	Hash string
 	// Overrides are this run's host.* values from flags; never stored.
 	Overrides map[string]string
+	// PortalDeferred reports that Portal did not start at boot and will read
+	// current saved Portal relay settings when first turned on.
+	PortalDeferred bool
 	// Save applies apply to the file and returns the new hash, refusing
 	// with a config.ErrConflict error if the file's hash is not expected.
 	Save func(expected string, apply func(*config.Document) error) (string, error)
@@ -185,9 +204,14 @@ func NewSettingsSource(doc *config.Document, file *SettingsFile) (*SettingsSourc
 		f := *file
 		f.Overrides = maps.Clone(file.Overrides)
 		src.file = &f
+		src.portalDeferred = f.PortalDeferred
 	}
 	if err := src.refresh(); err != nil {
 		return nil, err
+	}
+	src.running = make(map[string]string, len(restartSettings))
+	for _, k := range restartSettings {
+		src.running[k] = src.values[k]
 	}
 	return src, nil
 }
@@ -240,11 +264,64 @@ func (s *SettingsSource) etag() string {
 	return s.file.Hash
 }
 
+// pendingRestartLocked returns the sorted restart-only editable setting keys
+// whose saved value differs from the running baseline. s.mu is held.
+func (s *SettingsSource) pendingRestartLocked() []string {
+	out := []string{}
+	if s.portalDeferred {
+		return out
+	}
+	for _, k := range restartSettings {
+		if s.values[k] != s.running[k] {
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// applyOnProviderStartLocked returns the editable restart-only setting keys
+// that will apply when their provider first turns on instead of requiring a
+// restart. s.mu is held.
+func (s *SettingsSource) applyOnProviderStartLocked() []string {
+	if s.portalDeferred {
+		return RestartSettings()
+	}
+	return []string{}
+}
+
+// beginPortalAttach snapshots the saved Portal relay settings as the running
+// baseline and clears portalDeferred in one lock acquisition. It returns the
+// snapshot and whether Portal was previously deferred.
+func (s *SettingsSource) beginPortalAttach() (map[string]string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	wasDeferred := s.portalDeferred
+	snap := make(map[string]string, len(restartSettings))
+	for _, k := range restartSettings {
+		v := s.values[k]
+		s.running[k] = v
+		snap[k] = v
+	}
+	s.portalDeferred = false
+	return snap, wasDeferred
+}
+
+// cancelPortalAttach restores portalDeferred after a deferred attach failed
+// before constructing a Portal backend. s.running is left intact because
+// pendingRestartLocked ignores Portal keys while deferred and the next
+// beginPortalAttach overwrites s.running.
+func (s *SettingsSource) cancelPortalAttach() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.portalDeferred = true
+}
+
 // update validates values against the config rules, persists them and only
 // then makes them current. Nothing changes unless every value is accepted.
-// A non-empty ifMatch must be the current ETag ("*" matches any). It
-// returns the settings whose value changed, sorted, and the new ETag.
-func (s *SettingsSource) update(ctx context.Context, values map[string]string, ifMatch string) ([]string, string, error) {
+// A non-empty ifMatch must be the current ETag ("*" matches any). It returns
+// an atomic SettingsUpdate captured under s.mu.
+func (s *SettingsSource) update(ctx context.Context, values map[string]string, ifMatch string) (SettingsUpdate, error) {
 	apply := func(d *config.Document) error {
 		for _, k := range slices.Sorted(maps.Keys(values)) {
 			if err := d.Set(settingKeys[k], values[k]); err != nil {
@@ -256,16 +333,16 @@ func (s *SettingsSource) update(ctx context.Context, values map[string]string, i
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.checkMatch(ifMatch); err != nil {
-		return nil, "", err
+		return SettingsUpdate{}, err
 	}
 	for _, k := range slices.Sorted(maps.Keys(values)) {
 		if by, ok := s.pinned[k]; ok && values[k] != s.values[k] {
-			return nil, "", withKind(ErrConfigOverridden, fmt.Errorf("%s is set by %s; reinstall the service with `flats install` to manage it here", k, by))
+			return SettingsUpdate{}, withKind(ErrConfigOverridden, fmt.Errorf("%s is set by %s; reinstall the service with `flats install` to manage it here", k, by))
 		}
 	}
 	prevValues := s.values
 	if err := s.commit(ifMatch, apply); err != nil {
-		return nil, "", err
+		return SettingsUpdate{}, err
 	}
 	var changed []string
 	for _, k := range slices.Sorted(maps.Keys(values)) {
@@ -273,7 +350,13 @@ func (s *SettingsSource) update(ctx context.Context, values map[string]string, i
 			changed = append(changed, k)
 		}
 	}
-	return changed, s.etag(), nil
+	return SettingsUpdate{
+		Settings:             maps.Clone(s.values),
+		Changed:              changed,
+		PendingRestart:       s.pendingRestartLocked(),
+		ApplyOnProviderStart: s.applyOnProviderStartLocked(),
+		ETag:                 s.etag(),
+	}, nil
 }
 
 // checkMatch refuses a conditional change whose ETag is not current. s.mu
@@ -668,6 +751,11 @@ type ConfigView struct {
 func (s *SettingsSource) view() (*ConfigView, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.viewLocked()
+}
+
+// viewLocked builds the ConfigView, or returns nil without a file. s.mu is held.
+func (s *SettingsSource) viewLocked() (*ConfigView, error) {
 	if s.file == nil {
 		return nil, nil
 	}
@@ -692,6 +780,29 @@ func (s *SettingsSource) view() (*ConfigView, error) {
 		v.Sources[k] = src
 	}
 	return v, nil
+}
+
+// SettingsSnapshot is an atomic view of settings, config metadata and restart state.
+type SettingsSnapshot struct {
+	Settings             map[string]string
+	Config               *ConfigView
+	PendingRestart       []string
+	ApplyOnProviderStart []string
+}
+
+func (s *SettingsSource) snapshot() (SettingsSnapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, err := s.viewLocked()
+	if err != nil {
+		return SettingsSnapshot{}, err
+	}
+	return SettingsSnapshot{
+		Settings:             maps.Clone(s.values),
+		Config:               cfg,
+		PendingRestart:       s.pendingRestartLocked(),
+		ApplyOnProviderStart: s.applyOnProviderStartLocked(),
+	}, nil
 }
 
 func (s *Service) setting(key string) string { return s.settings.get(key) }
@@ -763,18 +874,40 @@ func (s *Service) Settings(ctx context.Context) (map[string]string, error) {
 // nil when the settings are not saved to a file.
 func (s *Service) SettingsConfig() (*ConfigView, error) { return s.settings.view() }
 
+// SettingsSnapshot returns settings, config metadata and restart state under
+// one settings lock acquisition.
+func (s *Service) SettingsSnapshot() (SettingsSnapshot, error) { return s.settings.snapshot() }
+
+// BeginPortalAttach snapshots the saved Portal relay settings as the running
+// baseline and clears deferred Portal tracking before constructing the Portal
+// backend.
+func (s *Service) BeginPortalAttach() (map[string]string, bool) {
+	return s.settings.beginPortalAttach()
+}
+
+// CancelPortalAttach restores deferred Portal tracking if a deferred attach
+// fails before a Portal backend is created.
+func (s *Service) CancelPortalAttach() { s.settings.cancelPortalAttach() }
+
 // SettingsUpdate is the result of UpdateSettingsMatch.
 type SettingsUpdate struct {
 	Settings map[string]string
 	// Changed lists the settings whose value changed, sorted.
 	Changed []string
+	// PendingRestart lists editable restart-only settings whose saved value
+	// currently differs from the running process, sorted.
+	PendingRestart []string
+	// ApplyOnProviderStart lists editable restart-only settings that apply when
+	// their provider first turns on because it has not started yet.
+	ApplyOnProviderStart []string
 	// ETag is the new settings ETag ("" without a file).
 	ETag string
 }
 
 // UpdateSettings validates and stores settings. Only the console calls it.
 // Nothing is stored unless every value is valid. The Portal relay settings
-// are read when `flats serve` starts; portal_hide applies at once.
+// are read when `flats serve` starts (or when Portal first turns on);
+// portal_hide and portal_require_auth apply at once.
 func (s *Service) UpdateSettings(ctx context.Context, in map[string]string) (map[string]string, error) {
 	u, err := s.UpdateSettingsMatch(ctx, in, "")
 	return u.Settings, err
@@ -788,7 +921,7 @@ func (s *Service) UpdateSettingsMatch(ctx context.Context, in map[string]string,
 	if err != nil {
 		return SettingsUpdate{}, err
 	}
-	changed, etag, err := s.updateSettingsChecked(ctx, clean, ifMatch)
+	u, err := s.updateSettingsChecked(ctx, clean, ifMatch)
 	if err != nil {
 		if ErrorCategory(err) == "" {
 			// A failed write names config.json's path; keep it in the log.
@@ -797,9 +930,8 @@ func (s *Service) UpdateSettingsMatch(ctx context.Context, in map[string]string,
 		}
 		return SettingsUpdate{}, err
 	}
-	s.applySettingChanges(ctx, changed)
-	all, _ := s.Settings(ctx)
-	return SettingsUpdate{Settings: all, Changed: changed, ETag: etag}, nil
+	s.applySettingChanges(ctx, u.Changed)
+	return u, nil
 }
 
 // applySettingChanges runs the side effects of stored settings whose value
@@ -831,11 +963,11 @@ func (s *Service) applySettingChanges(ctx context.Context, changed []string) {
 // updateSettingsChecked saves clean unless it would leave a board anyone
 // can edit without a disk or revision quota. The check and the save hold
 // publicEditMu, so applying edit cannot pass its own check in between.
-func (s *Service) updateSettingsChecked(ctx context.Context, clean map[string]string, ifMatch string) ([]string, string, error) {
+func (s *Service) updateSettingsChecked(ctx context.Context, clean map[string]string, ifMatch string) (SettingsUpdate, error) {
 	s.publicEditMu.Lock()
 	defer s.publicEditMu.Unlock()
 	if err := s.editQuotaProblems(ctx, clean); err != nil {
-		return nil, "", err
+		return SettingsUpdate{}, err
 	}
 	return s.settings.update(ctx, clean, ifMatch)
 }

@@ -69,7 +69,7 @@ const CONFIG_ROWS = [
 export function mount(main, [section, sub], ctx) {
   const active = section || 'networks';
   const known = SECTIONS.some(([id]) => id === active) && (!sub || active === 'networks');
-  const notice = h('div');
+  const notice = h('div', { role: 'status' });
   const content = h('div', { class: 's-content' }, loading());
   main.appendChild(h('div', { class: 's-shell' },
     h('aside', { class: 's-side' },
@@ -206,9 +206,25 @@ function callout(kind, ...body) {
 // changedNotice tells the operator that config.json changed on disk.
 function changedNotice(cfg) {
   if (!cfg || !cfg.changed_on_disk) return null;
-  return h('div', { class: 'alert alert-warn', role: 'status' },
+  return h('div', { class: 'alert alert-warn' },
     h('strong', { text: 'config.json changed on disk' }),
     h('p', { text: 'Restart Flats to load it. Until then Flats keeps the settings it loaded, and saving here is refused.' }));
+}
+
+// pendingRestartNotice tells the operator that saved settings differ from the
+// running host and wait for a restart.
+function pendingRestartNotice(data) {
+  const keys = (data && data.pending_restart) || [];
+  if (!keys.length) return null;
+  const names = andList(keys.map((k) => LABELS[k] || k));
+  const onDisk = !!(data && data.config && data.config.changed_on_disk);
+  return h('div', { class: 'alert alert-warn', id: 'pending-restart-notice' },
+    h('strong', { text: 'Settings pending restart' }),
+    h('p', { text: onDisk ? `Saved changes to ${names} also await a Flats restart.` : `Saved changes to ${names} apply after Flats restarts.` }));
+}
+
+function settingsNotices(data) {
+  return [changedNotice(data && data.config), pendingRestartNotice(data)];
 }
 
 // withReason disables button when reason is set and shows why. A disabled
@@ -294,7 +310,7 @@ async function loadAll(page, want) {
     fill(page.content, errorPanel(out.settingsError, 'Cannot load settings'));
     return null;
   }
-  fill(page.notice, changedNotice(out.settings.config));
+  fill(page.notice, settingsNotices(out.settings));
   return out;
 }
 
@@ -1279,15 +1295,19 @@ function stagedForm(spec) {
   const cfgKeys = (cfg && cfg.keys) || {};
   const pinned = (cfg && cfg.pinned) || {};
   const custom = !!spec.save;
+  const pendingRestart = new Set(custom ? [] : (data.pending_restart || []));
+  const applyOnRestart = new Set(custom ? [] : (data.apply_on_restart || []));
+  const applyOnProviderStart = new Set(custom ? [] : (data.apply_on_provider_start || []));
   const controls = {}; // key -> { f, input, unit, error, describedBy, row, read(), reset() }
 
   // A Console save reloads both forms; only the form owning a saved field
   // should announce it, leaving the other form's staged changes separate.
   const ownedKeys = new Set(spec.groups.flatMap(([, , , fields]) => fields.map((f) => f.key)));
+  const restartFieldKeys = new Set(spec.groups.flatMap(([, , , fields]) => fields.filter((f) => f.restart).map((f) => f.key)));
   const applied = (spec.saved?.applied || []).filter((key) => ownedKeys.has(key));
   const later = (spec.saved?.restart_required || []).filter((key) => ownedKeys.has(key));
-  const saved = applied.length || later.length ? { applied, restart_required: later } : null;
-  const result = h('div', { class: 's-result', role: 'status' }, savedSummary(spec.scopeSaved ? saved : spec.saved));
+  const saved = applied.length || later.length ? { ...spec.saved, applied, restart_required: later } : null;
+  const result = h('div', { class: 's-result', role: 'status' }, savedSummary(spec.scopeSaved ? saved : spec.saved, data, restartFieldKeys));
   const errorSlot = h('div');
 
   // wire adds the hint, source, pin reason and error to a field.
@@ -1402,7 +1422,14 @@ function stagedForm(spec) {
     const w = wire(f, input, id);
     if (exact) w.describedBy.push(exact.getAttribute('id'));
     input.setAttribute('aria-describedby', w.describedBy.join(' '));
-    const tags = [f.perFlat ? tag('per flat') : null, f.restart ? tag('Applies after restart', 'restart') : null];
+    const isPending = pendingRestart.has(f.key);
+    const isDeferred = applyOnProviderStart.has(f.key);
+    const needsRestart = !!(f.restart || applyOnRestart.has(f.key));
+    const tags = [
+      f.perFlat ? tag('per flat') : null,
+      isPending ? pill('Pending restart', 'busy') : null,
+      isDeferred ? tag('Applies when Portal turns on') : (needsRestart ? tag('Changes apply after restart') : null),
+    ];
     const stacked = ['relays', 'origins', 'text'].includes(kind);
     const r = h('div', { class: 's-row' + (stacked ? ' stack' : ''), id: 'row-' + f.key },
       h('div', { class: 's-row-main' },
@@ -1546,7 +1573,7 @@ function stagedForm(spec) {
       showError(err);
       // The file may have changed on disk; show that without discarding input.
       if (!custom && spec.notice && (err.status === 412 || err.status === 409)) {
-        api.settings().then((d) => fill(spec.notice, changedNotice(d.config))).catch(() => {});
+        api.settings().then((d) => fill(spec.notice, settingsNotices(d))).catch(() => {});
       }
       refreshBar(true);
     }
@@ -1655,15 +1682,23 @@ function sameChanges(a, b) {
   return ka.length === Object.keys(b).length && ka.every((k) => k in b && a[k] === b[k]);
 }
 
-// savedSummary lists what the last save changed: in effect now, or after
-// a restart.
-function savedSummary(res) {
+// savedSummary lists what the last save changed: in effect now, when Portal
+// turns on, matching the running host, or after a restart.
+function savedSummary(res, data, restartFieldKeys) {
   if (!res) return null;
   const applied = res.applied || [];
   const later = res.restart_required || [];
   if (!applied.length && !later.length) return h('p', { class: 'muted', text: 'Saved. No value changed.' });
+  const deferred = new Set(Array.isArray(res.apply_on_provider_start) ? res.apply_on_provider_start : ((data && data.apply_on_provider_start) || []));
+  const onRestart = new Set([...((data && data.apply_on_restart) || []), ...(restartFieldKeys || [])]);
+  const appliedText = (k) => {
+    const label = LABELS[k] || k;
+    if (deferred.has(k)) return `${label}: saved, applies when Portal turns on.`;
+    if (onRestart.has(k)) return `${label}: saved, matches the running host.`;
+    return `${label}: saved, applied now.`;
+  };
   return callout('ok', h('ul', { class: 'compact saved-list' },
-    applied.map((k) => h('li', { text: `${LABELS[k] || k}: saved, applied now.` })),
+    applied.map((k) => h('li', { text: appliedText(k) })),
     later.map((k) => h('li', { text: `${LABELS[k] || k}: saved, applies after Flats restarts.` }))));
 }
 

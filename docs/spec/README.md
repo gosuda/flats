@@ -60,6 +60,7 @@ list.
 | [Host backup](host-backup.md) | implemented | `flats backup --out` copies a running or stopped host into a directory with a manifest, and `flats backup --verify` checks such a copy: databases as snapshots, write-once blobs in two passes, coherence of the outbox databases of documents, boards and notebooks with `flats.db`, and a self-check that fails to be run again |
 | [Portal sign-in](portal-sign-in.md) | implemented | Sign-in for each flat on its Portal route through the gate of the Portal SDK: `oidc` or `credential` with an allowlist that the operator approves, a sealed OIDC client secret, access links, the headers of the visitor for flat code, and no other public provider while sign-in is on |
 | [Portal require_auth](portal-require-auth.md) | implemented | The host setting `portal.require_auth`: while it is on, Portal serves a flat only when the flat has sign-in, a flat that Portal served without sign-in stops when the setting turns on, and the refusal shows as an `unavailable` endpoint in the flat view and the console, and as a note and a list of refused flats in `flats status` |
+| [Settings pending restart](settings-pending-restart.md) | implemented | Distinguish editable settings awaiting a host restart (`pending_restart`) from static restart-role tags in the settings API and console UI |
 
 ## Where the technical designs live
 

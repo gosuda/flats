@@ -49,6 +49,9 @@ type ConfigReload struct {
 	Applied []string
 	// Periodic lists the changed settings that govern their next occasion.
 	Periodic []string
+	// OnProviderStart lists changed config.json keys that apply when their
+	// provider turns on (or at the next start) because it has not started yet.
+	OnProviderStart []string
 	// AwaitRestart lists the changed config.json keys only the next start
 	// applies.
 	AwaitRestart []string
@@ -146,7 +149,11 @@ func (s *SettingsSource) reload() (*ConfigReload, error) {
 			continue
 		}
 		if lookupString(newPlain, key) != lookupString(oldPlain, key) {
-			rep.AwaitRestart = append(rep.AwaitRestart, key)
+			if s.portalDeferred && slices.Contains(portalRestartConfigKeys, key) {
+				rep.OnProviderStart = append(rep.OnProviderStart, key)
+			} else {
+				rep.AwaitRestart = append(rep.AwaitRestart, key)
+			}
 		}
 	}
 

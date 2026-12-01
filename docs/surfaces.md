@@ -248,14 +248,22 @@ the revocation of Portal sign-in take effect immediately.
   persisted. When usage cannot be read, `stats` omits `usage` and still
   returns page views.
 - **Settings.** `GET settings` returns the settings, defaults,
-  `apply_on_restart` and `config` (mode, ETag, `changed_on_disk`, read-only
-  host, network, `proxy.addr` and credential values without paths, per-key
-  sources and flag pins). `proxy_url_template` is one of the settings, so only
-  the console can change it, and so are `portal_hide` and `portal_require_auth`,
-  which apply at once. `PUT settings` saves to `config.json` and returns `applied` and
-  `restart_required`. Changes send `If-Match`; 412 means `config.json` changed
-  or the page is stale, and 409 means a flag of a service started without
-  `--config` pins the key.
+  `apply_on_restart`, `pending_restart` (sorted editable restart-only settings
+  whose saved value currently differs from the running host, `[]` when none),
+  `apply_on_provider_start` (the Portal relay settings while Portal has not
+  started in this process yet, `[]` afterwards) and `config` (mode, ETag,
+  `changed_on_disk`, read-only host, network, `proxy.addr` and credential values
+  without paths, per-key sources and flag pins). `proxy_url_template` is one of
+  the settings, so only the console can change it, and so are `portal_hide` and
+  `portal_require_auth`, which apply at once. `PUT settings` saves to
+  `config.json` and returns `applied`, `restart_required`, `pending_restart`
+  and `apply_on_provider_start` (all JSON arrays). A changed restart-only
+  setting enters `restart_required` only when it is in `pending_restart` after
+  the save; reverting a restart-only setting to the running host's value, or
+  saving Portal relay settings before Portal first starts in this process, puts
+  the key in `applied` instead. Changes send `If-Match`; 412 means `config.json`
+  changed or the page is stale, and 409 means a flag of a service started
+  without `--config` pins the key.
 
 ### Experiments routes
 
