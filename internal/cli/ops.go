@@ -593,18 +593,25 @@ func (a *app) mcpConfig(args []string) error {
 	// (--mcp-config), codex-cli 0.160.0 (mcp_servers.flats.url plus
 	// default_tools_approval_mode) and cursor-agent 2026.10.01 (.cursor/mcp.json)
 	// each deployed a flat over this endpoint.
+	// Verified 2026-12-01 with agy 1.5.20: `agy mcp add` writes
+	// mcpServers.flats.serverUrl to ~/.gemini/config/mcp_config.json and both
+	// the plugin and direct routes reach the host over MCP (not part of
+	// scripts/agent-gate.sh).
 	endpoint := strings.TrimRight(a.url, "/") + "/mcp"
 	claude := fmt.Sprintf("claude mcp add --transport http flats %s", endpoint)
 	codexCmd := fmt.Sprintf("codex mcp add flats --url %s", endpoint)
 	codexTOML := fmt.Sprintf("[mcp_servers.flats]\nurl = %q\n# needed for `codex exec`; interactive sessions can prompt instead\ndefault_tools_approval_mode = \"approve\"\n", endpoint)
 	cursor, _ := json.MarshalIndent(map[string]any{"mcpServers": map[string]any{"flats": map[string]string{"url": endpoint}}}, "", "  ")
+	antigravityCmd := fmt.Sprintf("agy mcp add flats %s", endpoint)
+	antigravity, _ := json.MarshalIndent(map[string]any{"mcpServers": map[string]any{"flats": map[string]string{"serverUrl": endpoint}}}, "", "  ")
 
 	if a.jsonOut {
 		a.writeJSON(map[string]any{
-			"url":    endpoint,
-			"claude": map[string]string{"command": claude},
-			"codex":  map[string]string{"command": codexCmd, "file": "~/.codex/config.toml", "toml": codexTOML},
-			"cursor": map[string]any{"file": ".cursor/mcp.json (project) or ~/.cursor/mcp.json (global)", "json": json.RawMessage(cursor)},
+			"url":         endpoint,
+			"claude":      map[string]string{"command": claude},
+			"codex":       map[string]string{"command": codexCmd, "file": "~/.codex/config.toml", "toml": codexTOML},
+			"cursor":      map[string]any{"file": ".cursor/mcp.json (project) or ~/.cursor/mcp.json (global)", "json": json.RawMessage(cursor)},
+			"antigravity": map[string]any{"command": antigravityCmd, "file": "~/.gemini/config/mcp_config.json (global) or .agents/mcp_config.json (workspace)", "json": json.RawMessage(antigravity)},
 		})
 		return nil
 	}
@@ -628,11 +635,18 @@ Codex (~/.codex/config.toml):
 
 Cursor (.cursor/mcp.json in a project, or ~/.cursor/mcp.json for all projects):
 %s
-`, endpoint, claude, indent(codexTOML, "  "), codexCmd, indent(string(cursor)+"\n", "  "))
-	fmt.Fprint(a.out, "\nThe Flats plugin for these clients runs `flats mcp` instead; choose its host with `flats connect <url>`.\n"+
+
+Antigravity (~/.gemini/config/mcp_config.json for all projects, or .agents/mcp_config.json in a workspace):
+  %s
+  or in mcp_config.json:
+%s
+`, endpoint, claude, indent(codexTOML, "  "), codexCmd, indent(string(cursor)+"\n", "  "), antigravityCmd, indent(string(antigravity)+"\n", "  "))
+	fmt.Fprint(a.out, "\nThe Flats plugin for these clients runs `flats mcp` instead of the direct setup above; choose its host with `flats connect <url>`.\n"+
+		"Use either the plugin or the direct registration, not both (in Antigravity, both register `flats_flats` and `flats`).\n"+
 		"The plugin needs the flats CLI on the agent's PATH. The person who sets up the agent client installs it with:\n"+
 		"  claude plugin marketplace add gosuda/flats && claude plugin install flats@flats\n"+
 		"  codex plugin marketplace add gosuda/flats && codex plugin add flats@flats\n"+
+		"  agy plugin install https://github.com/gosuda/flats\n"+
 		"For Cursor, see https://github.com/gosuda/flats/blob/main/docs/agents.md#plugin\n")
 	if !isLoopbackURL(a.url) {
 		fmt.Fprintln(a.out, "\nNote: save_draft_from_dir only works for agents on the Flats host (loopback URL).")

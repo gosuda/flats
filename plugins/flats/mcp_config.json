@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "flats": { "command": "flats", "args": ["mcp"] }
+  }
+}

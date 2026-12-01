@@ -731,9 +731,10 @@ publishing: they run once saved.
   (`portal.require_auth`, which applies at once). Console: the console's addresses on
   every network, the address for links, external reverse-proxy origins and the
   read-only host values. Limits:
-  storage, history and traffic. Agents: setup for Claude Code, Codex and Cursor
-  (the plugin, or the MCP address registered directly), the CLI, how to check the
-  connection, and what the agent tools cannot do (the console itself is not
+  storage, history and traffic. Agents: setup for Claude Code, Codex, Cursor and
+  Antigravity (the plugin, or the MCP address registered directly), the CLI, how
+  to check the connection, and what the agent tools cannot do (the console itself
+  is not
   authenticated yet); while Autopilot is on, an "Autopilot on" pill, an
   introduction that names the exception, a "What agents can decide" group with
   the allowed operations and a link to Experiments, and "Decide other requests"
