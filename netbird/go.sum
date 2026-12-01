@@ -479,8 +479,8 @@ github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674 h1:JeSE6pjso5T
 github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674/go.mod h1:r4w70xmWCQKmi1ONH4KIaBptdivuRPyosB9RmPlGEwA=
 github.com/gosuda/keyless_tls v0.0.6 h1:niPt5ddl2vkgKG9brKY27JdqVrWz5D+JbBVzNdh6PAA=
 github.com/gosuda/keyless_tls v0.0.6/go.mod h1:KPiEp3LW8odCdj+0Bq0waS56ch5+wegCSwaRwFk1wJs=
-github.com/gosuda/portal-tunnel/v2 v2.8.1-0.20261201100626-1c134bc821a6 h1:dZ4pBvMJsZDs81iWz3/PJcdCf7Pf1784FtG4DcHr87Q=
-github.com/gosuda/portal-tunnel/v2 v2.8.1-0.20261201100626-1c134bc821a6/go.mod h1:ven+XB0yPSuVgb3Lb5q5uGn91MRS+OBUgoYrWJQlIO4=
+github.com/gosuda/portal-tunnel/v2 v2.8.1-0.20261201104949-f51a7c83d7fe h1:/J5iPvET0mr/bwkcKaRSA7Uv9kN3z1iWHTFlOJ3EcwQ=
+github.com/gosuda/portal-tunnel/v2 v2.8.1-0.20261201104949-f51a7c83d7fe/go.mod h1:e08zpAcBwE3ye87zAZEE0VVUlk4sbnAMaKKld301h0E=
 github.com/grafana/pyroscope-go v1.4.2 h1:0LW5HrUJXgGr9zF5gITP/HaFXN9/LsMiwlgVJAK75l0=
 github.com/grafana/pyroscope-go v1.4.2/go.mod h1:Ej13Jr05rRJrjWvrrFhfh6gGYXtfibuukOs3Tl3Y7QQ=
 github.com/grafana/pyroscope-go/godeltaprof v0.1.11 h1:el5LYpXissAiCKZ5/6yjlr6mhYVV6Cp5lahTocxraXM=
@@ -861,8 +861,8 @@ github.com/prometheus/procfs v0.22.0 h1:6q9+/JL9IKAPbCmBrv9n5O5Ty3NKnciV5X7YGw0o
 github.com/prometheus/procfs v0.22.0/go.mod h1:CvmFr/GVhIjIvWJZW3tgkODBQMRIf0EyWMQLHCHab58=
 github.com/quic-go/go-ossfuzz-seeds v0.1.0 h1:APacT+iIaNF6fd8AGEiN3bT/Jtkd2jz4v4TzM7MFjy0=
 github.com/quic-go/go-ossfuzz-seeds v0.1.0/go.mod h1:3IOHRbJIc+L6YKMwfDtJAM9Vj9k0YY4muhuyUYk5tbk=
-github.com/quic-go/quic-go v0.64.0 h1:dlUpiyp9+7UrbbuhLvV7CJ9F8uoZxXf/vi2h8tkuuoA=
-github.com/quic-go/quic-go v0.64.0/go.mod h1:RAro2j2yN9a9EiPACLHT9IB2NXCvGQmmo/alT0yYI0w=
+github.com/quic-go/quic-go v0.64.1 h1:BCNTP+6x6++OPKrGST2FR3f1tycx8O3QOA3QQv09g70=
+github.com/quic-go/quic-go v0.64.1/go.mod h1:RAro2j2yN9a9EiPACLHT9IB2NXCvGQmmo/alT0yYI0w=
 github.com/rcrowley/go-metrics v0.0.0-20250401214520-65e299d6c5c9 h1:bsUq1dX0N8AOIL7EB/X911+m4EHsnWEHeJ0c+3TTBrg=
 github.com/rcrowley/go-metrics v0.0.0-20250401214520-65e299d6c5c9/go.mod h1:bCqnVzQkZxMG4s8nGwiZ5l3QUCyqpo9Y+/ZMZ9VjZe4=
 github.com/redis/go-redis/v9 v9.7.3 h1:YpPyAayJV+XErNsatSElgRZZVCwXX9QzkKYNvO7x0wM=
