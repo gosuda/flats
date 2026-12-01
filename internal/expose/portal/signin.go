@@ -177,11 +177,11 @@ func gateConfig(e *entry, g core.SignInGate) appauth.Config {
 func publicHosts(e *entry) []appauth.PublicHost {
 	var hosts []appauth.PublicHost
 	for _, s := range e.exp.Relays() {
-		if s.PublicURL != "" {
+		if s.PublicURL != "" && s.PublicURL != s.AliasURL {
 			hosts = append(hosts, appauth.PublicHost{URL: s.PublicURL})
 		}
 		if s.AliasURL != "" {
-			hosts = append(hosts, appauth.PublicHost{URL: s.AliasURL, Since: s.AliasSince})
+			hosts = append(hosts, appauth.PublicHost{URL: s.AliasURL, Epoch: s.AliasEpoch, Since: s.AliasSince})
 		}
 	}
 	return hosts
@@ -385,6 +385,9 @@ func (n *Net) RenewPortalIdentity(ctx context.Context, slug string) (string, boo
 	e := n.entry(slug)
 	if e == nil {
 		return path, true, nil
+	}
+	if id.Name == "" {
+		id.Name = e.id.Name
 	}
 	e.id = id
 	e.gate.kept = true
