@@ -8,7 +8,7 @@ require (
 	github.com/go-openapi/runtime v0.33.5
 	github.com/go-openapi/strfmt v0.27.4
 	github.com/google/jsonschema-go v0.4.3
-	github.com/gosuda/portal-tunnel/v2 v2.7.4
+	github.com/gosuda/portal-tunnel/v2 v2.8.1-0.20261201100626-1c134bc821a6
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/oesni/libtunnel v0.0.0-20261011195643-61501adfbebe
 	github.com/openziti/sdk-golang v1.8.4
@@ -119,6 +119,7 @@ require (
 	github.com/mgutz/ansi v0.0.0-20200706080929-d51e80ef957d // indirect
 	github.com/michaelquigley/df v0.3.2 // indirect
 	github.com/michaelquigley/pfxlog v0.6.10 // indirect
+	github.com/miekg/dns v1.1.73 // indirect
 	github.com/miekg/pkcs11 v1.1.2 // indirect
 	github.com/mitchellh/go-homedir v1.1.0 // indirect
 	github.com/mitchellh/go-ps v1.0.0 // indirect

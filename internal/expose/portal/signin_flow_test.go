@@ -384,6 +384,9 @@ func passesGateOfFile(t *testing.T, path, host, subject string, with func(*http.
 	if err != nil {
 		t.Fatal(err)
 	}
+	if id.Name == "" {
+		id.Name = strings.TrimSuffix(filepath.Base(path), ".json")
+	}
 	g, err := appauth.New(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), id, appauth.Config{Provider: "credential", Allow: []string{subject}})
 	if err != nil {
 		t.Fatal(err)

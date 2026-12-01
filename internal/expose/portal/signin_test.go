@@ -398,6 +398,9 @@ func TestSignInKeepsTheTokenSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if stored.Name == "" {
+		stored.Name = "app"
+	}
 	cred, err := appauth.IssueCredential(stored, testHost, "guest", time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
@@ -619,6 +622,24 @@ func TestSignInPublicHosts(t *testing.T) {
 	a.AliasSince = time.Now().Add(time.Second)
 	f.set(a, b)
 	wantLogin(t, alias, "/a")
+
+	// Portal v2.8.0 keyless relays return PublicURL == AliasURL with an AliasEpoch.
+	// publicHosts must emit one entry carrying AliasEpoch (not an epoch-less duplicate)
+	// so changing the relay alias epoch invalidates sessions from the earlier hold.
+	c := sdk.RelayStatus{RelayURL: "https://c.test", PublicURL: "https://app.c.test", AliasURL: "https://app.c.test", AliasEpoch: "epoch-1", AliasSince: held, State: sdk.RelayReady}
+	f.set(c)
+	if got := publicHosts(n.entry("app")); !slices.Equal(got, []appauth.PublicHost{{URL: c.AliasURL, Epoch: "epoch-1", Since: held}}) {
+		t.Fatalf("PublicHosts (keyless v2.8) = %+v", got)
+	}
+	aliasC := NewTestVisitor(f.Addr().String(), "app.c.test")
+	cred, _ = appauth.IssueCredential(n.entry("app").id, "app.c.test", "guest", time.Now().Add(time.Hour))
+	if code := aliasC.Redeem(t, cred); code != http.StatusOK {
+		t.Fatalf("redeem on v2.8 alias = %d", code)
+	}
+	wantFlat(t, aliasC, "/c", "flat /c")
+	c.AliasEpoch = "epoch-2"
+	f.set(c)
+	wantLogin(t, aliasC, "/c")
 }
 
 func TestSignInEndpointPaths(t *testing.T) {
@@ -776,6 +797,9 @@ func TestRenewPortalIdentityWithAFailedFolderSync(t *testing.T) {
 	stored, err := identity.Parse(raw)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if stored.Name == "" {
+		stored.Name = "app"
 	}
 	cred, err := appauth.IssueCredential(stored, testHost, "guest", time.Now().Add(time.Hour))
 	if err != nil {
