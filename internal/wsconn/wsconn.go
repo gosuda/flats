@@ -52,8 +52,9 @@ const (
 
 const (
 	handshakeTimeout = 5 * time.Second
-	// closeGrace bounds how long a closing connection may take to send its
-	// close frame to a peer that stopped reading.
+	// closeGrace bounds how long Close may keep the connection: sending the
+	// queued messages and the close frame to a peer that stopped reading, and
+	// waiting for the peer's close frame or end of stream after it.
 	closeGrace = 2 * time.Second
 )
 
@@ -100,10 +101,18 @@ type Options struct {
 
 // Conn is one WebSocket connection (server or client side).
 type Conn struct {
-	c               net.Conn
-	br              *bufio.Reader
-	client          bool          // client frames are masked
-	readBroken      bool          // a read failed other than by an idle timeout; only the reader touches it
+	c      net.Conn
+	br     *bufio.Reader
+	client bool // client frames are masked
+	// rsem is the read lock, a one-slot semaphore held by ReadMessage, and
+	// by Close while it waits for the peer: one reader at a time. A
+	// ReadMessage that waits for it gives up when Close is called.
+	rsem            chan struct{}
+	readBroken      bool          // a read failed other than by an idle timeout; written under rsem
+	peerClosed      bool          // a close frame from the peer was read; under rsem
+	cut             *cutFrame     // a frame Close's deadline cut, for linger; under rsem
+	beforeReadLock  func()        // tests only: runs between ReadMessage's checks and its lock
+	grace           time.Duration // closeGrace; tests lengthen or shorten it
 	readIdleTimeout time.Duration // 0: no read deadline
 	pingInterval    time.Duration // 0: the writer sends no pings
 	writeTimeout    time.Duration // the deadline of each frame write
@@ -126,6 +135,8 @@ func newConn(c net.Conn, br *bufio.Reader, client bool) *Conn {
 	ws := &Conn{c: c, br: br, client: client, sendQ: make(chan string, 256), done: make(chan struct{}), gone: make(chan struct{}), writerDone: make(chan struct{})}
 	ws.budget.limit.Store(DefaultQueuedBytes)
 	ws.writeTimeout = DefaultWriteTimeout
+	ws.grace = closeGrace
+	ws.rsem = make(chan struct{}, 1)
 	return ws
 }
 
@@ -239,6 +250,10 @@ func (e *CloseError) Error() string {
 // timeout between messages: the reader's position in the stream is lost.
 var errReadBroken = errors.New("websocket: an earlier read failed; the connection cannot continue")
 
+// errClosed is returned by ReadMessage once Close has been called. It wraps
+// nothing, so the deadline Close sets is never taken for an idle peer.
+var errClosed = errors.New("websocket: closed by this side")
+
 // frameBufs recycles frame payload buffers. Payloads never escape a
 // ReadMessage call as owned memory: control frames are answered or
 // summarized internally, fragments are appended into the message, and a
@@ -273,15 +288,39 @@ func putFrameBuf(bp *[]byte) {
 // consumed, so the caller can tell a timeout between frames (nothing lost)
 // from one inside a frame. The payload comes from the buffer pool; the
 // caller owns returning bp once it stops aliasing payload.
+//
+// When the deadline that Close sets ends the read inside a frame, readFrame
+// records what it read of the frame in ws.cut and returns errCut, so the
+// owner hears of the close at once and linger finishes the frame.
 func (ws *Conn) readFrame(max int) (fin bool, op byte, bp *[]byte, payload []byte, started bool, err error) {
-	var h [2]byte
+	var h [14]byte // the header as read so far
+	hn := 0
+	// read fills p, the next part of the frame; isPayload tells whether p is
+	// the payload rather than header bytes.
+	read := func(p []byte, isPayload bool) error {
+		n, err := ws.readFull(p)
+		if err == errCut {
+			c := &cutFrame{hdr: h, hn: hn}
+			if isPayload {
+				c.read = uint64(n)
+				if op >= OpClose {
+					c.cn = copy(c.ctrl[:], p[:n])
+				}
+			} else {
+				c.hn += n
+			}
+			ws.cut = c
+		}
+		return err
+	}
 	if h[0], err = ws.br.ReadByte(); err != nil {
 		return
 	}
-	started = true
-	if h[1], err = ws.br.ReadByte(); err != nil {
+	started, hn = true, 1
+	if err = read(h[1:2], false); err != nil {
 		return
 	}
+	hn = 2
 	fin = h[0]&0x80 != 0
 	if h[0]&0x70 != 0 {
 		return false, 0, nil, nil, true, &CloseError{1002, "reserved bits set"}
@@ -294,32 +333,44 @@ func (ws *Conn) readFrame(max int) (fin bool, op byte, bp *[]byte, payload []byt
 	l := uint64(h[1] & 0x7F)
 	switch l {
 	case 126:
-		var b [2]byte
-		if _, err = io.ReadFull(ws.br, b[:]); err != nil {
+		if err = read(h[2:4], false); err != nil {
 			return
 		}
-		l = uint64(binary.BigEndian.Uint16(b[:]))
+		hn = 4
+		l = uint64(binary.BigEndian.Uint16(h[2:4]))
 	case 127:
-		var b [8]byte
-		if _, err = io.ReadFull(ws.br, b[:]); err != nil {
+		if err = read(h[2:10], false); err != nil {
 			return
 		}
-		l = binary.BigEndian.Uint64(b[:])
+		hn = 10
+		l = binary.BigEndian.Uint64(h[2:10])
 	}
 	if op >= OpClose && (l > 125 || !fin) {
 		return false, 0, nil, nil, true, &CloseError{1002, "bad control frame"}
 	}
-	if l > uint64(max) {
+	if l > uint64(max) && !ws.closed.Load() {
 		return false, 0, nil, nil, true, &CloseError{1009, "message too big"}
 	}
 	var key [4]byte
 	if masked {
-		if _, err = io.ReadFull(ws.br, key[:]); err != nil {
+		if err = read(h[hn:hn+4], false); err != nil {
 			return
 		}
+		copy(key[:], h[hn:hn+4])
+		hn += 4
+	}
+	if l > uint64(max) && op < OpClose {
+		// After Close a data frame over the limit is discarded, not refused,
+		// so the stream stays at a frame boundary for the wait. A control
+		// frame is at most 125 bytes and is read whatever max is.
+		d, err := ws.discard(l)
+		if err == errCut {
+			ws.cut = &cutFrame{hdr: h, hn: hn, read: d}
+		}
+		return fin, op, nil, nil, true, err
 	}
 	bp, payload = getFrameBuf(int(l))
-	if _, err = io.ReadFull(ws.br, payload); err != nil {
+	if err = read(payload, true); err != nil {
 		return
 	}
 	if masked {
@@ -330,9 +381,65 @@ func (ws *Conn) readFrame(max int) (fin bool, op byte, bp *[]byte, payload []byt
 	return
 }
 
+// errCut reports that the deadline Close sets ended a read inside a frame;
+// ws.cut then holds what was read of the frame.
+var errCut = errors.New("websocket: Close ended a read inside a frame")
+
+// cutFrame is the part of a frame read before Close's deadline ended the
+// read: the header bytes, the payload bytes already consumed and, for a
+// control frame, those bytes still masked.
+type cutFrame struct {
+	hdr  [14]byte
+	hn   int
+	read uint64
+	ctrl [125]byte
+	cn   int
+}
+
+// readFull fills p from the stream and returns how much it read. A timeout
+// after Close is errCut; the caller records the frame for linger.
+func (ws *Conn) readFull(p []byte) (int, error) {
+	got := 0
+	for got < len(p) {
+		n, err := ws.br.Read(p[got:])
+		got += n
+		if err != nil && got < len(p) {
+			return got, ws.cutOr(err)
+		}
+	}
+	return got, nil
+}
+
+// discard skips n bytes of the stream and returns how many it skipped,
+// stopping like readFull.
+func (ws *Conn) discard(n uint64) (uint64, error) {
+	var skipped uint64
+	for skipped < n {
+		d, err := ws.br.Discard(int(min(n-skipped, 1<<30)))
+		skipped += uint64(d)
+		if err != nil && skipped < n {
+			return skipped, ws.cutOr(err)
+		}
+	}
+	return skipped, nil
+}
+
+// cutOr returns errCut for a timeout after Close, and err otherwise.
+func (ws *Conn) cutOr(err error) error {
+	if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() && ws.closed.Load() {
+		return errCut
+	}
+	return err
+}
+
 // ReadMessage returns the next data message of at most max bytes (max must
 // be positive), answering pings. A close frame, or a message or frame over
 // max (code 1009), is returned as *CloseError. Only one goroutine may read.
+//
+// Once Close has been called, ReadMessage returns no message. A call in
+// progress returns errClosed when the close frame has been sent, or at the
+// next data or close frame, whichever comes first, and later calls return it
+// at once.
 //
 // A read deadline that expires between messages loses nothing: no byte of a
 // data frame has been read, and any control frames before it were handled
@@ -354,6 +461,18 @@ func (ws *Conn) ReadMessage(max int) (string, error) {
 	if ws.readBroken {
 		return "", errReadBroken
 	}
+	if ws.closed.Load() {
+		return "", errClosed
+	}
+	if ws.beforeReadLock != nil {
+		ws.beforeReadLock()
+	}
+	select {
+	case ws.rsem <- struct{}{}:
+		defer func() { <-ws.rsem }()
+	case <-ws.done: // Close began; its wait may hold the lock for the grace
+		return "", errClosed
+	}
 	msg, idle, err := ws.readMessage(max)
 	if err != nil && !idle {
 		ws.readBroken = true
@@ -364,8 +483,9 @@ func (ws *Conn) ReadMessage(max int) (string, error) {
 	return msg, err
 }
 
-// readMessage reports idle for a timeout that arrived between messages, the
-// only read error after which reading can continue.
+// readMessage reports idle when the read ended where a later reader can go
+// on at a frame boundary: a timeout between messages, or errClosed after
+// Close when no frame was left part way or the part read is in ws.cut.
 //
 // Frame buffers come from the pool and every payload is consumed here, so
 // each slot returns to the pool: control frames immediately, fragment
@@ -379,16 +499,31 @@ func (ws *Conn) readMessage(max int) (string, bool, error) {
 	var msg []byte     // message under assembly; starts as the first frame's pooled buffer
 	var msgBuf *[]byte // that buffer's pool slot, returned once msg is copied out
 	inMsg := false
+	closed := func() (string, bool, error) {
+		if msgBuf != nil {
+			putFrameBuf(msgBuf)
+		}
+		return "", true, errClosed
+	}
 	for {
+		if ws.closed.Load() {
+			return closed()
+		}
 		// Re-arm after each completed frame, including ping/pong keepalives.
 		// A stalled or partial frame still has one finite read deadline.
 		if ws.readIdleTimeout > 0 {
 			if err := ws.c.SetReadDeadline(time.Now().Add(ws.readIdleTimeout)); err != nil {
 				return "", false, err
 			}
+			if ws.closed.Load() { // Close's deadline may have come before this one
+				return closed()
+			}
 		}
 		fin, op, bp, p, started, err := ws.readFrame(max)
 		if err != nil {
+			if ws.closed.Load() {
+				return "", !started || err == errCut, errClosed
+			}
 			if ne, ok := errors.AsType[net.Error](err); !ok || !ne.Timeout() {
 				return "", false, err
 			}
@@ -412,7 +547,19 @@ func (ws *Conn) readMessage(max int) (string, bool, error) {
 				reason = string(p[2:])
 			}
 			putFrameBuf(bp)
+			ws.peerClosed = true
+			if ws.closed.Load() {
+				return closed()
+			}
 			return "", false, &CloseError{code, reason}
+		}
+		if ws.closed.Load() { // a data frame that arrived after Close is discarded
+			if bp != nil {
+				putFrameBuf(bp)
+			}
+			return closed()
+		}
+		switch op {
 		case OpText, OpBinary:
 			if inMsg {
 				return "", false, &CloseError{1002, "unexpected data frame"}
@@ -580,10 +727,11 @@ func (ws *Conn) Send(text string) error {
 	}
 }
 
-// Close sends a close frame after the queued messages (best effort) and
-// closes the connection, once; code 1006 closes without a close frame. It
-// never blocks, since the writer may be stuck on a peer that stopped
-// reading. Done is closed when the connection is closed.
+// Close sends a close frame after the queued messages (best effort), waits
+// for the peer's close frame or end of stream, and closes the connection,
+// once; code 1006 closes at once without a close frame. It never blocks.
+// The whole close takes at most closeGrace. Done is closed when the
+// connection is closed.
 func (ws *Conn) Close(code int, reason string) {
 	if len(reason) > 123 {
 		end := 123
@@ -600,18 +748,126 @@ func (ws *Conn) Close(code int, reason string) {
 		ws.qmu.Unlock()
 		go func() {
 			defer close(ws.gone)
-			t := time.AfterFunc(closeGrace, func() { ws.c.Close() }) // unblocks a stuck writer
+			t := time.AfterFunc(ws.grace, func() { ws.c.Close() }) // unblocks a stuck writer or a silent peer
 			defer t.Stop()
 			if code != 1006 {
 				<-ws.writerDone
 				p := make([]byte, 2, 125)
 				binary.BigEndian.PutUint16(p, uint16(code))
 				p = append(p, reason...)
-				ws.WriteFrame(OpClose, p)
+				if ws.WriteFrame(OpClose, p) == nil {
+					ws.linger()
+				}
 			}
 			ws.c.Close()
 		}()
 	})
+}
+
+// linger waits, after this side's close frame, for the peer's close frame
+// or the end of its stream (RFC 6455 sections 1.4, 5.5.1 and 7.1.1). It
+// discards data frames and pongs and answers pings; the close grace timer
+// bounds it. Both directions stay open meanwhile, so a relay between the
+// peers can still deliver its writes and the close frame. It returns at once
+// when the owner's reader already read the peer's close frame. After a read
+// that failed by itself the stream position is lost, so it discards bytes
+// without reading them as frames until the end of the stream (section 7.1.7).
+func (ws *Conn) linger() {
+	ws.c.SetReadDeadline(time.Now()) // a ReadMessage in progress returns
+	ws.rsem <- struct{}{}
+	defer func() { <-ws.rsem }()
+	if ws.peerClosed {
+		return
+	}
+	ws.c.SetReadDeadline(time.Time{}) // the close grace bounds the rest
+	if ws.readBroken {
+		io.Copy(io.Discard, ws.br)
+		return
+	}
+	cut := ws.cut // a frame the owner's read left part way
+	ws.cut = nil
+	for {
+		op, bp, p, err := ws.skipFrame(cut)
+		cut = nil
+		if err == nil && op == OpPing {
+			ws.WriteFrame(OpPong, p)
+		}
+		if bp != nil {
+			putFrameBuf(bp)
+		}
+		if err != nil || op == OpClose {
+			return
+		}
+	}
+}
+
+// skipFrame reads one frame, or the rest of the frame cut describes, and
+// discards a data frame's payload. A control frame's payload (at most 125
+// bytes, unmasked) comes back in a pooled buffer for a pong; the caller
+// returns bp. It checks only a control frame's length: it only finds where
+// frames end, so a frame that breaks the masking, reserved-bit or
+// fragmentation rules is still handled as the kind its opcode names.
+func (ws *Conn) skipFrame(cut *cutFrame) (op byte, bp *[]byte, payload []byte, err error) {
+	var h [14]byte
+	hn, read, prefix := 0, uint64(0), []byte(nil)
+	if cut != nil {
+		h, hn, read, prefix = cut.hdr, cut.hn, cut.read, cut.ctrl[:cut.cn]
+	}
+	need := func(n int) error {
+		if hn >= n {
+			return nil
+		}
+		_, err := io.ReadFull(ws.br, h[hn:n])
+		hn = n
+		return err
+	}
+	if err = need(2); err != nil {
+		return
+	}
+	op = h[0] & 0x0F
+	l, off := uint64(h[1]&0x7F), 2
+	switch l {
+	case 126:
+		if err = need(4); err != nil {
+			return
+		}
+		l, off = uint64(binary.BigEndian.Uint16(h[2:4])), 4
+	case 127:
+		if err = need(10); err != nil {
+			return
+		}
+		l, off = binary.BigEndian.Uint64(h[2:10]), 10
+	}
+	masked := h[1]&0x80 != 0
+	if masked {
+		if err = need(off + 4); err != nil {
+			return
+		}
+	}
+	if op >= OpClose {
+		if l > 125 {
+			return op, nil, nil, errors.New("websocket: bad control frame")
+		}
+		bp, payload = getFrameBuf(int(l))
+		copy(payload, prefix)
+		if _, err = io.ReadFull(ws.br, payload[len(prefix):]); err != nil {
+			return
+		}
+		if masked {
+			for i := range payload {
+				payload[i] ^= h[off+i&3]
+			}
+		}
+		return
+	}
+	for l -= read; l > 0; {
+		n := int(min(l, 1<<30))
+		if _, err = ws.br.Discard(n); err != nil {
+			return
+		}
+		l -= uint64(n)
+	}
+	return
 }
 
 // Abort closes the transport immediately, discarding queued messages. Unlike

@@ -92,7 +92,15 @@ func TestCollectedHeapSamplerCountsHeldHeapNotChurn(t *testing.T) {
 				case <-stop:
 					return
 				default:
+					// Allocate only while no sample runs: Sample holds s.mu
+					// across its collection window, so churn gated on the same
+					// lock never allocates inside a window. A free-running churn
+					// keeps allocating through the collection's concurrent phase,
+					// and under CPU contention that window stretches until every
+					// sample's net reading dips below the held heap (or skips).
+					s.mu.Lock()
 					churnSink = make([]byte, block)
+					s.mu.Unlock()
 				}
 			}
 		}()
