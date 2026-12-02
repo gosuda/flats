@@ -609,6 +609,18 @@ func TestCursorRule(t *testing.T) {
 	if it := f.plan(t, Project, false, Cursor).Items[0]; it.Err == nil || !strings.Contains(it.Err.Error(), "by hand") {
 		t.Errorf("setup of a markerless rule with other content: %v", it.Err)
 	}
+	// Empty or whitespace-only existing rule file gets full front matter + block.
+	for _, blank := range []string{"", " \n\t\n"} {
+		write(t, rule, blank)
+		p := f.plan(t, Project, false, Cursor)
+		if it := p.Items[0]; it.Err != nil || it.Action != Add {
+			t.Fatalf("blank rule %q: %v %v", blank, it.Err, it.Action)
+		}
+		f.apply(t, p)
+		if got := read(t, rule); got != string(CursorRule()) {
+			t.Errorf("blank rule %q -> %q, want CursorRule", blank, got)
+		}
+	}
 	// Front matter only: setup accepts it and appends the block.
 	write(t, rule, cursorFrontMatter)
 	p := f.plan(t, Project, false, Cursor)
@@ -713,6 +725,19 @@ func TestAntigravityRule(t *testing.T) {
 			if it := f.plan(t, tc.scope, false, Antigravity).Items[0]; it.Err == nil || !strings.Contains(it.Err.Error(), "by hand") {
 				t.Errorf("setup of a markerless rule with other content: %v", it.Err)
 			}
+			// Empty or whitespace-only existing rule file gets full front matter + block
+			// so Antigravity does not discard a rule lacking trigger: always_on.
+			for _, blank := range []string{"", " \n\t\n"} {
+				write(t, rule, blank)
+				p := f.plan(t, tc.scope, false, Antigravity)
+				if it := p.Items[0]; it.Err != nil || it.Action != Add {
+					t.Fatalf("blank rule %q: %v %v", blank, it.Err, it.Action)
+				}
+				f.apply(t, p)
+				if got := read(t, rule); got != string(AntigravityRule()) {
+					t.Errorf("blank rule %q -> %q, want AntigravityRule", blank, got)
+				}
+			}
 			// Front matter only: setup accepts it and appends the block.
 			write(t, rule, antigravityFrontMatter)
 			p := f.plan(t, tc.scope, false, Antigravity)
@@ -752,7 +777,9 @@ func TestAntigravityRuleThroughALinkKeepsTheLink(t *testing.T) {
 			target := filepath.Join(f.home, "shared", "flats-documents.md")
 			write(t, target, string(AntigravityRule()))
 			rule := f.antigravityRulePath(scope)
-			os.MkdirAll(filepath.Dir(rule), 0o755)
+			if err := os.MkdirAll(filepath.Dir(rule), 0o755); err != nil {
+				t.Fatal(err)
+			}
 			if err := ostest.Symlink(t, target, rule); err != nil {
 				t.Fatal(err)
 			}

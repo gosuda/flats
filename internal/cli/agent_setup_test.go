@@ -116,7 +116,7 @@ func TestAgentSetupUsageErrors(t *testing.T) {
 	// No agent directory in the home directory.
 	empty := newSetupFx(t)
 	os.Remove(filepath.Join(empty.home, ".claude"))
-	if r := empty.run(""); r.code != ExitUsage || !strings.Contains(r.stderr, "no agent found") {
+	if r := empty.run(""); r.code != ExitUsage || !strings.Contains(r.stderr, "no agent found") || !strings.Contains(r.stderr, "antigravity") || !strings.Contains(r.stderr, "agy") {
 		t.Errorf("no agent found: %+v", r)
 	}
 	if fileExists(filepath.Join(f.home, ".claude", "CLAUDE.md")) {

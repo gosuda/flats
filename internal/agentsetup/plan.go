@@ -35,7 +35,8 @@ const (
 const codexLimit = 32768
 
 // antigravityLimit is the maximum raw byte size of a single Antigravity rule
-// file before Antigravity truncates it (not counting @-file includes).
+// file before Antigravity truncates it (not counting @-file includes;
+// https://antigravity.google/docs/rules).
 const antigravityLimit = 24000
 
 // ErrProjectIsHome is returned when the project directory is the home directory.
@@ -442,6 +443,10 @@ func ruleItem(o Options, agent Agent, path string, dirMode fs.FileMode, newRule 
 	has, err := HasBlock(it.Before)
 	if err != nil {
 		it.Err = err
+		return it
+	}
+	if !has && len(bytes.TrimSpace(it.Before)) == 0 {
+		it.finish(newRule(), Add)
 		return it
 	}
 	if !has && !OnlyFrontMatter(it.Before) {

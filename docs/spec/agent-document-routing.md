@@ -33,7 +33,8 @@ the file it changed, so `--undo` works from the files alone.
    2026-12-01) places personal configuration in `~/.gemini/config/` in the
    user's home directory across platforms and documents no environment-variable
    override, so the command resolves it from the user's home directory on macOS,
-   Linux and Windows (`%USERPROFILE%\.gemini\config`). A relative value of either environment variable is taken from the current
+   Linux and Windows (`%USERPROFILE%\.gemini\config`). A relative value of
+   `$CLAUDE_CONFIG_DIR` or `$CODEX_HOME` is taken from the current
    directory. At project scope `--agent` is required when setting up, so a
    repository gets files only for agents its owners name. With `--undo`,
    `--agent` defaults to `all` at either scope. An agent named explicitly is set

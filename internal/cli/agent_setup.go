@@ -133,7 +133,7 @@ func (a *app) setupAgents(name string, scope agentsetup.Scope, undo bool, home, 
 	}
 	found := agentsetup.Detect(home, cwd, a.env.Getenv)
 	if len(found) == 0 {
-		return nil, usagef("no agent found in %s; name one with --agent claude|codex|cursor|antigravity|all", home)
+		return nil, usagef("no agent found in %s; name one with --agent claude|codex|cursor|antigravity|all (or agy)", home)
 	}
 	return found, nil
 }

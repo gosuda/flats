@@ -140,7 +140,8 @@ Antigravity setup across the CLI, console, `/llms.txt` and documentation.
      and `mcp_config.json` with `serverUrl`), the alternative-route note
      (`flats_flats` vs `flats`), and `.agents/skills/` direct discovery.
    - Disclose in `docs/agents.md` and `docs/spec/agent-document-routing.md` that
-     `flats agent-setup docs` has no Antigravity target. Note only the specific
+     `flats agent-setup docs` has no Antigravity target (superseded by
+     [Agent document routing](agent-document-routing.md)). Note only the specific
      case where a project-scope Codex setup writes its block into `<project>/AGENTS.md`
      (not when it writes `AGENTS.override.md` or refuses for size): because
      Antigravity's rules documentation (`https://antigravity.google/docs/rules`,
