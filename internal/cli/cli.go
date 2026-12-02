@@ -152,7 +152,7 @@ func init() {
 		{"connect", "choose which host this CLI and `flats mcp` talk to (to connect an agent, see mcp-config)", "connect [<url>] [--clear]", (*app).connect},
 		{"mcp", "relay the host's MCP tools over stdio (what the agent plugins run)", "mcp [--url url]", (*app).mcpBridge},
 		{"mcp-config", "print setup commands for Claude Code, Codex, Cursor and Antigravity", "mcp-config [--url url]", (*app).mcpConfig},
-		{"agent-setup", "make Flats your agents' document tool (opt-in, with a preview)", "agent-setup docs [--agent claude|codex|cursor|all] [--scope user|project] [--dry-run] [--yes] [--undo]", (*app).agentSetup},
+		{"agent-setup", "make Flats your agents' document tool (opt-in, with a preview)", "agent-setup docs [--agent claude|codex|cursor|antigravity|all] [--scope user|project] [--dry-run] [--yes] [--undo]", (*app).agentSetup},
 		{"audit", "list the audit log, or export it with the approval records as JSON lines", "audit ls [--since time] [--kind kind] [--flat slug] [--flat-id id] [--limit n] [--json] [--config path | --data dir]\n       flats audit export [--since time] [--config path | --data dir]", (*app).audit},
 		{"backup", "copy the host's data into a new folder while it runs, or check such a copy", "backup --out path [--exclude-secret-key] [--config path | --data dir]\n       flats backup --verify path", (*app).backup},
 		{"config", "manage the host configuration (config.json)", "", (*app).config},
@@ -190,8 +190,9 @@ var commandAbout = map[string]string{
 		"Antigravity, and the commands that install the Flats plugin. Use --url for a host at another address.\n" +
 		"--json prints the endpoint and the registration commands as JSON, without the plugin commands.",
 	"agent-setup": "Makes Flats the document tool of the agents you choose. It adds a short instruction to the agent's\n" +
-		"CLAUDE.md or AGENTS.md (Cursor: a rule file) and, for Claude Code at user scope, blocks the Claude Docs\n" +
-		"connector and skill, which otherwise win by default.\n\n" +
+		"CLAUDE.md or AGENTS.md (Cursor and Antigravity: an owned rule file) and, for Claude Code at user scope,\n" +
+		"blocks the Claude Docs connector and skill, which otherwise win by default. `--agent agy` is an alias for\n" +
+		"`antigravity`.\n\n" +
 		"It shows every change first and asks before it writes. Without a terminal it needs --yes, and --dry-run\n" +
 		"only prints the plan. Each changed file is backed up first. --undo reverses the setup; it also removes a\n" +
 		"settings entry that was already there before. --scope user is the default. At user scope --agent defaults\n" +
