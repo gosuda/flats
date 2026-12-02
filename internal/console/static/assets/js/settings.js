@@ -487,7 +487,7 @@ async function setHostProvider(p, info, enabled, etag, notes = []) {
     return true;
   } catch (err) {
     await infoDialog(`Cannot turn ${enabled ? 'on' : 'off'} ${info.label}`, errorPanel(err));
-    return false;
+    return Boolean(err && (err.status === 409 || err.status === 412));
   }
 }
 
@@ -1307,7 +1307,7 @@ function stagedForm(spec) {
   const applied = (spec.saved?.applied || []).filter((key) => ownedKeys.has(key));
   const later = (spec.saved?.restart_required || []).filter((key) => ownedKeys.has(key));
   const saved = applied.length || later.length ? { ...spec.saved, applied, restart_required: later } : null;
-  const result = h('div', { class: 's-result', role: 'status' }, savedSummary(spec.scopeSaved ? saved : spec.saved, data, restartFieldKeys));
+  const result = h('div', { class: 's-result', role: 'status' }, savedSummary(spec.scopeSaved ? saved : spec.saved, custom ? null : data, restartFieldKeys));
   const errorSlot = h('div');
 
   // wire adds the hint, source, pin reason and error to a field.

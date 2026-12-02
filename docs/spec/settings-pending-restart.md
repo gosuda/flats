@@ -141,8 +141,10 @@ their existing SIGHUP log reporting.
        `rep.AwaitRestart`, and `Host.logReload` logs
        `config reload: applying when its provider turns on (or at the next
        start): ...`.
-     - Once `s.portalDeferred` is `false`, those keys go into `rep.AwaitRestart`
-       as before, and `PendingRestart` tracks the live diff against `s.running`.
+     - Once `s.portalDeferred` is `false`, changed Portal keys go into
+       `rep.AwaitRestart` only when the adopted value differs from `s.running`
+       (reverting a key back to `s.running` via SIGHUP leaves `AwaitRestart`
+       empty and clears it from `PendingRestart`).
      - If one SIGHUP reload both changes `portal.relays` and adds `portal` to
        `network.permitted`, `reconcileProviders` calls
        `attachLocked(provider.Portal)`, which adopts the newly reloaded values

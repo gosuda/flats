@@ -191,7 +191,6 @@ func TestPortalAttachFailureRestoresDeferred(t *testing.T) {
 	release := make(chan struct{})
 	var enterOnce, releaseOnce sync.Once
 	unlock := func() { releaseOnce.Do(func() { close(release) }) }
-	t.Cleanup(unlock)
 	newPortalNet = func(portal.Config) (*portal.Net, error) {
 		enterOnce.Do(func() { close(entered) })
 		<-release
@@ -203,10 +202,18 @@ func TestPortalAttachFailureRestoresDeferred(t *testing.T) {
 		t.Fatalf("deferred save failed: %d", code)
 	}
 	failed := make(chan error, 1)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		_, err := h.SetNetworkProvider(context.Background(), "portal", true, "")
 		failed <- err
 	}()
+	// Register after consoleHost(t) so LIFO cleanup unblocks and joins the attach
+	// goroutine before h.Close() acquires h.pmu or restores newPortalNet.
+	t.Cleanup(func() {
+		unlock()
+		<-done
+	})
 	select {
 	case <-entered:
 	case err := <-failed:
@@ -322,7 +329,6 @@ func TestPortalAttachRaceWithSettingsSave(t *testing.T) {
 	var once sync.Once
 	var releaseOnce sync.Once
 	unlock := func() { releaseOnce.Do(func() { close(release) }) }
-	t.Cleanup(unlock)
 	newPortalNet = func(cfg portal.Config) (*portal.Net, error) {
 		once.Do(func() { close(entered) })
 		<-release
@@ -331,10 +337,18 @@ func TestPortalAttachRaceWithSettingsSave(t *testing.T) {
 
 	h, client := consoleHost(t)
 	attached := make(chan error, 1)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		_, err := h.SetNetworkProvider(context.Background(), "portal", true, "")
 		attached <- err
 	}()
+	// Register after consoleHost(t) so LIFO cleanup unblocks and joins the attach
+	// goroutine before h.Close() acquires h.pmu or restores newPortalNet.
+	t.Cleanup(func() {
+		unlock()
+		<-done
+	})
 
 	select {
 	case <-entered:
@@ -409,7 +423,7 @@ func TestReloadPortalPendingRestartOnLiveHost(t *testing.T) {
 	if err := h.ReloadConfig(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(logs(), "applying at the next start: portal.relays") {
+	if strings.Count(logs(), "applying at the next start: portal.relays") != 1 {
 		t.Fatalf("post-attach reload logs = %q", logs())
 	}
 	if v := getSettingsView(t, h, client); !slices.Equal(v.PendingRestart, []string{"portal_relays"}) {
@@ -420,6 +434,9 @@ func TestReloadPortalPendingRestartOnLiveHost(t *testing.T) {
 	})
 	if err := h.ReloadConfig(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if strings.Count(logs(), "applying at the next start: portal.relays") != 1 {
+		t.Fatalf("revert reload logged stale AwaitRestart = %q", logs())
 	}
 	if v := getSettingsView(t, h, client); len(v.PendingRestart) != 0 {
 		t.Fatalf("after revert reload = %+v", v)

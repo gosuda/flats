@@ -1875,6 +1875,30 @@ await tick();
 assert.ok(byId(page, 'row-portal_max_relays').textContent.includes('Changes apply after restart'), 'turning Portal on transitions tags immediately via reload');
 assert.equal(byId(page, 'pending-restart-notice'), undefined);
 assert.equal(all(byId(page, 'row-portal_max_relays'), (e) => e.className.includes('pill-busy')).length, 0);
+
+// A 412 conflict while turning Portal on (where the server already attached Portal
+// before rejecting the stale ETag) still reloads settings so deferred tags clear.
+routes['GET /console/api/providers'] = portalOffProviders;
+routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {} }, {
+  pending_restart: [],
+  apply_on_provider_start: ['portal_relays', 'portal_discovery', 'portal_max_relays'],
+});
+routes['PUT /console/api/providers/portal'] = () => {
+  routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {}, changed_on_disk: true }, { pending_restart: [], apply_on_provider_start: [] });
+  return { __status: 412, category: 'config_changed', error: 'config.json changed on disk' };
+};
+page = await mountSettings(['networks', 'portal']);
+assert.ok(byId(page, 'row-portal_max_relays').textContent.includes('Applies when Portal turns on'));
+byText(page, 'Turn on')[0].dispatch('click');
+await tick();
+const portalConflictConfirm = all(document.body, (e) => e.tagName === 'DIALOG').pop();
+portalConflictConfirm.close('ok');
+await tick();
+const portalConflictInfo = all(document.body, (e) => e.tagName === 'DIALOG').pop();
+assert.ok(portalConflictInfo && portalConflictInfo.textContent.includes('Cannot turn on Portal'));
+portalConflictInfo.close('ok');
+await tick();
+assert.ok(byId(page, 'row-portal_max_relays').textContent.includes('Changes apply after restart'), '412 on Portal turn-on reloads settings and clears stale deferred tags');
 routes['GET /console/api/providers'] = PROVIDERS;
 
 // Coexistence with changed_on_disk, including after a 412 save error refreshing page.notice.

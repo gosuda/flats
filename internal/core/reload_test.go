@@ -518,12 +518,16 @@ func TestReloadPendingRestartAndDeferredPortal(t *testing.T) {
 	if !slices.Equal(snap.PendingRestart, []string{SetPortalRelays}) {
 		t.Fatalf("pending after reload = %v", snap.PendingRestart)
 	}
-	// Reverting portal.relays via SIGHUP clears pending_restart.
+	// Reverting portal.relays via SIGHUP clears pending_restart and reports no AwaitRestart.
 	editConfig(t, path, func(d *config.Document) error {
 		return d.Set("portal.relays", "")
 	})
-	if _, err := s.ReloadConfig(ctx); err != nil {
+	rep, err = s.ReloadConfig(ctx)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if len(rep.AwaitRestart) != 0 || len(rep.OnProviderStart) != 0 || len(rep.Applied) != 0 {
+		t.Fatalf("revert reload = %+v", rep)
 	}
 	snap, err = s.SettingsSnapshot()
 	if err != nil {
