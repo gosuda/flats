@@ -516,7 +516,8 @@ func Start(ctx context.Context, o Options) (*Host, error) {
 		mode = "legacy"
 	}
 	settings, err := core.NewSettingsSource(p.doc, &core.SettingsFile{Mode: mode, Hash: p.hash, Overrides: s.overrides,
-		Save: config.NewWriter(p.path).Save, DiskHash: func() (string, error) { return configHash(p.path) },
+		PortalDeferred: h.portalNet == nil,
+		Save:           config.NewWriter(p.path).Save, DiskHash: func() (string, error) { return configHash(p.path) },
 		Load: func() (*config.Loaded, error) { return config.Load(p.path) }})
 	if err != nil {
 		return nil, err

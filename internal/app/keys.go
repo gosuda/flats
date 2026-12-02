@@ -372,7 +372,7 @@ func (h *Host) SetNetbirdKey(ctx context.Context, key string) error {
 	h.keyMu.Unlock()
 	h.logf("NetBird setup key registered from the console")
 	h.pmu.Lock()
-	h.syncNetbirdConfigurationLocked()
+	h.syncProviderConfigurationLocked()
 	h.pmu.Unlock()
 	h.retryNetbird()
 	return nil
@@ -392,7 +392,7 @@ func (h *Host) DeleteNetbirdKey(ctx context.Context) error {
 	h.keyMu.Unlock()
 	h.logf("NetBird setup key removed from the console")
 	h.pmu.Lock()
-	h.syncNetbirdConfigurationLocked()
+	h.syncProviderConfigurationLocked()
 	h.pmu.Unlock()
 	return nil
 }

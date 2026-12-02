@@ -928,7 +928,15 @@ const CONFIG = {
     'system.version_quota': 'file', 'system.events_keep': 'default', 'portal.relays': 'file' },
   pinned: { portal_relays: "the service's --relays flag" },
 };
-const settingsRoute = (config) => ({ settings: SETTINGS, defaults: SETTINGS, apply_on_restart: ['portal_relays'], config });
+const settingsRoute = (config, extra = {}) => ({
+  settings: SETTINGS,
+  defaults: SETTINGS,
+  apply_on_restart: ['portal_relays', 'portal_discovery', 'portal_max_relays'],
+  pending_restart: [],
+  apply_on_provider_start: [],
+  config,
+  ...extra,
+});
 routes['GET /console/api/settings'] = settingsRoute(CONFIG);
 const provider = (id, scope, enabled, flats = []) => ({ id, scope, enabled, configured: enabled, flats });
 const PROVIDERS = { providers: [provider('local', 'private', true), provider('tailscale', 'private', false),
@@ -1730,11 +1738,15 @@ routes['GET /console/api/settings'] = settingsRoute(CONFIG);
 
 // The Portal settings save with the Portal page's save bar.
 routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {} });
-routes['PUT /console/api/settings'] = { settings: SETTINGS, applied: [], restart_required: ['portal_max_relays'], etag: 'etag-3' };
+routes['PUT /console/api/settings'] = { settings: SETTINGS, applied: [], restart_required: ['portal_max_relays'], pending_restart: ['portal_max_relays'], apply_on_provider_start: [], etag: 'etag-3' };
 page = await mountSettings(['networks', 'portal']);
 const portalForm = byId(page, 'portal-form');
 assert.ok(portalForm, 'the Portal page holds the Portal settings');
-assert.ok(byId(page, 'row-portal_max_relays').textContent.includes('Applies after restart'), 'a restart-only setting is tagged');
+const maxRelaysRow = byId(page, 'row-portal_max_relays');
+assert.ok(maxRelaysRow.textContent.includes('Changes apply after restart'), 'a restart-only setting keeps its static role tag');
+assert.equal(all(maxRelaysRow, (e) => e.className === 'tag').length, 1, 'static role uses the neutral tag without warning styling');
+assert.equal(all(maxRelaysRow, (e) => e.className.includes('pill-busy')).length, 0, 'clean load shows no pending-restart pill');
+assert.equal(byId(page, 'pending-restart-notice'), undefined, 'clean load shows no pending-restart banner');
 byId(page, 'set-portal_max_relays').value = '5';
 putCount = puts().length;
 portalForm.dispatch('submit');
@@ -1762,7 +1774,8 @@ assert.equal(authBox.checked, false);
 assert.ok(byId(page, 'set-portal_require_auth-help').textContent.includes('Portal serves a flat only when the flat has sign-in'));
 assert.ok(byId(page, 'set-portal_require_auth-help').textContent.includes('Other public providers are not covered'));
 assert.ok(byId(page, 'row-portal_require_auth').textContent.includes('Applies at once'));
-assert.ok(!byId(page, 'row-portal_require_auth').textContent.includes('Applies after restart'));
+assert.ok(!byId(page, 'row-portal_require_auth').textContent.includes('Changes apply after restart'));
+assert.ok(!byId(page, 'row-portal_require_auth').textContent.includes('Pending restart'));
 authBox.checked = true;
 byId(page, 'portal-form').dispatch('change');
 assert.ok(savebarOf(page).textContent.includes('Serve flats on Portal only with sign-in: Off → On'));
@@ -1771,6 +1784,147 @@ byId(page, 'portal-form').dispatch('submit');
 await tick();
 assert.equal(puts().length, putCount + 1);
 assert.deepEqual(JSON.parse(puts().at(-1).body), { portal_require_auth: 'true' });
+
+// Pending restart state renders a live warning pill beside the neutral role tag
+// and a persistent top notice across Settings pages.
+routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {} }, { pending_restart: ['portal_max_relays'] });
+page = await mountSettings(['networks', 'portal']);
+const pendingRow = byId(page, 'row-portal_max_relays');
+assert.ok(all(pendingRow, (e) => e.className === 'pill pill-busy' && e.textContent === 'Pending restart').length === 1, 'pending row shows live warning pill');
+assert.ok(all(pendingRow, (e) => e.className === 'tag' && e.textContent === 'Changes apply after restart').length === 1, 'pending row keeps its neutral role tag');
+const cleanRow = byId(page, 'row-portal_relays');
+assert.equal(all(cleanRow, (e) => e.className.includes('pill-busy')).length, 0, 'unaffected restart row has no warning pill');
+assert.ok(all(cleanRow, (e) => e.className === 'tag' && e.textContent === 'Changes apply after restart').length === 1);
+let pendingNotice = byId(page, 'pending-restart-notice');
+assert.ok(pendingNotice && pendingNotice.textContent.includes('Settings pending restart') && pendingNotice.textContent.includes('Saved changes to Active relays apply after Flats restarts.'));
+for (const section of [['networks'], ['console'], ['limits']]) {
+  const sp = await mountSettings(section);
+  const sn = byId(sp, 'pending-restart-notice');
+  assert.ok(sn && sn.textContent.includes('Active relays'), `pending restart notice persists on ${section.join('/')}`);
+}
+
+// Reverting a pending setting shows "matches the running host" and clears the pill and banner.
+routes['PUT /console/api/settings'] = () => {
+  routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {} }, { pending_restart: [] });
+  return { settings: SETTINGS, applied: ['portal_max_relays'], restart_required: [], pending_restart: [], apply_on_provider_start: [], etag: 'etag-4' };
+};
+page = await mountSettings(['networks', 'portal']);
+byId(page, 'set-portal_max_relays').value = '4';
+byId(page, 'portal-form').dispatch('submit');
+await tick();
+assert.ok(page.textContent.includes('Active relays: saved, matches the running host.'), 'revert summary distinguishes matching running host');
+assert.equal(byId(page, 'pending-restart-notice'), undefined, 'banner clears once pending_restart is empty');
+assert.equal(all(byId(page, 'row-portal_max_relays'), (e) => e.className.includes('pill-busy')).length, 0, 'pill clears once pending_restart is empty');
+
+// Deferred Portal start uses "Applies when Portal turns on" on tags and save summary,
+// and savedSummary prefers res.apply_on_provider_start over a stale data payload.
+routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {} }, {
+  pending_restart: [],
+  apply_on_provider_start: ['portal_relays', 'portal_discovery', 'portal_max_relays'],
+});
+routes['PUT /console/api/settings'] = {
+  settings: SETTINGS,
+  applied: ['portal_relays'],
+  restart_required: [],
+  pending_restart: [],
+  apply_on_provider_start: ['portal_relays', 'portal_discovery', 'portal_max_relays'],
+  etag: 'etag-5',
+};
+page = await mountSettings(['networks', 'portal']);
+assert.ok(byId(page, 'row-portal_relays').textContent.includes('Applies when Portal turns on'));
+assert.equal(byId(page, 'pending-restart-notice'), undefined);
+byId(page, 'set-portal_relays').value = 'https://deferred.example.com';
+byId(page, 'portal-form').dispatch('submit');
+await tick();
+assert.ok(page.textContent.includes('Relay list: saved, applies when Portal turns on.'));
+// Stale data still had apply_on_provider_start, but PUT returns empty apply_on_provider_start -> prefers res.
+routes['PUT /console/api/settings'] = {
+  settings: SETTINGS,
+  applied: ['portal_relays'],
+  restart_required: [],
+  pending_restart: [],
+  apply_on_provider_start: [],
+  etag: 'etag-6',
+};
+byId(page, 'set-portal_relays').value = 'https://other.example.com';
+byId(page, 'portal-form').dispatch('submit');
+await tick();
+assert.ok(page.textContent.includes('Relay list: saved, matches the running host.'), 'savedSummary must prefer res.apply_on_provider_start');
+
+// Turning Portal on from a deferred state refetches settings and transitions
+// the static role tags to "Changes apply after restart" without a manual reload.
+const portalOffProviders = { providers: PROVIDERS.providers.map((x) => (x.id === 'portal' ? provider('portal', 'public', false, []) : x)) };
+routes['GET /console/api/providers'] = portalOffProviders;
+routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {} }, {
+  pending_restart: [],
+  apply_on_provider_start: ['portal_relays', 'portal_discovery', 'portal_max_relays'],
+});
+routes['PUT /console/api/providers/portal'] = () => {
+  routes['GET /console/api/providers'] = PROVIDERS;
+  routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {} }, { pending_restart: [], apply_on_provider_start: [] });
+  return { providers: PROVIDERS.providers, etag: 'etag-7' };
+};
+page = await mountSettings(['networks', 'portal']);
+assert.ok(byId(page, 'row-portal_max_relays').textContent.includes('Applies when Portal turns on'));
+byText(page, 'Turn on')[0].dispatch('click');
+await tick();
+const portalTurnOn = all(document.body, (e) => e.tagName === 'DIALOG').pop();
+assert.ok(portalTurnOn && portalTurnOn.textContent.includes('Turn on Portal?'));
+portalTurnOn.close('ok');
+await tick();
+assert.ok(byId(page, 'row-portal_max_relays').textContent.includes('Changes apply after restart'), 'turning Portal on transitions tags immediately via reload');
+assert.equal(byId(page, 'pending-restart-notice'), undefined);
+assert.equal(all(byId(page, 'row-portal_max_relays'), (e) => e.className.includes('pill-busy')).length, 0);
+
+// A 412 conflict while turning Portal on (where the server already attached Portal
+// before rejecting the stale ETag) still reloads settings so deferred tags clear.
+routes['GET /console/api/providers'] = portalOffProviders;
+routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {} }, {
+  pending_restart: [],
+  apply_on_provider_start: ['portal_relays', 'portal_discovery', 'portal_max_relays'],
+});
+routes['PUT /console/api/providers/portal'] = () => {
+  routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {}, changed_on_disk: true }, { pending_restart: [], apply_on_provider_start: [] });
+  return { __status: 412, category: 'config_changed', error: 'config.json changed on disk' };
+};
+page = await mountSettings(['networks', 'portal']);
+assert.ok(byId(page, 'row-portal_max_relays').textContent.includes('Applies when Portal turns on'));
+byText(page, 'Turn on')[0].dispatch('click');
+await tick();
+const portalConflictConfirm = all(document.body, (e) => e.tagName === 'DIALOG').pop();
+portalConflictConfirm.close('ok');
+await tick();
+const portalConflictInfo = all(document.body, (e) => e.tagName === 'DIALOG').pop();
+assert.ok(portalConflictInfo && portalConflictInfo.textContent.includes('Cannot turn on Portal'));
+portalConflictInfo.close('ok');
+await tick();
+assert.ok(byId(page, 'row-portal_max_relays').textContent.includes('Changes apply after restart'), '412 on Portal turn-on reloads settings and clears stale deferred tags');
+routes['GET /console/api/providers'] = PROVIDERS;
+
+// Coexistence with changed_on_disk, including after a 412 save error refreshing page.notice.
+routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {}, changed_on_disk: false }, { pending_restart: ['portal_max_relays'] });
+page = await mountSettings(['limits']);
+byId(page, 'set-upload_max_bytes').value = '30';
+routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {}, changed_on_disk: true }, { pending_restart: ['portal_max_relays'] });
+routes['PUT /console/api/settings'] = { __status: 412, category: 'config_changed', error: 'config.json changed on disk' };
+byId(page, 'limits-form').dispatch('submit');
+await tick();
+assert.ok(page.textContent.includes('config.json changed on disk'), 'changed_on_disk notice appears after 412');
+pendingNotice = byId(page, 'pending-restart-notice');
+assert.ok(pendingNotice && pendingNotice.textContent.includes('Saved changes to Active relays also await a Flats restart.'), '412 notice refresh keeps pending-restart notice with non-redundant copy');
+assert.equal(pendingNotice.getAttribute('role'), null, 'pending alert carries no nested role="status"');
+const diskAlert = all(page, (e) => e.className === 'alert alert-warn' && e.textContent.includes('config.json changed on disk'))[0];
+assert.ok(diskAlert && diskAlert.getAttribute('role') === null, 'changed_on_disk alert carries no nested role="status"');
+const noticeRegions = all(page, (e) => e.getAttribute('role') === 'status' && e.textContent.includes('config.json changed on disk'));
+assert.equal(noticeRegions.length, 1, 'both alerts live inside one role="status" notice container');
+assert.equal(all(noticeRegions[0], (e) => e === pendingNotice).length, 1, 'pending-restart notice sits inside the single role="status" container');
+
+// Backward compatibility with an older server omitting pending_restart and apply_on_provider_start.
+routes['GET /console/api/settings'] = { settings: SETTINGS, defaults: SETTINGS, apply_on_restart: ['portal_relays', 'portal_discovery', 'portal_max_relays'], config: { ...CONFIG, pinned: {} } };
+page = await mountSettings(['networks', 'portal']);
+assert.equal(byId(page, 'pending-restart-notice'), undefined);
+assert.ok(byId(page, 'row-portal_max_relays').textContent.includes('Changes apply after restart'));
+assert.equal(all(byId(page, 'row-portal_max_relays'), (e) => e.className.includes('pill-busy')).length, 0);
 
 // Networks lists new-flat defaults, then Private and Public providers, each
 // a row that opens its own page.

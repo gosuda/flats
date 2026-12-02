@@ -495,3 +495,163 @@ func TestReloadListsTheSecretKeyPathAsAwaitingARestart(t *testing.T) {
 		t.Error("the running host changed its key at a reload")
 	}
 }
+
+func TestReloadPendingRestartAndDeferredPortal(t *testing.T) {
+	ctx := context.Background()
+
+	// Active Portal (non-deferred): SIGHUP changing portal.relays reports AwaitRestart and marks pending_restart.
+	s, path := newReloadService(t)
+	editConfig(t, path, func(d *config.Document) error {
+		return d.Set("portal.relays", "https://relay.example.com")
+	})
+	rep, err := s.ReloadConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(rep.AwaitRestart, []string{"portal.relays"}) || len(rep.OnProviderStart) != 0 || len(rep.Applied) != 0 {
+		t.Fatalf("reload non-deferred = %+v", rep)
+	}
+	snap, err := s.SettingsSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(snap.PendingRestart, []string{SetPortalRelays}) {
+		t.Fatalf("pending after reload = %v", snap.PendingRestart)
+	}
+	// Reverting portal.relays via SIGHUP clears pending_restart and reports no AwaitRestart.
+	editConfig(t, path, func(d *config.Document) error {
+		return d.Set("portal.relays", "")
+	})
+	rep, err = s.ReloadConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.AwaitRestart) != 0 || len(rep.OnProviderStart) != 0 || len(rep.Applied) != 0 {
+		t.Fatalf("revert reload = %+v", rep)
+	}
+	snap, err = s.SettingsSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.PendingRestart) != 0 {
+		t.Fatalf("pending after revert reload = %v", snap.PendingRestart)
+	}
+
+	// Deferred Portal: SIGHUP changing portal.relays reports OnProviderStart instead of AwaitRestart or Applied.
+	dir := t.TempDir()
+	doc, err := config.New(config.NewInstanceID(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dpath := filepath.Join(dir, "config.json")
+	dhash, err := config.Create(dpath, doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dsrc, err := NewSettingsSource(doc, &SettingsFile{
+		Mode:           "config",
+		Hash:           dhash,
+		PortalDeferred: true,
+		Save:           config.NewWriter(dpath).Save,
+		DiskHash: func() (string, error) {
+			b, err := os.ReadFile(dpath)
+			if err != nil {
+				return "", err
+			}
+			return config.Hash(b), nil
+		},
+		Load: func() (*config.Loaded, error) { return config.Load(dpath) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(filepath.Join(dir, "flats.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds, err := New(ctx, Config{DataDir: dir, Store: st, Settings: dsrc, Private: &memNet{hosts: map[string]http.Handler{}}, Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ds.Close(); st.Close() })
+
+	editConfig(t, dpath, func(d *config.Document) error {
+		if err := d.Set("portal.relays", "https://deferred-reload.example.com"); err != nil {
+			return err
+		}
+		if err := d.Set("portal.discovery", "false"); err != nil {
+			return err
+		}
+		return d.Set("portal.max_active_relays", "5")
+	})
+	rep, err = ds.ReloadConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(rep.OnProviderStart, []string{"portal.relays", "portal.discovery", "portal.max_active_relays"}) || len(rep.AwaitRestart) != 0 || len(rep.Applied) != 0 {
+		t.Fatalf("deferred reload = %+v", rep)
+	}
+	snap, err = ds.SettingsSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.PendingRestart) != 0 || !slices.Equal(snap.ApplyOnProviderStart, RestartSettings()) {
+		t.Fatalf("deferred reload snapshot = %+v", snap)
+	}
+
+	// Run override (host.console_addr) stays in Held while deferred Portal keys
+	// go to OnProviderStart, leaving AwaitRestart and Applied empty.
+	hdir := t.TempDir()
+	hdoc, err := config.New(config.NewInstanceID(), hdir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hpath := filepath.Join(hdir, "config.json")
+	hhash, err := config.Create(hpath, hdoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hsrc, err := NewSettingsSource(hdoc, &SettingsFile{
+		Mode:           "config",
+		Hash:           hhash,
+		PortalDeferred: true,
+		Overrides:      map[string]string{"host.console_addr": "127.0.0.1:19999"},
+		Save:           config.NewWriter(hpath).Save,
+		DiskHash: func() (string, error) {
+			b, err := os.ReadFile(hpath)
+			if err != nil {
+				return "", err
+			}
+			return config.Hash(b), nil
+		},
+		Load: func() (*config.Loaded, error) { return config.Load(hpath) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hst, err := store.Open(filepath.Join(hdir, "flats.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs, err := New(ctx, Config{DataDir: hdir, Store: hst, Settings: hsrc, Private: &memNet{hosts: map[string]http.Handler{}}, Logf: t.Logf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { hs.Close(); hst.Close() })
+	editConfig(t, hpath, func(d *config.Document) error {
+		if err := d.Set("host.console_addr", "127.0.0.1:18888"); err != nil {
+			return err
+		}
+		return d.Set("portal.max_active_relays", "7")
+	})
+	rep, err = hs.ReloadConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(rep.OnProviderStart, []string{"portal.max_active_relays"}) || len(rep.AwaitRestart) != 0 || len(rep.Applied) != 0 {
+		t.Fatalf("held deferred reload = %+v", rep)
+	}
+	if len(rep.Held) != 1 || rep.Held[0].Key != "host.console_addr" {
+		t.Fatalf("held keys = %+v", rep.Held)
+	}
+}

@@ -384,9 +384,9 @@ written; `flats config unset KEY` removes it.
 | `system.rate_limit_rps` | `50` per flat | immediately |
 | `system.redirect_days` | `7` | new renames |
 | `system.events_keep` | `5000` per flat | next pruning |
-| `portal.relays` | `[]` (Portal defaults) | restart |
-| `portal.discovery` | `true`; `false` needs relays | restart |
-| `portal.max_active_relays` | `3` | restart |
+| `portal.relays` | `[]` (Portal defaults) | restart once Portal has started, or when Portal is turned on from the console |
+| `portal.discovery` | `true`; `false` needs relays | restart once Portal has started, or when Portal is turned on from the console |
+| `portal.max_active_relays` | `3` | restart once Portal has started, or when Portal is turned on from the console |
 | `portal.hide` | `false` (public flats appear in relay listings) | immediately; relays follow at their next lease renewal |
 | `portal.require_auth` | `false` (Portal serves every Public flat that allows it) | immediately; a Public flat without sign-in stops being served on Portal |
 | `zrok.environment` | none (Flats manages `zrok-environment/` in the data directory) | restart, or when zrok is turned on from the console |
