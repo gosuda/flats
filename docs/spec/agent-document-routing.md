@@ -336,8 +336,12 @@ says so.
 ## Non-goals
 
 Silent edits. Managed or organization settings. The claude.ai web and desktop
-chat connectors. Agents other than the three, such as Gemini CLI and Copilot,
-which were not checked. Registering the Flats MCP server with an agent, which
+chat connectors. Agents other than the three, such as Gemini CLI, Copilot and
+Antigravity, which were not runtime-checked for document routing (Antigravity's
+rules docs at `https://antigravity.google/docs/rules`, checked 2026-12-01,
+list project `AGENTS.md`, so the block a project-scope Codex setup writes to
+`AGENTS.md` rather than `AGENTS.override.md` may also be read by Antigravity;
+not verified). Registering the Flats MCP server with an agent, which
 `flats mcp-config` and the plugin do. Checking that the host answers. A record
 of what earlier runs changed, which is why undo cannot tell added entries from
 identical ones already there. Console blocks that show the routing text itself.

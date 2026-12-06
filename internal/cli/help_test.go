@@ -15,8 +15,10 @@ func TestCommandHelpDescribesTheCommand(t *testing.T) {
 		detail string
 	}{
 		{"connect", "usage: flats connect [<url>] [--clear]", "It does not register an agent."},
-		{"mcp", "usage: flats mcp [--url url]", "Claude Code, Codex and Cursor runs this command"},
+		{"connect", "usage: flats connect [<url>] [--clear]", "Claude Code,\nCodex, Cursor and Antigravity."},
+		{"mcp", "usage: flats mcp [--url url]", "Claude Code, Codex, Cursor and Antigravity runs this command"},
 		{"mcp-config", "usage: flats mcp-config [--url url]", "as JSON, without the plugin commands."},
+		{"mcp-config", "usage: flats mcp-config [--url url]", "Claude Code, Codex, Cursor and\nAntigravity"},
 		{"client", "usage: flats client check [--skill-file path]", "The check changes nothing."},
 	} {
 		r := run(t, "", "", "help", tc.name)
@@ -77,14 +79,15 @@ func TestMCPConfigNamesPluginInstall(t *testing.T) {
 	for _, want := range []string{
 		"claude plugin marketplace add gosuda/flats && claude plugin install flats@flats",
 		"codex plugin marketplace add gosuda/flats && codex plugin add flats@flats",
+		"agy plugin install https://github.com/gosuda/flats",
 		"docs/agents.md#plugin",
 	} {
 		if !strings.Contains(r.stdout, want) {
 			t.Errorf("mcp-config is missing %q:\n%s", want, r.stdout)
 		}
 	}
-	// JSON output keeps its shape: the same keys as before the plugin text, and
-	// no plugin commands.
+	// JSON output keeps its shape: direct registration keys only, and no plugin
+	// commands.
 	j := run(t, "", "", "mcp-config", "--json")
 	if j.code != 0 || strings.Contains(j.stdout, "plugin") {
 		t.Fatalf("mcp-config --json: %d\n%s", j.code, j.stdout)
@@ -101,10 +104,11 @@ func TestMCPConfigNamesPluginInstall(t *testing.T) {
 		return slices.Sorted(maps.Keys(m))
 	}
 	for name, want := range map[string][]string{
-		"":       {"claude", "codex", "cursor", "url"},
-		"claude": {"command"},
-		"codex":  {"command", "file", "toml"},
-		"cursor": {"file", "json"},
+		"":            {"antigravity", "claude", "codex", "cursor", "url"},
+		"antigravity": {"command", "file", "json"},
+		"claude":      {"command"},
+		"codex":       {"command", "file", "toml"},
+		"cursor":      {"file", "json"},
 	} {
 		raw := []byte(j.stdout)
 		if name != "" {

@@ -65,7 +65,7 @@ reference.
 | --- | --- | --- | --- |
 | Where it runs | Your own Mac, Windows or Linux machine, or your own server | Usually the provider's cloud | Usually the provider's cloud |
 | Where your data lives | Files and SQLite databases on that machine | Usually your account with the provider | Usually your account with the provider and the services you add |
-| Which agents can use it | Any MCP client; a plugin for Claude Code, Codex and Cursor | Often the provider's own assistant | Usually any tool that can deploy there, such as a CLI or a Git push |
+| Which agents can use it | Any MCP client; a plugin for Claude Code, Codex, Cursor and Antigravity | Often the provider's own assistant | Usually any tool that can deploy there, such as a CLI or a Git push |
 | Server code and a database | JavaScript server apps with SQLite and persistent files ([details](#static-and-server-flats)) | Varies by product | Often available through the provider's functions and add-ons |
 | People and agents editing together | Documents, designs, boards and notebooks, with history | Varies by product | Usually outside the hosting itself |
 | Who decides what goes live | You approve every publish and visibility change in your console | Varies by product | Varies with your deployment setup |
@@ -107,6 +107,12 @@ In Codex:
 
 ```sh
 codex plugin marketplace add gosuda/flats && codex plugin add flats@flats
+```
+
+In Antigravity:
+
+```sh
+agy plugin install https://github.com/gosuda/flats
 ```
 
 Then restart or reconnect the agent. [Connecting agents](docs/agents.md)
@@ -242,14 +248,14 @@ and a design for HTML screens and prototypes.
 
 ## Agent integration
 
-Connect **Claude Code, Codex or Cursor** with the Flats plugin, which runs
-`flats mcp` (the `flats` CLI must be on the agent's `PATH`) to relay the
-selected host's MCP endpoint; any other MCP client registers
+Connect **Claude Code, Codex, Cursor or Antigravity** with the Flats plugin,
+which runs `flats mcp` (the `flats` CLI must be on the agent's `PATH`) to relay
+the selected host's MCP endpoint; any other MCP client registers
 `http://127.0.0.1:7878/mcp` directly. The install commands are in the
 [Quick start](#2-connect-your-agent).
 
 Without the plugin, register the MCP endpoint yourself. `flats mcp-config` prints
-the commands for Claude Code, Codex and Cursor with your host's address:
+the commands for Claude Code, Codex, Cursor and Antigravity with your host's address:
 
 ```sh
 claude mcp add --transport http flats http://127.0.0.1:7878/mcp
