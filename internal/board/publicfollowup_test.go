@@ -3,11 +3,13 @@ package board
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -470,7 +472,14 @@ func TestPendingBatchSettlesAcrossResync(t *testing.T) {
 func pendingAcrossResync(t *testing.T, first map[string]any, want string) {
 	ctx := context.Background()
 	b := editTB(t)
+	// The gate holds the guest's writes from the fill through the import,
+	// and the guest sends nothing from its first batch until the answer, a
+	// window that grows with the host's load. Neither socket limit may run
+	// out in it, and no wait of the test may give up in it: both clients
+	// wait until patientUntil.
+	b.keepStalledSocketsOpen()
 	m := connect(t, b.priv, map[string]any{"editor": "mia", "name": "Mia"}, nil)
+	m.patient = true
 	m.snapshot()
 	// The guest connects through a listener whose writes to it the test
 	// can hold, so what the server queues for it stays queued.
@@ -491,6 +500,7 @@ func pendingAcrossResync(t *testing.T, first map[string]any, want string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	g.patient = true
 	g.send(map[string]any{"t": "hello", "v": 1, "pending": map[string]any{"count": 0}, "guest": map[string]any{"name": "Gia"}})
 	g.session = g.expect("welcome")["session"].(string)
 	g.snapshot()
@@ -500,17 +510,12 @@ func pendingAcrossResync(t *testing.T, first map[string]any, want string) {
 			sc = c
 		}
 	}
-	queued := func(kind frameKind) bool {
-		sc.mu.Lock()
-		defer sc.mu.Unlock()
-		return slices.ContainsFunc(sc.q, func(m outMsg) bool { return m.snap == nil && m.kind == kind })
-	}
 
 	gate.hold()
 	// Member edits fill the guest's socket until its pump waits: the socket
 	// holds a guest's feed limit unwritten, which cannot drain while the
 	// writes are held, and a delta is queued behind it.
-	for i := 1; sc.ws.Budget().Used() < guestFeedBelow || !queued(frameDelta); i++ {
+	for i := 1; sc.ws.Budget().Used() < guestFeedBelow || !queuedKind(sc, frameDelta); i++ {
 		if i > 200 {
 			t.Fatal("the guest's queue never filled")
 		}
@@ -525,7 +530,24 @@ func pendingAcrossResync(t *testing.T, first map[string]any, want string) {
 	pending := [][]map[string]any{{first}, {sticky(eid(), "second", 0)}, {sticky(eid(), "third", 0)}}
 	n := 1
 	g.send(map[string]any{"t": "ops", "n": n, "ops": pending[0]})
-	waitFor(t, func() bool { return queued(frameReply) })
+	if err := awaitReply(t, sc, patientUntil(t)); err != nil {
+		t.Fatal(err)
+	}
+	// The guest is silent and its writes are held from here until the
+	// release, so the deadlines the server set on its socket must outlast
+	// the test: either default limit would close it.
+	gc := gate.last.Load()
+	for _, d := range []struct {
+		name string
+		set  *recordedDeadline
+	}{{"read", gc.read.Load()}, {"write", gc.write.Load()}} {
+		if d.set == nil {
+			t.Fatalf("the server set no %s deadline on the guest's socket", d.name)
+		}
+		if span := d.set.at.Sub(d.set.when); !d.set.at.IsZero() && span < 30*time.Minute {
+			t.Fatalf("the guest's %s deadline is %v away: a silent guest whose writes are held would be closed by it", d.name, span)
+		}
+	}
 
 	els := []model.Element{}
 	keys := model.Rekey(1200)
@@ -551,7 +573,8 @@ func pendingAcrossResync(t *testing.T, first map[string]any, want string) {
 			return x["t"] == "resync" || x["t"] == "snapshot" || x["t"] == "ack" || x["t"] == "reject"
 		})
 		if !ok {
-			t.Fatalf("guest stalled after %v with %d batches pending; closed %v", order, len(pending), g.closed(0))
+			code, why := sc.ws.CloseStatus()
+			t.Fatalf("guest stalled after %v with %d batches pending; server closed with %d %q", order, len(pending), code, why)
 		}
 		switch x["t"] {
 		case "snapshot":
@@ -589,8 +612,50 @@ func pendingAcrossResync(t *testing.T, first map[string]any, want string) {
 	}
 }
 
+// TestAwaitReplyStopsWhenTheSocketCloses: the wait for the guest's reply in
+// pendingAcrossResync gives up as soon as the server closes the socket, and
+// says how it closed. The end has already passed, so the close status, not
+// the end, is what it must report.
+func TestAwaitReplyStopsWhenTheSocketCloses(t *testing.T) {
+	b := editTB(t)
+	c := &conn{in: b.in, ws: stalledWS(t), public: true, guest: true, chargeGuest: true, wake: make(chan struct{}, 1)}
+	c.close(1011, "gone")
+	if err := awaitReply(t, c, time.Now()); err == nil || !strings.Contains(err.Error(), `1011 "gone"`) {
+		t.Fatalf("waiting for a reply on a closed socket: %v", err)
+	}
+}
+
+// queuedKind reports whether c's queue holds a frame of kind.
+func queuedKind(c *conn, kind frameKind) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.ContainsFunc(c.q, func(m outMsg) bool { return m.snap == nil && m.kind == kind })
+}
+
+// awaitReply waits until c's queue holds a reply. It gives up as soon as the
+// server closes the socket, whose queue then never gets one, and at end.
+func awaitReply(t *testing.T, c *conn, end time.Time) error {
+	for !queuedKind(c, frameReply) {
+		if code, why := c.ws.CloseStatus(); code != 0 {
+			return fmt.Errorf("the server closed the guest's socket with %d %q before the reply was queued", code, why)
+		}
+		if time.Now().After(end) {
+			patienceRanOut(t)
+			return errors.New("no reply was queued")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return nil
+}
+
 // writeGate holds writes through a gatedListener's connections while held.
-type writeGate struct{ ch atomic.Pointer[chan struct{}] }
+type writeGate struct {
+	ch   atomic.Pointer[chan struct{}]
+	last atomic.Pointer[gatedConn] // the connection accepted last
+}
+
+// recordedDeadline is a deadline set on a gatedConn, and when it was set.
+type recordedDeadline struct{ when, at time.Time }
 
 func (g *writeGate) hold() {
 	ch := make(chan struct{})
@@ -613,14 +678,29 @@ func (l gatedListener) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &gatedConn{Conn: c, gate: l.gate, closed: make(chan struct{})}, nil
+	gc := &gatedConn{Conn: c, gate: l.gate, closed: make(chan struct{})}
+	l.gate.last.Store(gc)
+	return gc, nil
 }
 
+// gatedConn holds its writes while its gate is held, and records the last
+// read and write deadline set on it.
 type gatedConn struct {
 	net.Conn
-	gate   *writeGate
-	closed chan struct{}
-	once   sync.Once
+	gate        *writeGate
+	closed      chan struct{}
+	once        sync.Once
+	read, write atomic.Pointer[recordedDeadline]
+}
+
+func (c *gatedConn) SetReadDeadline(at time.Time) error {
+	c.read.Store(&recordedDeadline{time.Now(), at})
+	return c.Conn.SetReadDeadline(at)
+}
+
+func (c *gatedConn) SetWriteDeadline(at time.Time) error {
+	c.write.Store(&recordedDeadline{time.Now(), at})
+	return c.Conn.SetWriteDeadline(at)
 }
 
 func (c *gatedConn) Write(p []byte) (int, error) {
