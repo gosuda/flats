@@ -82,10 +82,13 @@ not keys, and stay where they are.
    of them runs. A console action that arrives during the enrollment waits
    until the enrollment has ended. While the enrollment calls the zrok
    service, the wait lasts as long as the call, which nothing limits except
-   the host's stop ([issue 302](https://github.com/gosuda/flats/issues/302)).
+   the host's stop, and not even the stop while a configuration reload waits
+   behind the enrollment, because the stop waits for that reload first
+   ([issue 302](https://github.com/gosuda/flats/issues/302)).
    When a console connect, replace or disconnect succeeds at zrok, it clears
-   the error of a token given at start. The NetBird setup key is stored like
-   the Tailscale key (rules 4–6; netbird-peers.md).
+   the error of a token given at start; one that fails at zrok leaves it. The
+   NetBird setup key is stored like the Tailscale key (rules 4–6;
+   netbird-peers.md).
 8. **Removing a key.** The console can remove the stored Tailscale key; new
    nodes then wait for an interactive login and show its link. It can remove
    the NetBird setup key; running peers keep working and new ones cannot
