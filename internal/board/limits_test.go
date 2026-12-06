@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -225,7 +227,7 @@ func pauseOnWelcome(t *testing.T, b *tb, c *client) (sc *conn, free func()) {
 // the socket holds it.
 func TestASnapshotPartCountsUntilTheSocketHoldsIt(t *testing.T) {
 	b := newTB(t)
-	b.in.writeTimeout = time.Hour
+	b.keepStalledSocketsOpen()
 	fillBoard(t, b, 500, 4000) // about 2 MB, four parts
 	b.in.privateQueue = 768 << 10
 	c, err := dial(t, b.priv, origin(b.priv))
@@ -287,7 +289,7 @@ func TestASnapshotPartCountsUntilTheSocketHoldsIt(t *testing.T) {
 // them deltas, closes the socket with 1008 before it is encoded.
 func TestASnapshotPartThatCannotFitClosesTheSocket(t *testing.T) {
 	b := newTB(t)
-	b.in.writeTimeout = time.Hour
+	b.keepStalledSocketsOpen()
 	fillBoard(t, b, 200, 4000)
 	c, err := dial(t, b.priv, origin(b.priv))
 	if err != nil {
@@ -337,7 +339,7 @@ func TestASnapshotPartThatCannotFitClosesTheSocket(t *testing.T) {
 // nothing meanwhile, and goes once the client reads.
 func TestASnapshotPartWaitsForRoom(t *testing.T) {
 	b := newTB(t)
-	b.in.writeTimeout = time.Hour
+	b.keepStalledSocketsOpen()
 	fillBoard(t, b, 500, 4000) // about 2 MB, four parts
 	b.in.privateQueue = 600 << 10
 	c, err := dial(t, b.priv, origin(b.priv))
@@ -403,7 +405,7 @@ func TestASnapshotPartWaitsForRoom(t *testing.T) {
 // about 200 KB in one part.
 func TestDeltasBehindASnapshotPartResync(t *testing.T) {
 	b := newTB(t)
-	b.in.writeTimeout = time.Hour
+	b.keepStalledSocketsOpen()
 	fillBoard(t, b, 50, 4000)
 	c, err := dial(t, b.priv, origin(b.priv))
 	if err != nil {
@@ -454,7 +456,7 @@ func TestDeltasBehindASnapshotPartResync(t *testing.T) {
 // the client gets one resync and the snapshot of that generation.
 func TestAPartAsksForNoResyncAfterADeltasResync(t *testing.T) {
 	b := newTB(t)
-	b.in.writeTimeout = time.Hour
+	b.keepStalledSocketsOpen()
 	fillBoard(t, b, 200, 4000)
 	b.in.privateQueue = 1 << 20
 	c, err := dial(t, b.priv, origin(b.priv))
@@ -517,7 +519,7 @@ func TestAPartAsksForNoResyncAfterADeltasResync(t *testing.T) {
 // in flight drain.
 func TestAClosingSocketSendsItsQueueBehindASnapshotPart(t *testing.T) {
 	b := newTB(t)
-	b.in.writeTimeout = time.Hour
+	b.keepStalledSocketsOpen()
 	fillBoard(t, b, 200, 4000) // two parts
 	b.in.privateQueue = 1 << 20
 	c, err := dial(t, b.priv, origin(b.priv))
@@ -597,7 +599,7 @@ func TestAClosingSocketSendsItsQueueBehindASnapshotPart(t *testing.T) {
 // with 1008: a snapshot is already pending (6).
 func TestADeltaOverTheCapWithASnapshotQueuedCloses(t *testing.T) {
 	b := newTB(t)
-	b.in.writeTimeout = time.Hour
+	b.keepStalledSocketsOpen()
 	fillBoard(t, b, 50, 4000)
 	b.in.privateQueue = 256 << 10
 	c, err := dial(t, b.priv, origin(b.priv))
@@ -842,6 +844,101 @@ func TestAStalledSocketIsDroppedAfterTheWriteTimeout(t *testing.T) {
 	}
 }
 
+// TestASilentSocketIsClosedAfterTheReadIdleTimeout: the board's read idle
+// defaults to the 2 minutes of section 6, every Private and Public socket
+// gets the board's setting, and a socket whose client sends nothing is
+// closed when it runs out. The test reads the setting from the deadline the
+// server sets on the connection, so no check depends on how fast the host
+// is.
+func TestASilentSocketIsClosedAfterTheReadIdleTimeout(t *testing.T) {
+	for _, kind := range []string{"private", "public"} {
+		t.Run(kind, func(t *testing.T) {
+			b := newTB(t)
+			if b.in.readIdleTimeout != wsconn.DefaultReadIdleTimeout {
+				t.Fatalf("the board's read idle is %v, not wsconn's default", b.in.readIdleTimeout)
+			}
+			if wsconn.DefaultReadIdleTimeout != 2*time.Minute {
+				t.Fatalf("wsconn's default read idle is %v, not 2 minutes", wsconn.DefaultReadIdleTimeout)
+			}
+			// The gate is never held; the listener records the deadlines.
+			gate := &writeGate{}
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				r.Header.Del("X-Flats-Access")
+				r.Header.Del(PublicAccessHeader)
+				if kind == "public" {
+					r.Header.Set(PublicAccessHeader, AccessView)
+				} else {
+					r.Header.Set("X-Flats-Access", "private")
+				}
+				b.in.ServeHTTP(w, r)
+			}))
+			srv.Listener = gatedListener{Listener: srv.Listener, gate: gate}
+			srv.Start()
+			t.Cleanup(srv.Close)
+
+			// Before it reads the hello, the server sets a read deadline the
+			// setting away.
+			b.in.readIdleTimeout = 5 * time.Minute
+			if _, err := dial(t, srv, origin(srv)); err != nil {
+				t.Fatal(err)
+			}
+			var d *recordedDeadline
+			if !waitPatiently(t, func() bool {
+				if gc := gate.last.Load(); gc != nil {
+					d = gc.read.Load()
+				}
+				return d != nil && d.at.After(d.when)
+			}) {
+				t.Fatal("the server set no read deadline")
+			}
+			if span := d.at.Sub(d.when); span <= 4*time.Minute || span > 5*time.Minute {
+				t.Fatalf("the read deadline is %v away, not the 5 minutes set", span)
+			}
+
+			// A client that sends nothing, not even a hello, is closed when
+			// the limit runs out.
+			b.in.readIdleTimeout = 300 * time.Millisecond
+			c, err := dial(t, srv, origin(srv))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !c.closed(time.Until(patientUntil(t))) {
+				t.Fatal("a silent socket stayed open")
+			}
+		})
+	}
+}
+
+// TestPatienceEndsBeforeTheTestDeadline: a patient wait gives up before the
+// test binary's deadline whenever it starts, so a wait that starts late still
+// ends with the test's own message, and it never waits more than 30 minutes.
+// It keeps back 30 seconds, or a quarter of a timeout under 2 minutes, so a
+// short timeout such as an editor's 30 seconds still leaves the wait its
+// time.
+func TestPatienceEndsBeforeTheTestDeadline(t *testing.T) {
+	start := time.Unix(1_760_000_000, 0)
+	ci := start.Add(10 * time.Minute) // go test's default timeout
+	for _, tc := range []struct {
+		name     string
+		now      time.Time
+		deadline time.Time
+		ok       bool
+		want     time.Time
+	}{
+		{"early", start, ci, true, ci.Add(-30 * time.Second)},
+		{"late", ci.Add(-40 * time.Second), ci, true, ci.Add(-30 * time.Second)},
+		{"past the reserve", ci.Add(-10 * time.Second), ci, true, ci.Add(-10 * time.Second)},
+		{"30 s timeout", start.Add(time.Second), start.Add(30 * time.Second), true, start.Add(22500 * time.Millisecond)},
+		{"75 s timeout, late", start.Add(43 * time.Second), start.Add(75 * time.Second), true, start.Add(56250 * time.Millisecond)},
+		{"far deadline", start, start.Add(2 * time.Hour), true, start.Add(30 * time.Minute)},
+		{"no deadline", start, time.Time{}, false, start.Add(30 * time.Minute)},
+	} {
+		if got := patienceEnd(tc.now, start, tc.deadline, tc.ok); !got.Equal(tc.want) {
+			t.Errorf("%s: a wait starting at %v ends at %v, want %v", tc.name, tc.now.Sub(start), got.Sub(start), tc.want.Sub(start))
+		}
+	}
+}
+
 // fillBoard adds n stickies with size characters of text each.
 func fillBoard(t *testing.T, b *tb, n, size int) {
 	t.Helper()
@@ -872,8 +969,9 @@ func TestSlowPublicViewersShareTheSnapshot(t *testing.T) {
 	b := newTB(t)
 	fillBoard(t, b, 2000, 4000) // about 8 MB of encoded elements
 	// The stalled viewers must still be connected at the reading, however
-	// long a slow host takes to get there: the write timeout outlasts the test.
-	b.in.writeTimeout = time.Hour
+	// long a slow host takes to get there: the socket's limits outlast the
+	// test.
+	b.keepStalledSocketsOpen()
 	base := heapInUse()
 	const viewers = 16
 	var clients []*client

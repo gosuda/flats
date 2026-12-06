@@ -476,6 +476,7 @@ type client struct {
 	backlog []map[string]any
 	session string
 	seq     int64
+	patient bool // next waits until patientUntil instead of 5 s
 }
 
 // headerConn adds headers to the handshake request written through it.
@@ -541,6 +542,77 @@ func dial(t *testing.T, srv *httptest.Server, headers map[string]string) (*clien
 	return c, nil
 }
 
+// keepStalledSocketsOpen raises the board's per-frame write deadline and
+// read-idle limit past any test. A test that stalls a socket's writes, and
+// keeps its client silent meanwhile, calls it before the socket connects,
+// so that how long a slow host takes cannot decide whether the socket is
+// still open when the test looks. An hour outlasts patientUntil, which
+// never waits more than 30 minutes.
+// TestAStalledSocketIsDroppedAfterTheWriteTimeout and
+// TestASilentSocketIsClosedAfterTheReadIdleTimeout pin the defaults.
+// b.restart opens a new Instance with the defaults.
+func (b *tb) keepStalledSocketsOpen() {
+	b.in.writeTimeout = time.Hour
+	b.in.readIdleTimeout = time.Hour
+}
+
+// binaryStart is when this test binary started. With the binary's
+// deadline it gives its -test.timeout, which patientUntil's reserve follows.
+var binaryStart = time.Now()
+
+// patientUntil is when a wait that must not depend on how fast the host is
+// gives up: shortly before the test binary's deadline, so that the test
+// still reports its own failure and cleans up, and at most 30 minutes from
+// now. Each wait asks when it starts, so a wait that starts late still ends
+// in time.
+func patientUntil(t *testing.T) time.Time {
+	deadline, ok := t.Deadline()
+	return patienceEnd(time.Now(), binaryStart, deadline, ok)
+}
+
+// patienceEnd is patientUntil for a wait that starts at now, in a test
+// binary that started at start and has the given deadline, if ok. It keeps
+// back 30 seconds of the binary's time for the report and the cleanup, or a
+// quarter of its timeout when that is under 2 minutes, so that a short
+// timeout, such as an editor's 30 seconds, leaves the wait most of its time.
+func patienceEnd(now, start, deadline time.Time, ok bool) time.Time {
+	end := now.Add(30 * time.Minute)
+	if ok {
+		reserve := min(30*time.Second, deadline.Sub(start)/4)
+		if deadline.Add(-reserve).Before(end) {
+			end = deadline.Add(-reserve)
+		}
+	}
+	if end.Before(now) {
+		return now
+	}
+	return end
+}
+
+// patienceRanOut logs that a patient wait ran out, so that the failure it
+// leads to names the binary's timeout instead of reading as the server's.
+func patienceRanOut(t *testing.T) {
+	t.Helper()
+	if d, ok := t.Deadline(); ok {
+		t.Logf("a patient wait ran out %v before the test binary's deadline: -test.timeout bounds this test", time.Until(d).Round(time.Second))
+		return
+	}
+	t.Log("a patient wait ran out after 30 minutes")
+}
+
+// waitPatiently is waitFor without its 5 second limit: it waits for cond
+// until patientUntil and reports whether cond held.
+func waitPatiently(t *testing.T, cond func() bool) bool {
+	t.Helper()
+	for end := patientUntil(t); !cond(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			patienceRanOut(t)
+			return false
+		}
+	}
+	return true
+}
+
 func origin(srv *httptest.Server) map[string]string { return map[string]string{"Origin": srv.URL} }
 
 // connect dials and says hello, returning after the welcome.
@@ -574,8 +646,8 @@ func (c *client) send(v any) {
 	}
 }
 
-// next returns the next message matching pred within 5 seconds, keeping
-// other messages for later.
+// next returns the next message matching pred within 5 seconds, or for a
+// patient client until patientUntil, keeping other messages for later.
 func (c *client) next(pred func(map[string]any) bool) (map[string]any, bool) {
 	for i, m := range c.backlog {
 		if pred(m) {
@@ -583,7 +655,11 @@ func (c *client) next(pred func(map[string]any) bool) (map[string]any, bool) {
 			return m, true
 		}
 	}
-	timeout := time.After(5 * time.Second)
+	end := time.Now().Add(5 * time.Second)
+	if c.patient {
+		end = patientUntil(c.t)
+	}
+	timeout := time.After(time.Until(end))
 	for {
 		select {
 		case m, ok := <-c.msgs:
@@ -595,6 +671,9 @@ func (c *client) next(pred func(map[string]any) bool) (map[string]any, bool) {
 			}
 			c.backlog = append(c.backlog, m)
 		case <-timeout:
+			if c.patient {
+				patienceRanOut(c.t)
+			}
 			return nil, false
 		}
 	}

@@ -235,10 +235,7 @@ func TestZrokTokenConsumptionWritesEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { h.Close() })
-	deadline := time.Now().Add(20 * time.Second)
-	for len(auditIn(t, dir)) < 2 && time.Now().Before(deadline) {
-		time.Sleep(50 * time.Millisecond)
-	}
+	waitEnrolled(t, h)
 	me := operatorUser()
 	want := []string{
 		"key.set zrok command" + actorTag(me) + ` {"replaced":false}`,

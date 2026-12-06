@@ -88,6 +88,10 @@ type Options struct {
 	// must call serve, which runs Serve and logs its error. A test uses it to
 	// hold Serve back or to see it return.
 	testServeGate func(serve func())
+	// testEnrollStep, when set, runs at each step of the start enrollment
+	// ("start" before it; "begin" to "end" with h.pmu held). A test uses it
+	// to hold the enrollment at a step.
+	testEnrollStep func(h *Host, step string)
 }
 
 // DefaultDataDir returns $FLATS_DATA or Flats in config.UserDataRoot, as an
@@ -302,7 +306,8 @@ type Host struct {
 	nbKey         string            // the NetBird setup key in use
 	nbKeyExternal string            // the flag or environment NetBird key of this run
 	nbKeyDiffers  bool              // nbKeyExternal differs from the stored key
-	enrollErr     map[string]string // zrok/netbird enrollment errors from start inputs
+	enrollErr     map[string]string // the zrok enrollment error of a start input; h.pmu guards it
+	enrolled      chan struct{}     // closed when the start enrollment has returned
 	// Background work (enrollment, node logouts) stops with the host.
 	bgMu     sync.Mutex // guards bgClosed against new background work
 	bgClosed bool
@@ -401,7 +406,7 @@ func Start(ctx context.Context, o Options) (*Host, error) {
 	}
 	cfg := p.cfg
 	h := &Host{Opts: o, Config: cfg, ConfigPath: p.path, Store: p.st, dataLock: p.lock, logf: logf, legacy: s.legacy,
-		enrollErr: map[string]string{}, cd: newConsoleState()}
+		enrollErr: map[string]string{}, enrolled: make(chan struct{}), cd: newConsoleState()}
 	h.bgCtx, h.bgCancel = context.WithCancel(context.Background())
 	ok := false
 	defer func() {
@@ -665,7 +670,11 @@ func Start(ctx context.Context, o Options) (*Host, error) {
 	if err := h.startConsoleDomains(ctx); err != nil {
 		return nil, err
 	}
-	h.background(func(ctx context.Context) { h.enrollWaiting(ctx, keys) })
+	h.background(func(ctx context.Context) {
+		defer close(h.enrolled)
+		h.enrollStep("start")
+		h.enrollWaiting(ctx, keys)
+	})
 	ok = true
 	return h, nil
 }
