@@ -398,3 +398,15 @@ func TestServerReadTimeoutBetweenAndInsideMessages(t *testing.T) {
 		t.Fatalf("the reader closed a server connection (code %d); its owner closes it", code)
 	}
 }
+
+func TestUpgradeCloseGrace(t *testing.T) {
+	for _, tc := range []struct{ set, want time.Duration }{
+		{0, closeGrace},
+		{-time.Second, closeGrace},
+		{time.Minute, time.Minute},
+	} {
+		if _, server := dialPairWith(t, Options{CloseGrace: tc.set}); server.grace != tc.want {
+			t.Errorf("CloseGrace %v: the server's grace is %v, want %v", tc.set, server.grace, tc.want)
+		}
+	}
+}

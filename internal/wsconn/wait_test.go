@@ -307,3 +307,55 @@ func TestARefusedMessageBeyondTheLimitEndsTheWait(t *testing.T) {
 		}
 	})
 }
+
+// CloseBy's deadline ends the wait for the peer, also of a close begun
+// earlier, while the close frame still goes out first. Each case has a
+// minute of grace, so only the deadline can end the wait.
+func TestCloseByEndsTheWaitAtItsDeadline(t *testing.T) {
+	t.Run("a deadline ahead", func(t *testing.T) {
+		server, _, _, br := tcpServer(t)
+		server.CloseBy(1001, "going away", time.Now().Add(100*time.Millisecond))
+		if op, p := readServerFrame(t, br); op != OpClose || string(p[2:]) != "going away" {
+			t.Fatalf("frame: op %d %q", op, p)
+		}
+		waitDone(t, server) // the peer answers nothing
+	})
+	t.Run("a deadline already past", func(t *testing.T) {
+		server, _, _, br := tcpServer(t)
+		server.CloseBy(1001, "late", time.Now().Add(-time.Second))
+		if op, p := readServerFrame(t, br); op != OpClose || string(p[2:]) != "late" {
+			t.Fatalf("frame: op %d %q", op, p)
+		}
+		waitDone(t, server)
+	})
+	t.Run("a wait already running", func(t *testing.T) {
+		server, a, _, br := pipeServer(t)
+		read := readAsync(server, 1<<20)
+		waitReading(t, a, 0)
+		n := a.starts.Load()
+		server.Close(1000, "bye")
+		readServerFrame(t, br)
+		wantErrClosed(t, read)
+		waitReading(t, a, n) // the wait reads; the peer answers nothing
+		server.CloseBy(1001, "server restarting", time.Now().Add(100*time.Millisecond))
+		waitDone(t, server)
+		if code, reason := server.CloseStatus(); code != 1000 || reason != "bye" {
+			t.Fatalf("close status %d %q, want the first close's", code, reason)
+		}
+	})
+	t.Run("a close frame behind a queued message", func(t *testing.T) {
+		server, _, _, br := pipeServer(t) // net.Pipe: the writer waits for the peer
+		if err := server.Send("queued"); err != nil {
+			t.Fatal(err)
+		}
+		server.Close(1000, "bye")
+		server.CloseBy(1001, "server restarting", time.Now().Add(100*time.Millisecond))
+		if op, p := readServerFrame(t, br); op != OpText || string(p) != "queued" {
+			t.Fatalf("first frame: op %d %q", op, p)
+		}
+		if op, p := readServerFrame(t, br); op != OpClose || string(p[2:]) != "bye" {
+			t.Fatalf("second frame: op %d %q", op, p)
+		}
+		waitDone(t, server)
+	})
+}

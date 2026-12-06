@@ -102,6 +102,10 @@ type Options struct {
 	// DefaultWriteTimeout. Unlike a negative ReadIdleTimeout or PingInterval,
 	// a negative WriteTimeout does not turn its deadline off.
 	WriteTimeout time.Duration
+	// CloseGrace bounds a close: sending the queued messages and the close
+	// frame, and waiting for the peer. Zero or a negative value takes 2
+	// seconds. Tests lengthen it to tell a wait's other ends from the timer.
+	CloseGrace time.Duration
 }
 
 // Conn is one WebSocket connection (server or client side).
@@ -115,6 +119,9 @@ type Conn struct {
 	rsem            chan struct{}
 	readBroken      bool          // a read failed other than by an idle timeout; written under rsem
 	lost            bool          // the stream position is lost or the peer broke the protocol, so linger drains raw bytes; under rsem
+	dmu             sync.Mutex    // orders the wait's deadline: waitUntil, lingering
+	waitUntil       time.Time     // the earliest CloseBy deadline for the wait; zero: the grace alone
+	lingering       bool          // linger has set the wait's read deadline; under dmu
 	peerClosed      bool          // a close frame from the peer was read; under rsem
 	cut             *cutFrame     // a frame Close's deadline cut, for linger; under rsem
 	beforeReadLock  func()        // tests only: runs between ReadMessage's checks and its lock
@@ -182,6 +189,7 @@ func Upgrade(w http.ResponseWriter, r *http.Request, opts Options) (*Conn, error
 	ws.readIdleTimeout = cmp.Or(opts.ReadIdleTimeout, DefaultReadIdleTimeout)
 	ws.pingInterval = cmp.Or(opts.PingInterval, DefaultPingInterval)
 	ws.writeTimeout = cmp.Or(max(opts.WriteTimeout, 0), DefaultWriteTimeout)
+	ws.grace = cmp.Or(max(opts.CloseGrace, 0), closeGrace)
 	go ws.writer()
 	return ws, nil
 }
@@ -773,7 +781,13 @@ func (ws *Conn) Send(text string) error {
 // once; code 1006 closes at once without a close frame. It never blocks.
 // The whole close takes at most closeGrace. Done is closed when the
 // connection is closed.
-func (ws *Conn) Close(code int, reason string) {
+func (ws *Conn) Close(code int, reason string) { ws.CloseBy(code, reason, time.Time{}) }
+
+// CloseBy is Close whose wait for the peer ends at the latest at deadline;
+// the close frame is still sent first. A zero deadline is Close. On a
+// connection that is already closing, whoever closed it, CloseBy keeps the
+// first code and moves the end of the wait to deadline if that is earlier.
+func (ws *Conn) CloseBy(code int, reason string, deadline time.Time) {
 	if len(reason) > 123 {
 		end := 123
 		for end > 0 && !utf8.RuneStart(reason[end]) {
@@ -781,6 +795,7 @@ func (ws *Conn) Close(code int, reason string) {
 		}
 		reason = reason[:end]
 	}
+	ws.waitBy(deadline)
 	ws.onceEnd.Do(func() {
 		ws.qmu.Lock()
 		ws.endCode, ws.endWhy = code, reason
@@ -789,9 +804,9 @@ func (ws *Conn) Close(code int, reason string) {
 		ws.qmu.Unlock()
 		go func() {
 			defer close(ws.gone)
-			t := time.AfterFunc(ws.grace, func() { ws.c.Close() }) // unblocks a stuck writer or a silent peer
-			defer t.Stop()
 			if code != 1006 {
+				t := time.AfterFunc(ws.grace, func() { ws.c.Close() }) // unblocks a stuck writer or a silent peer
+				defer t.Stop()
 				<-ws.writerDone
 				p := make([]byte, 2, 125)
 				binary.BigEndian.PutUint16(p, uint16(code))
@@ -805,11 +820,28 @@ func (ws *Conn) Close(code int, reason string) {
 	})
 }
 
+// waitBy moves the end of Close's wait to deadline if that is earlier; a
+// wait already running takes it at once. A zero deadline changes nothing.
+func (ws *Conn) waitBy(deadline time.Time) {
+	if deadline.IsZero() {
+		return
+	}
+	ws.dmu.Lock()
+	defer ws.dmu.Unlock()
+	if !ws.waitUntil.IsZero() && !deadline.Before(ws.waitUntil) {
+		return
+	}
+	ws.waitUntil = deadline
+	if ws.lingering {
+		ws.c.SetReadDeadline(deadline)
+	}
+}
+
 // linger waits, after this side's close frame, for the peer's close frame
 // or the end of its stream (RFC 6455 sections 1.4, 5.5.1 and 7.1.1). It
 // discards data frames and pongs and answers pings; the close grace timer
-// bounds it. It also ends once the peer has sent more than waitReadMax
-// bytes, or when a pong cannot be written. Both directions stay open
+// bounds it, and so does CloseBy's deadline. It also ends once the peer has
+// sent more than waitReadMax bytes, or when a pong cannot be written. Both directions stay open
 // meanwhile, so a relay between the peers can still deliver its writes and
 // the close frame. It returns at once when the owner's reader already read
 // the peer's close frame. When the stream position is lost, or the peer
@@ -822,7 +854,10 @@ func (ws *Conn) linger() {
 	if ws.peerClosed {
 		return
 	}
-	ws.c.SetReadDeadline(time.Time{}) // the close grace bounds the rest
+	ws.dmu.Lock()
+	ws.lingering = true
+	ws.c.SetReadDeadline(ws.waitUntil) // zero: the close grace bounds the rest
+	ws.dmu.Unlock()
 	if ws.lost {
 		io.Copy(io.Discard, io.LimitReader(ws.br, waitReadMax))
 		return
