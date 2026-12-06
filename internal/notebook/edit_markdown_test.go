@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -12,6 +13,9 @@ import (
 )
 
 func TestEditMarkdownPreparationDoesNotHoldWriter(t *testing.T) {
+	// watchdog ends the test when the action cannot commit. It is a deadline
+	// for that failure, never the way the test waits for an action that works.
+	const watchdog = 30 * time.Second
 	f := newWriterFixture(t)
 	entered, release := make(chan struct{}), make(chan struct{})
 	var parses atomic.Int32
@@ -22,26 +26,29 @@ func TestEditMarkdownPreparationDoesNotHoldWriter(t *testing.T) {
 		}
 	}
 	released := false
-	defer func() {
+	unblock := func() {
 		if !released {
+			released = true
 			close(release)
 		}
-	}()
+	}
+	defer unblock()
 	u := Update{Slug: "notes", OpID: "markdown-heavy", Ops: []Operation{MarkdownToBlocksOp{Place: Placement{Page: editTarget(f.page)}, Markdown: strings.Repeat(">", 40<<10) + " x"}}}
 	done := make(chan error, 1)
 	var result WriteResult
+	begun := time.Now()
 	go func() {
 		var err error
 		result, err = f.in.Update(t.Context(), u, 0)
 		done <- err
 	}()
+	// Update either reaches the parse hook or returns, so no timer is needed.
 	select {
 	case <-entered:
 	case err := <-done:
 		t.Fatalf("update finished before preparation: %v", err)
-	case <-time.After(2 * time.Second):
-		t.Fatal("Markdown preparation did not start")
 	}
+	preparing := time.Since(begun)
 	start := time.Now()
 	type actionOutcome struct {
 		ack Ack
@@ -52,29 +59,31 @@ func TestEditMarkdownPreparationDoesNotHoldWriter(t *testing.T) {
 		ack, err := f.in.SubmitAction(t.Context(), f.session.Token, 1, writerAction(f.page, "Person edit"))
 		actionDone <- actionOutcome{ack, err}
 	}()
+	// The hook holds preparation until unblock, so the action commits first
+	// only if preparation leaves the writer and the admission lock free.
 	var outcome actionOutcome
-	delayed := false
 	select {
 	case outcome = <-actionDone:
-	case <-time.After(time.Second):
-		delayed = true
+	case <-time.After(watchdog):
+		// Read the stacks before the release frees whatever held the action.
+		stacks := make([]byte, 1<<16)
+		n := runtime.Stack(stacks, true)
+		for n == len(stacks) {
+			stacks = make([]byte, 2*len(stacks))
+			n = runtime.Stack(stacks, true)
+		}
+		unblock()
+		t.Fatalf("ordinary action did not commit within %s while Markdown preparation was held at its hook; goroutines:\n%s", watchdog, stacks[:n])
 	}
 	elapsed := time.Since(start)
-	close(release)
-	released = true
-	if delayed {
-		outcome = <-actionDone
-	}
+	unblock()
 	if err := <-done; err != nil {
 		t.Fatal(err)
-	}
-	if delayed || elapsed > time.Second {
-		t.Errorf("ordinary action waited %s for Markdown preparation", elapsed)
 	}
 	if outcome.err != nil || outcome.ack.Summary.Applied != 1 {
 		t.Fatalf("ordinary action: ack=%+v err=%v", outcome.ack, outcome.err)
 	}
-	t.Logf("ordinary action=%s; concurrent Markdown bytes=%d", elapsed, len(u.Ops[0].(MarkdownToBlocksOp).Markdown))
+	t.Logf("preparation reached its hook after %s; ordinary action=%s; concurrent Markdown bytes=%d", preparing, elapsed, len(u.Ops[0].(MarkdownToBlocksOp).Markdown))
 	if got := writerTitle(t, f.in, f.page); got != "Person edit" {
 		t.Fatalf("title=%q", got)
 	}
