@@ -2,6 +2,7 @@ package wsconn
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"net"
 	"strings"
@@ -167,5 +168,142 @@ func TestTheWaitReadsAtMostItsLimit(t *testing.T) {
 		}
 		peerFrame(t, peer, OpClose, []byte{0x03, 0xE8})
 		waitDone(t, server)
+	})
+}
+
+// A message over max, refused with 1009, leaves the stream at a known
+// position, and so does a read that timed out between the frames of a
+// message: Close's wait reads frames, answers a ping and ends at the peer's
+// close frame, as a browser that answers 1009 expects.
+func TestCloseAfterAMessageTooBigReadsFrames(t *testing.T) {
+	cases := []struct {
+		name    string
+		send    [][]byte
+		timeout bool // the owner's read times out after send
+	}{
+		{"a message over max", [][]byte{peerFrameBytes(false, OpText, make([]byte, 600)), peerFrameBytes(true, OpCont, make([]byte, 600))}, false},
+		{"a frame over max", [][]byte{peerFrameBytes(true, OpText, make([]byte, 2000))}, false},
+		{"a timeout between frames", [][]byte{peerFrameBytes(false, OpText, make([]byte, 100))}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server, _, peer, br := tcpServer(t)
+			if tc.timeout {
+				server.readIdleTimeout = 100 * time.Millisecond
+			}
+			for _, f := range tc.send {
+				peerRaw(t, peer, f)
+			}
+			_, err := server.ReadMessage(1000)
+			switch ce, ok := err.(*CloseError); {
+			case tc.timeout:
+				var ne net.Error
+				if !errors.As(err, &ne) || !ne.Timeout() {
+					t.Fatalf("read: %v, want a timeout", err)
+				}
+				server.Close(1001, "idle timeout")
+			case !ok || ce.Code != 1009:
+				t.Fatalf("read: %v, want 1009", err)
+			default:
+				server.Close(ce.Code, ce.Reason)
+			}
+			readServerFrame(t, br)
+			peerFrame(t, peer, OpPing, []byte("p"))
+			if op, p := readServerFrame(t, br); op != OpPong || string(p) != "p" {
+				t.Fatalf("answer to a ping: op %d %q", op, p)
+			}
+			peerFrame(t, peer, OpClose, []byte{0x03, 0xF1})
+			waitDone(t, server)
+		})
+	}
+}
+
+// A protocol error (1002) found after a frame was read whole still makes
+// Close's wait discard raw bytes: it does not take the peer's close frame
+// as the end (RFC 6455 section 7.1.7), as for one found inside a frame.
+func TestCloseAfterAProtocolErrorIgnoresThePeersCloseFrame(t *testing.T) {
+	cases := []struct {
+		name string
+		send [][]byte
+	}{
+		{"an unknown opcode", [][]byte{peerFrameBytes(true, 0x3, []byte("x"))}},
+		{"a continuation without a message", [][]byte{peerFrameBytes(true, OpCont, []byte("x"))}},
+		{"a data frame inside a message", [][]byte{peerFrameBytes(false, OpText, []byte("a")), peerFrameBytes(true, OpText, []byte("b"))}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server, _, b, br := pipeServer(t)
+			read := readAsync(server, 1<<20)
+			for _, f := range tc.send {
+				peerRaw(t, b, f)
+			}
+			var err error
+			select {
+			case err = <-read:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the read did not end")
+			}
+			ce, ok := err.(*CloseError)
+			if !ok || ce.Code != 1002 {
+				t.Fatalf("read: %v, want 1002", err)
+			}
+			server.Close(1002, ce.Reason)
+			readServerFrame(t, br)
+			peerFrame(t, b, OpClose, []byte{0x03, 0xEA})
+			peerFrame(t, b, OpText, []byte("still read")) // fails if the wait ended at the close frame
+			b.Close()
+			waitDone(t, server)
+		})
+	}
+}
+
+// A message refused with 1009 whose rest is longer than what Close's wait
+// reads ends the wait: a frame at once, without reading its rest; a
+// message in further frames after the wait read up to its limit. The peer
+// may then see a reset instead of the 1009, depending on the platform, so
+// only the end of the wait is asserted.
+func TestARefusedMessageBeyondTheLimitEndsTheWait(t *testing.T) {
+	const slack = 64 << 10
+	t.Run("one frame", func(t *testing.T) {
+		server, cc, peer, br := tcpServer(t)
+		go io.Copy(io.Discard, br)
+		f := peerFrameBytes(true, OpBinary, nil)
+		header := append([]byte{f[0], 0x80 | 127, 0, 0, 0, 0, 0, 0xC0, 0, 0}, peerKey[:]...) // 12 MiB
+		peerRaw(t, peer, append(header, make([]byte, 64<<10)...))                            // and then nothing
+		_, err := server.ReadMessage(1 << 20)
+		if ce, ok := err.(*CloseError); !ok || ce.Code != 1009 {
+			t.Fatalf("read: %v, want 1009", err)
+		}
+		read := cc.read.Load()
+		server.Close(1009, "message too big")
+		waitDone(t, server)
+		if n := cc.read.Load() - read; n > slack {
+			t.Fatalf("the wait read %d bytes of the refused frame", n)
+		}
+	})
+	t.Run("a message in frames", func(t *testing.T) {
+		server, cc, peer, br := tcpServer(t)
+		go io.Copy(io.Discard, br)
+		go func() {
+			if _, err := peer.Write(peerFrameBytes(false, OpText, make([]byte, 64<<10))); err != nil {
+				return
+			}
+			part := peerFrameBytes(false, OpCont, make([]byte, 64<<10))
+			for range 12 << 4 { // 12 MiB in all
+				if _, err := peer.Write(part); err != nil {
+					return
+				}
+			}
+		}()
+		_, err := server.ReadMessage(1 << 20)
+		if ce, ok := err.(*CloseError); !ok || ce.Code != 1009 {
+			t.Fatalf("read: %v, want 1009", err)
+		}
+		read := cc.read.Load()
+		server.Close(1009, "message too big")
+		waitDone(t, server)
+		if n := cc.read.Load() - read; n > waitReadMax+slack {
+			t.Fatalf("the wait read %d bytes, more than %d", n, waitReadMax)
+		}
 	})
 }
