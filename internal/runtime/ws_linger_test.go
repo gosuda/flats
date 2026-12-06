@@ -538,3 +538,71 @@ export default {
 		}
 	}
 }
+
+// A worker that stops lets its HTTP requests finish before it closes its
+// WebSockets (spec item 12): while a request is held, a visitor gets no
+// close frame, and once the request finishes it gets 1001. The request is
+// released well before the 2-second drain deadline, so the close frame
+// cannot come earlier in a correct worker, however slow the host.
+func TestWorkerClosesItsSocketsAfterTheHTTPDrain(t *testing.T) {
+	f := mustStart(t, newManager(t), "ws-drain", map[string]string{"index.js": `
+export default {
+  fetch(req, env) {
+    if (new URL(req.url).pathname === "/hold") {
+      console.log("hold start");
+      while (env.FILES.get("go") === null) {}
+      return new Response("held");
+    }
+    return new Response("ok");
+  },
+  websocket: { open(ws) {}, message(ws, data) {}, close(ws) {} },
+};`}, "index.js", nil)
+	addr := strings.TrimPrefix(f.srv.URL, "http://")
+	c, br := rawVisitor(t, addr)
+	c.Write([]byte{0x89, 0x80, 0, 0, 0, 0}) // a ping answered shows the worker's reader runs
+	var hd [2]byte
+	if _, err := io.ReadFull(br, hd[:]); err != nil || hd[0] != 0x80|wsconn.OpPong {
+		t.Fatalf("no pong: %x %v", hd, err)
+	}
+	held := make(chan string, 1)
+	go func() {
+		res, err := f.srv.Client().Get(f.srv.URL + "/hold")
+		if err != nil {
+			held <- err.Error()
+			return
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		held <- fmt.Sprintf("%d %s", res.StatusCode, body)
+	}()
+	f.logs.waitFor(t, "hold start")
+	stopped := make(chan struct{})
+	go func() { f.inst.Stop(); close(stopped) }()
+	c.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	if _, err := io.ReadFull(br, hd[:]); err == nil {
+		t.Fatalf("the visitor got frame %x while an HTTP request was still running", hd)
+	} else if ne, ok := err.(net.Error); !ok || !ne.Timeout() {
+		t.Fatalf("visitor read during the drain: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(f.dataDir, "files"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.dataDir, "files", "go"), []byte("1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if _, err := io.ReadFull(br, hd[:]); err != nil {
+		t.Fatalf("visitor read after the request: %v", err)
+	}
+	p := make([]byte, hd[1]&0x7F)
+	io.ReadFull(br, p)
+	if hd[0] != 0x80|wsconn.OpClose || len(p) < 2 || binary.BigEndian.Uint16(p) != 1001 {
+		t.Fatalf("frame %x %q, want close 1001", hd, p)
+	}
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the worker did not stop")
+	}
+	t.Logf("the held request: %s", <-held)
+}
