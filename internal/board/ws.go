@@ -157,6 +157,19 @@ func (h *hub) admit(public bool, privMax, pubMax int) bool {
 	return true
 }
 
+// release ends an admission: the socket's close has ended, or the upgrade
+// failed. A closing socket counts toward the limit until then.
+func (h *hub) release(public bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	hostStats.conns.Add(-1)
+	if public {
+		h.pub--
+	} else {
+		h.priv--
+	}
+}
+
 // admitGuest counts an admitted Public socket as a guest unless max guest
 // sockets are on the board.
 func (h *hub) admitGuest(c *conn, max int) bool {
@@ -193,18 +206,13 @@ func (h *hub) join(c *conn) {
 	c.plabelN = h.labels[c.key]
 }
 
-// leave ends a socket's admission. lastOfKey reports that it was the last
+// leave takes a socket out of the board's presence, viewers and guests.
+// Its admission stays until release. lastOfKey reports that it was the last
 // socket of its editor key; its label stays reserved until relayGone has
 // queued the gone frame.
 func (h *hub) leave(c *conn) (lastOfKey bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	hostStats.conns.Add(-1)
-	if c.public {
-		h.pub--
-	} else {
-		h.priv--
-	}
 	if c.guestSlot {
 		h.guests--
 	}
@@ -1508,13 +1516,13 @@ func (in *Instance) serveWS(w http.ResponseWriter, r *http.Request) {
 	if !public {
 		in.meas.warm()
 	}
-	opts := wsconn.Options{QueuedBytes: wsQueuedBytes, WriteTimeout: in.writeTimeout}
+	opts := wsconn.Options{QueuedBytes: wsQueuedBytes, WriteTimeout: in.writeTimeout, CloseGrace: in.closeGrace}
 	if public {
 		opts.Shared = publicBudget
 	}
 	ws, err := wsconn.Upgrade(w, r, opts)
 	if err != nil {
-		in.hub.leave(&conn{public: public})
+		in.hub.release(public)
 		return
 	}
 	c := &conn{
@@ -1539,6 +1547,7 @@ func (in *Instance) serveWS(w http.ResponseWriter, r *http.Request) {
 		case <-time.After(2 * time.Second):
 		}
 		ws.Close(1000, "")
+		go func() { <-ws.Done(); in.hub.release(public) }()
 		c.dropAssembly()
 		if c.viewerN > 0 {
 			in.notifyViewers()
