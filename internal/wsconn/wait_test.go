@@ -359,3 +359,29 @@ func TestCloseByEndsTheWaitAtItsDeadline(t *testing.T) {
 		waitDone(t, server)
 	})
 }
+
+// Of two CloseBy deadlines the earlier one ends the wait, whichever comes
+// first. The wait is already running when the second CloseBy comes, and the
+// grace is a minute, so only the earlier deadline can end it in time.
+func TestTheEarlierCloseByDeadlineWins(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		first, second time.Duration
+	}{
+		{"the later one first", time.Hour, 100 * time.Millisecond},
+		{"the earlier one first", 100 * time.Millisecond, time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, a, _, br := pipeServer(t)
+			read := readAsync(server, 1<<20)
+			waitReading(t, a, 0)
+			n := a.starts.Load()
+			server.CloseBy(1000, "bye", time.Now().Add(tc.first))
+			readServerFrame(t, br)
+			wantErrClosed(t, read)
+			waitReading(t, a, n) // the wait reads; the peer answers nothing
+			server.CloseBy(1001, "server restarting", time.Now().Add(tc.second))
+			waitDone(t, server)
+		})
+	}
+}
