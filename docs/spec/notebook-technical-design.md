@@ -1007,7 +1007,9 @@ does not reserve the full snapshot or accumulate a queue of later deltas.
 
 Private send queues are 4 MiB and Public queues are 1 MiB, including in-flight bytes, acks, snapshots, and presence.
 A lagging connection gets one resync attempt, then closes if it remains
-behind. Admission is 64 Private and 256 Public connections per notebook.
+behind. Admission is 64 Private and 256 Public connections per notebook;
+a socket counts until its close has ended ([WebSocket closing
+handshake](websocket-close.md), item 8).
 Public snapshot starts are limited to eight per second with a ten-second
 rate-limit wait. Each connection keeps at most one pending start; a newer
 watch replaces the waiting generation without restarting its wait. A timed-out
@@ -1580,7 +1582,7 @@ spec update before release. New text-field bounds use the same status.
 | Ack, receipt outcome, and agent write result | 64 KiB each, including envelope | Summaries first. Agent mappings are complete inline or paged from `notebook.db`. Browser acks have no temporary-name map and carry only copied roots for duplicates. Warning and detail samples have completeness flags. Exact bounded-outcome replay |
 | Browser receipts and deletion payloads | 16 MiB each per notebook | Explicit expired results, allocated-id ledger retained |
 | Public encoded frames | 256 MiB host-wide | Queued and in-flight encoded frames only. Scope source bytes use scratch spills, not frozen memory |
-| Connections | 64 Private and 256 Public per notebook | Bounded host memory and send queues in section 13 |
+| Connections | 64 Private and 256 Public per notebook, a socket counted until its close has ended | Bounded host memory and send queues in section 13 |
 
 Serialized-data limits count canonical UTF-8 content JSON, without runtime
 versions, receipts, or undo. A database counts its row values with property
