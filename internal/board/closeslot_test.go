@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -60,6 +61,8 @@ func TestAClosingSocketKeepsItsBoardSlot(t *testing.T) {
 		t.Run(fmt.Sprintf("public %t", public), func(t *testing.T) {
 			b := newTB(t)
 			b.in.publicMax, b.in.privateMax, b.in.closeGrace = 1, 1, time.Minute
+			admitted := new(atomic.Int64) // the host's count, for this board alone
+			b.in.hub.admitted = admitted
 			srv := b.priv
 			if public {
 				srv = b.pub
@@ -72,8 +75,11 @@ func TestAClosingSocketKeepsItsBoardSlot(t *testing.T) {
 			if _, st := rawUpgrade(t, srv, "13", ""); st != http.StatusServiceUnavailable {
 				t.Fatalf("an upgrade while the first socket closes: %d, want 503", st)
 			}
+			if n := admitted.Load(); n != 1 {
+				t.Fatalf("the host counts %d sockets while one closes, want 1", n)
+			}
 			a.Close() // the wait ends at the client's end of stream
-			waitHub(t, b.in.hub, func(h *hub) bool { return h.pub == 0 && h.priv == 0 }, "the slot stayed taken after the close ended")
+			waitHub(t, b.in.hub, func(h *hub) bool { return h.pub == 0 && h.priv == 0 && admitted.Load() == 0 }, "the slot stayed taken after the close ended")
 			if _, st := rawUpgrade(t, srv, "13", ""); st != http.StatusSwitchingProtocols {
 				t.Fatalf("an upgrade after the close: %d, want 101", st)
 			}
@@ -82,10 +88,15 @@ func TestAClosingSocketKeepsItsBoardSlot(t *testing.T) {
 	t.Run("a failed handshake", func(t *testing.T) {
 		b := newTB(t)
 		b.in.publicMax = 1
+		admitted := new(atomic.Int64)
+		b.in.hub.admitted = admitted
 		for range 2 {
 			if _, st := rawUpgrade(t, b.pub, "12", ""); st != http.StatusBadRequest {
 				t.Fatalf("handshake with version 12: %d, want 400", st)
 			}
+		}
+		if n := admitted.Load(); n != 0 {
+			t.Fatalf("the host counts %d sockets after failed handshakes, want 0", n)
 		}
 		if _, st := rawUpgrade(t, b.pub, "13", ""); st != http.StatusSwitchingProtocols {
 			t.Fatalf("an upgrade after two failed handshakes: %d, want 101", st)

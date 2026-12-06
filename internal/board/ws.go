@@ -89,8 +89,11 @@ type hub struct {
 	keys   map[string]int // joined sockets per editor key, members and guests
 	labels map[string]int // editor key -> N of its label p:N, while it has a socket
 	priv   int            // admitted Private sockets
-	pub    int            // admitted Public sockets, guests and viewers
-	guests int            // admitted guest sockets
+	// admitted counts the admitted sockets of every board (hostStats.conns);
+	// a test can give a hub its own counter.
+	admitted *atomic.Int64
+	pub      int // admitted Public sockets, guests and viewers
+	guests   int // admitted guest sockets
 	// viewers maps each registered viewer socket to its number; tokens
 	// keeps each viewer token's number while a socket uses it and for a
 	// minute after the last one closed.
@@ -134,7 +137,7 @@ var deliverHook atomic.Pointer[func(c *conn, size int64)]
 var roomHook atomic.Pointer[func(c *conn)]
 
 func newHub() *hub {
-	return &hub{all: map[*conn]struct{}{}, conns: map[*conn]struct{}{}, keys: map[string]int{}, labels: map[string]int{},
+	return &hub{admitted: &hostStats.conns, all: map[*conn]struct{}{}, conns: map[*conn]struct{}{}, keys: map[string]int{}, labels: map[string]int{},
 		viewers: map[*conn]int{}, tokens: map[string]*viewerToken{}, departing: map[int]bool{}}
 }
 
@@ -146,14 +149,14 @@ func (h *hub) admit(public bool, privMax, pubMax int) bool {
 			return false
 		}
 		h.pub++
-		hostStats.conns.Add(1)
+		h.admitted.Add(1)
 		return true
 	}
 	if h.priv >= privMax {
 		return false
 	}
 	h.priv++
-	hostStats.conns.Add(1)
+	h.admitted.Add(1)
 	return true
 }
 
@@ -162,7 +165,7 @@ func (h *hub) admit(public bool, privMax, pubMax int) bool {
 func (h *hub) release(public bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	hostStats.conns.Add(-1)
+	h.admitted.Add(-1)
 	if public {
 		h.pub--
 	} else {
