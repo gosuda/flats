@@ -369,6 +369,26 @@ func TestZrokConsoleActionDuringEnrollment(t *testing.T) {
 					t.Errorf("connected %v last error %q, want no account and no error", k.Set, k.LastError)
 				}
 			}},
+		// A console action that fails at zrok changes no connection, so the start input's error stays.
+		{"refused-connect-keeps-start-input-error", "", "start-error", "app.(*Host).connectZrok(", false,
+			[]string{"FLATS_ZROK_TOKEN", "zrok-token-rejected"},
+			func(h *Host) error { return h.ConnectZrok(annCtx, "zrok-token-rejected") },
+			func(t *testing.T, x *enrollHost) {
+				if k := x.keyInfo(t); k.Set || !strings.Contains(k.LastError, "rejected") {
+					t.Errorf("connected %v last error %q, want no account and the start input's error", k.Set, k.LastError)
+				}
+			}},
+		{"refused-disconnect-keeps-start-input-error", "", "start-error", "app.(*Host).DisconnectZrok(", false,
+			[]string{"FLATS_ZROK_TOKEN", "zrok-token-rejected"},
+			func(h *Host) error {
+				zrokDisconnect = func(context.Context, string, bool) error { return zrok.ErrStale }
+				return h.DisconnectZrok(annCtx, false)
+			},
+			func(t *testing.T, x *enrollHost) {
+				if k := x.keyInfo(t); k.Set || !strings.Contains(k.LastError, "rejected") {
+					t.Errorf("connected %v last error %q, want no account and the start input's error", k.Set, k.LastError)
+				}
+			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hook, reached, release := holdAt(tc.hold)
