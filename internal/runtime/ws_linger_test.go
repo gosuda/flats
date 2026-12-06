@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -340,5 +342,199 @@ export default { websocket: {
 	}
 	if f.logs.find("message late") {
 		t.Fatalf("a frame sent after close() reached message(); logs:\n%s", f.logs)
+	}
+}
+
+// rawVisitor upgrades a raw TCP client to the hub's server and returns it
+// with its reader; it then sends nothing unless the test does.
+func rawVisitor(t *testing.T, addr string) (net.Conn, *bufio.Reader) {
+	t.Helper()
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	c.SetDeadline(time.Now().Add(30 * time.Second))
+	fmt.Fprintf(c, "GET / HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n", addr)
+	br := bufio.NewReader(c)
+	if res, err := http.ReadResponse(br, nil); err != nil || res.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("upgrade: %v %v", res, err)
+	}
+	return c, br
+}
+
+// The hub's shutdown ends every socket's wait at its deadline, also for a
+// socket whose reader saw the stop first and closed it with "going away"
+// and no deadline: a reader waiting in post on a full event queue, or a
+// Public reader waiting in pace. The sockets have a minute of grace, so
+// only the deadline can end the waits; the visitors answer nothing.
+func TestHubShutdownEndsAtTheStopDeadline(t *testing.T) {
+	cases := []struct {
+		name    string
+		public  bool
+		queue   int // capacity of the event queue nobody reads
+		clients int
+		first   int // readers that must close their socket before the hub does
+	}{
+		{"silent sockets", false, 8, 3, 0},
+		{"readers waiting in post", false, 2, 5, 3},
+		{"Public readers waiting in pace", true, 0, 4, 3},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// The stopping hook reads conns, which the test fills before it
+			// starts shutdown; the hooks themselves are set before any reader
+			// runs, since post reads them.
+			var conns []*wsconn.Conn
+			stopping := func() {
+				for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+					first := 0
+					for _, c := range conns {
+						if code, why := c.CloseStatus(); code == 1001 && why == "going away" {
+							first++
+						}
+					}
+					if first >= tc.first {
+						return
+					}
+					if time.Now().After(deadline) {
+						t.Errorf("%d readers closed their sockets first, want %d", first, tc.first)
+						return
+					}
+				}
+			}
+			h := &wsHub{conns: make(map[int64]*wsconn.Conn), events: make(chan wsEvent, tc.queue), stop: make(chan struct{}),
+				closeGrace: time.Minute, hooks: &wsHooks{stopping: stopping}}
+			if tc.public {
+				h.enablePublicPools()
+				h.publicFrames = newTokenBucket(1e-9, 1) // one message passes; the others wait in pace
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				h.serve(w, r, r.URL.String(), nil)
+			}))
+			defer server.Close()
+			addr := strings.TrimPrefix(server.URL, "http://")
+			var readers []*bufio.Reader
+			for range tc.clients {
+				c, br := rawVisitor(t, addr)
+				if tc.public {
+					c.Write([]byte{0x81, 0x80 | 2, 0, 0, 0, 0, 'h', 'i'})
+				}
+				readers = append(readers, br)
+			}
+			// Wait until every reader is where the case puts it.
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+				h.mu.Lock()
+				n := len(h.conns)
+				h.mu.Unlock()
+				ready := n == tc.clients && len(h.events) == min(tc.queue, tc.clients)
+				if tc.public { // every reader took its token: the first passed, the others wait
+					h.publicFrames.mu.Lock()
+					ready = n == tc.clients && h.publicFrames.tokens < 1.5-float64(tc.clients)
+					h.publicFrames.mu.Unlock()
+				}
+				if ready {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the readers did not get into place")
+				}
+			}
+			h.mu.Lock()
+			conns = slices.Collect(maps.Values(h.conns))
+			h.mu.Unlock()
+			done := make(chan struct{})
+			go func() { h.shutdown(time.Now()); close(done) }()
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("shutdown waited past its deadline")
+			}
+			for _, br := range readers {
+				var hd [2]byte
+				for {
+					if _, err := io.ReadFull(br, hd[:]); err != nil {
+						t.Fatalf("visitor read: %v", err)
+					}
+					p := make([]byte, hd[1]&0x7F)
+					if _, err := io.ReadFull(br, p); err != nil {
+						t.Fatal(err)
+					}
+					if hd[0] == 0x80|wsconn.OpClose {
+						if binary.BigEndian.Uint16(p) != 1001 {
+							t.Fatalf("close frame %q", p)
+						}
+						break
+					}
+				}
+			}
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+				h.mu.Lock()
+				active := h.active + h.publicActive
+				h.mu.Unlock()
+				if active == 0 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the slots stayed charged")
+				}
+			}
+		})
+	}
+}
+
+// A worker that stops with silent WebSocket visitors and an HTTP request in
+// flight exits by itself before the host's 3-second kill: the sockets' wait
+// ends at the deadline that also ends the request drain. The visitors still
+// read 1001. The margin is the worker's teardown after that deadline.
+func TestWorkerStopWithSilentSocketsIsNotKilled(t *testing.T) {
+	if raceEnabled {
+		t.Skip("a -race worker's teardown is far slower than a real one; the margin under test is a real worker's")
+	}
+	f := mustStart(t, newManager(t), "ws-stop", map[string]string{"index.js": `
+export default {
+  fetch(req) {
+    if (new URL(req.url).pathname === "/slow") {
+      console.log("slow start");
+      const end = Date.now() + 1300;
+      while (Date.now() < end) {}
+      return new Response("slow");
+    }
+    return new Response("ok");
+  },
+  websocket: { open(ws) {}, message(ws, data) {}, close(ws) {} },
+};`}, "index.js", nil)
+	addr := strings.TrimPrefix(f.srv.URL, "http://")
+	var readers []*bufio.Reader
+	for range 2 {
+		c, br := rawVisitor(t, addr)
+		c.Write([]byte{0x89, 0x80, 0, 0, 0, 0}) // a ping answered shows the worker's reader runs
+		var hd [2]byte
+		if _, err := io.ReadFull(br, hd[:]); err != nil || hd[0] != 0x80|wsconn.OpPong {
+			t.Fatalf("no pong: %x %v", hd, err)
+		}
+		readers = append(readers, br)
+	}
+	go f.srv.Client().Get(f.srv.URL + "/slow")
+	f.logs.waitFor(t, "slow start")
+	in := f.inst.(*instance)
+	in.mu.Lock()
+	p := in.p
+	in.mu.Unlock()
+	f.inst.Stop()
+	<-p.done
+	if p.err != nil {
+		t.Fatalf("the worker did not exit by itself: %v", p.err)
+	}
+	for _, br := range readers {
+		var hd [2]byte
+		if _, err := io.ReadFull(br, hd[:]); err != nil {
+			t.Fatalf("visitor read: %v", err)
+		}
+		pl := make([]byte, hd[1]&0x7F)
+		io.ReadFull(br, pl)
+		if hd[0] != 0x80|wsconn.OpClose || binary.BigEndian.Uint16(pl) != 1001 {
+			t.Fatalf("frame %x %q, want close 1001", hd, pl)
+		}
 	}
 }
