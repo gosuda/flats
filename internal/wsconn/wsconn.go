@@ -56,6 +56,11 @@ const (
 	// queued messages and the close frame to a peer that stopped reading, and
 	// waiting for the peer's close frame or end of stream after it.
 	closeGrace = 2 * time.Second
+	// waitReadMax bounds what Close's wait reads from the peer, frame
+	// headers included: four times the largest message limit a caller
+	// passes (1 MiB), so a peer can finish the message it was sending and
+	// still send its close frame.
+	waitReadMax = 4 << 20
 )
 
 // AcceptKey implements RFC 6455 section 4.2.2: SHA-1 of the public handshake
@@ -380,6 +385,9 @@ func (ws *Conn) readFrame(max int) (fin bool, op byte, bp *[]byte, payload []byt
 	}
 	return
 }
+
+// errWaitLimit ends Close's wait: the peer sent more than it reads.
+var errWaitLimit = errors.New("websocket: the peer sent more than Close's wait reads")
 
 // errCut reports that the deadline Close sets ended a read inside a frame;
 // ws.cut then holds what was read of the frame.
@@ -767,7 +775,8 @@ func (ws *Conn) Close(code int, reason string) {
 // linger waits, after this side's close frame, for the peer's close frame
 // or the end of its stream (RFC 6455 sections 1.4, 5.5.1 and 7.1.1). It
 // discards data frames and pongs and answers pings; the close grace timer
-// bounds it. Both directions stay open meanwhile, so a relay between the
+// bounds it. It also ends once the peer has sent more than waitReadMax
+// bytes, or when a pong cannot be written. Both directions stay open meanwhile, so a relay between the
 // peers can still deliver its writes and the close frame. It returns at once
 // when the owner's reader already read the peer's close frame. After a read
 // that failed by itself the stream position is lost, so it discards bytes
@@ -781,16 +790,17 @@ func (ws *Conn) linger() {
 	}
 	ws.c.SetReadDeadline(time.Time{}) // the close grace bounds the rest
 	if ws.readBroken {
-		io.Copy(io.Discard, ws.br)
+		io.Copy(io.Discard, io.LimitReader(ws.br, waitReadMax))
 		return
 	}
 	cut := ws.cut // a frame the owner's read left part way
 	ws.cut = nil
+	left := int64(waitReadMax)
 	for {
-		op, bp, p, err := ws.skipFrame(cut)
+		op, bp, p, err := ws.skipFrame(cut, &left)
 		cut = nil
 		if err == nil && op == OpPing {
-			ws.WriteFrame(OpPong, p)
+			err = ws.WriteFrame(OpPong, p) // a pong that cannot go out ends the wait
 		}
 		if bp != nil {
 			putFrameBuf(bp)
@@ -804,10 +814,12 @@ func (ws *Conn) linger() {
 // skipFrame reads one frame, or the rest of the frame cut describes, and
 // discards a data frame's payload. A control frame's payload (at most 125
 // bytes, unmasked) comes back in a pooled buffer for a pong; the caller
-// returns bp. It checks only a control frame's length: it only finds where
-// frames end, so a frame that breaks the masking, reserved-bit or
-// fragmentation rules is still handled as the kind its opcode names.
-func (ws *Conn) skipFrame(cut *cutFrame) (op byte, bp *[]byte, payload []byte, err error) {
+// returns bp. Every byte it reads is charged to left, headers and control
+// frames included; it fails with errWaitLimit before reading past it. It
+// checks only a control frame's length: it only finds where frames end, so a
+// frame that breaks the masking, reserved-bit or fragmentation rules is
+// still handled as the kind its opcode names.
+func (ws *Conn) skipFrame(cut *cutFrame, left *int64) (op byte, bp *[]byte, payload []byte, err error) {
 	var h [14]byte
 	hn, read, prefix := 0, uint64(0), []byte(nil)
 	if cut != nil {
@@ -816,6 +828,9 @@ func (ws *Conn) skipFrame(cut *cutFrame) (op byte, bp *[]byte, payload []byte, e
 	need := func(n int) error {
 		if hn >= n {
 			return nil
+		}
+		if *left -= int64(n - hn); *left < 0 {
+			return errWaitLimit
 		}
 		_, err := io.ReadFull(ws.br, h[hn:n])
 		hn = n
@@ -848,6 +863,9 @@ func (ws *Conn) skipFrame(cut *cutFrame) (op byte, bp *[]byte, payload []byte, e
 		if l > 125 {
 			return op, nil, nil, errors.New("websocket: bad control frame")
 		}
+		if *left -= int64(int(l) - len(prefix)); *left < 0 {
+			return op, nil, nil, errWaitLimit
+		}
 		bp, payload = getFrameBuf(int(l))
 		copy(payload, prefix)
 		if _, err = io.ReadFull(ws.br, payload[len(prefix):]); err != nil {
@@ -855,12 +873,15 @@ func (ws *Conn) skipFrame(cut *cutFrame) (op byte, bp *[]byte, payload []byte, e
 		}
 		if masked {
 			for i := range payload {
-				payload[i] ^= h[off+i&3]
+				payload[i] ^= h[off+(i&3)]
 			}
 		}
 		return
 	}
-	for l -= read; l > 0; {
+	if l -= read; l > uint64(*left) {
+		return op, nil, nil, errWaitLimit
+	}
+	for *left -= int64(l); l > 0; {
 		n := int(min(l, 1<<30))
 		if _, err = ws.br.Discard(n); err != nil {
 			return
