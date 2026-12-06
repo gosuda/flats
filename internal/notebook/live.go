@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gosuda/flats/internal/wsconn"
@@ -25,6 +26,7 @@ type liveHub struct {
 	conns           map[*liveConn]bool
 	draining        map[*wsconn.Conn]bool // closing sockets, true for Public; each holds its slot until its close ended
 	closeGrace      time.Duration         // each socket's close grace; only tests set it, zero is wsconn's 2 seconds
+	connections     *atomic.Int64         // notebookConnections; a test can give a hub its own counter
 	resumes         map[string]liveResume
 	starts          liveRate
 	publicEpoch     uint64
@@ -98,7 +100,7 @@ type liveConn struct {
 }
 
 func newLiveHub() *liveHub {
-	return &liveHub{conns: map[*liveConn]bool{}, draining: map[*wsconn.Conn]bool{}, resumes: map[string]liveResume{}}
+	return &liveHub{conns: map[*liveConn]bool{}, draining: map[*wsconn.Conn]bool{}, connections: &notebookConnections, resumes: map[string]liveResume{}}
 }
 
 func (in *Instance) publishLive() {
@@ -177,13 +179,14 @@ func (in *Instance) serveLive(w http.ResponseWriter, r *http.Request, public boo
 		return
 	}
 	in.transports.Add(1)
-	notebookConnections.Add(1)
+	connections := in.live.connections
+	connections.Add(1)
 	in.admit.RUnlock()
 	defer in.transports.Done()
 	// release gives back what this socket holds. Once the socket closes,
 	// release passes to a goroutine that waits until the close ended, so a
 	// closing socket still counts.
-	release := func() { notebookConnections.Add(-1) }
+	release := func() { connections.Add(-1) }
 	defer func() { release() }()
 	in.live.mu.Lock()
 	exposure := in.live.publicEpoch
@@ -215,7 +218,7 @@ func (in *Instance) serveLive(w http.ResponseWriter, r *http.Request, public boo
 			in.live.private--
 		}
 		in.live.mu.Unlock()
-		notebookConnections.Add(-1)
+		connections.Add(-1)
 	}
 	cap := int64(livePrivateQueue)
 	var shared *wsconn.Budget

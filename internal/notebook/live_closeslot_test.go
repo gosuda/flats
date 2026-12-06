@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -81,6 +82,8 @@ func TestAClosingSocketKeepsItsNotebookSlot(t *testing.T) {
 		t.Run(fmt.Sprintf("public %t", public), func(t *testing.T) {
 			f := newWriterFixture(t)
 			f.in.live.closeGrace = time.Minute
+			gauge := new(atomic.Int64) // notebookConnections, for this notebook alone
+			f.in.live.connections = gauge
 			c, st := liveRaw(t, liveServer(t, f.in, public), "13", "{}") // a bad hello: the notebook closes it
 			if st != http.StatusSwitchingProtocols {
 				t.Fatalf("upgrade: %d", st)
@@ -90,11 +93,11 @@ func TestAClosingSocketKeepsItsNotebookSlot(t *testing.T) {
 			f.in.live.mu.Lock()
 			held := n(f.in.live)
 			f.in.live.mu.Unlock()
-			if held != 1 {
-				t.Fatalf("a closing socket counted %d, want 1", held)
+			if held != 1 || gauge.Load() != 1 {
+				t.Fatalf("a closing socket counted %d, gauge %d, want 1 and 1", held, gauge.Load())
 			}
 			c.Close() // the wait ends at the client's end of stream
-			waitLive(t, f.in, func(h *liveHub) bool { return n(h) == 0 && len(h.draining) == 0 }, "the slot stayed taken after the close ended")
+			waitLive(t, f.in, func(h *liveHub) bool { return n(h) == 0 && len(h.draining) == 0 && gauge.Load() == 0 }, "the slot stayed taken after the close ended")
 		})
 	}
 	t.Run("CancelPublic aborts a closing socket", func(t *testing.T) {
@@ -109,13 +112,15 @@ func TestAClosingSocketKeepsItsNotebookSlot(t *testing.T) {
 	})
 	t.Run("a failed handshake", func(t *testing.T) {
 		f := newWriterFixture(t)
+		gauge := new(atomic.Int64)
+		f.in.live.connections = gauge
 		if _, st := liveRaw(t, liveServer(t, f.in, true), "12", ""); st != http.StatusBadRequest {
 			t.Fatalf("handshake with version 12: %d, want 400", st)
 		}
 		f.in.live.mu.Lock()
 		defer f.in.live.mu.Unlock()
-		if f.in.live.public != 0 {
-			t.Fatalf("a failed handshake kept its slot: %d", f.in.live.public)
+		if f.in.live.public != 0 || gauge.Load() != 0 {
+			t.Fatalf("a failed handshake kept its slot: count %d, gauge %d", f.in.live.public, gauge.Load())
 		}
 	})
 }
