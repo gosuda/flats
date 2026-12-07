@@ -168,7 +168,7 @@ func publicHub(t *testing.T, hooks *wsHooks) (*wsHub, func(ctx context.Context, 
 		h.serve(w, r, r.URL.String(), requestHeaders(r))
 	}))
 	t.Cleanup(func() {
-		h.shutdown()
+		h.shutdown(time.Time{})
 		srv.Close()
 	})
 	addr := strings.TrimPrefix(srv.URL, "http://")

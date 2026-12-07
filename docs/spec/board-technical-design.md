@@ -1585,7 +1585,7 @@ unversioned module URLs, which it revalidates.
 | Layout help targets | 1,000 per call | |
 | `get_board` page | 500 by default, 2,000 at most, 1 MiB | Whichever comes first |
 | Messages | 256 KiB client to server, 512 KiB server to client | Parts of batches, snapshots and deltas fit these |
-| Connections | 64 Private and 256 Public per board | Separate pools |
+| Connections | 64 Private and 256 Public per board | Separate pools; a socket counts until its close has ended ([WebSocket closing handshake](websocket-close.md), item 8) |
 | Delta log | 20,000 entries, 1 hour or 16 MiB | Whichever comes first |
 | Receipts | 16 MiB per board | `fatal receipt_expired` when a needed one was trimmed |
 | Undo | 100 entries per session; 32 MiB per board, or a sixteenth of the disk quota when that is smaller | |

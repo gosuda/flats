@@ -229,6 +229,9 @@ type Instance struct {
 	// slow host, and lower them to check the drop.
 	writeTimeout    time.Duration
 	readIdleTimeout time.Duration
+	// closeGrace is each socket's close grace; only tests set it, zero is
+	// wsconn's 2 seconds.
+	closeGrace time.Duration
 	// hook, for crash tests, runs in the apply loop just before and just
 	// after each COMMIT ("commit", "committed").
 	hook func(stage string)

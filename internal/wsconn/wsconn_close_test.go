@@ -50,6 +50,10 @@ func TestCloseBoundsReasonAtUTF8Boundary(t *testing.T) {
 			if binary.BigEndian.Uint16(payload[:2]) != 1008 || string(payload[2:]) != tc.want || !utf8.Valid(payload[2:]) {
 				t.Fatalf("close payload = %q, want code 1008 and %q", payload, tc.want)
 			}
+			// The peer answers, so Close ends without waiting for its grace.
+			if _, err := b.Write([]byte{0x80 | OpClose, 0x82, 0, 0, 0, 0, 0x03, 0xF0}); err != nil {
+				t.Fatal(err)
+			}
 			<-ws.Done()
 			if code, reason := ws.CloseStatus(); code != 1008 || reason != tc.want {
 				t.Fatalf("close status = %d %q", code, reason)
