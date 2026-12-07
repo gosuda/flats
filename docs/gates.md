@@ -236,10 +236,11 @@ service stays stopped on upgrade, and uninstall removes it.
 
 The `windows` job uses `depot-windows-2025` and builds its Windows archive
 within the same job attempt. It neither waits for Linux/container checks nor
-downloads an archive produced by another attempt. It runs the full site and
-configuration packages, the two Windows-only open-file storage regressions,
-the backup junction regression, and
-`TestBackupOfARunningHostRestoresToAWorkingHost`. Every native test command
+downloads an archive produced by another attempt. It runs the full site,
+configuration and `internal/wsconn` packages, the two Windows-only open-file
+storage regressions, the backup junction regression,
+`TestBackupOfARunningHostRestoresToAWorkingHost`, and the seven WebSocket
+close and stop regressions of `internal/runtime`. Every native test command
 uses `-count=1`. The site package keeps the default system-drive temp location
 because its short-name tests require it.
 
