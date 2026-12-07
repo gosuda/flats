@@ -504,16 +504,18 @@ func (h *wsHub) shutdown(by time.Time) {
 	}
 }
 
-// tokenBucket is a token bucket on the wall clock, shared by goroutines.
+// tokenBucket is a token bucket shared by goroutines. now is time.Now
+// unless a test drives it.
 type tokenBucket struct {
 	mu          sync.Mutex
 	rate, burst float64
 	tokens      float64
 	last        time.Time
+	now         func() time.Time
 }
 
 func newTokenBucket(perSecond, burst float64) *tokenBucket {
-	return &tokenBucket{rate: perSecond, burst: burst, tokens: burst}
+	return &tokenBucket{rate: perSecond, burst: burst, tokens: burst, now: time.Now}
 }
 
 func (b *tokenBucket) refill(now time.Time) {
@@ -527,7 +529,7 @@ func (b *tokenBucket) refill(now time.Time) {
 func (b *tokenBucket) take(n float64) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.refill(time.Now())
+	b.refill(b.now())
 	if b.tokens < n {
 		return false
 	}
@@ -540,7 +542,7 @@ func (b *tokenBucket) take(n float64) bool {
 func (b *tokenBucket) reserve(n float64) time.Duration {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.refill(time.Now())
+	b.refill(b.now())
 	b.tokens -= n
 	if b.tokens >= 0 {
 		return 0

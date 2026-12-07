@@ -65,7 +65,9 @@ func TestWSSignalCoalescesAndIsNeverLost(t *testing.T) {
 
 func TestTokenBucketReserveRepaysDebt(t *testing.T) {
 	t.Parallel()
+	clock := new(docsTestClock)
 	b := newTokenBucket(10, 2)
+	b.now = clock.now
 	if b.reserve(1) != 0 || b.reserve(1) != 0 {
 		t.Fatal("the burst waited")
 	}
@@ -74,6 +76,7 @@ func TestTokenBucketReserveRepaysDebt(t *testing.T) {
 	}
 	// A request larger than the burst waits for its whole debt.
 	big := newTokenBucket(100, 10)
+	big.now = clock.now
 	if w := big.reserve(60); w < 490*time.Millisecond || w > 510*time.Millisecond {
 		t.Fatal("wait", w)
 	}
@@ -117,6 +120,8 @@ func TestWSPublicConnectionChurnLimit(t *testing.T) {
 	t.Parallel()
 	h := &wsHub{}
 	h.enablePublicPools()
+	clock := new(docsTestClock)
+	h.publicStarts.now = clock.now
 	admitted := 0
 	for i := 0; i < 60; i++ {
 		if h.admit(true) {
@@ -124,7 +129,7 @@ func TestWSPublicConnectionChurnLimit(t *testing.T) {
 			h.releaseSlot(true)
 		}
 	}
-	if admitted < 40 || admitted > 41 {
+	if admitted != 40 {
 		t.Fatal("admitted", admitted)
 	}
 	for i := 0; i < 100; i++ {
@@ -133,7 +138,7 @@ func TestWSPublicConnectionChurnLimit(t *testing.T) {
 		}
 		h.releaseSlot(false)
 	}
-	time.Sleep(160 * time.Millisecond)
+	clock.add(160 * time.Millisecond)
 	if !h.admit(true) {
 		t.Fatal("no admission after the bucket refilled")
 	}
