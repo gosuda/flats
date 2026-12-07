@@ -344,6 +344,9 @@ class WindowsPackageTests(unittest.TestCase):
             "TestWsCloseDropsLaterMessagesAndKeepsItsCode",
             "TestCloseFrameSurvivesTheWorkerProxy",
             "TestJSMessagesAroundClose",
+            "TestHubShutdownEndsAtTheStopDeadline",
+            "TestWorkerStopWithSilentSocketsIsNotKilled",
+            "TestWorkerClosesItsSocketsAfterTheHTTPDrain",
             "TestManagedDocsStopWithOpenWebSocket",
         }
         self.assertEqual(required - runtime_tests, set())

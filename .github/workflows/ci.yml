@@ -325,7 +325,7 @@ jobs:
         env:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
-        run: go test -v -count=1 ./internal/runtime -run '^(TestWsCloseDropsLaterMessagesAndKeepsItsCode|TestCloseFrameSurvivesTheWorkerProxy|TestJSMessagesAroundClose|TestManagedDocsStopWithOpenWebSocket)$'
+        run: go test -v -count=1 ./internal/runtime -run '^(TestWsCloseDropsLaterMessagesAndKeepsItsCode|TestCloseFrameSurvivesTheWorkerProxy|TestJSMessagesAroundClose|TestHubShutdownEndsAtTheStopDeadline|TestWorkerStopWithSilentSocketsIsNotKilled|TestWorkerClosesItsSocketsAfterTheHTTPDrain|TestManagedDocsStopWithOpenWebSocket)$'
       - name: Install, crash, stop and uninstall the service
         if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
         shell: pwsh
