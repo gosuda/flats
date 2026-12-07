@@ -29,6 +29,7 @@ type liveHub struct {
 	connections     *atomic.Int64         // notebookConnections; a test can give a hub its own counter
 	resumes         map[string]liveResume
 	starts          liveRate
+	now             func() time.Time // the Public watch limit's clock; time.Now unless a test drives it
 	publicEpoch     uint64
 	private, public int
 }
@@ -100,7 +101,7 @@ type liveConn struct {
 }
 
 func newLiveHub() *liveHub {
-	return &liveHub{conns: map[*liveConn]bool{}, draining: map[*wsconn.Conn]bool{}, connections: &notebookConnections, resumes: map[string]liveResume{}}
+	return &liveHub{conns: map[*liveConn]bool{}, draining: map[*wsconn.Conn]bool{}, connections: &notebookConnections, resumes: map[string]liveResume{}, now: time.Now}
 }
 
 func (in *Instance) publishLive() {
@@ -468,7 +469,7 @@ func (c *liveConn) readLoop() {
 		}
 		switch kind {
 		case "watch":
-			if c.public && !c.watches.take(time.Now(), 4, 8) {
+			if c.public && !c.watches.take(c.in.live.now(), 4, 8) {
 				c.fatal("unavailable")
 				return
 			}
