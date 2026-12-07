@@ -1772,6 +1772,31 @@ await tick();
 assert.equal(puts().length, putCount + 1);
 assert.deepEqual(JSON.parse(puts().at(-1).body), { portal_require_auth: 'true' });
 
+// portal.name_suffix is a switch of the same page, after Active relays, that applies after a restart
+// (docs/spec/portal-name-suffix.md, rules 21 and 22).
+routes['PUT /console/api/settings'] = { settings: SETTINGS, applied: [], restart_required: ['portal_name_suffix'], etag: 'etag-4' };
+page = await mountSettings(['networks', 'portal']);
+const suffixBox = byId(page, 'set-portal_name_suffix');
+assert.equal(suffixBox.getAttribute('role'), 'switch');
+assert.equal(suffixBox.checked, false);
+assert.ok(byId(page, 'row-portal_name_suffix').textContent.includes('Add a random suffix to Portal names'));
+assert.ok(byId(page, 'row-portal_name_suffix').textContent.includes('Applies after restart'), 'the name suffix is tagged as restart-only');
+assert.equal(byId(page, 'set-portal_name_suffix-help').textContent,
+  'Registers each flat on Portal as its name plus 8 random characters, so the address is hard to guess and rarely taken. It is not access control. A change moves the Portal address of every flat.');
+const portalText = byId(page, 'portal-form').textContent;
+assert.ok(portalText.indexOf('Active relays') >= 0 && portalText.indexOf('Active relays') < portalText.indexOf('Add a random suffix to Portal names'),
+  'the name suffix follows Active relays');
+assert.ok(portalText.indexOf('Add a random suffix to Portal names') < portalText.indexOf('Hide public flats from relay listings'),
+  'the name suffix precedes the keys that apply without a restart');
+suffixBox.checked = true;
+byId(page, 'portal-form').dispatch('change');
+assert.ok(savebarOf(page).textContent.includes('Add a random suffix to Portal names: Off → On'));
+putCount = puts().length;
+byId(page, 'portal-form').dispatch('submit');
+await tick();
+assert.equal(puts().length, putCount + 1);
+assert.deepEqual(JSON.parse(puts().at(-1).body), { portal_name_suffix: 'true' });
+
 // Networks lists new-flat defaults, then Private and Public providers, each
 // a row that opens its own page.
 routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, etag: 'etag-9', pinned: {} });

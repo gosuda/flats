@@ -269,7 +269,11 @@ func (n *Net) keepTokenSecret(e *entry) error {
 		e.gate.kept = true
 		return nil
 	}
-	data, err := identity.Marshal(e.id)
+	// The file keeps the base name: the name suffix is never stored in it
+	// (docs/spec/portal-name-suffix.md, rule 17).
+	keep := e.id
+	keep.Name = e.base
+	data, err := identity.Marshal(keep)
 	if err == nil {
 		err = writePrivateFile(path, data, n.logf)
 	}
@@ -386,6 +390,9 @@ func (n *Net) RenewPortalIdentity(ctx context.Context, slug string) (string, boo
 	if e == nil {
 		return path, true, nil
 	}
+	// The file holds the base name. The served route keeps the name it
+	// registered, which carries the name suffix when that is on.
+	id.Name = e.id.Name
 	e.id = id
 	e.gate.kept = true
 	if !e.gate.on {

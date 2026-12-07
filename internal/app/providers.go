@@ -375,11 +375,16 @@ func (h *Host) attachLocked(id provider.ID) error {
 		if h.portalNet != nil {
 			return nil
 		}
-		p, err := portal.New(h.currentPortalOptions())
+		o := h.currentPortalOptions()
+		p, err := portal.New(o)
 		if err != nil {
 			return fmt.Errorf("%w: portal: %v", core.ErrUnavailable, err)
 		}
 		h.portalNet = p
+		// The approval policy token follows the options this backend runs
+		// with until the host stops, not those the host read at its start.
+		h.portalOptions = o
+		h.syncPortalConfigurationLocked()
 		h.Providers.AttachPortal(p)
 	case provider.Netbird, provider.NetbirdExpose:
 		if h.netbirdNet != nil {
@@ -416,7 +421,8 @@ func (h *Host) attachLocked(id provider.ID) error {
 }
 
 // currentPortalOptions is the Portal configuration as saved now, so Portal
-// turned on while the host runs uses the relays set since it started.
+// turned on while the host runs uses the relays and the name suffix set since
+// it started. h.pmu is held.
 func (h *Host) currentPortalOptions() portal.Config {
 	o := h.portalOptions
 	if h.Svc == nil {
@@ -436,6 +442,7 @@ func (h *Host) currentPortalOptions() portal.Config {
 	if n, err := strconv.ParseInt(st[core.SetPortalMaxRelay], 10, 64); err == nil {
 		o.MaxActiveRelays = relayLimit(n)
 	}
+	o.NameSuffix = st[core.SetNameSuffix] == "true"
 	return o
 }
 
@@ -474,7 +481,8 @@ func (h *Host) syncZrokConfigurationLocked() {
 	if h.zrokNet != nil && h.Providers.HostAllows(provider.Zrok) {
 		zc = zrokConfigurationOf(h.Config.Zrok.Environment, h.zrokNet.Account(), h.zrokOptions.Namespace)
 	}
-	h.Providers.SetConfiguration(providerConfiguration(h.portalOptions, zc, h.netbirdConfigurationLocked()))
+	h.zrokPolicy, h.netbirdPolicy = zc, h.netbirdConfigurationLocked()
+	h.syncPortalConfigurationLocked()
 }
 
 // netbirdConfigurationLocked is NetBird's part of the policy token as the next
@@ -490,6 +498,13 @@ func (h *Host) netbirdConfigurationLocked() string {
 // syncNetbirdConfigurationLocked refreshes the whole provider configuration
 // token, as syncZrokConfigurationLocked does, after NetBird changed. h.pmu is held.
 func (h *Host) syncNetbirdConfigurationLocked() { h.syncZrokConfigurationLocked() }
+
+// syncPortalConfigurationLocked sets the Portal part of the policy token to
+// h.portalOptions and leaves the zrok and NetBird parts as they were last
+// set, so a Portal change alone does not change them. h.pmu is held.
+func (h *Host) syncPortalConfigurationLocked() {
+	h.Providers.SetConfiguration(providerConfiguration(h.portalOptions, h.zrokPolicy, h.netbirdPolicy))
+}
 
 // ConnectZrok implements api.ZrokAccountAdmin. Without a connected account it
 // enables a zrok environment for the account of token in the data directory;

@@ -360,6 +360,34 @@ func TestSettingsReportRestartRequired(t *testing.T) {
 	if code != 200 || fmt.Sprint(out["restart_required"]) != "[]" {
 		t.Fatalf("unchanged relays: %d %v", code, out)
 	}
+
+	// docs/spec/portal-name-suffix.md, rules 5 and 22 (C15): the name suffix is saved, awaits the next start of the
+	// Portal backend, and is not reported as applied.
+	_, out = req(t, "GET", srv.URL+"/console/api/settings", nil, map[string]string{"X-Flats-Console": "1"})
+	if !strings.Contains(fmt.Sprint(out["apply_on_restart"]), "portal_name_suffix") {
+		t.Fatalf("apply_on_restart = %v", out["apply_on_restart"])
+	}
+	if set, _ := out["settings"].(map[string]any); set["portal_name_suffix"] != "false" {
+		t.Fatalf("settings = %v, want portal_name_suffix false", out["settings"])
+	}
+	const note = "Portal relay and name settings are saved to config.json and apply after `flats serve` restarts, " +
+		"or when Portal is first turned on in a run that started without it"
+	code, out = req(t, "PUT", srv.URL+"/console/api/settings", strings.NewReader(`{"portal_name_suffix":"true","version_quota":"6"}`), consoleHdr(t, srv))
+	if code != 200 || fmt.Sprint(out["restart_required"]) != "[portal_name_suffix]" || out["note"] != note ||
+		fmt.Sprint(out["applied"]) != "[version_quota]" {
+		t.Fatalf("name suffix change: %d %v", code, out)
+	}
+	if set, _ := out["settings"].(map[string]any); set["portal_name_suffix"] != "true" {
+		t.Fatalf("settings after the save = %v", out["settings"])
+	}
+	code, out = req(t, "PUT", srv.URL+"/console/api/settings", strings.NewReader(`{"portal_name_suffix":"true"}`), consoleHdr(t, srv))
+	if code != 200 || fmt.Sprint(out["restart_required"]) != "[]" || out["note"] != nil {
+		t.Fatalf("unchanged name suffix: %d %v", code, out)
+	}
+	code, out = req(t, "PUT", srv.URL+"/console/api/settings", strings.NewReader(`{"portal_name_suffix":"sometimes"}`), consoleHdr(t, srv))
+	if code != 400 {
+		t.Fatalf("a value that is not a boolean: %d %v", code, out)
+	}
 }
 
 func TestHostGuard(t *testing.T) {

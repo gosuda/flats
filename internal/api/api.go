@@ -1288,9 +1288,11 @@ func (s *Server) setPreferredConsole(w http.ResponseWriter, r *http.Request, _ c
 }
 
 // restartKeys are settings `flats serve` reads only at startup.
-var restartKeys = []string{core.SetPortalRelays, core.SetPortalDiscover, core.SetPortalMaxRelay}
+var restartKeys = []string{core.SetPortalRelays, core.SetPortalDiscover, core.SetPortalMaxRelay, core.SetNameSuffix}
 
-const restartNote = "portal relay settings are saved to config.json and apply after `flats serve` restarts"
+// restartNote also names the other start of the Portal backend, which reads
+// the saved values without a restart (docs/spec/portal-name-suffix.md, rule 5).
+const restartNote = "Portal relay and name settings are saved to config.json and apply after `flats serve` restarts, or when Portal is first turned on in a run that started without it"
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request, _ core.Via) {
 	// The ETag is read first: a save in between leaves it older than the

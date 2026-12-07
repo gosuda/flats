@@ -182,6 +182,11 @@ var specs = []spec{
 	{key: "portal.discovery", kind: kindBool, def: true,
 		hint: "use true or false"},
 	intSpec("portal.max_active_relays", 3, 1, 1<<31-1),
+	// name_suffix registers each flat on Portal as <slug>-<suffix>, with a
+	// random suffix kept for the slug (docs/spec/portal-name-suffix.md). It
+	// is not access control: the URL still opens the flat.
+	{key: "portal.name_suffix", kind: kindBool, def: false,
+		hint: "use true or false"},
 	// hide keeps public flats out of relay listings unless a flat overrides
 	// it. It is not access control: the URL still opens the flat.
 	{key: "portal.hide", kind: kindBool, def: false,
@@ -844,6 +849,7 @@ type PortalConfig struct {
 	MaxActiveRelays int64
 	Hide            bool // default relay listing of public flats
 	RequireAuth     bool // Portal serves only flats that have sign-in
+	NameSuffix      bool // flats register as <slug>-<suffix>
 }
 
 type NetbirdConfig struct {
@@ -1020,7 +1026,7 @@ func (c *Config) fill() error {
 	c.System = SystemConfig{num("system.upload_max_bytes"), num("system.version_quota"),
 		num("system.disk_quota_bytes"), num("system.preview_ttl_seconds"), num("system.rate_limit_rps"),
 		num("system.redirect_days"), num("system.events_keep")}
-	c.Portal = PortalConfig{list("portal.relays"), flag("portal.discovery"), num("portal.max_active_relays"), flag("portal.hide"), flag("portal.require_auth")}
+	c.Portal = PortalConfig{list("portal.relays"), flag("portal.discovery"), num("portal.max_active_relays"), flag("portal.hide"), flag("portal.require_auth"), flag("portal.name_suffix")}
 	c.Zrok = ZrokConfig{str("zrok.environment"), str("zrok.namespace")}
 	c.Netbird = NetbirdConfig{str("netbird.management_url"), list("netbird.console_hosts")}
 	c.Proxy = ProxyConfig{Addr: str("proxy.addr")}

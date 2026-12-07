@@ -380,7 +380,9 @@ console issues the access links.
     `portal.require_auth` off ([Portal require_auth](portal-require-auth.md), rule 17).
 36. Before the first build for an identity, the Portal provider checks that the identity file holds a token secret. When
     the file has none, the provider writes the file again with the identity that it loaded, atomically and with mode
-    0600 (on Windows the access list of the SDK). The address, the keys and the canonical host name stay the same. When
+    0600 (on Windows the access list of the SDK). The address, the keys and the canonical host name stay the same. The
+    file keeps the name that it held: with `portal.name_suffix` on, the identity of the route has the name with the
+    suffix, and the file does not ([Portal name suffix](portal-name-suffix.md), rule 17). When
     the write fails, rule 35 applies. Once the rename of the write passed, the file holds the new content: a failed
     sync of the folder after it is a warning line in the host log with the path, and the write passes, so the gate in
     service and the file hold the same token secret.
@@ -700,7 +702,8 @@ console issues the access links.
 - Sign-in protects the Portal URL only. A visitor on a private route keeps the rights of a private visitor, also on a
   `proxy` route that the reverse proxy of the operator opens to many people.
 - The provider needs one callback URL for each Portal host name of the flat. A relay that discovery replaces, a pin that
-  moves, an alias that is lost or comes back, and a rename change the host names. Until the operator registers the new
+  moves, an alias that is lost or comes back, a rename, and a change of `portal.name_suffix`
+  ([Portal name suffix](portal-name-suffix.md)) change the host names. Until the operator registers the new
   URL, nobody can sign in on that host name. Explicit relays keep the host names stable.
 - The token secret of the Portal identity, in `portal/<slug>.json`, signs every session and every credential. The host
   key does not seal it, `flats secret rotate-key` does not change it, and `flats backup` copies it. Whoever reads the
