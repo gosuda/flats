@@ -80,6 +80,33 @@ func TestLivePublicWatchFloodPreservesNewVisitorAdmission(t *testing.T) {
 	t.Logf("new visitor received a snapshot in %s after %d watch frames", time.Since(start), sent.Load())
 }
 
+// TestLivePublicWatchLimitRefillsOnTheWallClock: the hub's clock is
+// time.Now unless a test drives it, and this test checks that default: a
+// Public connection's watch limit refills as real time passes. After the
+// burst of 8, 300 ms is 1.2 watches at 4 a second, so the ninth watch is
+// accepted, and a slower host only adds time.
+func TestLivePublicWatchLimitRefillsOnTheWallClock(t *testing.T) {
+	f := newWriterFixture(t)
+	end := livePatience(t)
+	peer, _ := liveDial(t, f.in, "public", nil)
+	liveHelloSend(t, peer, "", f.page.ID)
+	livePatientUntil(t, peer, "welcome", end)
+	stale := liveWatch{Type: "watch", Generation: 1, Page: f.page.ID, Databases: []ID{}, Pending: []liveScope{}}
+	for range 8 {
+		liveSend(t, peer, stale)
+	}
+	// The reject of a Public action shows that every frame before it was
+	// read, so the 300 ms start after the eighth watch was charged.
+	liveSend(t, peer, map[string]any{"type": "action", "n": "1"})
+	livePatientUntil(t, peer, "reject", end)
+	time.Sleep(300 * time.Millisecond)
+	liveSend(t, peer, stale)
+	liveSend(t, peer, map[string]any{"type": "action", "n": "2"})
+	if r := livePatientUntil(t, peer, "reject", end); string(r["n"]) != `"2"` {
+		t.Fatalf("reject %s, want n 2", r["n"])
+	}
+}
+
 // TestLivePublicVisitorDuringWatchFloodGetsRetryableAnswer: while 32
 // Public connections that flooded watches stay open, each with a snapshot
 // start pending, a new visitor is not refused with a code other than

@@ -85,6 +85,22 @@ func TestTokenBucketReserveRepaysDebt(t *testing.T) {
 	}
 }
 
+// TestTokenBucketRefillsOnTheWallClock: a token bucket's clock is time.Now
+// unless a test drives it, and this test checks that default: a bucket on
+// it refills as real time passes. A millisecond is a thousand tokens at a
+// million a second, and a slower host only adds time. It waits for a
+// refill, so it is serial (see TestMain).
+func TestTokenBucketRefillsOnTheWallClock(t *testing.T) {
+	b := newTokenBucket(1e6, 1)
+	if !b.take(1) {
+		t.Fatal("the burst was refused")
+	}
+	time.Sleep(time.Millisecond)
+	if !b.take(1) {
+		t.Fatal("a bucket on its default clock did not refill in a millisecond")
+	}
+}
+
 // Public connections have their own slots: filling them leaves every
 // Private slot, and Private connections never take a Public slot.
 func TestWSPublicSlotsAreSeparate(t *testing.T) {

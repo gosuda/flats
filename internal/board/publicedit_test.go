@@ -1087,6 +1087,21 @@ func TestGuestUnknownFrameFlood(t *testing.T) {
 	}
 }
 
+// TestBucketRefillsOnTheWallClock: a bucket's clock is time.Now unless a
+// test drives it, and this test checks that default: a bucket on it refills
+// as real time passes. A millisecond is a thousand tokens at a million a
+// second, and a slower host only adds time.
+func TestBucketRefillsOnTheWallClock(t *testing.T) {
+	b := newBucket(1e6, 1)
+	if !b.take(1) {
+		t.Fatal("the burst was refused")
+	}
+	time.Sleep(time.Millisecond)
+	if !b.take(1) {
+		t.Fatal("a bucket on its default clock did not refill in a millisecond")
+	}
+}
+
 // TestStalledGuestsStayInTheirShare: guests that stop reading, on several
 // boards, never hold more queued and unwritten bytes than the guests'
 // share of the host's Public budget; viewers still get in, and the share
