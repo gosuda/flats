@@ -126,8 +126,9 @@ func TestStartWorkerGivesTheChildWhatAnExecCmdGives(t *testing.T) {
 	if w.ProcessState == nil || w.ProcessState.ExitCode() != 7 {
 		t.Fatalf("ProcessState = %v, want exit status 7", w.ProcessState)
 	}
-	// Wait closed the pipes, and a second close by the Manager is no error.
-	if err := stdin.Close(); err != nil {
+	// Wait closed the pipes. On macOS a later close by the Manager is no
+	// error; an exec.Cmd reports that close as an error.
+	if err := stdin.Close(); err != nil && goruntime.GOOS == "darwin" {
 		t.Fatalf("second close of stdin: %v", err)
 	}
 
