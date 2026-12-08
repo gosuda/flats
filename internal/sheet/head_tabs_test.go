@@ -426,7 +426,7 @@ func TestHeadTabListStaysInItsReservation(t *testing.T) {
 		t.Fatalf("the sheet has %d tabs, want %d", len(wb.tabs), maxTabs)
 	}
 	for _, tab := range wb.tabs {
-		c, head, err := wb.captureTab(tab)
+		c, head, err := wb.captureTab(tab, false)
 		if err != nil {
 			t.Fatal(err)
 		}

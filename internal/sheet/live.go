@@ -847,7 +847,10 @@ func (c *conn) cutOff(lagged bool, above int) bool {
 // sequence (captureTab). A tab that is gone gives way to the first tab
 // (openSnapshot). When the capture budget is full the watch stays pending:
 // the client is told to wait, and run tries again when a capture gives
-// room back.
+// room back. A Public capture too large for the share settles the watch
+// with tab_refused in place of the snapshot (section 12.2): the
+// connection forgets a pending watch, keeps the tab it watched and counts
+// the generation as used.
 func (c *conn) snapshot(generation int, tab TabID) bool {
 	for {
 		c.intent++
@@ -861,7 +864,7 @@ func (c *conn) snapshot(generation int, tab TabID) bool {
 		}
 		c.stopWaiting()
 		freed, done := awaitCaptureRoom()
-		src, err := c.in.openSnapshot(tab, c.public, c.epoch)
+		src, err := c.in.openSnapshot(tab, c.public, c.epoch, true)
 		if err != nil {
 			c.want, c.freed, c.freedDone = &connCmd{generation: generation, tab: tab}, freed, done
 			// Two readers that refuse each other free no bytes, so the
@@ -875,6 +878,18 @@ func (c *conn) snapshot(generation int, tab TabID) bool {
 		if !c.tell() {
 			src.close(c.in.hub)
 			return false
+		}
+		if src.refused != nil {
+			src.close(c.in.hub)
+			c.gen = max(c.gen, generation)
+			// A guard for rule 2: nothing in this call changes the intent
+			// today.
+			if c.intent != mine {
+				return true
+			}
+			f := envelope("tab_refused", "generation", generation, "tab", uint64(src.tab), "code", src.refused.Code,
+				"limit", src.refused.Limit, "max", src.refused.Max)
+			return c.room(len(f)) && c.send(f)
 		}
 		c.in.probe("snapshot_captured")
 		how := flowing
@@ -916,7 +931,7 @@ func (c *conn) sendSnapshot(src *snapSource, generation int, mine uint64) bool {
 		return true
 	}
 	c.in.probe("snapshot_stream")
-	entry := &snapEntry{seq: src.seq, wireEpoch: src.wireEpoch}
+	entry := &snapEntry{seq: src.seq, wireEpoch: src.wireEpoch, public: src.key.public}
 	ok := src.enc.run(func(kind string, rest []byte) bool {
 		if !c.room(len(rest) + 64) {
 			return false
@@ -949,12 +964,15 @@ func (c *conn) stopWaiting() {
 	}
 }
 
+// pendingRetryAfter arms the retry of a pending watch. Tests replace it.
+var pendingRetryAfter = time.After
+
 func (c *conn) run() {
 	defer c.stopWaiting()
 	for {
 		var again <-chan time.Time
 		if c.want != nil {
-			again = time.After(time.Until(c.retryAt))
+			again = pendingRetryAfter(time.Until(c.retryAt))
 		}
 		retry := false
 		select {

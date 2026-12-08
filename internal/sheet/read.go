@@ -219,7 +219,7 @@ func (wb *Workbook) capture(q ReadQuery) (*capture, error) {
 			return nil, invalidf("range", "%q is not a range of the tab", q.Range)
 		}
 	}
-	c, err := wb.captureRange(t, r, true)
+	c, err := wb.captureRange(t, r, true, false)
 	if err != nil {
 		return nil, err
 	}

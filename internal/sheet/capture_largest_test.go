@@ -311,7 +311,7 @@ func TestLargestCaptureCountsWhatItHolds(t *testing.T) {
 	}
 	csvCharged := csv.bytes
 	csv.release()
-	c, head, err := wb.captureTab(tab)
+	c, head, err := wb.captureTab(tab, false)
 	var enc *snapEncoder
 	if err == nil {
 		enc, err = newSnapEncoder(c, head)

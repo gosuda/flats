@@ -69,6 +69,7 @@ var sheetRefusals = map[string]string{
 	"sheet_capacity/sheet_text":         forAgents,
 	"sheet_capacity/tabs":               forAgents,
 	"sheet_capacity/text_length":        forAgents,
+	"sheet_capacity/public_capture":     forBrowser,
 
 	"unavailable/calculating":         forAgents,
 	"unavailable/capture_budget":      forAgents,
