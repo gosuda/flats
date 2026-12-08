@@ -5,7 +5,7 @@
 // that boundary.
 'use strict';
 
-import { GRID_KEYS, announce, nextRegion } from './a11y.js';
+import { GRID_KEYS, announce, nextRegion, silence } from './a11y.js';
 import { Clipboard, destination } from './clipboard.js';
 import { $, button, h, icon, plural, replace } from './dom.js';
 import { Editor, Rebaser, barText } from './editor.js';
@@ -831,11 +831,24 @@ export class App {
     for (const el of [this.fbar, this.grid.el, this.tabs.el]) el.hidden = closed;
     this.cover.hidden = !closed;
     if (!closed) return;
+    // Nothing of the sheet stays on the page: not the grid's cells and
+    // labels, the tab names, the formula bar, Find, a menu, the totals, the
+    // last copy or what a live region last said (TECH 19.2).
     this.model.close();
+    this.model.setTabs([]);
+    this.find.close();
+    this.find.input.value = '';
+    this.popups.close(false);
+    this.bar.value = '';
+    this.clipboard.kept = null;
+    silence();
+    this.grid.paint();
     const text = net.access === 'public'
       ? 'It was open on a public address and is no longer available there. The connection was closed and its content was removed from this screen. Nothing you selected or scrolled was saved.'
       : `${this.stoppedWhy} Nothing was loaded.`;
-    replace(this.cover, h('div', { class: 'box', role: 'alert' }, h('h2', { text: 'This sheet is not available here' }), h('p', { text }), button('Try again', () => location.reload(), { class: 'btn' })));
+    const again = button('Try again', () => location.reload(), { class: 'btn' });
+    replace(this.cover, h('div', { class: 'box', role: 'alert' }, h('h2', { text: 'This sheet is not available here' }), h('p', { text }), again));
+    again.focus();
   }
 
   #stopped(code, detail) {
@@ -1360,7 +1373,7 @@ export class App {
       this.#cycle(e.shiftKey ? -1 : 1);
       return;
     }
-    if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); this.find.show(); return; }
+    if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); if (this.cur.tab) this.find.show(); return; }
     if (e.key === 'Escape' && !this.editor.ed && this.fillChoice.open) { e.preventDefault(); this.fillChoice.close(); return; }
     if (e.key === 'Escape' && !this.editor.ed && !this.grid.focused && !this.popups.open) { e.preventDefault(); this.focusGrid(); }
   }
@@ -1890,6 +1903,7 @@ export class App {
     this.histBtn.hidden = this.net.access !== 'private';
     this.histBtn.setAttribute('aria-pressed', String(this.history.open));
     this.csvBtn.disabled = !this.model.tab || !!this.view;
+    this.findBtn.disabled = !m.tab;
     const faces = JSON.stringify([this.net.access, this.net.me, this.presence.people.map((p) => [p.label, p.color, p.verified])]);
     if (faces !== this.facesSig) {
       this.facesSig = faces;

@@ -88,8 +88,38 @@ test('live changes reach a Public viewer, and a dropped connection takes a new s
   assert.equal(shownAt(t, 1, 1), '1600');
 });
 
+// leftovers lists the words that some text, attribute or field value of
+// the page still holds.
+function leftovers(doc, words) {
+  const found = new Set();
+  const visit = (n) => {
+    const texts = [];
+    if (n.nodeType === 3) texts.push(n.data);
+    if (n.attrs) texts.push(...n.attrs.values());
+    if (typeof n.value === 'string') texts.push(n.value);
+    for (const s of texts) for (const w of words) if (s.includes(w)) found.add(w);
+    for (const c of n.childNodes || []) visit(c);
+  };
+  visit(doc.body);
+  return [...found];
+}
+
 test('a Public sheet that is withdrawn leaves the screen', async () => {
   const t = await startApp({ server: sheet() });
+  // The sheet is in the grid, the tab names, the formula bar, the last
+  // copy, Find and what the page announced.
+  const words = ['Item', 'Venue', '1200', '2400', '=B2*2', 'Budget', 'Notes', 'venue'];
+  t.sel.set(2, 1);
+  t.app.changed();
+  t.timers.advance(60);
+  assert.equal(t.app.bar.value, '=B2*2');
+  t.grid.input.focus();
+  key(t, 'ArrowDown', { shiftKey: true });
+  fire(t.doc, 'copy', { clipboardData: { setData() {} } });
+  t.app.find.show();
+  t.app.find.input.value = 'venue';
+  fire(t.app.find.input, 'input');
+  assert.notDeepEqual(leftovers(t.doc, words), [], 'the sheet is on the page');
   assert.equal(t.app.cover.hidden, true);
   // the host closes the socket and refuses every new one
   t.server.connect = () => { const ws = new (t.server.socket.constructor)(null); t.server.sockets.push(ws); return ws; };
@@ -102,6 +132,13 @@ test('a Public sheet that is withdrawn leaves the screen', async () => {
   assert.equal(t.model.tab, null, 'the content is gone from the page');
   assert.equal(t.grid.el.hidden, true);
   assert.equal(t.app.tabs.el.hidden, true);
+  assert.deepEqual(leftovers(t.doc, words), [], 'no text, label or field holds the sheet');
+  assert.equal(t.app.find.open, false);
+  assert.equal(t.app.clipboard.kept, null, 'the last copy is forgotten');
+  assert.equal(find(t.app.top, 'Find in this tab (Ctrl or Cmd+F)').disabled, true);
+  key(t, 'f', { ctrlKey: true });
+  assert.equal(t.app.find.open, false, 'Find does not open over the cover');
+  assert.equal(t.doc.activeElement, find(t.app.cover, 'Try again'));
   t.timers.advance(60000);
   assert.equal(t.server.sockets.length, 3, 'it does not keep reconnecting');
   find(t.app.cover, 'Try again').click();
