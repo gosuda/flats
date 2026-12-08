@@ -44,6 +44,61 @@ func clearKeyEnv(t *testing.T) {
 	}
 }
 
+// noZrokService is where the zrok calls of the tests go: no listener can hold port 0, so a call fails at once.
+const noZrokService = "http://127.0.0.1:0"
+
+// isolateKeyInputs keeps the shell that runs the tests out of them: no key variable reaches a host that a test
+// starts, and a real zrok call goes to noZrokService instead of the zrok service. A test that needs either sets it
+// with t.Setenv.
+func isolateKeyInputs() {
+	for _, e := range keyEnv {
+		os.Unsetenv(e.value)
+		os.Unsetenv(e.file)
+	}
+	for _, n := range legacyTailscaleEnv {
+		os.Unsetenv(n)
+	}
+	os.Setenv("ZROK2_API_ENDPOINT", noZrokService)
+}
+
+// The tests never call the zrok service: a waiting token at start, with the real zrok calls, fails against
+// noZrokService.
+func TestTestsReachNoZrokService(t *testing.T) {
+	for _, e := range keyEnv {
+		for _, n := range []string{e.value, e.file} {
+			if v, ok := os.LookupEnv(n); ok {
+				t.Errorf("%s=%q reaches the tests", n, v)
+			}
+		}
+	}
+	clearKeyEnv(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	config := initConfig(t, dir)
+	var out bytes.Buffer
+	if err := KeyCommand(ctx, []string{"set", "zrok", "--config", config}, strings.NewReader("zrok-token-value\n"), &out); err != nil {
+		t.Fatalf("key set zrok: %v\n%s", err, out.String())
+	}
+	h, err := Start(ctx, configModeOptions(config))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { h.Close() })
+	// The start enrollment records the failure of the connect on the record of the waiting token.
+	var k store.HostKey
+	for deadline := time.Now().Add(20 * time.Second); k.LastError == ""; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the start enrollment recorded no error")
+		}
+		if k, err = h.Store.GetHostKey(ctx, core.HostKeyZrok); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !strings.Contains(k.LastError, noZrokService) || strings.Contains(k.LastError, "zrok.io") {
+		t.Errorf("the enrollment's error %q does not name %s", k.LastError, noZrokService)
+	}
+}
+
 func TestReadKeyInputsPriority(t *testing.T) {
 	flagFile := writeKey(t, keyA)
 	envFile := writeKey(t, keyB)

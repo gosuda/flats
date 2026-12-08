@@ -14,7 +14,8 @@ func consoleHost(t *testing.T) (*Host, *http.Client) {
 }
 
 // consoleHostWith starts a legacy-mode host in dir, after edit adjusts its
-// options, without the server runtime.
+// options, without the server runtime. It returns once the host's start
+// enrollment has ended, so a test that changes the zrok record cannot race it.
 func consoleHostWith(t *testing.T, dir string, edit func(*Options)) (*Host, *http.Client) {
 	t.Helper()
 	opts := localOptions(dir)
@@ -31,6 +32,7 @@ func consoleHostWith(t *testing.T, dir string, edit func(*Options)) (*Host, *htt
 			t.Error(err)
 		}
 	})
+	waitEnrolled(t, h)
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	t.Cleanup(transport.CloseIdleConnections)
 	return h, &http.Client{Transport: transport}

@@ -89,6 +89,9 @@ type Net struct {
 	cfg  Config
 	logf func(string, ...any)
 	open opener
+	// beforeOriginServe, when set, runs in each origin server goroutine
+	// before Serve, with the origin listener.
+	beforeOriginServe func(net.Listener)
 
 	mu      sync.Mutex
 	closed  bool
@@ -257,7 +260,11 @@ func (n *Net) Serve(ctx context.Context, slug string, h http.Handler) (string, e
 		done:    make(chan struct{}),
 		state:   "starting",
 	}
+	beforeServe := n.beforeOriginServe
 	go func() {
+		if beforeServe != nil {
+			beforeServe(ln)
+		}
 		if err := e.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			n.logf("cloudflare-quick: %s: origin server stopped: %v", slug, err)
 		}
@@ -272,7 +279,7 @@ func (n *Net) Serve(ctx context.Context, slug string, h http.Handler) (string, e
 		sess, host, err = n.resolve(mintCtx, e, "")
 	}
 	if err != nil {
-		shutdownServer(e.srv, n.cfg.ShutdownTimeout)
+		shutdownServer(e.srv, e.ln, n.cfg.ShutdownTimeout)
 		return "", fmt.Errorf("cloudflare-quick: %s: %w", slug, err)
 	}
 	n.recordSpec(slug, spec, sess)
@@ -281,7 +288,7 @@ func (n *Net) Serve(ctx context.Context, slug string, h http.Handler) (string, e
 	if n.closed {
 		n.mu.Unlock()
 		sess.Cancel()
-		shutdownServer(e.srv, n.cfg.ShutdownTimeout)
+		shutdownServer(e.srv, e.ln, n.cfg.ShutdownTimeout)
 		return "", errors.New("cloudflare-quick: closed")
 	}
 	n.entries[slug] = e
@@ -536,7 +543,7 @@ func (n *Net) stopEntry(e *entry) error {
 			return fmt.Errorf("cloudflare-quick: %s: tunnel did not close within %s", e.slug, n.cfg.ShutdownTimeout)
 		}
 	}
-	if err := shutdownServer(e.srv, n.cfg.ShutdownTimeout); err != nil {
+	if err := shutdownServer(e.srv, e.ln, n.cfg.ShutdownTimeout); err != nil {
 		return fmt.Errorf("cloudflare-quick: %s: origin shutdown: %w", e.slug, err)
 	}
 	e.mu.Lock()
@@ -545,12 +552,17 @@ func (n *Net) stopEntry(e *entry) error {
 	return nil
 }
 
-func shutdownServer(srv *http.Server, timeout time.Duration) error {
+func shutdownServer(srv *http.Server, ln net.Listener, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	err := srv.Shutdown(ctx)
 	if err != nil {
 		_ = srv.Close()
+	}
+	// Shutdown and Close close only the listeners Serve already tracks; the
+	// Serve goroutine may not have reached ln yet.
+	if cerr := ln.Close(); cerr != nil && !errors.Is(cerr, net.ErrClosed) {
+		err = errors.Join(err, cerr)
 	}
 	return err
 }

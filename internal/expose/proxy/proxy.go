@@ -17,6 +17,7 @@ import (
 
 	"github.com/gosuda/flats/internal/config"
 	"github.com/gosuda/flats/internal/core"
+	"github.com/gosuda/flats/internal/httpshutdown"
 )
 
 // Kind is the status kind of the listener.
@@ -46,11 +47,22 @@ func Listen(addr string, template func() config.Template) (*Net, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := &Net{ln: ln, template: template, routes: map[string]http.Handler{}}
-	n.srv = &http.Server{Handler: n, ReadHeaderTimeout: 10 * time.Second}
+	n := newNet(ln, template)
 	go n.srv.Serve(ln)
 	return n, nil
 }
+
+// newNet is the Net for ln, not serving yet.
+func newNet(ln net.Listener, template func() config.Template) *Net {
+	n := &Net{ln: ln, template: template, routes: map[string]http.Handler{}}
+	n.srv = &http.Server{Handler: n, ReadHeaderTimeout: 10 * time.Second}
+	httpshutdown.CloseUnstarted(n.srv)
+	return n
+}
+
+// Listener is the listener n serves. Tests use it to check that Close
+// closed it.
+func (n *Net) Listener() net.Listener { return n.ln }
 
 // Addr returns the address the listener is bound to.
 func (n *Net) Addr() string { return n.ln.Addr().String() }

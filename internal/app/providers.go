@@ -230,6 +230,9 @@ func (h *Host) SetNetworkProvider(ctx context.Context, raw string, enabled bool,
 			return "", fmt.Errorf("%w: %v", core.ErrConflict, err)
 		}
 		bound, h.proxyNet = n, n
+		if h.testProxyBound != nil {
+			h.testProxyBound(n)
+		}
 		h.Providers.AttachProxy(n)
 	}
 	if enabled {
@@ -515,11 +518,16 @@ var errAlreadyConnected = errors.New("already connected")
 // replace is set (console actions only), and records where the token came
 // from.
 func (h *Host) connectZrok(ctx context.Context, token, source string, replace bool) error {
+	h.pmu.Lock()
+	defer h.pmu.Unlock()
+	return h.connectZrokLocked(ctx, token, source, replace)
+}
+
+// connectZrokLocked is connectZrok with h.pmu held.
+func (h *Host) connectZrokLocked(ctx context.Context, token, source string, replace bool) error {
 	if h.Config.Zrok.Environment != "" {
 		return fmt.Errorf("%w: zrok.environment points to an environment managed outside Flats; enable it with the zrok CLI", core.ErrConflict)
 	}
-	h.pmu.Lock()
-	defer h.pmu.Unlock()
 	dir := h.zrokOptions.Environment
 	current, err := zrokDescribe(dir)
 	if err != nil {

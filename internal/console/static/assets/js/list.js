@@ -362,7 +362,7 @@ function preview(f) {
 function emptyState() {
   return h('div', { class: 'empty' },
     h('h2', { text: 'No flats yet' }),
-    h('p', { text: 'Connect Claude Code, Codex, Cursor or any MCP client, then ask for what you want to make. You can also deploy a folder with the flats CLI.' }),
+    h('p', { text: 'Connect Claude Code, Codex, Cursor, Antigravity or any MCP client, then ask for what you want to make. You can also deploy a folder with the flats CLI.' }),
     h('p', null, h('strong', { text: 'Website: ' }), '“Build a portfolio website.”', h('br'),
       h('strong', { text: 'Document: ' }), '“Create a Markdown project brief.”', h('br'),
       h('strong', { text: 'Page: ' }), '“Make a single HTML event page.”', h('br'),

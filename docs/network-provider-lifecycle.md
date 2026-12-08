@@ -253,7 +253,8 @@ and does not set identity.
 checks these listener rules against the testcontrol harness, not a live
 tailnet: listen-on-both collides with private HTTPS, a failed FunnelOnly
 attempt is rolled back, ingress reaches the public handler while tailnet
-clients reach the private one, and `StopFunnel` leaves private HTTPS serving.
+clients reach the private one, `StopPrivate` frees the private listeners even
+before their HTTP servers start, and `StopFunnel` leaves private HTTPS serving.
 
 ## Cloudflare quick tunnels
 
@@ -319,6 +320,14 @@ over), creates the share and returns its frontend URL. Binding the share on
 the zrok overlay is asynchronous: the route is `starting` until the listener
 is established, then `ready`, or `error` with the reason. A name another
 account owns is refused with a rename hint.
+
+The enrollment that the host runs after its start (`enrollWaiting`), which
+connects a token given at start or one that `flats key set zrok` left
+waiting, holds the host's provider lock (`h.pmu`) from its first read of the
+account and the stored token to its last write. The console's connect,
+replace and disconnect hold the same lock, so each lands before or after the
+enrollment. The console's other provider and key routes take it too, so they
+wait for an enrollment in progress, as they wait for a console connect.
 
 `Stop`, used by `StopPublicRoutes`, drains HTTP, closes the overlay listener
 and deletes the share; the name stays reserved, so a later Public transition

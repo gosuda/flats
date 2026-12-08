@@ -58,8 +58,15 @@ start when it cannot.
 
 Shutdown drains the management server (5 s; force-close on failure), stops
 core workers, closes public then private networks, closes SQLite and releases
-the lock. Failures are joined with component names and returned to the caller;
-`flats serve` reports them as command errors. Host and Portal Close are
+the lock. The management server, the Local listener and the reverse proxy
+listener close a connection that has not yet sent the headers of its first
+request as soon as their shutdown starts. A request whose headers have
+arrived, including one whose body is still arriving, is in progress and gets
+the drain period: 5 s for the management server and 2 s for the two
+listeners. A request still running at the end is reported as an exceeded
+deadline; on host shutdown that keeps the directory lock, as any shutdown
+deadline does. Failures are joined with component names and returned to the
+caller; `flats serve` reports them as command errors. Host and Portal Close are
 idempotent, including concurrent calls. Portal has one outer 30 s network
 bound and a 30 s per-exposure bound spanning HTTP/watch drain, SDK close and
 listener pump. Normal Portal shutdown drains HTTP and explicitly closes
@@ -522,8 +529,10 @@ Implementation notes that the provider docs do not repeat:
   child in Network.framework's atfork handler (golang/go#56784) while the
   parent holds `syscall.ForkLock`, which darwin socket creation also needs.
   Flats gives tsnet fixed in-process LocalAPI credentials so it never forks
-  `lsof`, and `internal/forkwatch` kills a child that stays between fork and
-  exec for over 10 s. Worker starts are the only forks left.
+  `lsof`. Worker starts call `posix_spawn` on macOS (`startWorker` in
+  `internal/runtime/worker_start_darwin.go`): the kernel makes the process,
+  so no atfork handler runs. `internal/forkwatch` kills a child of any other
+  fork that stays between fork and exec for over 10 s.
 * **Reverse proxy.** The `proxy` and `proxy-public` providers register routes
   on one listener (`proxy.addr`) that an operator's reverse proxy forwards
   to. It routes by `proxy.url_template`: `<label>.<domain>` reaches the route

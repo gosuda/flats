@@ -634,6 +634,11 @@ func TestMCPConfig(t *testing.T) {
 		"does not make a version live",
 		`url = "http://127.0.0.1:7878/mcp"`,
 		`"mcpServers"`,
+		"agy mcp add flats http://127.0.0.1:7878/mcp",
+		"~/.gemini/config/mcp_config.json",
+		".agents/mcp_config.json",
+		`"serverUrl": "http://127.0.0.1:7878/mcp"`,
+		"flats_flats",
 	} {
 		if !strings.Contains(r.stdout, want) {
 			t.Errorf("missing %q:\n%s", want, r.stdout)
@@ -647,8 +652,23 @@ func TestMCPConfig(t *testing.T) {
 				MCPServers map[string]struct{ URL string } `json:"mcpServers"`
 			} `json:"json"`
 		} `json:"cursor"`
+		Antigravity struct {
+			Command string `json:"command"`
+			File    string `json:"file"`
+			JSON    struct {
+				MCPServers map[string]struct {
+					ServerURL string `json:"serverUrl"`
+				} `json:"mcpServers"`
+			} `json:"json"`
+		} `json:"antigravity"`
 	}
-	if err := json.Unmarshal([]byte(r.stdout), &v); err != nil || v.URL != DefaultURL+"/mcp" || v.Cursor.JSON.MCPServers["flats"].URL != v.URL {
+	wantAntigravityFile := "~/.gemini/config/mcp_config.json (global) or .agents/mcp_config.json (workspace)"
+	if err := json.Unmarshal([]byte(r.stdout), &v); err != nil ||
+		v.URL != DefaultURL+"/mcp" ||
+		v.Cursor.JSON.MCPServers["flats"].URL != v.URL ||
+		v.Antigravity.Command != "agy mcp add flats "+v.URL ||
+		v.Antigravity.File != wantAntigravityFile ||
+		v.Antigravity.JSON.MCPServers["flats"].ServerURL != v.URL {
 		t.Fatalf("json: %v %+v\n%s", err, v, r.stdout)
 	}
 }

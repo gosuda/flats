@@ -415,8 +415,10 @@ func TestGuestPresenceCaps(t *testing.T) {
 		}
 		sent := time.Since(start).Seconds()
 		got, last := 0, start
+		var end time.Time
 		for {
-			if _, ok := nextWithin(m, 300*time.Millisecond, func(x map[string]any) bool { return x["t"] == "pres" && x["name"] == "Gus" }); !ok {
+			end = presenceUntil(t, got, 1)
+			if _, ok := nextWithin(m, time.Until(end), func(x map[string]any) bool { return x["t"] == "pres" && x["name"] == "Gus" }); !ok {
 				break
 			}
 			got, last = got+1, time.Now()
@@ -424,7 +426,10 @@ func TestGuestPresenceCaps(t *testing.T) {
 		// Tokens refill while the server still reads the frames: the bound
 		// runs to the last relayed frame's arrival.
 		span := last.Sub(start).Seconds()
-		if got < 1 || float64(got) > 10+10*span+1 {
+		if got < 1 {
+			presenceShort(t, end, "no presence frame of 60 relayed")
+		}
+		if float64(got) > 10+10*span+1 {
 			t.Fatalf("relayed %d of 60 presence frames within %.3fs; the cap is 10 a second, burst 10", got, span)
 		}
 		t.Logf("one guest: %d of 60 relayed (sent in %.3fs, last relayed after %.3fs)", got, sent, span)
@@ -460,8 +465,10 @@ func TestGuestPresenceCaps(t *testing.T) {
 		sent := time.Since(start).Seconds()
 		got, last := 0, start
 		names := map[string]bool{}
+		var end time.Time
 		for {
-			x, ok := nextWithin(m, 300*time.Millisecond, func(x map[string]any) bool { return x["t"] == "pres" && x["guest"] == true && x["gone"] != true })
+			end = presenceUntil(t, got, 20)
+			x, ok := nextWithin(m, time.Until(end), func(x map[string]any) bool { return x["t"] == "pres" && x["guest"] == true && x["gone"] != true })
 			if !ok {
 				break
 			}
@@ -475,10 +482,35 @@ func TestGuestPresenceCaps(t *testing.T) {
 			t.Fatalf("relayed %d of 400 guest presence frames sent in %.3fs; the cap is 200 a second, burst 200", got, sent)
 		}
 		if got < 20 {
-			t.Fatalf("only %d guest presence frames relayed", got)
+			presenceShort(t, end, fmt.Sprintf("only %d guest presence frames relayed", got))
 		}
 		t.Logf("40 guests: %d of 400 relayed from %d guests (sent in %.3fs, last relayed after %.3fs)", got, len(names), sent, span)
 	})
+}
+
+// presenceUntil is when TestGuestPresenceCaps stops waiting for the next
+// relayed frame once got have arrived: patientUntil while the count is
+// under the lower bound need, so that how fast the host relays cannot fail
+// that bound, then 300 ms from now, which ends the count for the upper
+// bound.
+func presenceUntil(t *testing.T, got, need int) time.Time {
+	if got < need {
+		return patientUntil(t)
+	}
+	return time.Now().Add(300 * time.Millisecond)
+}
+
+// presenceShort fails TestGuestPresenceCaps on a lower bound whose last
+// wait was to end at end. A wait that ended before then ended because the
+// member's connection closed, so only one that ran out names the binary's
+// timeout.
+func presenceShort(t *testing.T, end time.Time, relayed string) {
+	t.Helper()
+	if time.Now().Before(end) {
+		t.Fatalf("%s before the member's connection closed", relayed)
+	}
+	patienceRanOut(t)
+	t.Fatalf("%s before the patient wait ran out", relayed)
 }
 
 // nextWithin is client.next with its own timeout.

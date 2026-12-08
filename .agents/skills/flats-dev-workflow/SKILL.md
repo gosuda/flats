@@ -45,7 +45,7 @@ belong in `docs/spec/`, not in playbooks.
 
 | Change type | Playbook |
 | --- | --- |
-| Flaky, slow or timing-sensitive tests | [flaky-or-timing-tests](playbooks/flaky-or-timing-tests.md) |
+| Flaky, slow or timing-sensitive tests, and tests whose assertions depend on time, CPU time, heap, ports, host capacities or random values | [flaky-or-timing-tests](playbooks/flaky-or-timing-tests.md) |
 | Making tests parallel or reshaping CI shards | [test-parallelism](playbooks/test-parallelism.md) |
 | Performance, disk, memory or cold-start work | [performance-and-resources](playbooks/performance-and-resources.md) |
 | Worker processes, QuickJS/wazero runtime, metrics | [worker-and-runtime](playbooks/worker-and-runtime.md) |

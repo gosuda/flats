@@ -107,7 +107,7 @@ class ShardListTests(unittest.TestCase):
         windows = ci.split("\n  windows:\n", 1)[1].split("\n  # Native macOS", 1)[0]
         steps = windows.split("      - name: ")[1:]
         regressions = [step for step in steps if "run: go test " in step]
-        self.assertEqual(len(regressions), 5)
+        self.assertEqual(len(regressions), 7)
         self.assertTrue(regressions[0].startswith("Native path regressions on the system drive\n"))
         self.assertIn("./internal/site\n", regressions[0])
         self.assertNotIn("env:", regressions[0])

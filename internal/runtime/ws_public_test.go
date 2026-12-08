@@ -65,7 +65,9 @@ func TestWSSignalCoalescesAndIsNeverLost(t *testing.T) {
 
 func TestTokenBucketReserveRepaysDebt(t *testing.T) {
 	t.Parallel()
+	clock := new(docsTestClock)
 	b := newTokenBucket(10, 2)
+	b.now = clock.now
 	if b.reserve(1) != 0 || b.reserve(1) != 0 {
 		t.Fatal("the burst waited")
 	}
@@ -74,11 +76,28 @@ func TestTokenBucketReserveRepaysDebt(t *testing.T) {
 	}
 	// A request larger than the burst waits for its whole debt.
 	big := newTokenBucket(100, 10)
+	big.now = clock.now
 	if w := big.reserve(60); w < 490*time.Millisecond || w > 510*time.Millisecond {
 		t.Fatal("wait", w)
 	}
 	if big.take(1) {
 		t.Fatal("took from a bucket in debt")
+	}
+}
+
+// TestTokenBucketRefillsOnTheWallClock: a token bucket's clock is time.Now
+// unless a test drives it, and this test checks that default: a bucket on
+// it refills as real time passes. A millisecond is a thousand tokens at a
+// million a second, and a slower host only adds time. It waits for a
+// refill, so it is serial (see TestMain).
+func TestTokenBucketRefillsOnTheWallClock(t *testing.T) {
+	b := newTokenBucket(1e6, 1)
+	if !b.take(1) {
+		t.Fatal("the burst was refused")
+	}
+	time.Sleep(time.Millisecond)
+	if !b.take(1) {
+		t.Fatal("a bucket on its default clock did not refill in a millisecond")
 	}
 }
 
@@ -117,6 +136,8 @@ func TestWSPublicConnectionChurnLimit(t *testing.T) {
 	t.Parallel()
 	h := &wsHub{}
 	h.enablePublicPools()
+	clock := new(docsTestClock)
+	h.publicStarts.now = clock.now
 	admitted := 0
 	for i := 0; i < 60; i++ {
 		if h.admit(true) {
@@ -124,7 +145,7 @@ func TestWSPublicConnectionChurnLimit(t *testing.T) {
 			h.releaseSlot(true)
 		}
 	}
-	if admitted < 40 || admitted > 41 {
+	if admitted != 40 {
 		t.Fatal("admitted", admitted)
 	}
 	for i := 0; i < 100; i++ {
@@ -133,7 +154,7 @@ func TestWSPublicConnectionChurnLimit(t *testing.T) {
 		}
 		h.releaseSlot(false)
 	}
-	time.Sleep(160 * time.Millisecond)
+	clock.add(160 * time.Millisecond)
 	if !h.admit(true) {
 		t.Fatal("no admission after the bucket refilled")
 	}
@@ -168,7 +189,7 @@ func publicHub(t *testing.T, hooks *wsHooks) (*wsHub, func(ctx context.Context, 
 		h.serve(w, r, r.URL.String(), requestHeaders(r))
 	}))
 	t.Cleanup(func() {
-		h.shutdown()
+		h.shutdown(time.Time{})
 		srv.Close()
 	})
 	addr := strings.TrimPrefix(srv.URL, "http://")
