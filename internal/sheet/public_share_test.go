@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -250,8 +251,8 @@ func TestPublicShareRefusesWhileHeld(t *testing.T) {
 // TestPublicCaptureTooLarge lowers the Public capture limit below a tab's
 // captures. A Public download gets 422 and a Public watch tab_refused,
 // and the connection stays open. A repeat at the same sequence is refused
-// from the cache, with no capture: while the share is held a capture
-// would be unavailable. Private routes are not limited. After an edit
+// from the cache, with no capture and no start: while the share is held a
+// capture would be unavailable. Private routes are not limited. After an edit
 // shrinks the tab it opens and downloads.
 func TestPublicCaptureTooLarge(t *testing.T) {
 	e := start(t)
@@ -285,8 +286,12 @@ func TestPublicCaptureTooLarge(t *testing.T) {
 	if _, _, body := s.download("public", tab); body != tooLargeBody(limit) {
 		t.Fatalf("a repeated Public download got %q", body)
 	}
+	before := starts(e)
 	viewer.send(watchJSON(2, tab))
 	wantTabRefused(t, viewer.next("tab_refused", "tab_head", "status"), 2, tab, limit)
+	if after := starts(e); !slices.Equal(after, before) {
+		t.Fatalf("the refusal from the cache took a start: %v, then %v", before, after)
+	}
 	hold.release()
 
 	if code, _, _ := s.download("private", tab); code != http.StatusOK {
