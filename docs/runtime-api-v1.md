@@ -258,7 +258,11 @@ limit 20/s with burst 100. Do not log secrets.
 Optional export `websocket: {open(ws, env), message(ws, data, env), close(ws, env)}`
 accepts incoming WebSockets. Callbacks may be async, run serially in a separate
 VM and share its module state. ws has id/url/headers/readyState; send(data)
-converts to text; close(code=1000, reason=""); close callback gets closeCode
+converts to text; close(code=1000, reason="") sends a Close frame after the
+queued messages and keeps the connection up to 2 seconds for the visitor's
+Close frame; message() still runs, with readyState 2, for messages the host
+had already read before close(), but not for data it reads after close(),
+even data that had arrived; close callback gets closeCode
 (1005 when the peer sent none, 1006 when the connection dropped) and
 closeReason (undefined when empty). Incoming text/binary messages are
 delivered as strings (not a lossless arbitrary binary API), max **1 MiB**. No extensions/subprotocols;
@@ -795,7 +799,12 @@ declare namespace Flats {
      * closes the connection.
      */
     send(data: string): void;
-    /** Starts closing; does nothing when already closing or closed. */
+    /**
+     * Starts closing: sends the Close frame after queued messages. message()
+     * still runs, with readyState 2, for messages the host had already read
+     * before close(), but not for data it reads after close(), even data that
+     * had arrived. Does nothing when already closing or closed.
+     */
     close(code?: number, reason?: string): void;
   }
 

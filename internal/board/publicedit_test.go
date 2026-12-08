@@ -476,6 +476,12 @@ func (c *client) expectPres(pred func(map[string]any) bool) map[string]any {
 func TestGuestLimits(t *testing.T) {
 	b := editTB(t)
 	b.in.pub.guestSockets = 2
+	// Section 4.1: a guest's batches refill at 10 a second. The steps
+	// below run with no refill, so the shipped rate is checked here.
+	if b.in.pub.batchRate != 10 {
+		t.Fatalf("a guest's batch rate is %v a second, want 10", b.in.pub.batchRate)
+	}
+	b.in.pub.batchRate = 0
 	g, _ := joinGuest(t, b, "Ana", "")
 	ben, _ := joinGuest(t, b, "Ben", "")
 	c, _ := dial(t, b.pub, origin(b.pub))
@@ -497,19 +503,24 @@ func TestGuestLimits(t *testing.T) {
 	if m := g.settle(3, sticky(eid(), "ok", 0)); m["t"] != "ack" {
 		t.Fatalf("after refusals %v", m)
 	}
-	// The per-guest batch rate: a burst beyond 20 gets guest_rate.
-	n, limited := 4, false
-	for range 40 {
+	// The per-guest batch rate: batches 1 to 3 took 3 of the burst of 20,
+	// and nothing refills it, so batch 21 gets guest_rate.
+	n := 4
+	for ; n <= 40; n++ {
 		g.send(map[string]any{"t": "ops", "n": n, "ops": []any{map[string]any{"op": "bogus"}}})
-		m, _ := g.next(func(m map[string]any) bool { return m["n"] == float64(n) })
+		m, ok := g.next(func(m map[string]any) bool { return m["n"] == float64(n) })
+		if !ok {
+			t.Fatalf("no answer to batch %d", n)
+		}
 		if m["code"] == CodeGuestRate {
-			limited = true
 			break
 		}
-		n++
 	}
-	if !limited {
-		t.Fatal("no guest_rate over the per-guest batch rate")
+	switch {
+	case n > 40:
+		t.Fatal("no guest_rate in 40 batches")
+	case n != 21:
+		t.Fatalf("guest_rate at batch %d, want 21 after a burst of 20", n)
 	}
 
 	// The board's guest operations.
@@ -1041,15 +1052,25 @@ func TestGuestTokenMustBeIssued(t *testing.T) {
 
 // TestGuestUnknownFrameFlood: frames a board ignores still count toward the
 // guests' byte budget, so a flood of them leaves guests' operations refused
-// until the budget recovers, and the sockets stay open.
+// until the budget recovers, and the sockets stay open. The budget's clock
+// moves only when the test moves it.
 func TestGuestUnknownFrameFlood(t *testing.T) {
 	b := editTB(t)
+	budget := &clock{t: time.Unix(1_760_000_000, 0)}
 	b.in.pub.guestBytes = newBucket(1<<20, 200<<10)
+	b.in.pub.guestBytes.now = budget.Now
 	flooder, _ := joinGuest(t, b, "Flo", "")
 	other, _ := joinGuest(t, b, "Ana", "")
 	pad := strings.Repeat("p", 100<<10) // larger than a guest frame, too
 	for range 30 {
 		flooder.send(map[string]any{"t": "unknown", "padding": pad})
+	}
+	// A socket's frames are read in order, so the answer to the flooder's
+	// batch comes after the board charged every frame of the flood. The
+	// board reads 3 MB before it answers, so the wait is patient.
+	flooder.patient = true
+	if m := flooder.batch(1, sticky(eid(), "", 0)); m["code"] != CodeGuestRate || m["retry"] != true {
+		t.Fatalf("the flooder's operation after the flood: %v", m)
 	}
 	if m := other.batch(1, sticky(eid(), "", 0)); m["code"] != CodeGuestRate || m["retry"] != true {
 		t.Fatalf("an operation during the flood: %v", m)
@@ -1057,8 +1078,27 @@ func TestGuestUnknownFrameFlood(t *testing.T) {
 	if !flooder.quiet(100*time.Millisecond, func(m map[string]any) bool { return m["t"] == "fatal" }) {
 		t.Fatal("the flood closed the socket")
 	}
-	if m := other.settle(1, sticky(eid(), "", 0)); m["t"] != "ack" {
+	// One second refills 1 MiB: more than the debt of one burst, less than
+	// the 2.74 MiB a flood would owe without that floor. The fixture has no
+	// disk quota, so nothing else answers the batch with a retry.
+	budget.Add(time.Second)
+	if m := other.batch(1, sticky(eid(), "", 0)); m["t"] != "ack" {
 		t.Fatalf("after the budget recovered: %v", m)
+	}
+}
+
+// TestBucketRefillsOnTheWallClock: a bucket's clock is time.Now unless a
+// test drives it, and this test checks that default: a bucket on it refills
+// as real time passes. A millisecond is a thousand tokens at a million a
+// second, and a slower host only adds time.
+func TestBucketRefillsOnTheWallClock(t *testing.T) {
+	b := newBucket(1e6, 1)
+	if !b.take(1) {
+		t.Fatal("the burst was refused")
+	}
+	time.Sleep(time.Millisecond)
+	if !b.take(1) {
+		t.Fatal("a bucket on its default clock did not refill in a millisecond")
 	}
 }
 

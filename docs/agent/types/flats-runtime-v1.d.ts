@@ -239,7 +239,12 @@ declare namespace Flats {
      * closes the connection.
      */
     send(data: string): void;
-    /** Starts closing; does nothing when already closing or closed. */
+    /**
+     * Starts closing: sends the Close frame after queued messages. message()
+     * still runs, with readyState 2, for messages the host had already read
+     * before close(), but not for data it reads after close(), even data that
+     * had arrived. Does nothing when already closing or closed.
+     */
     close(code?: number, reason?: string): void;
   }
 

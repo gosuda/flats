@@ -34,6 +34,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	isolateKeyInputs()
 	os.Exit(m.Run())
 }
 

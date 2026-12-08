@@ -482,8 +482,10 @@ Implementation notes that the provider docs do not repeat:
   child in Network.framework's atfork handler (golang/go#56784) while the
   parent holds `syscall.ForkLock`, which darwin socket creation also needs.
   Flats gives tsnet fixed in-process LocalAPI credentials so it never forks
-  `lsof`, and `internal/forkwatch` kills a child that stays between fork and
-  exec for over 10 s. Worker starts are the only forks left.
+  `lsof`. Worker starts call `posix_spawn` on macOS (`startWorker` in
+  `internal/runtime/worker_start_darwin.go`): the kernel makes the process,
+  so no atfork handler runs. `internal/forkwatch` kills a child of any other
+  fork that stays between fork and exec for over 10 s.
 * **Reverse proxy.** The `proxy` and `proxy-public` providers register routes
   on one listener (`proxy.addr`) that an operator's reverse proxy forwards
   to. It routes by `proxy.url_template`: `<label>.<domain>` reaches the route

@@ -1034,19 +1034,43 @@ images' `assets` rows (`held_until`, then `refs`) protect the blobs.
   snapshot of that seq. Parts are encoded one at a time when it is their
   turn to be sent, each at most 512 KiB, so a connection holds one encoded
   part, never the whole board. The server sends the next part only while
-  less than 1 MiB of the connection's frames are in flight. Deltas committed while a
-  snapshot is being sent pile up in that connection's queue, and only those
-  after the snapshot's `seq` follow.
+  less than 1 MiB of the connection's frames are in flight. On a Private
+  connection the next part also waits for room: the server encodes it only
+  when a whole frame (512 KiB) fits under the connection's queue cap beside
+  the frames queued behind it and those in flight. When the frames queued
+  behind it leave no room for a whole frame, the connection has fallen
+  behind, as with a delta over its cap: with deltas among those frames it
+  gets a `resync` to a newer snapshot, which drops them and replaces the
+  snapshot being sent; otherwise it is closed with 1008 and its client
+  reconnects. A connection that is closing is the exception (Send queue
+  caps). Deltas committed while a snapshot is being sent pile up in that
+  connection's queue, and only those after the snapshot's `seq` follow.
 - **Send queue caps.** Every outgoing frame (deltas, acks, rejects,
   presence, `resync`, snapshot parts) counts toward the connection's queue
   cap, so a client that sends faster than it reads cannot grow its queue.
   A connection whose queue would exceed its cap is closed with 1008 and its
   client reconnects. A connection, Private or Public, that falls behind on
   deltas gets a `resync` to a snapshot first (4.6), and is closed only when
-  a snapshot is already pending there. The resync drops the queued deltas,
+  a snapshot is already pending there. A snapshot is pending from the
+  moment it is queued until the server starts sending it; one being sent
+  is replaced by the resync. A connection receiving a snapshot is therefore
+  closed only by frames other than deltas: on a Private connection, when
+  acks, rejects and presence queued behind the snapshot leave less than
+  512 KiB of its 4 MiB cap. Its client reconnects, sends its pending
+  batches again and gets the board anew. The resync drops the queued deltas,
   which the snapshot replaces, and moves queued acks and rejects behind the
   snapshot, so a batch in flight still gets its answer; other queued frames
-  keep their place. A reconnect whose catch-up from the delta log
+  keep their place. A connection that is closing, because its last frame
+  (such as `fatal`) is queued or the server has stopped reading from it,
+  gets no `resync` (4.6) and is not closed because a snapshot part finds
+  no room. When the frames queued behind its snapshot leave no room, the
+  part goes once less than 1 MiB is in flight, so the connection can pass
+  its cap by less than 1 MiB and one part. The server then hands the
+  socket the rest of the snapshot and every queued frame in order, `fatal`
+  included, and closes it with 1000. The socket sends them before its close
+  frame, but its close ends at most 2 seconds after it began, so a client
+  that has not taken them all by then can miss the last of them.
+  A reconnect whose catch-up from the delta log
   would take more than half the cap gets a snapshot (4.8).
 - Limits: client-to-server frames 256 KiB, server-to-client frames 512 KiB
   (snapshot parts and `delta_part`s are cut to fit; `internal/wsconn` takes
@@ -1065,7 +1089,9 @@ images' `assets` rows (`held_until`, then `refs`) protect the blobs.
   and no per-address cap. Public snapshot starts are limited to 8 per second per
   board; a Public connection waits for its turn up to 10 seconds and then
   closes, and its client retries with backoff. A Public connection's send
-  queue is capped at 1 MiB (Private: 4 MiB, counting the bytes in flight),
+  queue is capped at 1 MiB (Private: 4 MiB, counting each frame from the
+  moment it is queued, and each snapshot part from the moment the server
+  reserves room for it, until the socket has written it),
   and Public traffic of the whole host at 256 MiB: the Public send queues,
   Public snapshot parts waiting to be sent, and the snapshot states Public
   connections send from. Admission to this total is atomic across boards (one
@@ -1559,7 +1585,7 @@ unversioned module URLs, which it revalidates.
 | Layout help targets | 1,000 per call | |
 | `get_board` page | 500 by default, 2,000 at most, 1 MiB | Whichever comes first |
 | Messages | 256 KiB client to server, 512 KiB server to client | Parts of batches, snapshots and deltas fit these |
-| Connections | 64 Private and 256 Public per board | Separate pools |
+| Connections | 64 Private and 256 Public per board | Separate pools; a socket counts until its close has ended ([WebSocket closing handshake](websocket-close.md), item 8) |
 | Delta log | 20,000 entries, 1 hour or 16 MiB | Whichever comes first |
 | Receipts | 16 MiB per board | `fatal receipt_expired` when a needed one was trimmed |
 | Undo | 100 entries per session; 32 MiB per board, or a sixteenth of the disk quota when that is smaller | |

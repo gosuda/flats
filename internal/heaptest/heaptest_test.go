@@ -3,6 +3,7 @@ package heaptest
 import (
 	"runtime"
 	"runtime/debug"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -68,61 +69,140 @@ func TestCheckpoints(t *testing.T) {
 	}
 }
 
-var churnSink []byte
+var heldSink []byte
 
-// TestCollectedHeapSamplerCountsHeldHeapNotChurn checks the runtime figures the
-// net reading relies on: heap held across samples counts in full, and garbage
-// allocated beside the samples does not count as growth.
-func TestCollectedHeapSamplerCountsHeldHeapNotChurn(t *testing.T) {
-	if runtime.GOMAXPROCS(0) < 2 {
-		// With one P the churn goroutine allocates past the heap in every
-		// sample window, so no sample is usable.
-		t.Skip("needs GOMAXPROCS of at least 2")
+// TestSamplerReadsTheRuntime runs the snapshot that production samples take,
+// with readStats left nil: heap allocated between two snapshots shows in both
+// TotalAlloc and HeapAlloc, and a sample counts heap held across it.
+func TestSamplerReadsTheRuntime(t *testing.T) {
+	const size = 1 << 20
+	s := NewSampler(Settled())
+	start := s.snapshot(false)
+	heldSink = make([]byte, 3*size)
+	end := s.snapshot(true)
+	if end.TotalAlloc-start.TotalAlloc < 3*size {
+		t.Errorf("TotalAlloc moved %d across a %d-byte allocation", end.TotalAlloc-start.TotalAlloc, 3*size)
 	}
+	if end.HeapAlloc < 3*size {
+		t.Errorf("HeapAlloc %d with %d bytes live", end.HeapAlloc, 3*size)
+	}
+	if !s.Sample() {
+		t.Fatal("a sample with nothing else allocating was skipped")
+	}
+	growth, _ := s.Result()
+	heldSink = nil
+	if growth.Net < 3*size*9/10 {
+		t.Errorf("net growth %d with %d bytes held across the sample, below 90%% of them", growth.Net, 3*size)
+	}
+}
+
+var churnSink, windowSink []byte
+
+// TestCollectedHeapSamplerCountsHeldHeapNotChurn checks that heap held across
+// samples counts in full, and the garbage another goroutine allocates between
+// them does not. Garbage allocated inside a sample's window that dies before
+// the collection marks it is subtracted from the reading although it never
+// survived the collection, which would lower the reading below what is held.
+// So the churn allocates only while it holds the sampler's lock, which Sample
+// holds from its first snapshot to its second, and the test fails if the churn
+// ever takes the lock while a window is open.
+func TestCollectedHeapSamplerCountsHeldHeapNotChurn(t *testing.T) {
 	oldGC := debug.SetGCPercent(20)
 	defer debug.SetGCPercent(oldGC)
 	const held, block, churnBudget = 3 << 20, 64 << 10, 1 << 20
-	measure := func(hold bool) Growth {
-		s := NewSampler(Settled())
-		stop, churned := make(chan struct{}), make(chan struct{})
-		go func() {
-			defer close(churned)
-			for {
-				select {
-				case <-stop:
-					return
-				default:
-					churnSink = make([]byte, block)
+	s := NewSampler(Settled())
+	var open atomic.Bool
+	s.readStats = func(end bool) runtime.MemStats {
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		open.Store(!end)
+		return m
+	}
+	stop, churned := make(chan struct{}), make(chan struct{})
+	inWindow := 0
+	go func() {
+		defer close(churned)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				s.mu.Lock()
+				if open.Load() {
+					inWindow++
 				}
-			}
-		}()
-		stopTimer := s.Every(2 * time.Millisecond)
-		var blocks [][]byte
-		if hold {
-			for range held / block {
-				blocks = append(blocks, make([]byte, block))
+				churnSink = make([]byte, block)
+				s.mu.Unlock()
 			}
 		}
-		for range 5 {
-			s.Sample()
-			time.Sleep(10 * time.Millisecond)
-		}
-		runtime.KeepAlive(blocks)
-		periodic, _ := stopTimer()
-		close(stop)
-		<-churned
-		churnSink = nil
-		growth, skipped := s.Result()
-		t.Logf("hold=%t periodic samples=%d skipped=%d net growth=%d raw growth=%d", hold, periodic, skipped, growth.Net, growth.Raw)
-		if samples := periodic + 5; skipped >= samples {
-			t.Fatalf("hold=%t: no usable sample, all %d allocated past the heap during their collection", hold, samples)
-		}
-		return growth
+	}()
+	stopTimer := s.Every(2 * time.Millisecond)
+	var blocks [][]byte
+	for range held / block {
+		blocks = append(blocks, make([]byte, block))
 	}
-	if got := measure(true); got.Net < held*9/10 {
-		t.Errorf("net growth %d with %d bytes held across samples, below 90%% of them", got.Net, held)
+	for range 5 {
+		s.Sample()
+		time.Sleep(10 * time.Millisecond)
 	}
-	if got := measure(false); got.Net > churnBudget {
-		t.Errorf("net growth %d from churn alone, over the %d-byte budget", got.Net, churnBudget)
+	runtime.KeepAlive(blocks)
+	periodic, usable := stopTimer()
+	close(stop)
+	<-churned
+	churnSink = nil
+	growth, skipped := s.Result()
+	t.Logf("periodic samples=%d usable=%d skipped=%d net growth=%d raw growth=%d", periodic, usable, skipped, growth.Net, growth.Raw)
+	if inWindow > 0 {
+		t.Errorf("the churn took the sampler's lock %d times while a sample's window was open", inWindow)
+	}
+	if growth.Net < held*9/10 {
+		t.Errorf("net growth %d with %d bytes held across samples, below 90%% of them", growth.Net, held)
+	}
+	if growth.Net > held+churnBudget {
+		t.Errorf("net growth %d counts the churn's garbage: over the %d bytes held by more than %d", growth.Net, held, churnBudget)
+	}
+}
+
+// TestCollectedHeapSamplerSubtractsWindowAllocation checks that heap allocated
+// inside a sample's window does not count as growth, though it is still live
+// when the sample reads the heap, and that Sample holds the sampler's lock
+// when it takes each snapshot. Each window allocates 2 MiB, right after its
+// first snapshot, that stays live until the next window replaces it.
+func TestCollectedHeapSamplerSubtractsWindowAllocation(t *testing.T) {
+	const allocated, budget = 2 << 20, 1 << 20
+	s := NewSampler(Settled())
+	s.readStats = func(end bool) runtime.MemStats {
+		if s.mu.TryLock() {
+			s.mu.Unlock()
+			t.Error("a sample took a snapshot without the sampler's lock")
+		}
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		if !end {
+			windowSink = make([]byte, allocated)
+		}
+		return m
+	}
+	stopTimer := s.Every(2 * time.Millisecond)
+	usable := 0
+	for range 5 {
+		if s.Sample() {
+			usable++
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	periodic, periodicUsable := stopTimer()
+	windowSink = nil
+	usable += periodicUsable
+	growth, skipped := s.Result()
+	t.Logf("samples=%d usable=%d skipped=%d net growth=%d raw growth=%d", periodic+5, usable, skipped, growth.Net, growth.Raw)
+	if usable == 0 {
+		t.Fatalf("none of %d samples was usable", periodic+5)
+	}
+	if growth.Raw < allocated*9/10 {
+		t.Fatalf("raw growth %d below 90%% of the %d bytes live at the end of each window", growth.Raw, allocated)
+	}
+	if growth.Net > budget {
+		t.Errorf("net growth %d counts the %d bytes allocated inside each window; the budget is %d", growth.Net, allocated, budget)
 	}
 }
