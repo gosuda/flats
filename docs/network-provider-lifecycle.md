@@ -321,6 +321,16 @@ the zrok overlay is asynchronous: the route is `starting` until the listener
 is established, then `ready`, or `error` with the reason. A name another
 account owns is refused with a rename hint.
 
+The start of the backend can fail after a connect or a replacement that
+succeeded at zrok. The host then logs the error, and the call still reports
+success, because the failure is not the token's. A zrok that the host allows
+then stays not running until the host starts again, the account is connected
+in the console again, or zrok is turned off and on again. Of these three,
+only the connect in the console runs `Net.Adopt`. After a replacement whose
+backend did not start, the name records of the earlier account therefore stay
+as they are until the account is connected in the console again. A
+configuration reload that leaves zrok allowed does not start its backend.
+
 The enrollment that the host runs after its start (`enrollWaiting`), which
 connects a token given at start or one that `flats key set zrok` left
 waiting, holds the host's provider lock (`h.pmu`) from its first read of the

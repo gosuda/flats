@@ -264,8 +264,10 @@ func TestZrokTokenConsumptionWritesEvents(t *testing.T) {
 	f.connected = false
 	putToken(core.KeySourceCLI)
 	n := len(auditIn(t, dir))
+	// The zrok backend does not start after this connect, because the fake connects no environment. The connect
+	// succeeds all the same.
 	if err := h.connectZrok(core.WithAuditActor(ctx, "the console"), "typed-token", core.KeySourceConsole, true); err != nil {
-		t.Log("the zrok backend did not start after the connection, as expected without an account:", err)
+		t.Fatalf("the console connect with a stored token: %v", err)
 	}
 	if hasValue() {
 		t.Fatal("the stored token is still there after the console connected")
@@ -277,7 +279,9 @@ func TestZrokTokenConsumptionWritesEvents(t *testing.T) {
 	// 3. A token that a person types and that is never stored writes nothing: the record has no value before or after.
 	f.connected = false
 	n = len(auditIn(t, dir))
-	_ = h.connectZrok(ctx, "typed-token", core.KeySourceConsole, true)
+	if err := h.connectZrok(ctx, "typed-token", core.KeySourceConsole, true); err != nil {
+		t.Fatalf("the console connect with a typed token: %v", err)
+	}
 	if len(auditIn(t, dir)) != n {
 		t.Error("connecting with a typed token wrote an event")
 	}
