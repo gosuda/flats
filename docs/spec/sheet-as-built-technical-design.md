@@ -3390,14 +3390,30 @@ plus the time that the bytes written so far, this write's included, take
 at 64 KiB a second (`publicCSVPace`, which tests replace). The time of
 the bytes is their number times one second divided by the rate, in
 `time.Duration` and in that order, which stays inside 64 bits up to about
-9.2 GB written, far above a Public download, whose capture is at most 256
-MiB. A reader that is slower on average ends the response at the first
-write past the deadline, and the capture goes back to the budget and the
-share. The tab of 500,000
-text cells above writes about 50.5 MB of CSV, so its Public download holds its capture for
-at most about 13.3 minutes. Without the pace, a reader that takes 64 KiB
-every 15 seconds would hold it for about 3.2 hours. A Private
-download and a History tab keep only the 15 seconds a write.
+9.2 GB written, far above the most a Public download writes (below). A
+reader that is slower on average ends the response at the first write
+past the deadline, and the capture goes back to the budget and the
+share. A Public download therefore holds its capture for at most 30
+seconds after its first write plus the time its bytes take at 64 KiB a
+second. For example, the tab of 500,000 text cells above writes about
+50.5 MB of CSV, so its Public download holds its capture for at most
+about 13.3 minutes. Without the pace, a reader that takes 64 KiB every
+15 seconds would hold it for about 3.2 hours. A Private download and a
+History tab keep only the 15 seconds a write.
+
+The capture limit does not bound the bytes of a download. A blank cell
+of the used range writes a separator that the capture does not count,
+and a field writes each quotation mark of its text twice. Beside its
+separator, a field writes no more than the capture counts for its cell,
+120 bytes for its place and at least the bytes of its text, and one more
+byte for each quotation mark. A Public download within the limit
+therefore writes at most the byte order mark, 703 bytes of separators
+for each of 100,000 rows of 702 columns (70,300,000 bytes), the
+201,326,592 bytes of the limit, and one byte for each of the 100,000,000
+characters of typed and calculated text that rule 9 allows. That is
+371,626,595 bytes, about 372 MB. At 64 KiB a second after the 30
+seconds, the longest that one Public download can hold its capture is
+about 95 minutes.
 
 Both deadlines reach the connection through `http.ResponseController`,
 which passes the host's response writers on the way: `usageWriter`,
@@ -3406,21 +3422,48 @@ the writer they wrap. A listener whose connections do not apply write
 deadlines gives a download neither the 15 seconds nor the pace. Such a
 download still ends when its request is cancelled.
 
-A Public snapshot needs no pace beyond the deadline `wsconn` gives each
-frame (section 12.3). A reader takes a full frame of 512 KiB at 51.2 KiB a
-second or more, near the pace of a Public download. A snapshot holds its
-capture until its last frame is in the send queue, at most about 10
-seconds a frame. A frame ends at 2,000 rows or at 512 KiB, so a tab of R
-rows whose frames hold B bytes takes at most about R / 2,000 + B / 512 KiB
-frames. The tab of 500,000 text cells is about 58 MB of frames, 111 full
-frames, and holds its capture for at most about 19 to 23 minutes. A tab of 100,000
-short rows takes at least 50 frames, so a reader that takes 10 seconds a
-frame holds its capture for about 8 minutes. JSON writes a control
-character as six bytes where CSV writes one, so a tab of such text holds
-its snapshot capture longer than its download. The share bounds what all
-such readers hold together. A few slow downloads, or a few slow readers
-of a large tab that the cache cannot keep, can still hold most of it for
-as long as they go on (rule 56).
+A Public snapshot has no pace of its own. Only the deadline that `wsconn`
+gives each frame (section 12.3) bounds how long it holds its capture. A
+snapshot holds its capture until its last frame is in the send queue,
+and the connection takes at most 10 seconds for each frame before that
+one. That is a pace only for full frames. A reader that takes a frame of
+512 KiB in 10 seconds reads 51.2 KiB a second, near the pace of a Public
+download, but a frame of 2,000 short rows, or a frame that large cells
+leave part empty, has the same 10 seconds.
+
+A frame ends at 2,000 rows, or before a cell that would take it past
+512 KiB. When the cells are small next to a frame, a tab of R rows whose
+frames hold B bytes therefore takes at most about R / 2,000 + B / 512
+KiB frames. For example, the tab of 500,000 text cells is about 58 MB of
+frames, 111 full frames, and holds its capture for at most about 19 to
+23 minutes. A tab of 100,000 short rows takes at least 50 frames, so a
+reader that takes 10 seconds a frame holds its capture for about 8
+minutes.
+
+The frames of a tab can be many times its capture, so the capture limit
+does not bound them. JSON writes a control character as six bytes where
+the capture and CSV count one, and a text cell whose text starts with
+`=` carries its text twice, as its value and as the text to edit. Take a
+tab of 1,525 text cells, each `=` and 32,766 control characters, and
+1,525 formulas whose results are 32,767 control characters each, the two
+kinds in turn. It holds about the 50,000,000 characters of typed text
+and the 50,000,000 characters of calculated text that rule 9 allows. Its
+capture is about 100 MB and its frames about 899 MB. A text cell takes
+about 393 KB of a frame and a formula about 197 KB, so no two cells
+share a frame, and its snapshot takes about 3,052 frames. A reader that
+takes 10 seconds a frame, about 29 KB a second, holds that capture for
+about 8.5 hours. Cells of other kinds beside these can add frames. A
+pace for Public snapshots would bound this hold as the pace bounds a
+download, and it is not built (section 23).
+
+The share bounds what all such readers hold together. A few slow
+downloads, or a few slow readers of large tabs that the snapshot cache
+does not hold when they ask, can still hold most of it for as long as
+they go on (rule 56). Each such reader takes a capture of its own. The
+cache does not hold a tab after a change of its sheet, before the
+connection that captured it first has queued its last frame, or when
+its frames do not fit in what is left of the cache's 64 MiB (section
+12.3).
 
 One page of a capture is built at a time. Requests that repeat a cursor
 take turns, so together they use the capture's one field buffer and build
@@ -5469,7 +5512,7 @@ list lacks.
 | The client holds a whole tab. | A tab at the cell limit may not load on a phone. | Measure. Section 25, question 4. |
 | Sticky frozen cells and recycled rows scroll poorly in Safari. | The scrolling criterion fails. | Fall back to four panes with `aria-owns`, decided in the unit C spike. |
 | A formula editor holds structural deltas back. | That person sees other people's inserts, deletes and sorts up to 500 ms plus one round trip late while typing a formula. | The hold ends with the exchange, and a commit is correct either way, because the server adjusts from the base. |
-| Public readers that read slowly hold the Public share. | Other Public viewers of every sheet on the host wait for tabs and get `unavailable` for downloads, for as long as a few slow downloads, or a few slow WebSocket readers of a large tab the cache cannot keep, go on (rule 56). A Private capture of more than 768 MiB waits with them. A tab between 192 and 256 MiB is refused on a Public route although it would fit an empty share. | The share bounds what Public readers hold, the pace and the frame deadline bound how long each capture lives, and the refusal cache stops repeated captures of a tab that is too large. A count of downloads per sheet, an answer to `HEAD` without a capture and a start rate for Public downloads are left for later. |
+| Public readers that read slowly hold the Public share. | Other Public viewers of every sheet on the host wait for tabs and get `unavailable` for downloads, for as long as a few slow downloads, or a few slow WebSocket readers of large tabs that the snapshot cache does not hold when they ask, go on (rule 56). A Private capture of more than 768 MiB waits with them. A tab between 192 and 256 MiB is refused on a Public route although it would fit an empty share. One download holds its capture for at most about 95 minutes, and one snapshot for up to 10 seconds a frame, about 8.5 hours for a tab of control characters at the text limits (section 13). | The share bounds what Public readers hold. The pace bounds how long a download holds its capture. Only the frame deadline bounds a snapshot, and it is a pace only for full frames. The refusal cache stops repeated captures of a tab that is too large. A pace for Public snapshots, a count of downloads per sheet, an answer to `HEAD` without a capture and a start rate for Public downloads are left for later. |
 | A few Public connections take every start of a sheet. | Four Public connections that watch uncached tabs at their rate take the eight starts a second of a sheet, and the other Public viewers of that sheet wait for a start. | The cache answers watches of an unchanged tab without a start. A fair share of starts between connections is left for later. |
 
 ## 24. Questions for the product spec

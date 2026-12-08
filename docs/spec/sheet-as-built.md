@@ -984,11 +984,15 @@ unchanged.
       counted in that share. While other Public viewers hold all of it, a
       tab opens once room is free, and a download is refused as
       temporarily unavailable and can be tried again.
-    - A few Public viewers that read slowly can hold the whole share for
-      minutes at a time, and again after that. Other Public viewers of
-      every sheet on the host then wait for tabs and get refused downloads
-      for as long as they keep doing so. People on Private routes and
-      agents always keep the other 768 MiB of the host's capture memory.
+    - A few Public viewers that read slowly can hold the whole share, and
+      hold it again after that. One download holds its copy for at most
+      about 95 minutes. A tab that the host sends to a Public page has no
+      such bound, only 10 seconds for each part of at most 512 KiB, so a
+      tab near the sheet limits can hold its copy for about 8.5 hours
+      (section 13 of the technical design). Other Public viewers of every
+      sheet on the host then wait for tabs and get refused downloads for
+      as long as they keep doing so. People on Private routes and agents
+      always keep the other 768 MiB of the host's capture memory.
     - A tab whose copy needs more than 192 MiB on its own, the share less
       the 64 MiB that copies kept for reuse may hold, does not open on a
       Public route, and a download of it is refused. The page says so

@@ -157,7 +157,11 @@ downloads and tab snapshots of every Public viewer on the host, with the
 snapshot frames kept for them. Readers on Private routes and agents are
 not counted in it, so they always keep at least 768 MiB. A few Public
 viewers that read slowly can hold the whole share; other Public viewers
-then wait, and Private readers do not.
+then wait, and Private readers do not. One Public download holds its
+copy for at most about 95 minutes, because it must keep the pace below.
+A tab snapshot has no pace. The viewer has 10 seconds for each frame of
+at most 512 KiB, so a tab near the sheet limits can hold its copy for
+about 8.5 hours.
 
 When the allowance is used up, an agent read and a CSV download are
 refused as temporarily unavailable (`unavailable` with the reason
