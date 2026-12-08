@@ -143,10 +143,7 @@ func sheetCategory(err error) string {
 func sheetToolErr(err error, slug string) error {
 	// A host error without a sheet refusal gets the refusal the management
 	// API answers for it: every unavailable sheet call can be retried.
-	var known *sheet.WriteError
-	if !errors.As(err, &known) && errors.Is(err, core.ErrUnavailable) {
-		err = fmt.Errorf("%w: %w", err, &sheet.WriteError{Code: "unavailable", Reason: "sheet_unavailable", Retry: true})
-	}
+	err = core.SheetUnavailable(err)
 	category := sheetCategory(err)
 	if category == "" {
 		category = errorCategory(err)

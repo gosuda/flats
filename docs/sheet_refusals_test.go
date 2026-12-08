@@ -101,7 +101,7 @@ var sheetRefusals = map[string]string{
 // kind fails the test until it is written so that the scan can follow it,
 // or is listed here.
 var unseenSheetRefusals = map[string]string{
-	"internal/core/sheet.go:toSheetError": "it turns a host error that is no sheet refusal into one of the host's categories, with the error text as its reason: the text is not one of a list, and refusal.<category> explains each category",
+	"internal/core/sheet.go:toSheetError": "it turns a host error that is no sheet refusal into the refusal of its category, unavailable with reason sheet_unavailable and the others with no reason: the scan cannot follow a code or a reason out of its table",
 }
 
 // sheetRefusalFiles are the sources that build sheet refusals: the engine

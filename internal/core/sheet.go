@@ -26,36 +26,78 @@ var ErrSheetCapacity = errors.New("sheet capacity")
 // before its creating write runs.
 const sheetLoadWait = 5 * time.Second
 
+// sheetRefusal is a sheet refusal that also matches the host error it
+// stands for, the core error of its code or the host error it reports.
+// Its text is the refusal's, which starts with its code.
+type sheetRefusal struct{ host, err error }
+
+func (e *sheetRefusal) Error() string   { return e.err.Error() }
+func (e *sheetRefusal) Unwrap() []error { return []error{e.host, e.err} }
+
 // sheetErr preserves the original refusal so transports can inspect its detail.
 func sheetErr(err error) error {
 	var problem *sheet.WriteError
 	if !errors.As(err, &problem) {
-		if errors.Is(err, ErrUnavailable) {
-			return fmt.Errorf("%w: %w", err, &sheet.WriteError{Code: "unavailable", Reason: "sheet_unavailable", Retry: true, Detail: err.Error()})
-		}
-		return err
+		return SheetUnavailable(err)
 	}
 	kind := map[string]error{"invalid": ErrInvalid, "conflict": ErrConflict, "sheet_capacity": ErrSheetCapacity, "unavailable": ErrUnavailable, "not_found": store.ErrNotFound}[problem.Code]
 	if kind == nil {
 		return err
 	}
-	return fmt.Errorf("%w: %w", kind, err)
+	return &sheetRefusal{host: kind, err: err}
 }
+
+// SheetUnavailable turns a host error of a sheet call that wraps
+// ErrUnavailable and holds no sheet refusal into the refusal unavailable
+// with reason sheet_unavailable, which can be retried, with the host's
+// message as its detail. It returns any other error unchanged. sheetErr and
+// the sheet errors of the API and of MCP share it.
+func SheetUnavailable(err error) error {
+	var problem *sheet.WriteError
+	if errors.As(err, &problem) || !errors.Is(err, ErrUnavailable) {
+		return err
+	}
+	return &sheetRefusal{host: err, err: &sheet.WriteError{Code: "unavailable", Reason: "sheet_unavailable", Retry: true, Detail: hostDetail(err)}}
+}
+
+// sheetHostKinds are the host errors that toSheetError turns into the
+// refusal of a category, in the order it tries them. No reason of a sheet
+// refusal names the cause of the first four.
+var sheetHostKinds = []struct {
+	kind         error
+	code, reason string
+}{{store.ErrNotFound, "not_found", ""}, {ErrSheetCapacity, "sheet_capacity", ""}, {ErrConflict, "conflict", ""}, {ErrInvalid, "invalid", ""}, {ErrUnavailable, "unavailable", "sheet_unavailable"}}
 
 func toSheetError(err error) error {
 	var problem *sheet.WriteError
 	if err == nil || errors.As(err, &problem) {
 		return err
 	}
-	for _, m := range []struct {
-		kind error
-		code string
-	}{{store.ErrNotFound, "not_found"}, {ErrSheetCapacity, "sheet_capacity"}, {ErrConflict, "conflict"}, {ErrInvalid, "invalid"}, {ErrUnavailable, "unavailable"}} {
+	for _, m := range sheetHostKinds {
 		if errors.Is(err, m.kind) {
-			return &sheet.WriteError{Code: m.code, Reason: err.Error(), Retry: m.code == "unavailable"}
+			return &sheet.WriteError{Code: m.code, Reason: m.reason, Retry: m.code == "unavailable", Detail: hostDetail(err)}
 		}
 	}
 	return err
+}
+
+// hostDetail is the message of a host error without the words of its
+// category in front: the text of the first error of sheetHostKinds that
+// err wraps and whose text leads the message is cut off. The message of
+// such an error alone gives an empty detail.
+func hostDetail(err error) string {
+	msg := err.Error()
+	for _, m := range sheetHostKinds {
+		if !errors.Is(err, m.kind) {
+			continue
+		}
+		if text := m.kind.Error(); msg == text {
+			return ""
+		} else if rest, ok := strings.CutPrefix(msg, text+": "); ok {
+			return rest
+		}
+	}
+	return msg
 }
 
 func (s *Service) sheetDir(slugName string) string {

@@ -187,10 +187,8 @@ func sheetStatus(err error) int {
 }
 
 func failSheet(w http.ResponseWriter, err error) {
+	err = core.SheetUnavailable(err)
 	var refusal *sheet.WriteError
-	if !errors.As(err, &refusal) && errors.Is(err, core.ErrUnavailable) {
-		err = &sheet.WriteError{Code: "unavailable", Reason: "sheet_unavailable", Retry: true, Detail: err.Error()}
-	}
 	if errors.As(err, &refusal) {
 		writeJSON(w, statusOf(err), struct {
 			ErrorBody

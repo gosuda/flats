@@ -461,7 +461,8 @@ func TestSheetToolErrorsMatchTheAPI(t *testing.T) {
 		err  error
 		want []string
 	}{
-		{fmt.Errorf("%w: sheet budget is not running", core.ErrUnavailable), []string{`"category":"unavailable"`, `"reason":"sheet_unavailable"`, `"retry":true`, "refusal.unavailable"}},
+		{fmt.Errorf("%w: sheet budget is not running", core.ErrUnavailable), []string{"unavailable:sheet_unavailable:sheet budget is not running\n",
+			`"category":"unavailable"`, `"reason":"sheet_unavailable"`, `"retry":true`, `"detail":"sheet budget is not running"`, "refusal.unavailable"}},
 		{fmt.Errorf("%w: budget is a notebook", core.ErrNotSheet), []string{`"category":"not_sheet"`, "refusal.not_sheet"}},
 		{store.ErrNotFound, []string{`"category":"not_found"`, "refusal.not_found"}},
 		{core.ErrSheetUnversioned, []string{`"category":"invalid"`, "update_sheet"}},
