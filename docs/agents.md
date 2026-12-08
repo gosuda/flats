@@ -1,8 +1,8 @@
 # Connecting agents
 
 Agents use Flats through its MCP server. The Flats plugin sets that up for
-Claude Code, Codex and Cursor; any other MCP client can register the HTTP
-endpoint directly.
+Claude Code, Codex, Cursor and Antigravity; any other MCP client can register
+the HTTP endpoint directly.
 
 ## Plugin
 
@@ -26,6 +26,7 @@ over stdio, so the plugin never names a host.
    ```sh
    claude plugin marketplace add gosuda/flats && claude plugin install flats@flats
    codex plugin marketplace add gosuda/flats && codex plugin add flats@flats
+   agy plugin install https://github.com/gosuda/flats
    ```
 
    In Claude Code you can also run `/plugin install flats --marketplace gosuda/flats`.
@@ -33,6 +34,11 @@ over stdio, so the plugin never names a host.
    `cursor-agent plugin marketplace add https://github.com/gosuda/flats` and
    install Flats from Cursor's plugin list, or load a checkout with
    `cursor-agent --plugin-dir plugins/flats`.
+   For Antigravity, you can also install from a local checkout with
+   `agy plugin install plugins/flats`, and re-run `agy plugin install` later to
+   replace an installed plugin in place when a new version ships. Use either
+   the plugin or direct MCP registration, not both (in Antigravity, installing
+   both registers `flats_flats` from the plugin and `flats` from direct config).
 
 4. Restart or reconnect the agent and list its tools.
 
@@ -153,7 +159,12 @@ The command cannot reach every route. The Claude desktop app does not read the
 connector entry, so disconnect Claude Docs at claude.ai/customize/connectors if
 it is listed there. Undo does not reconnect a connector you disconnected. The
 command does not edit Cursor User Rules: at user scope it prints the text and
-where to paste it, and undo does not remove what you pasted.
+where to paste it, and undo does not remove what you pasted. Antigravity has no
+`agent-setup docs` target yet; because Antigravity's rules documentation
+([Rules](https://antigravity.google/docs/rules)) lists project `AGENTS.md`, a
+project-scope Codex setup that writes to `AGENTS.md` (rather than
+`AGENTS.override.md`) may also apply to Antigravity in that project (not
+runtime-verified).
 
 ## Skills for Flats and skills for this repository
 
@@ -161,16 +172,16 @@ The repository holds two kinds of agent skills. Only the first is packaged.
 
 | Kind | Location | Audience | Distribution |
 | --- | --- | --- | --- |
-| Flats integration | `plugins/flats/skills/` | Agents that deploy to a Flats host | The Flats plugin (Claude Code, Codex, Cursor) and the server's `get_client_skill` |
+| Flats integration | `plugins/flats/skills/` | Agents that deploy to a Flats host | The Flats plugin (Claude Code, Codex, Cursor, Antigravity) and the server's `get_client_skill` |
 | Repository development | `.agents/skills/` | Agents that work on the Flats source | The checkout only; never in a plugin or marketplace |
 
 `.agents/skills/` is the one copy of each development skill. `.claude/skills/`
 and `.cursor/skills/` are symlinks to it, so Claude Code and Cursor find the
-same file that Codex and other agents read from `.agents/`. Add a development
-skill under `.agents/skills/` and link it from both; add an integration skill
-under `plugins/flats/skills/` and release the plugin. `TestPluginSkillBoundary`
-fails when a skill sits on both sides or a plugin manifest points outside
-`plugins/`.
+same file that Codex, Antigravity and other agents read directly from
+`.agents/`. Add a development skill under `.agents/skills/` and link it from
+both; add an integration skill under `plugins/flats/skills/` and release the
+plugin. `TestPluginSkillBoundary` fails when a skill sits on both sides or a
+plugin manifest points outside `plugins/`.
 
 Repository changes follow the [development protocol](development-protocol.md).
 Use [flats-dev-workflow](../.agents/skills/flats-dev-workflow/SKILL.md) for change
@@ -201,19 +212,27 @@ register a webhook or start automatic execution.
 
 Agents connect to the Streamable HTTP endpoint at `http://127.0.0.1:7878/mcp`
 on the host, or the console's Tailscale URL plus `/mcp` from another allowed
-device. Run `flats mcp-config` for Claude Code, Codex and Cursor setup, including
-the plugin install commands. For a host on a custom management port, use
-`flats mcp-config --url http://127.0.0.1:17878`. For example:
+device. Run `flats mcp-config` for Claude Code, Codex, Cursor and Antigravity
+setup, including the plugin install commands. For a host on a custom management
+port, use `flats mcp-config --url http://127.0.0.1:17878`. For example:
 
 ```sh
 claude mcp add --transport http flats http://127.0.0.1:7878/mcp
 codex mcp add flats --url http://127.0.0.1:7878/mcp
+agy mcp add flats http://127.0.0.1:7878/mcp
 ```
 
 Cursor project `.cursor/mcp.json`:
 
 ```json
 {"mcpServers":{"flats":{"url":"http://127.0.0.1:7878/mcp"}}}
+```
+
+Antigravity global `~/.gemini/config/mcp_config.json` or workspace
+`.agents/mcp_config.json`:
+
+```json
+{"mcpServers":{"flats":{"serverUrl":"http://127.0.0.1:7878/mcp"}}}
 ```
 
 Restart or reconnect your client and list tools. The agent's first call is

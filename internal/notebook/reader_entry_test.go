@@ -1,6 +1,7 @@
 package notebook
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -12,12 +13,19 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/gosuda/flats/internal/heaptest"
 )
 
 // readerHeapCeiling bounds the sampled heap growth of one whole read.
 const readerHeapCeiling = 4 << 20
 
-func measureReaderHeap(t *testing.T, in *Instance, query []byte) ([]byte, uint64, error) {
+// measureReaderHeap reports the transient sampled heap growth of one whole
+// read and, after a final collection, the heap the read still retains. The
+// transient peak serves the ceiling check. Growth comparisons use a separate
+// measureReaderLiveHeap read, because these transient samples mix collected
+// and uncollected regimes and the final retained figure misses capture buffers.
+func measureReaderHeap(t *testing.T, in *Instance, query []byte) ([]byte, uint64, uint64, error) {
 	t.Helper()
 	oldGC := debug.SetGCPercent(20)
 	defer debug.SetGCPercent(oldGC)
@@ -64,7 +72,115 @@ func measureReaderHeap(t *testing.T, in *Instance, query []byte) ([]byte, uint64
 	sample()
 	close(stop)
 	<-joined
-	return body, peak.Load() - before.HeapAlloc, err
+	// Collect once more for the post-return retention diagnostic, excluding
+	// garbage the read no longer holds.
+	runtime.GC()
+	var after runtime.MemStats
+	runtime.ReadMemStats(&after)
+	var retained uint64
+	if after.HeapAlloc > before.HeapAlloc {
+		retained = after.HeapAlloc - before.HeapAlloc
+	}
+	return body, peak.Load() - before.HeapAlloc, retained, err
+}
+
+// measureReaderLiveHeap samples collected live heap throughout a fresh read,
+// each sample net of the bytes allocated while it ran (heaptest.Sampler).
+// The ticker covers preparation before output; writes add bounded checkpoints,
+// where the reader waits for the sample. It also reports the post-collection
+// baseline the growth is measured from, so callers can tell retained heap
+// (baseline shift across reads) apart from transient in-read peaks.
+func measureReaderLiveHeap(t *testing.T, in *Instance, query []byte) ([]byte, heaptest.Growth, error) {
+	t.Helper()
+	oldGC := debug.SetGCPercent(20)
+	defer debug.SetGCPercent(oldGC)
+	baseline := heaptest.Settled()
+	s := heaptest.NewSampler(baseline)
+	t.Logf("collected live-heap baseline=%d", baseline)
+	in.spills.wrapWriter = s.Writer
+	defer func() { in.spills.wrapWriter = nil }()
+	stop := s.Every(2 * time.Millisecond)
+	body, err := in.Read(t.Context(), query, false)
+	s.Sample()
+	periodic, usable := stop()
+	growth, skipped := s.Result()
+	t.Logf("collected live-heap periodic samples=%d usable=%d skipped=%d net growth=%d raw growth=%d", periodic, usable, skipped, growth.Net, growth.Raw)
+	return body, growth, err
+}
+
+// captureHeapLimit bounds the net heap growth of one spill capture.
+const captureHeapLimit = 3 << 20
+
+// measureCaptureHeap runs capture with m's output sampled by a
+// heaptest.Sampler from when the capture opens its output: at output
+// checkpoints, every 2 ms, and once after it returns.
+func measureCaptureHeap(t *testing.T, m *SpillManager, capture func() (*Spill, error)) (*Spill, heaptest.Growth) {
+	t.Helper()
+	var s *heaptest.Sampler
+	var stop func() (int, int)
+	m.wrapWriter = func(out io.Writer) io.Writer {
+		s = heaptest.NewSampler(heaptest.Settled())
+		stop = s.Every(2 * time.Millisecond)
+		return s.Writer(out)
+	}
+	captured, err := capture()
+	m.wrapWriter = nil
+	if s == nil {
+		t.Fatalf("capture opened no output: %v", err)
+	}
+	s.Sample()
+	timer, usable := stop()
+	if err != nil {
+		t.Fatal(err)
+	}
+	growth, skipped := s.Result()
+	t.Logf("capture heap baseline=%d timer samples=%d usable=%d skipped=%d net growth=%d raw growth=%d", growth.Baseline, timer, usable, skipped, growth.Net, growth.Raw)
+	if usable == 0 {
+		t.Fatalf("none of %d timer samples was usable at GOMAXPROCS=%d", timer, runtime.GOMAXPROCS(0))
+	}
+	return captured, growth
+}
+
+// TestCaptureHeapCountsValuesBetweenWrites checks that measureCaptureHeap
+// counts a value that the capture holds only between two output writes, as
+// a filter or sort evaluation does: 3 MiB allocated after the baseline and
+// dropped before the first write, which only the timer samples.
+func TestCaptureHeapCountsValuesBetweenWrites(t *testing.T) {
+	const held = 3 << 20
+	_, read, db := spillSource(t, 1, "text")
+	m := spillManager(t, 1<<30, newSpillClock())
+	reads := 0
+	hold := func(ctx context.Context, fn func(*sql.Tx, Sequence) error) error {
+		// Capture reads twice: an estimate, then the capture with its output open.
+		if reads++; reads == 1 {
+			return read(ctx, fn)
+		}
+		return read(ctx, func(tx *sql.Tx, seq Sequence) error {
+			value := make([]byte, held)
+			// Hold the value until two forced collections have ended: the first
+			// may have started before it existed, the second started after it.
+			// Nothing is written yet, so only the timer forces collections.
+			var stats runtime.MemStats
+			runtime.ReadMemStats(&stats)
+			want := stats.NumForcedGC + 2
+			for deadline := time.Now().Add(time.Minute); stats.NumForcedGC < want; runtime.ReadMemStats(&stats) {
+				if time.Now().After(deadline) {
+					t.Errorf("no timer sample within a minute at GOMAXPROCS=%d", runtime.GOMAXPROCS(0))
+					break
+				}
+				time.Sleep(time.Millisecond)
+			}
+			runtime.KeepAlive(value)
+			return fn(tx, seq)
+		})
+	}
+	captured, growth := measureCaptureHeap(t, m, func() (*Spill, error) {
+		return m.Capture(t.Context(), hold, Scope{Database: db}, nil)
+	})
+	defer captured.Close()
+	if growth.Net < held*9/10 {
+		t.Fatalf("net growth %d with %d bytes held between the baseline and the first write, below 90%% of them", growth.Net, held)
+	}
 }
 
 func readerQueryFixture(t *testing.T) (writerFixture, WriteResult) {
@@ -118,7 +234,7 @@ func TestReaderSelectionPreparationMemory(t *testing.T) {
 						t.Fatal(err)
 					}
 					raw, _ := json.Marshal(query)
-					body, peak, err := measureReaderHeap(t, f.in, raw)
+					body, peak, _, err := measureReaderHeap(t, f.in, raw)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -247,7 +363,7 @@ func TestReaderCollectionQueryMemory(t *testing.T) {
 						query["filter"] = []Filter{{Property: Target{Ref: &property}, Op: Contains, Value: json.RawMessage(fmt.Sprintf(`{"id":%q,"inc":%q}`, created.Refs["first"].Ref.ID, fmt.Sprint(created.Refs["first"].Ref.Inc)))}}
 					}
 					raw, _ := json.Marshal(query)
-					body, peak, err := measureReaderHeap(t, f.in, raw)
+					body, peak, _, err := measureReaderHeap(t, f.in, raw)
 					if err != nil {
 						t.Fatal(err)
 					}

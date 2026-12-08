@@ -6,13 +6,18 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -95,9 +100,13 @@ func TestWebPConflictingHeadersAreRefusedBeforeDecoding(t *testing.T) {
 // Replies to a client that sends faster than it reads go through the queue
 // cap. Here a large snapshot keeps the socket's in-flight bytes above the
 // feed threshold, so the pump waits while rate-limit rejections pile up:
-// the socket is closed instead of the queue growing.
+// the socket is closed instead of the queue growing. Only the queue cap may
+// close the socket, however slow the host: the write timeout outlasts the
+// test (TestAStalledSocketIsDroppedAfterTheWriteTimeout covers it), and the
+// flood is bounded in frames and paced by the server's answers, not by time.
 func TestRepliesToASlowReaderStayWithinTheQueueCap(t *testing.T) {
 	b := newTB(t)
+	b.in.writeTimeout = time.Hour
 	fillBoard(t, b, 2000, 4000) // about 8 MB of snapshot
 	c, err := dial(t, b.priv, origin(b.priv))
 	if err != nil {
@@ -116,7 +125,6 @@ func TestRepliesToASlowReaderStayWithinTheQueueCap(t *testing.T) {
 		return sc != nil
 	})
 	msg, _ := json.Marshal(map[string]any{"t": "ops", "n": 1, "ops": []any{}})
-	deadline := time.Now().Add(30 * time.Second)
 	done := func() bool {
 		select {
 		case <-sc.ws.Done():
@@ -125,23 +133,809 @@ func TestRepliesToASlowReaderStayWithinTheQueueCap(t *testing.T) {
 			return false
 		}
 	}
-	maxQueued := int64(0)
-	for i := 0; i < 400_000 && time.Now().Before(deadline) && !done(); i++ {
+	// The client's own writes keep the 10-second deadline. So that they
+	// never wait for socket buffers, however slow the server is, the client
+	// stays at most 1,024 frames ahead of the frames the server has
+	// answered. The answer counters are host-wide, so the pacing assumes
+	// that no other board test answers batches during the flood, which
+	// holds while the board tests do not run in parallel.
+	answered := func() int64 { return hostStats.retried.Load() + hostStats.applied.Load() + hostStats.rejected.Load() }
+	base := answered()
+	var maxQueued, maxFlight, maxHeld int64
+	for i := 0; i < 400_000 && !done(); i++ {
+		last, at := answered(), time.Now()
+		for int64(i) > answered()-base+1024 && !done() {
+			time.Sleep(time.Millisecond)
+			if a := answered(); a != last {
+				last, at = a, time.Now()
+			} else if time.Since(at) > 30*time.Second {
+				t.Fatal("the server answered no frame for 30 seconds")
+			}
+		}
 		if c.ws.WriteFrame(wsconn.OpText, msg) != nil {
 			break
 		}
 		if i%64 == 0 {
 			sc.mu.Lock()
+			flight := sc.ws.Budget().Used()
 			maxQueued = max(maxQueued, sc.qBytes)
+			maxFlight = max(maxFlight, flight)
+			maxHeld = max(maxHeld, sc.qBytes+sc.hand+flight)
 			sc.mu.Unlock()
 		}
+	}
+	t.Logf("maxQueued %d, maxFlight %d, maxHeld %d, cap %d", maxQueued, maxFlight, maxHeld, b.in.privateQueue)
+	if maxFlight < feedBelow {
+		t.Fatalf("at most %d bytes were in flight: the socket did not stall", maxFlight)
 	}
 	if maxQueued > b.in.privateQueue {
 		t.Fatalf("the queue reached %d bytes, over the cap of %d", maxQueued, b.in.privateQueue)
 	}
+	// The Private cap counts the queued bytes, what the pump holds and the
+	// bytes in flight, and the three stay within it together: the next
+	// snapshot part waits for room before it is encoded.
+	if maxHeld > b.in.privateQueue {
+		t.Fatalf("queued, held and in-flight bytes reached %d, over the cap of %d", maxHeld, b.in.privateQueue)
+	}
 	waitFor(t, done)
 	if code, reason := sc.ws.CloseStatus(); code != 1008 {
 		t.Fatalf("closed with %d %q", code, reason)
+	}
+}
+
+// onBoard reports whether c is a socket of b.
+func onBoard(b *tb, c *conn) bool { return c.in == b.in }
+
+// pauseOnWelcome says hello for c and holds the pump on the first frame of
+// b's socket, the welcome. It returns the socket once the apply loop has
+// queued its snapshot job behind the welcome, and free, which lets the pump
+// go on.
+func pauseOnWelcome(t *testing.T, b *tb, c *client) (sc *conn, free func()) {
+	t.Helper()
+	welcome, release := make(chan *conn), make(chan struct{})
+	var once, releaseOnce sync.Once
+	hook := func(o *conn, m outMsg) {
+		if !onBoard(b, o) || m.snap != nil {
+			return
+		}
+		once.Do(func() {
+			welcome <- o
+			<-release
+		})
+	}
+	pumpHook.Store(&hook)
+	free = func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(func() {
+		pumpHook.Store(nil)
+		free()
+	})
+	c.send(map[string]any{"t": "hello", "v": 1, "pending": map[string]any{"count": 0}, "editor": "parts"})
+	select {
+	case sc = <-welcome:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the pump sent no welcome")
+	}
+	waitFor(t, func() bool {
+		sc.mu.Lock()
+		defer sc.mu.Unlock()
+		return sc.snaps == 1
+	})
+	return sc, free
+}
+
+// A Private snapshot part counts toward the cap from its reservation until
+// the socket holds it.
+func TestASnapshotPartCountsUntilTheSocketHoldsIt(t *testing.T) {
+	b := newTB(t)
+	b.keepStalledSocketsOpen()
+	fillBoard(t, b, 500, 4000) // about 2 MB, four parts
+	b.in.privateQueue = 768 << 10
+	c, err := dial(t, b.priv, origin(b.priv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.gate.Lock()
+	var unlock sync.Once
+	t.Cleanup(func() { unlock.Do(c.gate.Unlock) })
+	// The socket comes from the hook: the pump can encode the first part
+	// before the apply loop has registered the socket.
+	type heldPart struct {
+		c *conn
+		n int64
+	}
+	held, release := make(chan heldPart), make(chan struct{})
+	var once, releaseOnce sync.Once
+	hook := func(o *conn, m outMsg) {
+		if !onBoard(b, o) || m.snap == nil {
+			return
+		}
+		once.Do(func() {
+			held <- heldPart{o, int64(len(m.frame))}
+			<-release
+		})
+	}
+	pumpHook.Store(&hook)
+	t.Cleanup(func() {
+		pumpHook.Store(nil)
+		releaseOnce.Do(func() { close(release) })
+	})
+	c.send(map[string]any{"t": "hello", "v": 1, "pending": map[string]any{"count": 0}, "editor": "parts"})
+	var p heldPart
+	select {
+	case p = <-held:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the pump encoded no part")
+	}
+	sc, n := p.c, p.n
+	if q, h, u := heldCounts(sc); h != n || q+h+u > b.in.privateQueue {
+		t.Fatalf("a %d-byte part: queued %d, held %d, in flight %d, cap %d", n, q, h, u, b.in.privateQueue)
+	}
+	// About 378 KB: it fits beside what is queued and in flight, not beside
+	// the part as well.
+	stickyDelta(t, b, 1, 100, 3400)
+	if g := sc.currentGen(); g != 1 {
+		t.Fatalf("generation %d: a delta passed the cap while the pump held a %d-byte part", g, n)
+	}
+	releaseOnce.Do(func() { close(release) })
+	unlock.Do(c.gate.Unlock)
+	if r := c.expect("resync"); r["gen"] != 1.0 {
+		t.Fatalf("resync %v", r)
+	}
+	readSnapshot(t, c, 1)
+	waitFor(t, func() bool { q, h, _ := heldCounts(sc); return q == 0 && h == 0 })
+}
+
+// A part that can never fit beside the frames queued behind it, none of
+// them deltas, closes the socket with 1008 before it is encoded.
+func TestASnapshotPartThatCannotFitClosesTheSocket(t *testing.T) {
+	b := newTB(t)
+	b.keepStalledSocketsOpen()
+	fillBoard(t, b, 200, 4000)
+	c, err := dial(t, b.priv, origin(b.priv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.gate.Lock()
+	defer c.gate.Unlock()
+	sc, free := pauseOnWelcome(t, b, c)
+	var parts atomic.Int32
+	count := func(o *conn, m outMsg) {
+		if o == sc && m.snap != nil {
+			parts.Add(1)
+		}
+	}
+	// Behind the snapshot job, frames that leave less than one part of room
+	// under the cap: 15 frames of 256 KiB, 3.75 MiB of 4 MiB.
+	pad, _ := json.Marshal(map[string]any{"t": "pad", "p": strings.Repeat("x", 256<<10-len(`{"p":"","t":"pad"}`))})
+	for i := 0; i < 15; i++ {
+		if !sc.enqueue(pad) {
+			t.Fatalf("frame %d was refused", i)
+		}
+	}
+	pumpHook.Store(&count)
+	free()
+	// No delta is queued, so the socket closes without a resync, which
+	// would move the generation first.
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(time.Millisecond) {
+		if g := sc.currentGen(); g != 0 {
+			t.Fatalf("generation %d: the socket was switched to a snapshot with no delta queued", g)
+		}
+		if code, _ := sc.ws.CloseStatus(); code != 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the socket stayed open")
+		}
+	}
+	if code, why := sc.ws.CloseStatus(); code != 1008 || why != "too far behind; reconnect" {
+		t.Fatalf("closed with %d %q", code, why)
+	}
+	if p := parts.Load(); p != 0 {
+		t.Fatalf("%d parts were encoded", p)
+	}
+}
+
+// A part with no room waits for the bytes in flight to drain, holding
+// nothing meanwhile, and goes once the client reads.
+func TestASnapshotPartWaitsForRoom(t *testing.T) {
+	b := newTB(t)
+	b.keepStalledSocketsOpen()
+	fillBoard(t, b, 500, 4000) // about 2 MB, four parts
+	b.in.privateQueue = 600 << 10
+	c, err := dial(t, b.priv, origin(b.priv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.gate.Lock()
+	var unlock sync.Once
+	t.Cleanup(func() { unlock.Do(c.gate.Unlock) })
+	type wait struct {
+		c       *conn
+		q, h, u int64
+	}
+	waiting := make(chan wait, 1)
+	var once sync.Once
+	room := func(o *conn) {
+		if !onBoard(b, o) {
+			return
+		}
+		once.Do(func() {
+			q, h, u := heldCounts(o)
+			waiting <- wait{o, q, h, u}
+		})
+	}
+	roomHook.Store(&room)
+	var over atomic.Int64
+	part := func(o *conn, m outMsg) {
+		if q, h, u := heldCounts(o); onBoard(b, o) && m.snap != nil && q+h+u > o.in.privateQueue {
+			over.Store(q + h + u)
+		}
+	}
+	pumpHook.Store(&part)
+	t.Cleanup(func() {
+		roomHook.Store(nil)
+		pumpHook.Store(nil)
+	})
+	c.send(map[string]any{"t": "hello", "v": 1, "pending": map[string]any{"count": 0}, "editor": "parts"})
+	var w wait
+	select {
+	case w = <-waiting:
+	case <-time.After(30 * time.Second):
+		t.Fatal("no part waited for room: the socket did not stall")
+	}
+	if w.h != 0 || w.q+w.u > b.in.privateQueue || w.q+w.u+maxServerFrame <= b.in.privateQueue {
+		t.Fatalf("waiting with queued %d, held %d, in flight %d, cap %d", w.q, w.h, w.u, b.in.privateQueue)
+	}
+	unlock.Do(c.gate.Unlock)
+	c.expect("welcome")
+	readSnapshot(t, c, 0)
+	if v := over.Load(); v != 0 {
+		t.Fatalf("a part was handed with %d bytes held, over the cap", v)
+	}
+	if code, why := w.c.ws.CloseStatus(); code != 0 {
+		t.Fatalf("closed with %d %q", code, why)
+	}
+}
+
+// Deltas queued behind a snapshot job that leave its part no room switch
+// the socket to a newer snapshot, as a delta over the cap does, and the
+// part waiting for room is abandoned. The deltas are queued straight onto
+// the socket while the pump is held, so the client, silent since its
+// hello, waits for no commit, and the newer snapshot is only the board,
+// about 200 KB in one part.
+func TestDeltasBehindASnapshotPartResync(t *testing.T) {
+	b := newTB(t)
+	b.keepStalledSocketsOpen()
+	fillBoard(t, b, 50, 4000)
+	c, err := dial(t, b.priv, origin(b.priv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc, free := pauseOnWelcome(t, b, c)
+	// Eight deltas of 480 KB, 3.84 MB of 4 MiB: less than one part of room
+	// left.
+	for n := int64(1); n <= 8; n++ {
+		d, _ := json.Marshal(map[string]any{"t": "delta", "gen": 0, "seq": 1000 + n, "pad": strings.Repeat("x", 480_000)})
+		if turn := sc.enqueueDelta(1000+n, [][]byte{d}); turn != deltaQueued {
+			t.Fatalf("delta %d: turn %d", n, turn)
+		}
+	}
+	if q, _, _ := heldCounts(sc); sc.currentGen() != 0 || q+maxServerFrame <= sc.in.privateQueue {
+		t.Fatalf("generation %d, %d bytes queued", sc.currentGen(), q)
+	}
+	free()
+	deadline := time.Now().Add(30 * time.Second)
+	for sc.currentGen() == 0 {
+		if code, why := sc.ws.CloseStatus(); code != 0 {
+			t.Fatalf("closed with %d %q", code, why)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no resync")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if r := c.expect("resync"); r["gen"] != 1.0 {
+		t.Fatalf("resync %v", r)
+	}
+	readSnapshot(t, c, 1)
+	for _, m := range c.backlog {
+		if m["t"] == "delta" || m["t"] == "delta_part" {
+			t.Fatalf("a dropped delta was sent: %v", m["seq"])
+		}
+		if m["t"] == "snapshot" && m["gen"] == 0.0 {
+			t.Fatalf("a part of the abandoned snapshot was sent: %v of %v", m["part"], m["parts"])
+		}
+	}
+	if code, why := sc.ws.CloseStatus(); code != 0 {
+		t.Fatalf("closed with %d %q", code, why)
+	}
+}
+
+// When a delta's resync switches the socket after its part found no room
+// and before the part asks for a resync itself, the part asks for none:
+// the client gets one resync and the snapshot of that generation.
+func TestAPartAsksForNoResyncAfterADeltasResync(t *testing.T) {
+	b := newTB(t)
+	b.keepStalledSocketsOpen()
+	fillBoard(t, b, 200, 4000)
+	b.in.privateQueue = 1 << 20
+	c, err := dial(t, b.priv, origin(b.priv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc, free := pauseOnWelcome(t, b, c)
+	// Two deltas of about 300 KB: less than one part of room under 1 MiB.
+	stickyDelta(t, b, 1, 80, 3400)
+	stickyDelta(t, b, 2, 80, 3400)
+	if q, _, _ := heldCounts(sc); q+maxServerFrame <= sc.in.privateQueue {
+		t.Fatalf("%d bytes queued leave room for a part", q)
+	}
+	noRoom, resume := make(chan struct{}), make(chan struct{})
+	var once, resumeOnce sync.Once
+	room := func(o *conn) {
+		if o != sc {
+			return
+		}
+		once.Do(func() {
+			noRoom <- struct{}{}
+			<-resume
+		})
+	}
+	roomHook.Store(&room)
+	t.Cleanup(func() {
+		roomHook.Store(nil)
+		resumeOnce.Do(func() { close(resume) })
+	})
+	free()
+	select {
+	case <-noRoom:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the part found room")
+	}
+	// The pump has decided to ask for a resync and waits here. A delta of
+	// about 795 KB, over the cap, switches the socket first.
+	stickyDelta(t, b, 3, 200, 3400)
+	if g := sc.currentGen(); g != 1 {
+		t.Fatalf("generation %d after a delta over the cap", g)
+	}
+	resumeOnce.Do(func() { close(resume) })
+	if r := c.expect("resync"); r["gen"] != 1.0 {
+		t.Fatalf("resync %v", r)
+	}
+	readSnapshot(t, c, 1)
+	if g := sc.currentGen(); g != 1 {
+		t.Fatalf("generation %d: the part switched the socket again", g)
+	}
+}
+
+// A closing socket is not switched to a snapshot (resync), so deltas
+// queued behind its snapshot that leave the part no room stay: the part
+// goes past the cap, and the pump hands the socket the rest of the
+// snapshot and every queued frame in order, the fatal frame last, then
+// closes it normally with nothing left. The test checks what the pump
+// hands over, through pumpHook, and not what the client reads: delivery
+// after the close began is bounded by the socket's close grace, which the
+// test does not control. The client keeps reading meanwhile, so the bytes
+// in flight drain.
+func TestAClosingSocketSendsItsQueueBehindASnapshotPart(t *testing.T) {
+	b := newTB(t)
+	b.keepStalledSocketsOpen()
+	fillBoard(t, b, 200, 4000) // two parts
+	b.in.privateQueue = 1 << 20
+	c, err := dial(t, b.priv, origin(b.priv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc, free := pauseOnWelcome(t, b, c)
+	// Two deltas of about 300 KB: less than one part of room under 1 MiB.
+	stickyDelta(t, b, 1, 80, 3400)
+	stickyDelta(t, b, 2, 80, 3400)
+	sc.fatal(FatalDeleted)
+	if q, _, _ := heldCounts(sc); q+maxServerFrame <= sc.in.privateQueue {
+		t.Fatalf("%d bytes queued leave room for a part", q)
+	}
+	var mu sync.Mutex
+	var handed []string
+	parts := 0
+	record := func(o *conn, m outMsg) {
+		if o != sc {
+			return
+		}
+		kind := "other"
+		switch {
+		case m.snap != nil:
+			var gen, seq, part, n int
+			fmt.Sscanf(string(m.frame[:min(len(m.frame), 100)]), `{"t":"snapshot","gen":%d,"seq":%d,"part":%d,"parts":%d`, &gen, &seq, &part, &n)
+			kind = fmt.Sprintf("snapshot %d/%d gen %d", part, n, gen)
+			mu.Lock()
+			parts = n
+			mu.Unlock()
+		case m.kind == frameDelta:
+			if m.seq == 0 {
+				return // a delta_part before the last one
+			}
+			kind = "delta"
+		default:
+			var f map[string]any
+			if json.Unmarshal(m.frame, &f) == nil && f["t"] == "fatal" {
+				kind = fmt.Sprintf("fatal %v", f["code"])
+			}
+		}
+		mu.Lock()
+		handed = append(handed, kind)
+		mu.Unlock()
+	}
+	pumpHook.Store(&record)
+	free()
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(time.Millisecond) {
+		if code, _ := sc.ws.CloseStatus(); code != 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the socket stayed open")
+		}
+	}
+	// The pump closes with 1000 only once it has handed its whole queue to
+	// the socket; a frame the socket refused would have stopped it first.
+	if code, why := sc.ws.CloseStatus(); code != 1000 || why != "" || sc.currentGen() != 0 {
+		t.Fatalf("closed with %d %q at generation %d", code, why, sc.currentGen())
+	}
+	if q, h, _ := heldCounts(sc); q != 0 || h != 0 {
+		t.Fatalf("closed with %d bytes queued and %d held", q, h)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{}
+	for i := 1; i <= parts; i++ {
+		want = append(want, fmt.Sprintf("snapshot %d/%d gen 0", i, parts))
+	}
+	want = append(want, "delta", "delta", "fatal "+FatalDeleted)
+	if parts == 0 || !slices.Equal(handed, want) {
+		t.Fatalf("the pump handed %v, want %v", handed, want)
+	}
+}
+
+// A delta over the cap while a snapshot job is queued closes the socket
+// with 1008: a snapshot is already pending (6).
+func TestADeltaOverTheCapWithASnapshotQueuedCloses(t *testing.T) {
+	b := newTB(t)
+	b.keepStalledSocketsOpen()
+	fillBoard(t, b, 50, 4000)
+	b.in.privateQueue = 256 << 10
+	c, err := dial(t, b.priv, origin(b.priv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.gate.Lock()
+	defer c.gate.Unlock()
+	sc, free := pauseOnWelcome(t, b, c)
+	stickyDelta(t, b, 1, 100, 3400) // 378 KB, over the 256 KiB cap
+	free()
+	if code, why := sc.ws.CloseStatus(); code != 1008 || why != "too far behind; reconnect" || sc.currentGen() != 0 {
+		t.Fatalf("closed with %d %q at generation %d", code, why, sc.currentGen())
+	}
+}
+
+func TestPartRoom(t *testing.T) {
+	const f = maxServerFrame
+	for _, tc := range []struct {
+		queued, inFlight, limit int64
+		fits, never             bool
+	}{
+		{0, 0, 4 << 20, true, false},
+		{0, 4<<20 - f, 4 << 20, true, false},
+		{0, 4<<20 - f + 1, 4 << 20, false, false}, // waits for the bytes in flight
+		{4<<20 - f, 0, 4 << 20, true, false},
+		{4<<20 - f, 1, 4 << 20, false, false},
+		{4<<20 - f + 1, 0, 4 << 20, false, true}, // the queue alone leaves no room
+		{0, 0, 256 << 10, true, false},           // a cap below one frame: nothing queued
+		{0, 1 << 20, 256 << 10, true, false},
+		{1, 0, 256 << 10, false, true},
+	} {
+		fits, never := partRoom(tc.queued, tc.inFlight, tc.limit)
+		if fits != tc.fits || never != tc.never {
+			t.Errorf("partRoom(%d, %d, %d) = %v, %v", tc.queued, tc.inFlight, tc.limit, fits, never)
+		}
+	}
+}
+
+// A part larger than the frame it reserved must fit beside the bytes
+// queued and in flight, or, under a cap below one frame, have nothing
+// queued behind it.
+func TestHoldPartChecksAnOversizedPart(t *testing.T) {
+	b := newTB(t)
+	c := &conn{in: b.in, ws: stalledWS(t), wake: make(chan struct{}, 1)}
+	limit := b.in.privateQueue
+	n := int64(maxServerFrame + 200)
+	for _, tc := range []struct {
+		limit, queued, part int64
+		ok                  bool
+	}{
+		{limit, limit - n, n, true},
+		{limit, limit - n + 1, n, false},
+		{limit, limit, maxServerFrame, true}, // within its reservation
+		{256 << 10, 0, n, true},
+		{256 << 10, 1, n, false},
+	} {
+		b.in.privateQueue = tc.limit
+		c.qBytes = tc.queued
+		if ok := c.holdPart(tc.part); ok != tc.ok || c.hand != tc.part {
+			t.Errorf("holdPart(%d) with %d queued under %d: %v, hand %d", tc.part, tc.queued, tc.limit, ok, c.hand)
+		}
+	}
+	b.in.privateQueue = limit
+}
+
+// reservePart's turns, on a socket built in the test whose writer finishes
+// no frame, so the bytes in flight stay as sent. A part reserves a whole
+// frame in hand when it may be encoded; it waits, holding nothing, for room
+// that can come or for the bytes in flight to fall below feedBelow; a
+// closing socket waits for room that can come and otherwise takes its
+// part; with no room ever, deltas behind the part switch the socket to a
+// snapshot, and any other queue, or an overflowed socket, closes it after
+// one round. roomHook counts the rounds that wait; a case that waits ends
+// when the test moves the generation.
+func TestReservePartReservesWaitsOrStops(t *testing.T) {
+	b := newTB(t)
+	limit := b.in.privateQueue
+	noRoom := limit - maxServerFrame + 1
+	for _, tc := range []struct {
+		name                       string
+		queued, inFlight           int64
+		delta, closing, overflowed bool
+		rounds                     int // rounds that wait before it returns; -1: until the generation moves
+		turn                       partTurn
+		hand                       int64
+		code                       int
+	}{
+		{"room", 0, 0, false, false, false, 0, partReserved, maxServerFrame, 0},
+		{"bytes in flight", 0, feedBelow + 100<<10, false, false, false, -1, partAbandoned, 0, 0},
+		{"room to come", limit - maxServerFrame - 100<<10, 500 << 10, false, false, false, -1, partAbandoned, 0, 0},
+		{"closing, room to come", limit - maxServerFrame - 100<<10, 500 << 10, false, true, false, -1, partAbandoned, 0, 0},
+		{"closing, no room", noRoom, 0, true, true, false, 0, partReserved, maxServerFrame, 0},
+		{"no room, deltas", noRoom, 0, true, false, false, 1, partAbandoned, 0, 0},
+		{"no room, no delta", noRoom, 0, false, false, false, 1, partStopped, 0, 1008},
+		{"overflowed, no room, deltas", noRoom, 0, true, false, true, 1, partStopped, 0, 1008},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			kind := frameOther
+			if tc.delta {
+				kind = frameDelta
+			}
+			c := &conn{in: b.in, ws: stalledWS(t), wake: make(chan struct{}, 1), closing: tc.closing, overflowed: tc.overflowed,
+				q: []outMsg{{frame: []byte(`{"t":"x"}`), kind: kind}}, qBytes: tc.queued}
+			if tc.inFlight > 0 {
+				if err := c.ws.Send(strings.Repeat("x", int(tc.inFlight))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var rounds atomic.Int32
+			firstHand := make(chan int64, 1)
+			waited := make(chan struct{}, 1)
+			hook := func(o *conn) {
+				if o != c {
+					return
+				}
+				if rounds.Add(1) == 1 {
+					_, h, _ := heldCounts(o)
+					firstHand <- h
+				}
+				select {
+				case waited <- struct{}{}:
+				default:
+				}
+			}
+			roomHook.Store(&hook)
+			moveGen := func() {
+				c.mu.Lock()
+				c.gen++
+				c.mu.Unlock()
+			}
+			// Cleanups run last first: end any wait, then the hook.
+			t.Cleanup(func() { roomHook.Store(nil) })
+			t.Cleanup(moveGen)
+			done := make(chan partTurn, 1)
+			go func() { done <- c.reservePart(0) }()
+			var turn partTurn
+			moved := false
+			timeout := time.After(30 * time.Second)
+		wait:
+			for {
+				select {
+				case turn = <-done:
+					break wait
+				case <-waited:
+					n := int(rounds.Load())
+					if tc.rounds >= 0 && n > tc.rounds {
+						t.Fatalf("waited %d rounds, want %d", n, tc.rounds)
+					}
+					if tc.rounds < 0 && !moved {
+						if h := <-firstHand; h != 0 {
+							t.Fatalf("waiting with %d bytes held", h)
+						}
+						moved = true
+						moveGen()
+					}
+				case <-timeout:
+					t.Fatalf("no turn after 30 seconds, %d rounds", rounds.Load())
+				}
+			}
+			if tc.rounds < 0 && !moved {
+				t.Fatalf("turn %d without waiting, %d bytes in flight, %d queued", turn, c.ws.Budget().Used(), tc.queued)
+			}
+			if n := int(rounds.Load()); tc.rounds >= 0 && n != tc.rounds {
+				t.Fatalf("waited %d rounds, want %d", n, tc.rounds)
+			}
+			if _, h, _ := heldCounts(c); turn != tc.turn || h != tc.hand {
+				t.Fatalf("turn %d with %d bytes held, want turn %d with %d", turn, h, tc.turn, tc.hand)
+			}
+			if code, _ := c.ws.CloseStatus(); code != tc.code {
+				t.Fatalf("close code %d, want %d", code, tc.code)
+			}
+			c.dropQueue()
+		})
+	}
+}
+
+// A closing socket takes the deltas that fit, as an open one does, and a
+// delta over the cap is reported over without closing it; resync then
+// leaves a closing socket as it is (TestResyncLeavesClosingSocket).
+func TestAClosingSocketTakesDeltasThatFit(t *testing.T) {
+	b := newTB(t)
+	c := &conn{in: b.in, ws: stalledWS(t), wake: make(chan struct{}, 1), closing: true}
+	d := []byte(`{"t":"delta","gen":0,"seq":5,"changes":[]}`)
+	if turn := c.enqueueDelta(5, [][]byte{d}); turn != deltaQueued || c.qBytes != int64(len(d)) {
+		t.Fatalf("turn %d, %d queued", turn, c.qBytes)
+	}
+	big := []byte(strings.Repeat("x", int(b.in.privateQueue)))
+	if turn := c.enqueueDelta(6, [][]byte{big}); turn != deltaOver || c.qBytes != int64(len(d)) {
+		t.Fatalf("turn %d, %d queued", turn, c.qBytes)
+	}
+	if code, _ := c.ws.CloseStatus(); code != 0 {
+		t.Fatalf("closed with %d", code)
+	}
+}
+
+// A socket whose client stops taking frames is dropped without a close
+// frame (1006) once a frame has waited the write timeout, 10 seconds by
+// default (6, Limits), Private and Public alike. The test lowers the timeout
+// so it runs fast. The client reads the welcome and the snapshot of the
+// empty board before it stops, so the short timeout only meets frames it
+// never reads. Nothing else closes the socket: the deltas stay under the
+// Private queue cap, and a Public socket, whose 1 MiB cap they pass,
+// switches to a snapshot (resync) that stalls the same way.
+func TestAStalledSocketIsDroppedAfterTheWriteTimeout(t *testing.T) {
+	for _, kind := range []string{"private", "public"} {
+		t.Run(kind, func(t *testing.T) {
+			public := kind == "public"
+			b := newTB(t)
+			if b.in.writeTimeout != 10*time.Second {
+				t.Fatalf("the default write timeout is %v, not 10 seconds", b.in.writeTimeout)
+			}
+			b.in.writeTimeout = time.Second
+			var c *client
+			if public {
+				c, _ = joinViewer(t, b, "", nil)
+			} else {
+				c = connect(t, b.priv, map[string]any{"editor": "stall"}, nil)
+			}
+			c.snapshot()
+			var sc *conn
+			waitFor(t, func() bool {
+				for _, o := range b.in.hub.list() {
+					if o.public == public {
+						sc = o
+					}
+				}
+				return sc != nil
+			})
+			c.gate.Lock() // the client stops reading
+			defer c.gate.Unlock()
+			fillBoard(t, b, 600, 4000) // about 2.4 MB of deltas, past the socket buffers
+			select {
+			case <-sc.ws.Done():
+			case <-time.After(5 * time.Second): // half the default
+				t.Fatal("the stalled socket stayed open")
+			}
+			if code, reason := sc.ws.CloseStatus(); code != 1006 {
+				t.Fatalf("closed with %d %q", code, reason)
+			}
+		})
+	}
+}
+
+// TestASilentSocketIsClosedAfterTheReadIdleTimeout: the board's read idle
+// defaults to the 2 minutes of section 6, every Private and Public socket
+// gets the board's setting, and a socket whose client sends nothing is
+// closed when it runs out. The test reads the setting from the deadline the
+// server sets on the connection, so no check depends on how fast the host
+// is.
+func TestASilentSocketIsClosedAfterTheReadIdleTimeout(t *testing.T) {
+	for _, kind := range []string{"private", "public"} {
+		t.Run(kind, func(t *testing.T) {
+			b := newTB(t)
+			if b.in.readIdleTimeout != wsconn.DefaultReadIdleTimeout {
+				t.Fatalf("the board's read idle is %v, not wsconn's default", b.in.readIdleTimeout)
+			}
+			if wsconn.DefaultReadIdleTimeout != 2*time.Minute {
+				t.Fatalf("wsconn's default read idle is %v, not 2 minutes", wsconn.DefaultReadIdleTimeout)
+			}
+			// The gate is never held; the listener records the deadlines.
+			gate := &writeGate{}
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				r.Header.Del("X-Flats-Access")
+				r.Header.Del(PublicAccessHeader)
+				if kind == "public" {
+					r.Header.Set(PublicAccessHeader, AccessView)
+				} else {
+					r.Header.Set("X-Flats-Access", "private")
+				}
+				b.in.ServeHTTP(w, r)
+			}))
+			srv.Listener = gatedListener{Listener: srv.Listener, gate: gate}
+			srv.Start()
+			t.Cleanup(srv.Close)
+
+			// Before it reads the hello, the server sets a read deadline the
+			// setting away.
+			b.in.readIdleTimeout = 5 * time.Minute
+			if _, err := dial(t, srv, origin(srv)); err != nil {
+				t.Fatal(err)
+			}
+			var d *recordedDeadline
+			if !waitPatiently(t, func() bool {
+				if gc := gate.last.Load(); gc != nil {
+					d = gc.read.Load()
+				}
+				return d != nil && d.at.After(d.when)
+			}) {
+				t.Fatal("the server set no read deadline")
+			}
+			if span := d.at.Sub(d.when); span <= 4*time.Minute || span > 5*time.Minute {
+				t.Fatalf("the read deadline is %v away, not the 5 minutes set", span)
+			}
+
+			// A client that sends nothing, not even a hello, is closed when
+			// the limit runs out.
+			b.in.readIdleTimeout = 300 * time.Millisecond
+			c, err := dial(t, srv, origin(srv))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !c.closed(time.Until(patientUntil(t))) {
+				t.Fatal("a silent socket stayed open")
+			}
+		})
+	}
+}
+
+// TestPatienceEndsBeforeTheTestDeadline: a patient wait gives up before the
+// test binary's deadline whenever it starts, so a wait that starts late still
+// ends with the test's own message, and it never waits more than 30 minutes.
+// It keeps back 30 seconds, or a quarter of a timeout under 2 minutes, so a
+// short timeout such as an editor's 30 seconds still leaves the wait its
+// time.
+func TestPatienceEndsBeforeTheTestDeadline(t *testing.T) {
+	start := time.Unix(1_760_000_000, 0)
+	ci := start.Add(10 * time.Minute) // go test's default timeout
+	for _, tc := range []struct {
+		name     string
+		now      time.Time
+		deadline time.Time
+		ok       bool
+		want     time.Time
+	}{
+		{"early", start, ci, true, ci.Add(-30 * time.Second)},
+		{"late", ci.Add(-40 * time.Second), ci, true, ci.Add(-30 * time.Second)},
+		{"past the reserve", ci.Add(-10 * time.Second), ci, true, ci.Add(-10 * time.Second)},
+		{"30 s timeout", start.Add(time.Second), start.Add(30 * time.Second), true, start.Add(22500 * time.Millisecond)},
+		{"75 s timeout, late", start.Add(43 * time.Second), start.Add(75 * time.Second), true, start.Add(56250 * time.Millisecond)},
+		{"far deadline", start, start.Add(2 * time.Hour), true, start.Add(30 * time.Minute)},
+		{"no deadline", start, time.Time{}, false, start.Add(30 * time.Minute)},
+	} {
+		if got := patienceEnd(tc.now, start, tc.deadline, tc.ok); !got.Equal(tc.want) {
+			t.Errorf("%s: a wait starting at %v ends at %v, want %v", tc.name, tc.now.Sub(start), got.Sub(start), tc.want.Sub(start))
+		}
 	}
 }
 
@@ -174,6 +968,10 @@ func heapInUse() uint64 {
 func TestSlowPublicViewersShareTheSnapshot(t *testing.T) {
 	b := newTB(t)
 	fillBoard(t, b, 2000, 4000) // about 8 MB of encoded elements
+	// The stalled viewers must still be connected at the reading, however
+	// long a slow host takes to get there: the socket's limits outlast the
+	// test.
+	b.keepStalledSocketsOpen()
 	base := heapInUse()
 	const viewers = 16
 	var clients []*client

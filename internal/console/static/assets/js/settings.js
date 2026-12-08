@@ -1756,6 +1756,10 @@ async function agentsPage(page) {
       { title: `${pluginTitle}. Then install Flats from the Cursor plugin list.`, copy: 'plugin commands', text: `${chooseHost}cursor-agent plugin marketplace add https://github.com/gosuda/flats` },
       { title: 'Without the plugin: register the MCP address in ~/.cursor/mcp.json or .cursor/mcp.json', copy: 'MCP registration', text: JSON.stringify({ mcpServers: { flats: { url } } }, null, 2) },
     ] },
+    { label: 'Antigravity', blocks: [
+      { title: pluginTitle, copy: 'plugin commands', text: `${chooseHost}agy plugin install https://github.com/gosuda/flats` },
+      { title: 'Without the plugin: register the MCP address', copy: 'MCP registration', text: `agy mcp add flats ${url}` },
+    ] },
     { label: 'CLI', blocks: [
       { copy: 'CLI commands', text: `${chooseHost}flats status\nflats save-draft <slug> ./dist\nflats create-version <slug> --revision <revision> --hash <hash>\nflats deploy --flat <slug> --version <version>` },
     ], note: `The CLI uses the host saved with flats connect, or ${CLI_DEFAULT_ORIGIN} when none is saved. Save a Private Draft, request a numbered version, then deploy that version. Version creation and deployment each need their own approval.` },

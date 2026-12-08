@@ -25,6 +25,15 @@ intermediate `[]byte` or `string` copy. Reserve only the bytes a request
 actually consumed; a speculative reservation sized to a limit starves
 concurrent work.
 
+Tests: a flaky test is a defect report. Find its cause before changing the
+test; the cause can be a product bug. A test asserts only what it controls.
+CI runners have few CPUs shared by parallel packages, and socket buffer sizes,
+timing, heap readings, free port numbers and random ids vary between runs. When
+a test's assertion depends on one of these, follow the prevention checks in the
+[flaky-test playbook](.agents/skills/flats-dev-workflow/playbooks/flaky-or-timing-tests.md#prevent)
+before requesting review. A review finding that a test may flake is closed by
+the evidence that playbook names for its kind, not deferred.
+
 Read the [documentation index](docs/README.md) and relevant
 [specifications](docs/spec/README.md) before changing behavior. Keep specifications
 and implementation consistent; disclose existing gaps rather than silently

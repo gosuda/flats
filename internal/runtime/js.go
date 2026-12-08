@@ -529,10 +529,16 @@ func (e *jsEngine) handle(ctx context.Context, req []byte) ([]byte, error) {
 }
 
 func (e *jsEngine) close() {
-	if e.wsHub != nil {
-		e.wsHub.shutdown()
-	}
+	e.closeSockets(time.Time{})
 	e.pool.close()
+}
+
+// closeSockets closes every WebSocket with 1001 and waits for them; each
+// wait for the peer ends at the latest at by (zero: the close grace).
+func (e *jsEngine) closeSockets(by time.Time) {
+	if e.wsHub != nil {
+		e.wsHub.shutdown(by)
+	}
 }
 
 // docsCodec keeps bounded binary serialization out of the interpreted VM.

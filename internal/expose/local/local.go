@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gosuda/flats/internal/core"
+	"github.com/gosuda/flats/internal/httpshutdown"
 )
 
 // Net is a Host-routed loopback server.
@@ -40,10 +41,17 @@ func Listen(addr string) (*Net, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := &Net{ln: ln, port: ln.Addr().(*net.TCPAddr).Port, hosts: map[string]entry{}}
-	n.srv = &http.Server{Handler: n, ReadHeaderTimeout: 10 * time.Second}
+	n := newNet(ln)
 	go n.srv.Serve(ln)
 	return n, nil
+}
+
+// newNet is the Net for ln, not serving yet.
+func newNet(ln net.Listener) *Net {
+	n := &Net{ln: ln, port: ln.Addr().(*net.TCPAddr).Port, hosts: map[string]entry{}}
+	n.srv = &http.Server{Handler: n, ReadHeaderTimeout: 10 * time.Second}
+	httpshutdown.CloseUnstarted(n.srv)
+	return n
 }
 
 // Port returns the listening port.
@@ -129,7 +137,13 @@ func (n *Net) Status() core.NetStatus {
 func (n *Net) Close() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	return n.srv.Shutdown(ctx)
+	err := n.srv.Shutdown(ctx)
+	// Shutdown closes only the listeners Serve already tracks; the Serve
+	// goroutine may not have reached n.ln yet.
+	if cerr := n.ln.Close(); cerr != nil && !errors.Is(cerr, net.ErrClosed) {
+		err = errors.Join(err, cerr)
+	}
+	return err
 }
 
 // Public is an in-memory stand-in for Portal used in tests: it serves public

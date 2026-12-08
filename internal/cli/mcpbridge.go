@@ -22,12 +22,13 @@ import (
 )
 
 // `flats mcp` lets an agent start Flats as a stdio MCP server, the one MCP
-// form Claude Code, Codex and Cursor plugins all launch the same way. It
-// relays each newline-delimited JSON-RPC message from stdin to the host's
-// Streamable HTTP endpoint and writes every message of the reply to stdout,
-// so tools and resources come from the host. Initialization instructions also
-// identify this running local bridge for client compatibility checks. The host
-// comes from --url, FLATS_URL or `flats connect`, never from the plugin.
+// form Claude Code, Codex, Cursor and Antigravity plugins all launch the same
+// way. It relays each newline-delimited JSON-RPC message from stdin to the
+// host's Streamable HTTP endpoint and writes every message of the reply to
+// stdout, so tools and resources come from the host. Initialization
+// instructions also identify this running local bridge for client compatibility
+// checks. The host comes from --url, FLATS_URL or `flats connect`, never from
+// the plugin.
 
 func (a *app) mcpBridge(args []string) error {
 	flags := a.flags("mcp")

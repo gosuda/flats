@@ -97,8 +97,8 @@ the `netbird` job on Linux, and linux/amd64 and linux/arm64 by the
 `container` job.
 
 `scripts/ci-race.sh` runs all twelve race lanes sequentially on each main push
-and manual dispatch: the core service in two lanes; the API, app, MCP, store, Portal and
-WebSocket packages with the runtime's FILES, WASI and WebSocket limit tests
+and manual dispatch: the core service in two lanes; the API, app, MCP, store, Portal,
+HTTP shutdown and WebSocket packages and the heap sampler with the runtime's FILES, WASI and WebSocket limit tests
 and the board engine; the whole notebook package with its default model seed
 count in two lanes; the board server in two lanes; and the sheet engine with
 its formula package and browser client tests in five lanes: `sheet-1` runs
@@ -136,19 +136,69 @@ setup through cleanup, respectively. `notebook-1` runs the
 runs the rest. The slowest subtests of the services lane
 (`TestEveryMCPToolPreservesPendingApproval`, `TestHistoryAdapterTraversal`
 and the metrics host tests) each build their own host, so they run in
-parallel. The default Markdown retained-memory test covers all six payload kinds at 1 MiB and keeps the option-schema cases
-at 1.5 and 16 MiB as well. Its default-only `bounded_growth` subtest permits
-at most 1 MiB more sampled heap at 16 MiB than at 1 MiB, in addition to the
-unchanged 4 MiB ceiling for each read. This rejects retaining every option id
-even when the absolute ceiling alone would pass. Run the full
-`option_schema` parent to include both measurements and their comparison;
-individual size subtests still run independently. The
+parallel. The default Markdown retained-memory test covers all six payload kinds
+at 1 MiB and keeps the option-schema cases at 1.5 and 16 MiB as well. These
+whole-read cases retain their 4 MiB ceiling. The default option-schema group
+also runs fresh `1MiB_live` and `16MiB_live` reads. Each live read samples heap
+throughout capture, on a periodic timer and at bounded output checkpoints. A
+sample forces a collection and counts the heap that survived it minus the bytes
+allocated while the sample ran: the read keeps allocating beside a periodic
+sample, and CPU contention lengthens the collection. The value is a lower bound
+on the heap reachable when the sample starts. A structure counts from the first
+sample that starts while it exists and is still reachable when that sample's
+collection marks it, so capture buffers that live across a sample count even
+when the read releases them before it returns, which a final retention sample
+misses. A buffer that lives and dies
+within one sample is not counted. The whole-read cases bound it only at their
+4 MiB ceiling, so a transient of 1 to 4 MiB inside one sample is covered by
+neither check. At an output checkpoint the read waits for the sample, so the
+value equals the plain post-collection heap. The default-only `bounded_growth`
+subtest permits at most 1 MiB more peak collected live heap at 16 MiB than at
+1 MiB and logs the raw readings beside it. Each size uses three
+sequential samples and compares settled heap before the first read with settled
+heap after the third. That per-size increase is also limited to 1 MiB. The test
+stores its selected response in a temporary file until the final sample, then
+reloads it for the continuation assertions. These measurements cover Go heap;
+unrelated process heap movement can affect the result. The separate whole-read
+cases enforce the absolute ceiling. Run the full `option_schema` parent to
+include both live measurements and their comparison; individual size subtests
+still run independently. The
 `notebook-large-markdown` lane keeps 1, 1.5, 8 and 32 MiB for every kind.
 In the reader and Markdown tests that sample through `measureReaderHeap`, a
 whole-read heap sample above the 4 MiB ceiling counts only what survives a
 forced collection. Under host CPU contention the Go GC CPU limiter can turn
 off mutator assists, and the heap then outgrows the pacer's goal with garbage
 that the read no longer holds.
+
+Five more memory tests use the net reading of the live reads, from the
+`internal/heaptest` sampler, and do not read `HeapAlloc` without a
+collection: such a reading counts garbage up to the collector's heap goal,
+and the goal grows with everything else the test process holds.
+`TestReaderQueryMemory`, `TestReaderSchemaMemory` and
+`TestReaderRetainedMemoryAndContinuations` measure one spill capture from
+when it opens its output until it returns: a sample at the first output
+write, at every 64 KiB of output, every 2 ms and once after the capture
+returns. The timer matters because a database view evaluates its filter and
+sort between writes, so a cell the capture materializes for that evaluation
+can be unreachable again before the next write. Each permits at most 3 MiB
+above the settled baseline. `TestReaderHistoricalSourceMemory` and
+`TestNotebookSourceHistoryMemory` measure a paged historical read: a sample
+at every source read (except in core's host mode, where the service reads
+its own source), after every response page, every 2 ms and once after the
+last page. Each permits at most 2 MiB above the settled baseline. At the
+default 1 and 1.5 MiB payloads that catches a read that holds about two
+copies of the payload. A read that holds one copy across its samples measured
+1.40 to 1.54 MB at 1 MiB and 2.06 MB at 1.5 MiB, under the limit; the 8 and
+32 MiB payloads of the notebook-memory job catch it. Detection also depends
+on how long the copy lives: a copy held only while one query comparison runs
+measured 0.43 to 0.48 MB up to 8 MiB, which passes, and is caught only at
+32 MiB (33.7 MB). The sampler's collections slow a capture, so the notebook
+test and core's observed mode give the spill manager a clock that does not
+move, and the capture floor of 1 MiB per 10-second window cannot end the
+read; core's host mode keeps the service clock. Every reading
+is a lower bound: a structure counts only while it is reachable when a
+sample's collection marks it, so one that lives and dies between two samples
+is not counted. The tests fail when no timer sample was usable.
 
 On main pushes and manual dispatch, the `notebook-memory` CI job runs `scripts/ci-memory.sh` for `reader`,
 `markdown` and `source` sequentially, without race instrumentation. Every
@@ -222,10 +272,11 @@ service stays stopped on upgrade, and uninstall removes it.
 
 The `windows` job uses `depot-windows-2025` and builds its Windows archive
 within the same job attempt. It neither waits for Linux/container checks nor
-downloads an archive produced by another attempt. It runs the full site and
-configuration packages, the two Windows-only open-file storage regressions,
-the backup junction regression, and
-`TestBackupOfARunningHostRestoresToAWorkingHost`. Every native test command
+downloads an archive produced by another attempt. It runs the full site,
+configuration and `internal/wsconn` packages, the two Windows-only open-file
+storage regressions, the backup junction regression,
+`TestBackupOfARunningHostRestoresToAWorkingHost`, and the seven WebSocket
+close and stop regressions of `internal/runtime`. Every native test command
 uses `-count=1`. The site package keeps the default system-drive temp location
 because its short-name tests require it.
 

@@ -279,7 +279,7 @@ type instance struct {
 
 type proc struct {
 	id      uint64 // RuntimeSpec.Usage process id
-	cmd     *exec.Cmd
+	cmd     *workerProc
 	stdin   io.WriteCloser
 	done    chan struct{} // closed when the process exited and stderr drained
 	err     error         // exit status
@@ -407,20 +407,8 @@ func (in *instance) spawn(ctx context.Context) error {
 // nil for a pre-started worker, whose warm-up directory warmDir is removed
 // after the process exited, before done is closed.
 func (m *Manager) startProc(lf *os.File, owner *instance, ready chan<- error, warmDir string) (*proc, error) {
-	cmd := m.command()
-	if lf != nil {
-		cmd.ExtraFiles = []*os.File{lf} // fd 3
-	}
-	stdin, err := cmd.StdinPipe()
+	cmd, stdin, stderr, err := startWorker(m.command(), lf)
 	if err != nil {
-		return nil, err
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return nil, err
-	}
-	cmd.Stdout = nil // /dev/null
-	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start worker: %w", err)
 	}
 	p := &proc{id: m.procs.Add(1), cmd: cmd, stdin: stdin, done: make(chan struct{}), started: time.Now(), tail: &tailBuf{}, rdone: make(chan struct{}), warmDir: warmDir, owner: owner, ready: ready, exec: owner != nil}

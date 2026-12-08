@@ -129,6 +129,7 @@ Connect over MCP (Streamable HTTP) at %s:
 - Claude Code: `+"`claude mcp add --transport http flats %s`"+`
 - Codex: `+"`codex mcp add flats --url %s`"+`
 - Cursor (.cursor/mcp.json): `+"`"+`{"mcpServers":{"flats":{"url":"%s"}}}`+"`"+`
+- Antigravity: `+"`agy mcp add flats %s`"+`
 - On the Flats host, `+"`flats mcp-config`"+` prints the same setup for the local management port.
 
 Over MCP, call the read-only guide tool with topic.index first; it routes each task to short topics. For notebooks, read topic.notebook and use get_notebook and update_notebook; for sheets, read topic.sheet and use get_sheet and update_sheet. Their edits apply immediately without publishing. Visibility and deletion still follow approval policy. The agent guide below holds the same topics in one document.
@@ -145,7 +146,7 @@ Over MCP, call the read-only guide tool with topic.index first; it routes each t
 - [Full context](%s%s): this index and the agent guide in one file.
 - [Source and README](https://github.com/gosuda/flats): install, operator setup, network providers and the trust model.
 - [Deployment skill](https://github.com/gosuda/flats/blob/main/plugins/flats/skills/flats-deploy/SKILL.md): plugin skill that connects coding agents to a Flats host and hands off to the MCP guide.
-`, origin, version, endpoint, endpoint, endpoint, endpoint,
+`, origin, version, endpoint, endpoint, endpoint, endpoint, endpoint,
 		origin, AgentGuidePath, origin, RuntimeReferencePath, runtimeref.URI, origin, ContentTypesPath, origin, LLMsFullPath)
 }
 

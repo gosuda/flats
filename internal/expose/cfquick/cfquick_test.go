@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -140,6 +141,16 @@ func newTestNet(t *testing.T, dir string, o *fakeOpener) *Net {
 	n.open = o.open
 	t.Cleanup(func() { n.Close() })
 	return n
+}
+
+// holdOriginServe keeps n's origin server goroutines from reaching Serve
+// until the test ends and passes on each origin listener they hold.
+func holdOriginServe(t *testing.T, n *Net) <-chan net.Listener {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	origins := make(chan net.Listener, 1)
+	n.beforeOriginServe = func(ln net.Listener) { origins <- ln; <-release }
+	return origins
 }
 
 func hostState(n *Net, slug string) (state, detail, url string) {
@@ -320,10 +331,11 @@ func TestStopKeepsTheRecordRetireRemovesIt(t *testing.T) {
 	dir := t.TempDir()
 	o := &fakeOpener{}
 	n := newTestNet(t, dir, o)
+	// With Serve held back, only Stop itself can close the origin listener.
+	origins := holdOriginServe(t, n)
 	if _, err := n.Serve(context.Background(), "demo", http.NotFoundHandler()); err != nil {
 		t.Fatal(err)
 	}
-	origin := o.session(0).originURL()
 	if err := n.Stop("demo"); err != nil {
 		t.Fatal(err)
 	}
@@ -333,8 +345,8 @@ func TestStopKeepsTheRecordRetireRemovesIt(t *testing.T) {
 	if n.URL("demo") != "" || len(n.Status().Hosts) != 0 {
 		t.Error("Stop left the slug served")
 	}
-	if _, err := http.Get(origin.String()); err == nil {
-		t.Error("origin still accepts connections after Stop")
+	if !ostest.ListenerClosed(t, <-origins) {
+		t.Error("Stop left the origin listener open")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "demo.json")); err != nil {
 		t.Errorf("Stop removed the record: %v", err)
@@ -352,11 +364,52 @@ func TestMintFailureClosesTheOrigin(t *testing.T) {
 		return &fakeSession{mintFn: func() (string, error) { return "", errors.New("rate limited") }}
 	}}
 	n := newTestNet(t, t.TempDir(), o)
+	origins := holdOriginServe(t, n)
 	if _, err := n.Serve(context.Background(), "demo", http.NotFoundHandler()); err == nil {
 		t.Fatal("Serve succeeded without a hostname")
 	}
 	if n.URL("demo") != "" {
 		t.Error("a failed Serve left the slug served")
+	}
+	if !ostest.ListenerClosed(t, <-origins) {
+		t.Error("a failed Serve left the origin listener open")
+	}
+}
+
+// A Close while Serve mints makes Serve give up once the mint returns; Serve
+// still closes the origin listener its held Serve goroutine never reached.
+func TestCloseDuringMintClosesTheOrigin(t *testing.T) {
+	minting, release := make(chan struct{}), make(chan struct{})
+	o := &fakeOpener{next: func(int, string) *fakeSession {
+		return &fakeSession{mintFn: func() (string, error) { close(minting); <-release; return "late.trycloudflare.com", nil }}
+	}}
+	n := newTestNet(t, t.TempDir(), o)
+	origins := holdOriginServe(t, n)
+	served := make(chan error, 1)
+	go func() {
+		_, err := n.Serve(context.Background(), "demo", http.NotFoundHandler())
+		served <- err
+	}()
+	<-minting
+	closed := make(chan error, 1)
+	go func() { closed <- n.Close() }()
+	waitFor(t, "Close to begin", func() bool {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		return n.closed
+	})
+	close(release)
+	if err := <-served; err == nil || err.Error() != "cloudflare-quick: closed" {
+		t.Fatalf("Serve = %v, want it refused because the Net closed", err)
+	}
+	if err := <-closed; err != nil {
+		t.Fatal(err)
+	}
+	if !o.session(0).isCanceled() {
+		t.Error("the minted tunnel was not cancelled")
+	}
+	if !ostest.ListenerClosed(t, <-origins) {
+		t.Error("a Serve refused by Close left the origin listener open")
 	}
 }
 

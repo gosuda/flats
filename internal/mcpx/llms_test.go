@@ -73,6 +73,7 @@ func TestLLMsTxt(t *testing.T) {
 	for _, want := range []string{
 		"claude mcp add --transport http flats " + srv.URL + "/mcp",
 		"codex mcp add flats --url " + srv.URL + "/mcp",
+		"- Antigravity: `agy mcp add flats " + srv.URL + "/mcp`",
 		runtimeref.URI,
 		"(version test)",
 		"\n## Docs\n",

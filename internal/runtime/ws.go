@@ -82,12 +82,16 @@ type wsHub struct {
 	publicBytes  *tokenBucket
 
 	hooks *wsHooks // tests only
+	// closeGrace is wsconn.Options.CloseGrace of new sockets; only tests
+	// set it, zero is wsconn's 2 seconds.
+	closeGrace time.Duration
 }
 
 // wsHooks observe the hub in tests.
 type wsHooks struct {
 	posted     func(*wsEvent)
 	dispatched func(wsEvent)
+	stopping   func() // shutdown, after it stopped the hub and before it closes the sockets
 }
 
 // wsEventQueue bounds the events waiting for the websocket runtime. Readers
@@ -401,7 +405,7 @@ func (h *wsHub) upgrade(w http.ResponseWriter, r *http.Request, public bool) (*w
 	if public {
 		shared = &h.publicBudget
 	}
-	return wsconn.Upgrade(w, r, wsconn.Options{QueuedBytes: MaxWSQueuedBytesPerConn, Shared: shared})
+	return wsconn.Upgrade(w, r, wsconn.Options{QueuedBytes: MaxWSQueuedBytesPerConn, Shared: shared, CloseGrace: h.closeGrace})
 }
 
 // post queues an event of a connection in its class's queue, waiting for
@@ -471,7 +475,11 @@ func (h *wsHub) takeSignals() []string {
 	return names
 }
 
-func (h *wsHub) shutdown() {
+// shutdown stops the hub, closes every socket with 1001 and waits until
+// each has closed. Each wait for a peer ends at by at the latest (zero: the
+// close grace); a writer stuck on a peer that stopped reading still has its
+// grace.
+func (h *wsHub) shutdown(by time.Time) {
 	h.mu.Lock()
 	h.stopping = true
 	conns := h.conns
@@ -482,26 +490,32 @@ func (h *wsHub) shutdown() {
 		close(h.stop)
 	}
 	h.mu.Unlock()
+	if h.hooks != nil && h.hooks.stopping != nil {
+		h.hooks.stopping()
+	}
+	// A reader that saw the stop first closed its socket with "going away"
+	// and no deadline; CloseBy moves the end of that wait to by as well.
 	for _, c := range conns {
-		c.Close(1001, "server restarting")
+		c.CloseBy(1001, "server restarting", by)
 	}
 	h.wg.Wait()
-	// Let the close frames go out (each closer gives up after a short grace).
 	for _, c := range conns {
 		<-c.Done()
 	}
 }
 
-// tokenBucket is a token bucket on the wall clock, shared by goroutines.
+// tokenBucket is a token bucket shared by goroutines. now is time.Now
+// unless a test drives it.
 type tokenBucket struct {
 	mu          sync.Mutex
 	rate, burst float64
 	tokens      float64
 	last        time.Time
+	now         func() time.Time
 }
 
 func newTokenBucket(perSecond, burst float64) *tokenBucket {
-	return &tokenBucket{rate: perSecond, burst: burst, tokens: burst}
+	return &tokenBucket{rate: perSecond, burst: burst, tokens: burst, now: time.Now}
 }
 
 func (b *tokenBucket) refill(now time.Time) {
@@ -515,7 +529,7 @@ func (b *tokenBucket) refill(now time.Time) {
 func (b *tokenBucket) take(n float64) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.refill(time.Now())
+	b.refill(b.now())
 	if b.tokens < n {
 		return false
 	}
@@ -528,7 +542,7 @@ func (b *tokenBucket) take(n float64) bool {
 func (b *tokenBucket) reserve(n float64) time.Duration {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.refill(time.Now())
+	b.refill(b.now())
 	b.tokens -= n
 	if b.tokens >= 0 {
 		return 0
