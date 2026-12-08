@@ -2,10 +2,12 @@ package board
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -23,11 +25,14 @@ func rawUpgrade(t *testing.T, srv *httptest.Server, version, msg string) (net.Co
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { c.Close() })
-	c.SetDeadline(time.Now().Add(30 * time.Second))
+	c.SetDeadline(patientUntil(t))
 	fmt.Fprintf(c, "GET /_board/ws HTTP/1.1\r\nHost: %s\r\nOrigin: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: %s\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n", host, srv.URL, version)
 	res, err := http.ReadResponse(bufio.NewReader(c), nil)
 	if err != nil {
-		t.Fatal(err)
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			patienceRanOut(t)
+		}
+		t.Fatalf("no response to the upgrade request: %v", err)
 	}
 	if res.StatusCode == http.StatusSwitchingProtocols && msg != "" {
 		c.Write(append([]byte{0x81, 0x80 | byte(len(msg)), 0, 0, 0, 0}, msg...))
@@ -35,32 +40,26 @@ func rawUpgrade(t *testing.T, srv *httptest.Server, version, msg string) (net.Co
 	return c, res.StatusCode
 }
 
-// waitHub polls the hub until cond holds.
+// waitHub waits until cond holds for the hub, as waitFor does.
 func waitHub(t *testing.T, h *hub, cond func(*hub) bool, what string) {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+	waitFor(t, what, func() bool {
 		h.mu.Lock()
-		ok := cond(h)
-		h.mu.Unlock()
-		if ok {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal(what)
-		}
-	}
+		defer h.mu.Unlock()
+		return cond(h)
+	})
 }
 
 // A socket keeps its Public or Private slot until its close has ended, not
 // only until its handler returned: a client that sent a bad hello and reads
 // nothing keeps the board's only slot while the board waits for its close
-// frame. The socket has a minute of grace, so only the client's end of
-// stream ends the wait.
+// frame. The socket's grace of an hour outlasts the test, so only the
+// client's end of stream ends the wait.
 func TestAClosingSocketKeepsItsBoardSlot(t *testing.T) {
 	for _, public := range []bool{true, false} {
 		t.Run(fmt.Sprintf("public %t", public), func(t *testing.T) {
 			b := newTB(t)
-			b.in.publicMax, b.in.privateMax, b.in.closeGrace = 1, 1, time.Minute
+			b.in.publicMax, b.in.privateMax, b.in.closeGrace = 1, 1, time.Hour
 			admitted := new(atomic.Int64) // the host's count, for this board alone
 			b.in.hub.admitted = admitted
 			srv := b.priv

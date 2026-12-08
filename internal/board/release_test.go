@@ -83,7 +83,7 @@ func TestDrainedSnapshotQueueReleasesTheState(t *testing.T) {
 	if _, els, _ := v.snapshot(); len(els) != 50 {
 		t.Fatalf("snapshot of %d elements", len(els))
 	}
-	waitFor(t, func() bool { return publicSnaps.Load() == 0 })
+	waitFor(t, "the sent snapshot's state stayed charged", func() bool { return publicSnaps.Load() == 0 })
 	var w weak.Pointer[snapData]
 	b.state(func(*engine.State) {
 		if b.in.snapCur == nil {
