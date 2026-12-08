@@ -4952,7 +4952,8 @@ They no longer say that the file holds shown values.
 
 A Public page that gets `tab_refused` marks that tab and does not ask for
 it again by itself: not when a head is late (`HEAD_WAIT`), not after a
-`resync` and not after it connects again. The tab the page wants is
+`resync`, not after it connects again and not when the tab on screen is
+deleted. The tab the page wants is
 never a marked one. When the tab asked for, the tab on screen and the
 first tab of the list are each marked or absent, the page wants no tab,
 opens no other tab by itself and waits for no head. A click on a marked
@@ -4962,7 +4963,13 @@ is too large to open on a public page. With nothing on screen, as when
 the address names a refused tab, the page opens the first tab of the
 list, as on a first load, with the same notice. Only when that first
 tab is refused too does a panel in place of the grid say so and ask the
-person to choose another tab, and the tab bar stays. The CSV button
+person to choose another tab, and the tab bar stays. The refused tab can
+also be the one on screen, after a `resync` or a new connection, once
+that tab has grown past the limit. The page then removes it from the
+screen, since the connection no longer watches it, and goes on as with
+nothing on screen. It opens the first tab of the list with a notice that
+names the removed tab or, when the first tab is marked, shows the
+panel. The CSV button
 is off while no tab is on screen. While a Public watch is pending, the
 banner says that the host is busy or the sheet is calculating and that
 the tab shows when it is ready; the Private banner speaks of editing,
