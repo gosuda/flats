@@ -363,6 +363,45 @@ test('the notice of a deleted tab on screen says that another tab shows only whe
   assert.deepEqual(notices(v).at(-1), ['warn', 'The tab “Notes” was deleted. Showing another tab.', null]);
 });
 
+test('a page whose panel shows opens the tab it wants once the tab list changes', async () => {
+  // In a delta: the refused first tab is deleted.
+  const t = await startApp({ server: refusing(1) });
+  assert.equal(t.app.refusedPanel.hidden, false);
+  t.server.deleteTab(1);
+  assert.deepEqual(watches(t).map((w) => w.tab), [1, 2], 'the tab it now wants is asked for at once');
+  assert.equal(t.model.tab.id, 2);
+  assert.equal(shownAt(t, 0, 0), 'Hello');
+  assert.equal(t.app.refusedPanel.hidden, true);
+  assert.equal(t.grid.el.hidden, false);
+  // In a resync whose list has another tab in front of the refused one.
+  const u = await startApp({ server: refusing(1) });
+  assert.equal(u.app.refusedPanel.hidden, false);
+  u.server.tabs = [u.server.tab(2), u.server.tab(1)];
+  u.server.seq += 1;
+  resync(u, u.net.generation + 1);
+  assert.deepEqual(watches(u).map((w) => w.tab), [1, 2], 'the tab it now wants is asked for at once');
+  assert.equal(u.model.tab.id, 2);
+  assert.equal(shownAt(u, 0, 0), 'Hello');
+  assert.equal(u.app.refusedPanel.hidden, true);
+  assert.equal(u.grid.el.hidden, false);
+  // A list that still puts the refused tab first keeps the panel.
+  const v = await startApp({ server: refusing(1) });
+  v.server.renameTab(2, 'Other notes');
+  v.server.seq += 1;
+  resync(v, v.net.generation + 1);
+  assert.deepEqual(watches(v).map((w) => w.tab), [1]);
+  assert.equal(v.app.refusedPanel.hidden, false);
+  // A page that waits for the head of the tab it wants asks for nothing
+  // more when the list changes.
+  const server = sheet();
+  server.manual.add('watch');
+  const w = await startApp({ server });
+  assert.equal(w.model.tab, null);
+  server.renameTab(2, 'Other notes');
+  resync(w, w.net.generation + 1);
+  assert.deepEqual(watches(w).map((x) => x.tab), [1]);
+});
+
 test('a Public page says that the host may be busy while a tab waits and when a download fails', async () => {
   const t = await startApp({ server: sheet() });
   t.server.socket.recv({ type: 'status', calculating: true });

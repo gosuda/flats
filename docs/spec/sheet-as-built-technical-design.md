@@ -4976,7 +4976,12 @@ nothing on screen, as when
 the address names a refused tab, the page opens the first tab of the
 list, as on a first load, with the same notice. Only when that first
 tab is refused too does a panel in place of the grid say so and ask the
-person to choose another tab, and the tab bar stays. The refused tab can
+person to choose another tab, and the tab bar stays. When a delta or a
+`resync` changes the tab list while the panel shows, and the page now
+wants a tab, as when the refused first tab is deleted or another tab
+moves in front of it, the page opens that tab at once, as on a first
+load. It never shows an empty grid with neither a tab nor the panel.
+The refused tab can
 also be the one on screen, after a `resync` or a new connection, once
 that tab has grown past the limit. The page then removes it from the
 screen, since the connection no longer watches it, and goes on as with

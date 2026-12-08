@@ -452,6 +452,10 @@ export class App {
   // is stale, the person asked for another tab, or nothing is on screen.
   get awaiting() { return this.#grid() === 'stale' || this.switching || (this.#grid() === 'none' && this.#wanted() != null); }
 
+  // #idle says that nothing is on screen and the page wants no tab, so it
+  // waits for no head and shows the panel (#drawPanel).
+  get #idle() { return !this.model.tab && this.#wanted() == null; }
+
   // #expectHead asks for the wanted tab again when its head has not arrived
   // after HEAD_WAIT on an open connection, and goes on doing so. No event
   // is the only way out of waiting: a watch the host dropped, or a
@@ -601,10 +605,12 @@ export class App {
   // its sequence: the deltas it skipped, and those the editor held, which
   // are dropped here, may have changed them. When the tab on screen is
   // gone, the host's snapshot is of the first tab, and the page waits for
-  // it with nothing on screen, as after a deletion in a delta.
+  // it with nothing on screen, as after a deletion in a delta. A page that
+  // wanted no tab opens the one the new list lets it want (#install).
   #resynced(m) {
     const model = this.model;
     const tab = model.tab;
+    const idle = this.#idle;
     this.#lag('The sheet was loaded again while you were typing');
     model.setTabs(m.tabs);
     model.date = m.date;
@@ -613,6 +619,7 @@ export class App {
       model.close();
       this.peekIds.clear();
     } else if (tab && this.tabWanted != null && !model.tabInfo(this.tabWanted)) this.#watchLive(tab.id);
+    else if (idle) { const want = this.#wanted(); if (want != null) this.#watchLive(want); }
     this.changed();
   }
 
@@ -676,6 +683,7 @@ export class App {
   #install(d) {
     const model = this.model;
     const tab = model.tab;
+    const idle = this.#idle;
     const own = d.from && d.from.session_id === this.net.sessionId;
     const tabsBefore = model.tabs;
     const out = model.apply(d);
@@ -706,6 +714,9 @@ export class App {
       const want = this.#wanted();
       if (want != null) this.#watchLive(want);
     }
+    // A page that wanted no tab opens the one a changed list lets it want,
+    // as on a first load: no snapshot comes unasked (TECH 19.6).
+    if (idle && out.tabs) { const want = this.#wanted(); if (want != null) this.#watchLive(want); }
     const live = !this.view;
     if (out.struct) {
       if (live) this.grid.layout();
