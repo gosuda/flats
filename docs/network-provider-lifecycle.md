@@ -329,6 +329,19 @@ replace and disconnect hold the same lock, so each lands before or after the
 enrollment. The console's other provider and key routes take it too, so they
 wait for an enrollment in progress, as they wait for a console connect.
 
+Flats fails every request to the zrok service whose answer has not arrived in
+full after 30 seconds (`requestTimeout` in `internal/expose/zrok`). The limit
+is on the HTTP client that `controllerClient` builds, so it covers the version
+check, the account calls of `Connect`, `Disconnect` and `Replace`, and the
+name and share calls of `Net`. It does not cover `Listen`, which binds a
+share's listener on the zrok overlay through the OpenZiti SDK and not through
+this client. A caller's context that ends sooner still ends the request. The
+requests that undo a connect or a replacement that failed halfway are the
+exception: they run under a 30-second context of their own, also after the
+caller's context ended. The limit is for each request: an operation that
+makes several requests can wait 30 seconds for each of them. A request that
+Flats gave up may still take effect at zrok.
+
 `Stop`, used by `StopPublicRoutes`, drains HTTP, closes the overlay listener
 and deletes the share; the name stays reserved, so a later Public transition
 gets the same URL. A failed unshare keeps the route registered and reports
