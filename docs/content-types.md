@@ -1332,10 +1332,10 @@ tell the user before you write to one. Version tools refuse a sheet
    format. A date, a time or a date with time is in ISO 8601 form, such as
    `2026-03-15`, `14:30:00` or `2026-03-15 14:30:00`. A boolean is `TRUE`
    or `FALSE`, and an error is its text, such as `#N/A`. A text field whose
-   first character, after any leading spaces, is `=`, `+`, `-`, `@`, a tab,
-   a carriage return, a line feed, or the full-width `＝`, `＋`, `－` or `＠`
-   is written with a leading apostrophe, so that a spreadsheet program does
-   not read it as a formula.
+   first character, after any leading spaces and ideographic spaces
+   (U+3000), is `=`, `+`, `-`, `@`, a tab, a carriage return, a line feed,
+   or the full-width `＝`, `＋`, `－` or `＠` is written with a leading
+   apostrophe, so that a spreadsheet program does not read it as a formula.
 6. One page holds at most `limit` cells (at most 10,000) and 4 MiB. When
    the result has `next`, call `get_sheet {slug, cursor: next.cursor}` with
    nothing else for the next page. `next.start` names the cell where it

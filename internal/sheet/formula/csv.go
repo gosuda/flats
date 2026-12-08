@@ -110,14 +110,16 @@ func appendCSVNumber(dst []byte, x float64) []byte {
 
 // csvFormulaStarts are the first characters, after leading spaces, of a
 // text that a program could read as a formula: = + - @, a tab, a carriage
-// return, a line feed, and the full-width forms of the first four.
+// return, a line feed, and the full-width forms of the first four. Leading
+// spaces are U+0020 and the ideographic space U+3000, which an input method
+// in full-width mode types; a no-break space is none.
 var csvFormulaStarts = [...]string{"=", "+", "-", "@", "\t", "\r", "\n", "＝", "＋", "－", "＠"}
 
 // appendCSVText writes a text field: with a leading apostrophe where a
 // program could read the text as a formula, and in quotation marks where
 // the field needs them.
 func appendCSVText(dst []byte, s string) []byte {
-	t := strings.TrimLeft(s, " ")
+	t := strings.TrimLeft(s, " \u3000")
 	apostrophe := false
 	for _, start := range csvFormulaStarts {
 		if strings.HasPrefix(t, start) {

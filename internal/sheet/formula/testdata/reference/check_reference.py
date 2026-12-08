@@ -500,8 +500,9 @@ def iso_field(x, nf):
 
 def text_field(text):
     """A text field, before quoting: an apostrophe when its first character, after
-    the leading spaces, is one that starts a formula (rule 60, step 4)."""
-    t = text.lstrip(" ")
+    the leading spaces and ideographic spaces (U+3000), is one that starts a
+    formula (rule 60, step 4). A no-break space is no leading space."""
+    t = text.lstrip(" \u3000")
     return "'" + text if t[:1] in LEAD_CHARS else text
 
 

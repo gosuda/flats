@@ -1,7 +1,7 @@
 # Sheet export fixture
 
 One tab and the exact bytes of its CSV export (spec rule 60, technical
-design section 22.2, cases E-01 to E-135; E-86, the byte order mark, is a property of the
+design section 22.2, cases E-01 to E-142; E-86, the byte order mark, is a property of the
 file and has no cell).
 
 | File | Holds |
@@ -24,7 +24,10 @@ column D, which is 40 pixels wide: the grid shows `####` there and the
 export shows the full text. E-133 to E-135 are numbers at the end of the
 last date, 9999-12-31, under date and time formats: E-134 holds two cells,
 a time format in B and a date and time format in C, and E-135 is the one
-of the three that stays a date.
+of the three that stays a date. E-136 to E-141 are `=` after 1 and 3
+ideographic spaces (U+3000) and after a space and an ideographic space,
+typed (even) and calculated (odd), and E-142 is typed text that starts
+with a no-break space and then `=`, which gets no apostrophe.
 
 The expected bytes were not written by the Go engine. They were computed
 with `check_reference.py`, the independent checker of the reference table

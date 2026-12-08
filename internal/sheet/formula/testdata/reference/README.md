@@ -17,12 +17,12 @@ changing an expected value to match the engine.
 | `text.jsonl` | 411 | the 19 text functions |
 | `lookup.jsonl` | 245 | the 10 lookup functions |
 | `date.jsonl` | 309 | the 14 date and time functions |
-| `operators.jsonl` | 528 | grammar, comparisons, coercion, errors, references, number formats and shown text, CSV fields, the 32,767-character rule, other tabs |
+| `operators.jsonl` | 530 | grammar, comparisons, coercion, errors, references, number formats and shown text, CSV fields, the 32,767-character rule, other tabs |
 | `typed.jsonl` | 79 | typed entry (rule 5) |
 | `check_reference.py` | | the independent checker |
 
-2,530 rows in the eight formula files, 2,609 with `typed.jsonl`:
-1,092 normal, 320 boundary, 494 error and
+2,532 rows in the eight formula files, 2,611 with `typed.jsonl`:
+1,094 normal, 320 boundary, 494 error and
 703 coercion cases. Every function of rule 12 has at least 8
 rows, among them a normal case, an error case and a call with a wrong
 number of arguments.
@@ -35,7 +35,8 @@ text (415 to 427), and from 428 on other tabs, formulas in other cells and
 the grammar, error order, blank value, case folding and formula object
 cases added later. From 490 on: the text order in the comparisons and criteria (490 to 514), the
 full-width guard of rule 60 (515 to 520), the last date (521, 522), 15-digit text in arithmetic (523),
-a sum near zero (524) and numbers that round to the second past the last date (525 to 528).
+a sum near zero (524), numbers that round to the second past the last date (525 to 528) and the
+ideographic space before a formula character (529, 530).
 
 Each file is UTF-8 without a byte order mark, one JSON object per line,
 lines end with a line feed. `typed.jsonl` has its own fields, see below. Ids are stable: new rows are added at the end
@@ -210,6 +211,10 @@ the Go engine shares no code with it.
    added after the engine existed. The engine and the checker both drew
    such a number as 10000-01-01 under a date pattern and as 00:00:00 under
    a time pattern, and both were corrected with the rows.
+13. The rows on the ideographic space U+3000 before a formula character
+   (`operators-529`, `operators-530`) were added after the engine existed.
+   The engine and the checker both skipped only the space, so such a text
+   got no apostrophe, and both were corrected with the rows.
 
 The table and the checker have the same author. The checker catches slips
 of arithmetic, counting, rounding and formatting. It does not catch a
@@ -281,7 +286,7 @@ one means changing its rows and the checker together.
 | The last date is 9999-12-31 (rule 12): a date function whose result is after it, or whose argument is after it or before day 0, gives `#NUM!`. Arithmetic on a date is a number, and a date or time format shows in General a number past the last date or one whose day rounds to the second past it. | neither in effect, except that `DATE` and `DAYS` agree with Excel; the date format rule is not confirmed | `date-042`, `date-043`, `edate-023`, `eomonth-022`, `year-017`, `year-018`, `weekday-027`, `hour-016`, `days-020`, `days-021`; `date-044`, `edate-024`, `eomonth-023`, `weekday-028`, `hour-017`, `days-022` as the boundary that is still valid; `operators-521`, `operators-522`; `operators-525` to `operators-528` |
 | The CSV field of a cell (rule 60, section 9.5) is computed from its value, content kind and number format, not from the shown text: a number is rounded to 15 significant digits, half away from zero, as `Show` rounds it, and written plain up to 15 digits before the point and 9 zeros after it, otherwise with an exponent; negative zero is `0`. | Excel (shown text) and the earlier rules (17 digits, shown text) | the rows listed under "Revision of 2026-11-19" and "Revision of 2026-11-19: 15 significant digits" |
 | A date, time or date and time value under a date or time pattern is written in ISO 8601 form, rounded to the millisecond. A time that carries to a whole day is `00:00:00`, and a value of a whole day or more under a time format is a date with time (rule 60, spec open question 5). A number that its date or time format shows in General, such as a negative number or one past the last date, is written as a number. | neither; the earlier rule shows the pattern | the rows listed under "Revision of 2026-11-19" |
-| A text whose first character, after leading spaces, is `=`, `+`, `-`, `@`, a tab, a carriage return, a line feed or one of the full-width `＝`, `＋`, `－`, `＠` gets an apostrophe in the CSV field, also a text that reads as a number, such as `-5` from a formula. A number never does. | Excel (no apostrophe; the full-width signs are not in its list) | `operators-364` to `operators-370`, `operators-379`, `operators-404`, `text-010`, `text-014`, `text-043`, `text-044`; `operators-515` to `operators-520` |
+| A text whose first character, after leading spaces and ideographic spaces (U+3000), is `=`, `+`, `-`, `@`, a tab, a carriage return, a line feed or one of the full-width `＝`, `＋`, `－`, `＠` gets an apostrophe in the CSV field, also a text that reads as a number, such as `-5` from a formula. A number never does. A no-break space is no leading space. | Excel (no apostrophe; the full-width signs are not in its list) | `operators-364` to `operators-370`, `operators-379`, `operators-404`, `text-010`, `text-014`, `text-043`, `text-044`; `operators-515` to `operators-520`; `operators-529`, `operators-530`; `operators-361` for the no-break space |
 | `LOG10` of a power of ten is the exact logarithm (`math.log10` of the checker), so its value is `3`, not `2.9999999999999996`; `LOG` with base 10 is the same. Its CSV field is `3`, the 15 significant digits of either double. | neither | `log10-001`, `log10-002`, `log-005` |
 | Addition and subtraction give the double result, so `=1.333+1.225-1.333-1.225` is `-2.220446049250313e-16`, which is `-2.22044604925031E-16` in CSV at 15 significant digits and shows `-2.22045E-16` (rule 11). | Excel (0) | `operators-524` |
 | A date or time format on a number past the last date, or on one whose day rounds to the second past it, shows the number in General, and its CSV field is the plain number. | not confirmed | `operators-522`, `operators-525` to `operators-528` |
@@ -378,7 +383,7 @@ The export fixture changed in four cells, `E-121`, `E-122`, `E-123` and
 `=12345678901234567890`, `E-129` is `=LOG10(1000)` (new, `3`), `E-130` is
 `=DATE(2026,3,15)+0.75` under a date format, `E-131` is `=1.5` under a time
 format, and `E-132` is `=-0` (new, `0`). The fixture then had 134 rows and 536 cells.
-With `E-133` to `E-135` (section 22.2) it has 137 rows and 548 cells.
+With `E-133` to `E-142` (section 22.2) it has 144 rows and 576 cells.
 
 ### Exact doubles
 

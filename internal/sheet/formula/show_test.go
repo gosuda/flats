@@ -3,8 +3,10 @@ package formula
 import (
 	"encoding/json"
 	"math"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 func numberFormat(t testing.TB, object string) NumberFormat {
@@ -174,7 +176,7 @@ type csvCase struct {
 	want string
 }
 
-// TestCSVFields holds the field cases E-01 to E-135 that one cell decides.
+// TestCSVFields holds the field cases E-01 to E-142 that one cell decides.
 // The rows that name a formula or a typed entry get their value from the
 // engine. A field is written from the value, never from the shown text.
 func TestCSVFields(t *testing.T) {
@@ -385,9 +387,28 @@ func TestCSVFields(t *testing.T) {
 	number("a date fraction under a millisecond", day+ms(0, 0, 0, 0.2), ContentDate, "", "2026-03-15")
 	number("a date with time on the last day", lastDateDay+0.5, ContentDateTime, "", "9999-12-31 12:00:00")
 
-	// Only the space counts as a leading space, and text that reads as a
-	// number is written as it is.
+	// E-136 to E-142: the ideographic space U+3000, which an input method
+	// in full-width mode types, is a leading space as the space is, alone,
+	// three times and after a space. A no-break space is none.
+	for _, spaces := range []string{"\u3000", "\u3000\u3000\u3000", " \u3000"} {
+		s := spaces + "=x"
+		typed("E-136 typed "+strconv.Quote(spaces), "'"+s, "", "'"+s)
+		calculated("E-136 calculated "+strconv.Quote(spaces), "=\""+spaces+"\"&\"=x\"", "", "'"+s)
+	}
+	text("E-142", "\u00a0=x", "\u00a0=x")
+	text("ideographic space and a comma", "\u3000=1,2", "\"'\u3000=1,2\"")
+
+	// Only the space and the ideographic space count as leading spaces,
+	// and text that reads as a number is written as it is.
 	text("no-break space", " =1", " =1")
+	// No other white space of Unicode is a leading space. A tab, a carriage
+	// return and a line feed are left out: each starts a formula itself.
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if unicode.Is(unicode.White_Space, r) && !strings.ContainsRune(" \u3000\t\r\n", r) {
+			s := string(r) + "=x"
+			text("white space "+strconv.QuoteRune(r), s, s)
+		}
+	}
 	text("spaces only", "   ", "   ")
 	text("plain", "Rent", "Rent")
 	text("apostrophe inside", "it's", "it's")
