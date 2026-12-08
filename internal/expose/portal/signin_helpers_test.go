@@ -18,6 +18,9 @@ import (
 	jose "github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/gosuda/portal-tunnel/v2/sdk"
+	"github.com/gosuda/portal-tunnel/v2/sdk/appauth"
+
+	"github.com/gosuda/flats/internal/core"
 )
 
 // The seams of docs/spec/portal-sign-in.md, "Completion criteria", for the tests of this package and of package
@@ -81,9 +84,35 @@ func (x *TestExposure) FailClose(err error) {
 // Closes counts the Close calls, each of which unregisters the exposure.
 func (x *TestExposure) Closes() int { return x.f.closeCount() }
 
-// ReadyRelay is a ready relay that names the canonical host name host.
+// TestAliasEpoch is the epoch of the alias of a ReadyRelay.
+const TestAliasEpoch = "alias_test"
+
+// ReadyRelay is a ready relay as the SDK reports one for a registration without Local TLS: host is the alias, in
+// both URLs, held under TestAliasEpoch.
 func ReadyRelay(relay, host string) sdk.RelayStatus {
-	return sdk.RelayStatus{RelayURL: "https://" + relay, PublicURL: "https://" + host, State: sdk.RelayReady}
+	return sdk.RelayStatus{RelayURL: "https://" + relay, PublicURL: "https://" + host, AliasURL: "https://" + host, AliasEpoch: TestAliasEpoch, State: sdk.RelayReady}
+}
+
+// TestCredential makes an access link for subject on host from the identity of the served route of slug, in the form
+// that rule 51 gives a link. No route has a canonical host name (docs/spec/portal-sign-in.md, "Current state"), so
+// IssuePortalCredential issues no link, and the tests of the gate make their credentials here.
+func (n *Net) TestCredential(slug, host, subject string, expiresAt time.Time) (core.PortalCredential, error) {
+	l := n.slugLock(slug)
+	l.Lock()
+	defer l.Unlock()
+	e := n.entry(slug)
+	if e == nil {
+		return core.PortalCredential{}, core.ErrNoPortalRoute
+	}
+	cred, err := appauth.IssueCredential(e.id, host, subject, expiresAt)
+	if err != nil {
+		return core.PortalCredential{}, err
+	}
+	link, err := appauth.CredentialRedeemURL(host, cred)
+	if err != nil {
+		return core.PortalCredential{}, err
+	}
+	return core.PortalCredential{URL: link, Host: host}, nil
 }
 
 // SetCheckTimeout shortens the background check of rule 37 for a test.
@@ -199,7 +228,14 @@ func NewTestVisitor(addr, host string) *TestVisitor {
 	return &TestVisitor{Addr: addr, Host: host, Cookies: map[string]*http.Cookie{}}
 }
 
-var noRedirect = &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+// noRedirect makes one connection for each request. With a pool, the transport sometimes dials a connection for a
+// request that then takes a pooled one, and the server waits 5 seconds at its shutdown for a connection that never
+// sent a request.
+var noRedirect = &http.Client{
+	Timeout:       10 * time.Second,
+	Transport:     &http.Transport{DisableKeepAlives: true},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
 
 // Do sends one request and keeps the cookies that it sets. It follows no redirect.
 func (v *TestVisitor) Do(t *testing.T, method, path string, body []byte, header http.Header) *http.Response {

@@ -149,6 +149,8 @@ func TestSignInHelp(t *testing.T) {
 		"Sign-in protects the Portal URL of the flat only",
 		"The console issues the access links",
 		"This command cannot\nissue one.",
+		"The host issues no access link today",
+		"So credential sign-in lets no visitor in: use oidc.",
 	} {
 		if !strings.Contains(r.stdout, want) {
 			t.Errorf("help signin lacks %q:\n%s", want, r.stdout)

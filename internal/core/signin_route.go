@@ -415,6 +415,8 @@ func (l SignInLink) GoString() string { return l.String() }
 // IssueSignInLink issues an access link of the credential sign-in of a flat (rules 49 to 52): for a subject of the
 // approved allowlist, on the canonical host name of the first relay of its Portal route, until expires (7 days from
 // now when zero). Only the console issues one. No log line, flat event, audit row or webhook body holds the link.
+// The Portal backend names no canonical host name today, so every request of a served route ends with the second
+// 409 of rule 50 (docs/spec/portal-sign-in.md, "Current state").
 func (s *Service) IssueSignInLink(ctx context.Context, slugName, subject string, expires time.Time, via Via) (SignInLink, error) {
 	if via != ViaConsole {
 		return SignInLink{}, forbiddenf("only the console issues an access link, on the Sign-in row of the Settings tab of the flat")
@@ -455,6 +457,9 @@ func (s *Service) IssueSignInLink(ctx context.Context, slugName, subject string,
 	cred, err := n.IssuePortalCredential(ctx, slugName, norm[0], expires)
 	if errors.Is(err, ErrNoPortalRoute) {
 		return SignInLink{}, signInNoRoute(slugName)
+	}
+	if errors.Is(err, ErrNoCanonicalHost) {
+		return SignInLink{}, withKind(ErrConflict, fmt.Errorf("the Portal route of flat %s has no host name that only this flat can hold: its host names are aliases, which can pass to another Portal user, so no access link is issued (rule 50); only oidc sign-in lets visitors in", slugName))
 	}
 	if err != nil {
 		return SignInLink{}, fmt.Errorf("issue an access link of %s: %w", slugName, err)

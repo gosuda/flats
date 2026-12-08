@@ -1,18 +1,20 @@
 # Portal sign-in
 
-Status: implemented. The operator guide is [Portal sign-in](../networking.md#portal-sign-in), the architecture is under
-[Exposure](../design.md#exposure) in the design, and the routes, commands, MCP texts and console screens are in
-[Surfaces](../surfaces.md).
+Status: partly implemented; see [Current state](#current-state). The operator guide is
+[Portal sign-in](../networking.md#portal-sign-in), the architecture is under [Exposure](../design.md#exposure) in the
+design, and the routes, commands, MCP texts and console screens are in [Surfaces](../surfaces.md).
 
 ## Summary
 
 A Public flat that Portal serves is open to anyone who has its URL. This spec adds a sign-in setting to each flat. The
 operator chooses a provider and an allowlist, and the sign-in gate of the Portal SDK (package `sdk/appauth` of
-`github.com/gosuda/portal-tunnel/v2` v2.7.4) lets only the visitors on the allowlist open the Portal URL of the flat.
+`github.com/gosuda/portal-tunnel/v2` v2.8, at the commit that `go.mod` pins) lets only the visitors on the allowlist
+open the Portal URL of the flat.
 Flats still decides which flat is Public. The gate decides who can open it on Portal.
 
 The first version has two providers. With `oidc`, a visitor signs in at an OpenID Connect provider of the operator. With
-`credential`, the operator gives an access link to each named subject. Each change of the setting waits for the approval
+`credential`, the operator gives an access link to each named subject; the host issues no link today
+([Current state](#current-state)). Each change of the setting waits for the approval
 of the operator in the console. Sign-in protects the Portal URL of the flat only. It does not protect the private routes
 of the flat, its previews, the console, MCP or the API.
 
@@ -69,7 +71,8 @@ authentication of operators and agents (#139) are other issues.
   header of a request. The relay holds the certificate key and signs the TLS handshakes (keyless TLS), so the SDK keeps
   the relay in its trust boundary: a relay that misuses that key can end the TLS itself. The MITM self-probes of the
   SDK only log a warning, because Flats sets no ban.
-- Flats pins the SDK v2.7.4 (`go.mod`). No code imports `sdk/appauth`. In that package:
+- Flats pinned the SDK v2.7.4 then (`go.mod`), and no code imported `sdk/appauth`. [Current state](#current-state)
+  has what the SDK v2.8 changed. In that package:
   - `New(next, id, cfg)` wraps a handler. It reads no network and derives its keys from the identity, also from its
     token secret. A gate that is built from the same identity and the same provider settings accepts the sessions of an
     earlier gate. The gate checks the allowlist on every request. It answers the paths under `/_portal/auth/` itself and
@@ -151,16 +154,18 @@ The author of this spec decided these points, and each can change before the imp
   (rules 42 and 41). The SDK derives no other key from the token secret, and a credential has no date, so a new token
   secret is the only way to end a link before it expires.
 - An access link names the canonical host name only (rule 51). An alias can change hands and come back, and a link on
-  the alias would work again with it.
+  the alias would work again with it. A route without a canonical host name gets no link (rule 50), which is every
+  route today ([Current state](#current-state)).
 - The Portal provider builds the gate where the identity is, around the handler box of the entry (rule 33). So a
   redeploy or a rollback replaces the handler inside the gate. A gate that cannot be built gives the flat no Portal
   route (rule 35). A failed check of the provider is a warning, and the gate stays (rule 37).
 - The public site handler checks each request against the stored setting (rule 44), and an applied sign-in change ends
   the open public connections of the flat (rule 20). A code path that opens a public route without the gate, a gate
   that an older setting built, and a connection that an older setting let in, then give no access.
-- `PublicHosts` comes from every relay that the exposure reports, whatever its state, with the `AliasSince` of the SDK
-  for each alias (rule 34), as the `portal-tunnel` command does. A session of an earlier holder of an alias does not
-  count, and a relay that reports `connecting` while it still forwards does not give 421.
+- `PublicHosts` comes from every relay that the exposure reports, whatever its state, with the `AliasEpoch` of the
+  relay for each alias, or the `AliasSince` of the SDK when the relay gives no epoch (rule 34), as the `portal-tunnel`
+  command does. A session of an earlier holder of an alias does not count, and a relay that reports `connecting` while
+  it still forwards does not give 421.
 - The rename redirect of an old slug has no gate (rule 41). It sends no content, its target has the gate, and the old
   identity gets a new token secret at the rename.
 - The issuer is `https` only (rule 2). The host fetches the issuer itself, and an `http` issuer on the loopback address
@@ -245,7 +250,8 @@ flats signin revoke <slug>
 
 A missing flag, a flag that the provider does not take, and a second positional argument are usage errors (exit
 status 2). `flats help signin` names each form, says that sign-in protects the Portal URL only, and says that the
-console issues the access links.
+console issues the access links. It also says that the host issues no access link today, so `credential` sign-in lets
+no visitor in ([Current state](#current-state)).
 
 13. `flats signin set` and `flats signin off` call `POST /api/flats/{slug}/signin`. The route takes a caller on the
     loopback address, with the CLI header or without it, and the console. A remote caller gets 403. MCP has no tool that
@@ -363,11 +369,21 @@ console issues the access links.
     - `cfg` has the provider, the allowlist in `EmailList` for `oidc` or in `Allow` for `credential`, the issuer, the
       client ID and the opened client secret of rule 27 for `oidc`, `IdentityHeaders` false, no `IdentityProof`, and the
       `PublicHosts` of rule 34.
-34. `PublicHosts` gives, on each call, every relay that the exposure reports (`Exposure.Relays`), whatever its state:
-    its canonical URL with a zero `Since`, and its alias URL, when it has one, with the `AliasSince` of the SDK (the
-    time when this exposure came to hold the alias). The `portal-tunnel` command of the SDK does the same, and it does
-    not take the relay state as a signal. A relay that reports `connecting` while it still forwards keeps its host
-    names in the list. A lost alias leaves the list, and an alias that comes back gets a new `Since`. The gate answers a
+34. `PublicHosts` gives, on each call, the alias URL (`AliasURL`) of every relay that the exposure reports
+    (`Exposure.Relays`) with one, whatever the state of the relay. The entry has the `AliasEpoch` of the relay, the
+    generation of the hold of the alias, as its `Epoch`. For a relay that gives no epoch, it has the `AliasSince` of the
+    SDK (the time when this exposure came to hold the alias) as its `Since`. The `portal-tunnel` command of the SDK does
+    the same, and it does not take the relay state as a signal. A relay that reports `connecting` while it still
+    forwards keeps its alias, so its host name stays in the list. The SDK clears `AliasURL` when the relay fails, so a
+    lost alias leaves the list. A relay that gives the name to another identity fails with a hostname conflict. With
+    relay discovery on (`portal.discovery`, the default), the SDK keeps that relay out for 1 to 5 minutes, and after
+    that the relay can be chosen again. An explicit relay (`portal.relays`, or the pinned relay while Flats keeps the
+    pin) then registers again, so its alias comes back by itself after the name is free. A relay that discovery chose,
+    or a pin that Flats moved, registers again only when the selection picks it again, which does not occur while enough
+    other relays work. With discovery off, the alias comes back when the host opens the Portal route again. A rename
+    gives the flat another name. An alias that comes back is a new hold, with a new epoch or a new `Since`. The list
+    never has the `PublicURL` of a relay: a route has no canonical host name ([Current state](#current-state)), and
+    `PublicURL` is then the alias, which the SDK keeps there after a failure that cleared `AliasURL`. The gate answers a
     request for another host name with 421.
 35. When the setting cannot be read, the client secret cannot be opened or has another binding (rule 27), rule 36
     cannot keep the token secret of the identity, or `appauth.New` fails, the Portal provider builds no gate and does
@@ -380,7 +396,7 @@ console issues the access links.
     `portal.require_auth` off ([Portal require_auth](portal-require-auth.md), rule 17).
 36. Before the first build for an identity, the Portal provider checks that the identity file holds a token secret. When
     the file has none, the provider writes the file again with the identity that it loaded, atomically and with mode
-    0600 (on Windows the access list of the SDK). The address, the keys and the canonical host name stay the same. When
+    0600 (on Windows the access list of the SDK). The address, the keys and the host names stay the same. When
     the write fails, rule 35 applies. Once the rename of the write passed, the file holds the new content: a failed
     sync of the folder after it is a warning line in the host log with the path, and the write passes, so the gate in
     service and the file hold the same token secret.
@@ -405,12 +421,18 @@ console issues the access links.
     that read the setting before a change cannot leave a gate that rule 44 refuses until the next change.
 39. A gate keeps the sessions of the gate before it when both have the same identity, the same token secret and the same
     provider, issuer and client ID, and the gate checks the allowlist on every request. So a redeploy, a rollback, a
-    host restart, a change of the allowlist and a client secret change keep the session of a visitor who stays on the
-    allowlist. A visitor who leaves the allowlist loses access at the next request after rule 20 applies, also on a
-    connection that was open (rule 20, step 3). A change of the provider, the issuer or the client ID ends every
-    session. A new token secret ends every session and every access link (rules 41, 42 and 54). A session on an alias
-    host name ends when the alias leaves and comes back (rule 34). An `oidc` session lasts as the SDK gives it: at
-    least 15 minutes and at most 24 hours, after the life of the ID token.
+    change of the allowlist and a client secret change keep the session of a visitor who stays on the allowlist. A
+    visitor who leaves the allowlist loses access at the next request after rule 20 applies, also on a connection that
+    was open (rule 20, step 3). A change of the provider, the issuer or the client ID ends every session. A new token
+    secret ends every session and every access link (rules 41, 42 and 54). A session is on an alias host name, and it
+    ends when the epoch or the `Since` of that alias changes (rule 34). A relay gives a registration the epoch of an
+    unexpired lease of the same identity on the same alias, and a new epoch when it holds none. So the sessions on a
+    relay end at each registration that finds no such lease. A clean stop of the Portal route unregisters the lease, so
+    a clean host restart, and a stop and a new open of the Portal route, end the sessions. They also end when the relay
+    no longer holds the lease for another reason. The exception is a host that stopped without the unregistration, for
+    example after a crash: a lease lasts 2 minutes from its last renewal, and a registration within that time keeps the
+    epoch and the sessions. An `oidc` session lasts as the SDK gives it: at least 15 minutes and at most 24 hours, after
+    the life of the ID token.
 40. The gate answers its own endpoints, the exact paths that `sdk/appauth` serves under `/_portal/auth/` (login,
     challenge, verify, redeem, the OIDC callback, logout, the SAML endpoints and the email endpoints, as
     `types/paths.go` names them). While sign-in is on, a request for one of those paths on the Portal URL never reaches the flat. Another path
@@ -479,14 +501,22 @@ console issues the access links.
 50. The host refuses the link and changes nothing:
     - with 409, when the provider of the flat is not `credential`;
     - with 400, when the subject, after the normalization of rule 3, is not on the allowlist;
-    - with 409, when the flat has no Portal route, or no relay of the exposure has a canonical host name. The message
-      says that the flat must be Public on Portal with a ready relay;
+    - with 409, when the flat has no Portal route. The message says that the flat must be Public on Portal with a
+      ready relay;
+    - with 409, when the flat has a Portal route and no relay of the exposure has a canonical host name. The message
+      says that the Portal route has no host name that only this flat can hold, that an alias can pass to another
+      Portal user, and that the host therefore issues no access link. Every route is in this case today, whatever
+      its relays report, also before the first relay reports ([Current state](#current-state)). This refusal writes
+      no audit row, no flat event and no webhook event;
     - with 400, when the expiry is less than 1 minute or more than 90 days from now.
     The default expiry is 7 days. The expiry is a time. The host truncates it to whole seconds in UTC, because a
     credential holds seconds, before it checks the limits.
 51. The host makes the credential with `appauth.IssueCredential` from the identity of the entry, the canonical host name
     of the first relay of the exposure, the subject and the expiry, and the link with `appauth.CredentialRedeemURL`. A
-    link never names an alias. The response is `{"url": ..., "subject": ..., "host": ..., "expires_at": ...}`. The
+    link never names an alias, and the `PublicURL` of a relay is no proof of a canonical host name (rule 34). The Portal
+    provider has no such proof today and makes no credential ([Current state](#current-state)); the route, the console
+    form and the rest of this rule are in place for the answer of the provider. The response is
+    `{"url": ..., "subject": ..., "host": ..., "expires_at": ...}`. The
     console shows the link once, with a copy button and the text `Anyone who has this link can open <slug> as <subject>
     until <time>. It is not shown again.` `<time>` is the expiry in the date format of the console, the medium date and
     the short time of the locale of the browser. The console shows the link as text, never as a link that the browser
@@ -495,7 +525,7 @@ console issues the access links.
     line, MCP output or other API output holds them, and the console keeps no copy after the dialog closes.
 53. A link works on its host name only and for the identity and the token secret of the flat. These end it: its
     expiry; a new token secret (rules 41, 42 and 54); the removal of its subject from the allowlist, for as long as the
-    subject stays off the list. A change of the relay makes it fail on the new canonical host name, and it works again
+    subject stays off the list. A link names one host name: on another relay of the flat it fails, and it works again
     when its relay comes back. When the subject comes back on the
     allowlist, its earlier links work again, because a credential has no date. The docs say to run `flats signin
     revoke` to end them for good. A machine client can send the credential in `X-Portal-Access-Credential` instead of a
@@ -707,6 +737,13 @@ console issues the access links.
   file, also an agent that runs as the account of Flats, can make a session or a link for any subject on the allowlist
   without Flats. Decision 5 covers the surfaces of Flats only. `flats signin revoke` gives the identity a new token
   secret.
+- The host issues no access link today ([Current state](#current-state)), so a flat with `credential` sign-in stays
+  closed on Portal to everyone who holds no credential, until the operator requests `oidc` or turns sign-in off. The
+  gate still accepts a credential that the token secret of the identity signed for a host name of rule 34: one made
+  outside Flats from the identity file (the limit above), or a link on an alias from a development build of the
+  upgrade to the SDK v2.8 that issued such links. `flats signin revoke` ends them.
+- A session ends whenever the relay gives the alias a new epoch, which a clean host restart causes (rule 39 has the
+  exception). The visitor signs in again.
 - An access link cannot be revoked alone. Its subject is a label: whoever holds the link is that subject until the link
   expires, the subject leaves the allowlist, or the operator runs `flats signin revoke`. A subject that comes back on
   the allowlist makes its earlier links work again (rule 53).
@@ -776,9 +813,11 @@ step after the commit. No test needs the network.
   access at the next request after the change; a request that the old gate let in gets the 503 of rule 44 until the new
   gate is in place; sign-in off serves the handler box without a gate; an identity file without a token secret gets one
   and keeps its address (rule 36); a failed check writes the warning and the detail, and the gate still refuses a
-  visitor without a session; `PublicHosts` gives the canonical host names with a zero `Since`, the alias host names with
-  their `AliasSince`, and the host names of a relay that reports `connecting`; a session from before the `Since` of an
-  alias is refused, and a request for another host name gets 421; each endpoint path of rule 40 never reaches the flat,
+  visitor without a session; `PublicHosts` gives the alias host names with their `AliasEpoch`, or with their
+  `AliasSince` for a relay without an epoch, also for a relay that reports `connecting`, and never a `PublicURL`: a
+  relay that is ready with an equal `PublicURL` and `AliasURL` gives one entry, and a relay that failed and keeps
+  its `PublicURL` gives none; a session from before a change of the epoch or from before the `Since` of an alias is
+  refused, and a request for another host name gets 421; each endpoint path of rule 40 never reaches the flat,
   and another path under `/_portal/auth/` reaches it behind the gate; a reopen of the route without a setting keeps the
   gate; an open with a setting of a lower sequence keeps the gate of the higher one.
 - Open connections: a WebSocket that is open on the Portal route ends at step 3 of rule 20 when sign-in goes on, when
@@ -796,8 +835,8 @@ step after the commit. No test needs the network.
   route. A preview of the flat has no Portal route with sign-in on and Portal granted, and its private route serves no
   headers of rule 45.
 - Survival: the setting and the gate survive a redeploy, a rollback and a host restart (a new `Net` on the same folder
-  accepts a session of the canonical host name from before the restart); a rename keeps the setting and builds a gate
-  with the new identity.
+  accepts a session from before the restart when the relay reports the same alias epoch, and refuses it when the
+  epoch is new); a rename keeps the setting and builds a gate with the new identity.
 - Each request: the headers of rule 45 for `oidc` with an email entry, with a `sub:` entry, and for `credential`, and
   none without a sign-in; client copies of each header of rule 46, in mixed case, never reach flat code on the public
   route, the private route, a preview and the host operations of the docs worker; the docs worker sees `public` for a
@@ -818,12 +857,17 @@ step after the commit. No test needs the network.
   webhook event.
 - Access links: the route of rule 49 gives 403 to a loopback caller with and without the CLI header and to a remote
   caller, MCP has no tool for it, and the console issues the link; each refusal of rule 50 and each 400 of the body of
-  rule 49; the link has the form of `CredentialRedeemURL` for the canonical host name; the default and the limits of the
-  expiry, and its truncation to whole seconds; the link signs a visitor
-  in on its host name and not on another host name of the flat; a link of a subject that left the allowlist is refused,
-  and works again when the subject comes back; after `flats signin revoke` every session and every link is refused, the
-  host names stay, and a new link works; the credential in `X-Portal-Access-Credential` lets a request in; the link is
-  in no log line, flat event, audit row, webhook body or other output.
+  rule 49; the Portal provider refuses a link with the second 409 of rule 50 for a route before its first relay
+  report, for a relay that is ready with an equal `PublicURL` and `AliasURL`, and for a relay that failed and keeps
+  its `PublicURL`, and makes no credential; that refusal writes no audit row, no flat event and no webhook event,
+  and the first 409 keeps its message; the default and the limits of the expiry, and its truncation to whole
+  seconds, with a Portal backend of the test that answers with a link; the link is in no log line, flat event,
+  audit row, webhook body or other output. The tests of the gate make their credentials with
+  `appauth.IssueCredential`, because the host issues none: a credential signs a visitor in on its host name and not on
+  another host name of the flat; a credential of a subject that left the allowlist is refused, and works again when
+  the subject comes back; after `flats signin revoke` every session and every credential is refused, the host names
+  stay, and a new credential works; the credential in `X-Portal-Access-Credential` lets a request in. The form of
+  the link (`CredentialRedeemURL` for the canonical host name) has no test until a route has a canonical host name.
 - The CLI: each form of the synopsis, each usage error with exit status 2, the help text, and the message of rule 71
   for an older host.
 - The views: the route of rule 56 with its members and the binding of the client secret, and no value; `sign_in` in the
@@ -844,6 +888,37 @@ step after the commit. No test needs the network.
   route behind Portal sign-in as the exception to "Public is NOT access control" and stay within the size limit of
   their tests. The doc checks pass, and the generated references match their sources.
 
+## Current state
+
+The rules above are in the code, except the success path of the access links (rules 51 and 53). The status is
+`partly implemented` because an access link needs a canonical host name, and no Portal route has one:
+
+- Flats registers at a relay without Local TLS (the SDK calls this Keyless). Until the SDK v2.7.4, a relay gave such a
+  registration a canonical host name `<slug>-<address>.<relay>`, bound to the identity. The SDK v2.8 removed it. A
+  Keyless registration now has only the alias `<slug>.<relay>`, which the relay grants while no other identity holds
+  the name. `PublicURL` and `AliasURL` of a ready relay are equal, and no field of a relay status proves a canonical
+  host name. The SDK v2.8 ignores the canonical host name that a relay of v2.7.4 or older still returns.
+- So the Portal provider answers every request for an access link of a served route with the second 409 of rule 50,
+  and it makes no credential. The route of rule 49, its checks, the audit row, the events and the console form are
+  in the code and wait for a provider that can answer with a link. The console shows the message of the 409.
+- `credential` sign-in therefore lets nobody in who holds no credential (see "Known limits"). The host still accepts
+  and approves a `credential` setting. `oidc` works as the rules say, on the alias host name.
+
+The upgrade from the SDK v2.7.4 to v2.8 changes this for a host that used sign-in before:
+
+- A link from before the upgrade names a canonical host name. A relay of v2.8 does not route that name, and the gate
+  does not list it (rule 34), so the link opens nothing.
+- A session from before the upgrade carries no epoch. On a relay that gives epochs it ends at the upgrade, and the
+  visitor signs in again once.
+- The SDK v2.8 never asks a relay for the canonical host name as a fallback. When another identity holds the name of
+  the flat on a relay, that relay fails with a hostname conflict, and the flat has no alias there until the name is
+  free (rule 34 says how the alias comes back).
+- An `<slug>.alias` file in the Portal folder, in which older releases remembered the alias that they showed, is no
+  longer read or written.
+
 ## Open questions
 
-None.
+- How the access links come back. Two ways are known, and neither is designed: a registration with Local TLS, which
+  gives the identity a canonical host name on a relay that issues tenant certificates, or a credential of the SDK
+  that carries the epoch of its alias, so that a link on an alias ends when the alias changes hands. Until one is
+  decided, [Current state](#current-state) holds.

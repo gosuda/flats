@@ -520,15 +520,18 @@ Implementation notes that the provider docs do not repeat:
   saved to `portal/<slug>.relay`), so the flat's public URL survives discovery
   changes and restarts; the pin moves only when its relay fails permanently or
   has not been ready for 24 hours while another relay is.
-* **Portal hostnames.** Each relay gives a flat a canonical
-  `<slug>-<address>.<relay>` (a hash replaces slugs over 22 characters),
-  bound to its Portal identity, and a friendly `<slug>.<relay>` alias granted
-  only while no other identity holds that name. Flats shows the alias when
-  granted and the canonical URL otherwise, and remembers each alias it showed
-  in `portal/<slug>.alias`. When a ready relay no longer grants it, the status
-  detail and log warn that links to the alias can reach another service, until
-  the alias returns or the file is deleted. A renamed flat starts without
-  alias memory.
+* **Portal hostnames.** Flats registers at a relay without Local TLS, and
+  the relay grants the flat the alias `<slug>.<relay>` while no other Portal
+  identity holds that name. The alias is the only host name of the flat on
+  that relay: since Portal SDK v2.8 such a registration has no host name
+  bound to its identity. A relay that gave the name to another identity
+  rejects the flat with a hostname conflict, which the status detail and the
+  log report with the advice to rename the flat. The relay gives each new
+  hold of an alias an epoch, which ends the sign-in sessions of an earlier
+  hold; for a relay without epochs the SDK dates the hold instead
+  ([Portal sign-in](spec/portal-sign-in.md), rules 34 and 39). Releases
+  before the SDK v2.8 remembered the alias they showed in
+  `portal/<slug>.alias`; that file is no longer read or written.
 * **Portal sign-in.** [Portal sign-in](networking.md#portal-sign-in) puts the
   Portal URL of a flat behind the gate of the Portal SDK (`sdk/appauth`) and
   protects nothing else: not the private routes, previews, the console, MCP

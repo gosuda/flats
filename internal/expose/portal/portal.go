@@ -1,22 +1,22 @@
 // Package portal exposes public flats through Portal relays
 // (github.com/gosuda/portal-tunnel). Each served slug gets one Portal
-// exposure under a persisted identity named after the slug. Relays report a
-// canonical hostname bound to the identity address, which stays stable
-// across restarts: <slug>-<address>.<relay host>, or
-// <name hash>--<address>.<relay host> for slugs longer than 22 characters.
-// Relays also grant the friendly <slug>.<relay host> alias while no other
-// identity holds it; Flats shows that URL when granted, else the canonical
-// one, and warns when an alias it showed is no longer granted (see the
-// alias memory comment above aliasPath).
+// exposure under a persisted identity named after the slug. Flats registers
+// without Local TLS, and a relay then grants the <slug>.<relay host> alias
+// while no other identity holds that name. The alias is the only host name
+// of the route: since SDK v2.8 such a registration has no host name bound
+// to the identity address. A relay that gave the name to another identity
+// rejects the registration with a hostname conflict (ConflictHint). With
+// discovery on, the SDK keeps that relay out for 1 to 5 minutes. An explicit
+// relay then registers again, so its alias comes back after the name is
+// free. A relay that discovery chose registers again only when the selection
+// picks it again.
 package portal
 
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"net"
 	"net/http"
@@ -119,8 +119,8 @@ type Net struct {
 }
 
 // sdkLeaseTTL is the lease lifetime the Portal SDK requests and renews
-// (portal-tunnel v2.7.4 sdk/listener.go defaultLeaseTTL, the same as in
-// v2.6.3). Once SDK Close has returned, nothing renews the lease, so a relay
+// (portal-tunnel v2.8 sdk/listener.go defaultLeaseTTL, the same as in
+// v2.7.4). Once SDK Close has returned, nothing renews the lease, so a relay
 // that missed the unregister request drops it within this time.
 const sdkLeaseTTL = 2 * time.Minute
 
@@ -166,7 +166,6 @@ type entry struct {
 	primary string                     // discovered relay whose URL URL() keeps returning while it is ready
 	sticky  map[string]sdk.RelayStatus // terminal failures, kept after deselection
 	logged  map[string]string          // relayURL -> last logged state
-	aliases map[string]string          // relayURL -> alias URL last shown (see aliasPath)
 	// checkErr is why the background check of the oidc provider of the
 	// latest gate failed (rule 37), and checkGen numbers the builds whose
 	// check may report it.
@@ -419,7 +418,6 @@ func (n *Net) serve(ctx context.Context, slug string, h http.Handler, hidden boo
 	}
 	runCtx, cancel := context.WithCancel(n.ctx)
 	e.exp, e.ln, e.cancel, e.pinned = exp, newDrainListener(exp), cancel, pinned
-	e.aliases = n.loadAliases(slug)
 
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -771,9 +769,10 @@ func (n *Net) readyURLs(e *entry, sts []sdk.RelayStatus) []string {
 	return urls
 }
 
-// displayURL is the URL Flats shows for a relay: the friendly
-// <slug>.<relay host> alias when the relay granted it to this exposure,
-// else the identity-bound canonical URL. A default https port is dropped.
+// displayURL is the URL Flats shows for a relay: the <slug>.<relay host>
+// alias that the relay granted to this exposure. PublicURL is the same URL
+// for a ready relay (see the package comment). A default https port is
+// dropped.
 func displayURL(s sdk.RelayStatus) string {
 	raw := cmp.Or(s.AliasURL, s.PublicURL)
 	u, err := url.Parse(raw)
@@ -868,32 +867,19 @@ func (n *Net) watch(ctx context.Context, e *entry) {
 
 func (n *Net) observe(e *entry, sts ...sdk.RelayStatus) {
 	e.mu.Lock()
-	var aliases map[string]string
-	if n.record(e, sts) {
-		aliases = maps.Clone(e.aliases)
-	}
+	n.record(e, sts)
 	old, next := n.pinChange(e, sts, time.Now())
 	e.mu.Unlock()
-	if aliases != nil {
-		n.saveAliases(e.slug, aliases)
-	}
 	if next != "" {
 		n.repin(e, old, next)
 	}
 }
 
-// record tracks terminal failures and granted aliases and logs state
-// changes. It reports whether e.aliases changed. e.mu is held.
-func (n *Net) record(e *entry, sts []sdk.RelayStatus) (aliasesChanged bool) {
+// record tracks terminal failures and logs state changes. e.mu is held.
+func (n *Net) record(e *entry, sts []sdk.RelayStatus) {
 	for _, s := range sts {
 		if s.RelayURL == "" {
 			continue
-		}
-		if s.AliasURL != "" && isReady(s) {
-			if u := displayURL(s); e.aliases[s.RelayURL] != u {
-				e.aliases[s.RelayURL] = u
-				aliasesChanged = true
-			}
 		}
 		permanent := s.State == sdk.RelayFailed && (s.Failure == sdk.RelayFailureTerminal || s.Failure == sdk.RelayFailureMITM)
 		switch {
@@ -903,12 +889,8 @@ func (n *Net) record(e *entry, sts []sdk.RelayStatus) (aliasesChanged bool) {
 			delete(e.sticky, s.RelayURL)
 		}
 		state := string(s.State)
-		lost := lostAlias(e, s)
-		switch {
-		case s.Deselected:
+		if s.Deselected {
 			state = "deselected"
-		case lost != "":
-			state += " without " + lost
 		}
 		if e.logged[s.RelayURL] == state {
 			continue
@@ -921,82 +903,10 @@ func (n *Net) record(e *entry, sts []sdk.RelayStatus) (aliasesChanged bool) {
 			}
 		case s.State == sdk.RelayReady:
 			n.logf("portal: %s: ready at %s", e.slug, displayURL(s))
-			if lost != "" {
-				n.logf("portal: %s: %s is no longer granted to this flat; %s", e.slug, lost, aliasLostHint)
-			}
 		case s.State == sdk.RelayFailed:
 			n.logf("portal: %s: %s", e.slug, describeFailure(s))
 		}
 	}
-	return aliasesChanged
-}
-
-// Alias memory. A relay grants the friendly <slug>.<relay host> alias only
-// while no other Portal identity holds it, and the SDK falls back to the
-// canonical hostname without an error when another identity took it, for
-// example while this flat was offline. A link someone was given then opens
-// that other service. Flats therefore remembers the alias it last showed
-// for each relay in <Dir>/<slug>.alias and reports when a ready relay no
-// longer grants it. The warning stays while that relay lacks the alias;
-// deleting the file clears it.
-
-// aliasLostHint explains a lost alias.
-const aliasLostHint = "another Portal identity may hold that name now, so links to it can reach another service; share the current URL instead"
-
-// aliasPath returns <Dir>/<slug>.alias, or "" when slug is not a plain file
-// name (Serve already rejects such slugs through identityPath).
-func (n *Net) aliasPath(slug string) string {
-	if slug == "" || strings.Contains(slug, "..") || strings.ContainsAny(slug, `/\`) {
-		return ""
-	}
-	return filepath.Join(n.cfg.Dir, slug+".alias")
-}
-
-// loadAliases returns slug's remembered aliases (relayURL -> alias URL).
-func (n *Net) loadAliases(slug string) map[string]string {
-	var aliases map[string]string
-	path := n.aliasPath(slug)
-	if path == "" {
-		return map[string]string{}
-	}
-	b, err := os.ReadFile(path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		n.logf("portal: %s: read aliases: %v", slug, err)
-	default:
-		if err := json.Unmarshal(b, &aliases); err != nil {
-			n.logf("portal: %s: ignore unreadable alias file: %v", slug, err)
-			aliases = nil
-		}
-	}
-	if aliases == nil { // also a file holding JSON null
-		aliases = map[string]string{}
-	}
-	return aliases
-}
-
-func (n *Net) saveAliases(slug string, aliases map[string]string) {
-	path := n.aliasPath(slug)
-	if path == "" {
-		return
-	}
-	b, err := json.Marshal(aliases)
-	if err == nil {
-		err = writeFileAtomic(path, append(b, '\n'))
-	}
-	if err != nil {
-		n.logf("portal: %s: save aliases: %v", slug, err)
-	}
-}
-
-// lostAlias returns the alias Flats last showed for s's relay when s is
-// ready without it, else "". e.mu is held.
-func lostAlias(e *entry, s sdk.RelayStatus) string {
-	if !isReady(s) || s.AliasURL != "" {
-		return ""
-	}
-	return e.aliases[s.RelayURL]
 }
 
 func isReady(s sdk.RelayStatus) bool {
@@ -1201,12 +1111,6 @@ func (n *Net) hostInfo(e *entry) (core.HostInfo, bool) {
 	stopping := e.stopping
 	checkErr := e.checkErr
 	merged := maps.Clone(e.sticky)
-	var lost []string
-	for _, s := range live {
-		if a := lostAlias(e, s); a != "" {
-			lost = append(lost, a)
-		}
-	}
 	e.mu.Unlock()
 	for _, s := range live {
 		if s.Deselected {
@@ -1257,10 +1161,6 @@ func (n *Net) hostInfo(e *entry) (core.HostInfo, bool) {
 	}
 	if len(failed) > 0 {
 		parts = append(parts, "failed: "+strings.Join(failed, "; "))
-	}
-	if len(lost) > 0 {
-		slices.Sort(lost)
-		parts = append(parts, strings.Join(lost, ", ")+" no longer granted: "+aliasLostHint)
 	}
 	if hidden {
 		parts = append(parts, "unlisted")

@@ -1279,3 +1279,7 @@ Rules:
   `get_approval` shows its settings with the number of entries, never the
   entries. Only the console issues access links. No MCP output holds an
   allowlist entry, the client secret or an access link.
+* The host issues no access link today, because a Portal route has no host
+  name that only the flat can hold. A flat with `credential` sign-in is
+  closed to every visitor on its Portal URL until the operator requests
+  `oidc` or turns sign-in off.

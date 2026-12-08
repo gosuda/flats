@@ -23,7 +23,8 @@ const signInAbout = "Manages the Portal sign-in of a flat. With oidc, a visitor 
 	"echo, or from a pipe, and binds it to the issuer and the client ID; secret rm removes it. Neither needs an\n" +
 	"approval. revoke ends every sign-in session and every access link of the flat; its host names stay.\n\n" +
 	"The console issues the access links, on the Sign-in row of the Settings tab of the flat. This command cannot\n" +
-	"issue one."
+	"issue one. The host issues no access link today, because a Portal route has no host name that only the flat\n" +
+	"can hold. So credential sign-in lets no visitor in: use oidc."
 
 // stringsFlag collects each value of a repeated flag.
 type stringsFlag []string

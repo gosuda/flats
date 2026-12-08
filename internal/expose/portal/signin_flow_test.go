@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,8 +41,8 @@ import (
 // loopback listeners. A server flat runs in the process.
 
 const (
-	appHost = "app-0xabc.relay.test"
-	newHost = "new-0xdef.relay.test"
+	appHost = "app.relay.test"
+	newHost = "new.relay.test"
 )
 
 // flatRuntime runs server flats in the process: a page names its version and path, /headers lists the headers that
@@ -127,11 +128,33 @@ func (l *logLines) all() string {
 	return strings.Join(l.lines, "\n")
 }
 
+// linkNet is the provider manager with a Portal backend that answers the link route with a link, as a backend with a
+// canonical host name would (rule 51). The real backend refuses every link (docs/spec/portal-sign-in.md, "Current
+// state"), and the tests of what follows a link (rules 52 to 55, 67 and 68) need one: the link names the first host
+// name of the route. With real set, the backend of the host answers.
+type linkNet struct {
+	*provider.Manager
+	pn   *portal.Net
+	real atomic.Bool
+}
+
+func (l *linkNet) IssuePortalCredential(ctx context.Context, slug, subject string, expiresAt time.Time) (core.PortalCredential, error) {
+	if l.real.Load() {
+		return l.Manager.IssuePortalCredential(ctx, slug, subject, expiresAt)
+	}
+	hosts := l.pn.PortalHosts(slug)
+	if len(hosts) == 0 {
+		return core.PortalCredential{}, core.ErrNoPortalRoute
+	}
+	return l.pn.TestCredential(slug, hosts[0], subject, expiresAt)
+}
+
 type host struct {
 	dir   string
 	st    *store.Store
 	svc   *core.Service
 	mgr   *provider.Manager
+	links *linkNet
 	loop  *local.Net
 	pn    *portal.Net
 	px    *portal.TestExposures
@@ -168,12 +191,13 @@ func startHostWith(t *testing.T, dir string, edit func(*portal.Config)) *host {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := core.New(ctx, core.Config{DataDir: dir, Store: st, Private: loop, Lifecycle: mgr, Runtime: flatRuntime{}, DocsApp: docsApp(),
+	links := &linkNet{Manager: mgr, pn: pn}
+	svc, err := core.New(ctx, core.Config{DataDir: dir, Store: st, Private: loop, Lifecycle: links, Runtime: flatRuntime{}, DocsApp: docsApp(),
 		ConsoleURL: func() string { return "http://console.test" }, Logf: func(format string, args ...any) { t.Logf(format, args...); logs.logf(format, args...) }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &host{dir: dir, st: st, svc: svc, mgr: mgr, loop: loop, pn: pn, px: px, notes: &notes{}, logs: logs}
+	h := &host{dir: dir, st: st, svc: svc, mgr: mgr, links: links, loop: loop, pn: pn, px: px, notes: &notes{}, logs: logs}
 	svc.SetNotifier(h.notes)
 	var once sync.Once
 	h.stop = func() { once.Do(func() { svc.Close(); mgr.Close(); pn.Close(); loop.Close(); st.Close() }) }
@@ -387,7 +411,12 @@ func passesGateOfFile(t *testing.T, path, host, subject string, with func(*http.
 	if id.Name == "" {
 		id.Name = strings.TrimSuffix(filepath.Base(path), ".json")
 	}
-	g, err := appauth.New(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), id, appauth.Config{Provider: "credential", Allow: []string{subject}})
+	// The gate holds host under the epoch of a ReadyRelay, as the gate of the route does, so a session of the route
+	// fails here only for another identity or token secret.
+	hosts := func() []appauth.PublicHost {
+		return []appauth.PublicHost{{URL: "https://" + host, Epoch: portal.TestAliasEpoch}}
+	}
+	g, err := appauth.New(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), id, appauth.Config{Provider: "credential", Allow: []string{subject}, PublicHosts: hosts})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,7 +474,7 @@ func TestSignInOnThePortalRoute(t *testing.T) {
 		t.Fatal("a sign-in change registered the route again")
 	}
 
-	// Rule 51: the console issues a link for the canonical host name, 7 days by default.
+	// Rules 49 to 51: the console issues a link for the host name that the Portal backend names, 7 days by default.
 	l1, err := h.svc.IssueSignInLink(ctx, "app", " guest-7Qx ", time.Time{}, core.ViaConsole)
 	if err != nil {
 		t.Fatal(err)
@@ -656,11 +685,41 @@ func TestSignInLinkRefusals(t *testing.T) {
 		t.Fatalf("without a route = %v", err)
 	}
 	publicOnPortal(t, h, "app")
-	// A route whose relays report no canonical host name yet.
+	// A backend that names no host name for the route yet.
 	if _, err := h.svc.IssueSignInLink(ctx, "app", "guest", time.Time{}, core.ViaConsole); !errors.Is(err, core.ErrConflict) {
 		t.Fatalf("without a relay = %v", err)
 	}
+	// Rule 50, the second 409: the Portal backend of the host has no canonical host name for the route, before the
+	// first relay report and with a ready relay, so it makes no link and the refusal leaves no trace.
+	h.links.real.Store(true)
+	noLink := func(when string) {
+		t.Helper()
+		l, err := h.svc.IssueSignInLink(ctx, "app", "guest", time.Time{}, core.ViaConsole)
+		if !errors.Is(err, core.ErrConflict) || !strings.Contains(err.Error(), "no host name that only this flat can hold") || strings.Contains(err.Error(), "ready relay") || l != (core.SignInLink{}) {
+			t.Fatalf("%s = %v, %v", when, l, err)
+		}
+	}
+	noLink("before the first relay report")
 	h.px.Of(t, "app").SetRelays(portal.ReadyRelay("relay.test", appHost))
+	noLink("with a ready relay")
+	if rows := auditRows(t, h.dir, store.AuditSignInLink); len(rows) != 0 {
+		t.Fatalf("a refused link wrote %d audit rows", len(rows))
+	}
+	events, err := h.svc.Events(ctx, "app", "", 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range events {
+		if strings.Contains(e.Message, "access link") {
+			t.Fatalf("a refused link wrote the flat event %q", e.Message)
+		}
+	}
+	for _, p := range h.notes.signIn() {
+		if p.Operation == "issue_signin_link" {
+			t.Fatalf("a refused link sent the webhook event %+v", p)
+		}
+	}
+	h.links.real.Store(false)
 	now := time.Now()
 	for _, exp := range []time.Time{now.Add(30 * time.Second), now.Add(91 * 24 * time.Hour)} {
 		if _, err := h.svc.IssueSignInLink(ctx, "app", "guest", exp, core.ViaConsole); !errors.Is(err, core.ErrInvalid) {
@@ -1262,7 +1321,9 @@ func TestSignInRenameAndDeletion(t *testing.T) {
 	wantRedirect(exp1.Addr())
 	wantPage(t, v2, "/", "v1 /")
 
-	// After a restart: the redirect has no gate, and the session of the new host name survives.
+	// After a restart: the redirect has no gate. The session of the new host name survives, because the relay of the
+	// test reports the alias under the same epoch (a real relay does so only for a host that registers again within
+	// the time of its lease, rule 39).
 	h.stop()
 	h = startHost(t, dir)
 	r1 := h.px.Of(t, "app")
