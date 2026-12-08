@@ -560,6 +560,8 @@ function plainFormat(f) {
 // The bytes a Public capture may need on its own: the Public share less
 // what the snapshot cache may hold (TECH 13).
 const PUBLIC_CAPTURE_LIMIT = (256 - 64) * 1024 * 1024;
+// No test has a connection refuse more watches than this.
+const REFUSALS_MAX = 16;
 
 export class FakeServer {
   // me is the identity the route verified; null is a route without one,
@@ -746,10 +748,15 @@ export class FakeServer {
   // #watch answers a watch with a snapshot of the tab, or of the first tab
   // when that one is gone. A Public connection gets tab_refused for a tab
   // in refusedTabs instead, and goes on watching the tab it watched
-  // before, as on the host (TECH 12.2).
+  // before, as on the host (TECH 12.2). A page that asks again for a
+  // refused tab by itself does so within the answer, frame after frame,
+  // and the test would never end; past REFUSALS_MAX on one connection the
+  // watch throws instead, and the test fails with that error.
   #watch(ws, m) {
     const t = this.tab(m.tab) ?? this.tabs[0];
     if (this.access === 'public' && this.refusedTabs.has(t.id)) {
+      ws.refusals = (ws.refusals ?? 0) + 1;
+      if (ws.refusals > REFUSALS_MAX) throw new Error(`the page asked for a refused tab ${ws.refusals} times on one connection`);
       ws.recv({ type: 'tab_refused', generation: m.generation, tab: t.id, code: 'sheet_capacity', limit: 'public_capture', max: PUBLIC_CAPTURE_LIMIT });
       return;
     }
