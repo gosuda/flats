@@ -140,6 +140,12 @@ func TestShow(t *testing.T) {
 		{NumberValue(0), ContentNumber, `{"kind":"date","pattern":"yyyy-mm-dd"}`, "1899-12-30"},
 		{NumberValue(lastDateDay + 0.5), ContentNumber, `{"kind":"datetime","date":"m/d/yyyy","time":"h:mm AM/PM"}`, "12/31/9999 12:00 PM"},
 		{NumberValue(lastDateDay + 1), ContentNumber, `{"kind":"date","pattern":"yyyy-mm-dd"}`, "2958466"},
+		// A number whose day rounds, to the second, past the last date
+		// shows in General too, under a time format as well.
+		{NumberValue(2958465.999999999), ContentNumber, `{"kind":"date","pattern":"yyyy-mm-dd"}`, "2958466"},
+		{NumberValue(lastDateDay + 86399.6/86400), ContentNumber, `{"kind":"datetime","date":"yyyy-mm-dd","time":"hh:mm:ss"}`, "2958465.99999537"},
+		{NumberValue(lastDateDay + 86399.6/86400), ContentNumber, `{"kind":"time","pattern":"hh:mm:ss"}`, "2958465.99999537"},
+		{NumberValue(lastDateDay + 86399.4/86400), ContentNumber, `{"kind":"datetime","date":"yyyy-mm-dd","time":"hh:mm:ss"}`, "9999-12-31 23:59:59"},
 		{NumberValue(1e300), ContentNumber, `{"kind":"time","pattern":"hh:mm:ss"}`, "1E+300"},
 		{NumberValue(0.999999), ContentNumber, `{"kind":"datetime","date":"yyyy-mm-dd","time":"hh:mm:ss"}`, "1899-12-31 00:00:00"},
 	}
@@ -168,7 +174,7 @@ type csvCase struct {
 	want string
 }
 
-// TestCSVFields holds the field cases E-01 to E-132 that one cell decides.
+// TestCSVFields holds the field cases E-01 to E-135 that one cell decides.
 // The rows that name a formula or a typed entry get their value from the
 // engine. A field is written from the value, never from the shown text.
 func TestCSVFields(t *testing.T) {
@@ -324,6 +330,14 @@ func TestCSVFields(t *testing.T) {
 	calculated("E-132", "=-0", "", "0")
 	// NumberValue keeps one zero, so a value of negative zero is made here.
 	cases = append(cases, csvCase{"E-132 negative zero", Value{kind: KindNumber, num: math.Copysign(0, -1)}, ContentNumber, NumberFormat{}, "0"})
+	// E-133 to E-135: a number whose day rounds, to the second, past the
+	// last date is written as the number Show draws, and one that stays on
+	// the last date as a date.
+	ymdhms := `{"kind":"datetime","date":"yyyy-mm-dd","time":"hh:mm:ss"}`
+	calculated("E-133", "=DATE(9999,12,31)+0.999999999", `{"kind":"date","pattern":"yyyy-mm-dd"}`, "2958466")
+	calculated("E-134", "=DATE(9999,12,31)+TIME(23,59,59)+0.6/86400", `{"kind":"time","pattern":"hh:mm:ss"}`, "2958465.99999537")
+	calculated("E-134 datetime", "=DATE(9999,12,31)+TIME(23,59,59)+0.6/86400", ymdhms, "2958465.99999537")
+	calculated("E-135", "=DATE(9999,12,31)+TIME(23,59,59)+0.4/86400", ymdhms, "9999-12-31 23:59:59.400")
 
 	// The bounds of the plain form, and the exponent form beyond them, with
 	// the digits rounded half away from zero and no zeros at the end.
@@ -396,6 +410,46 @@ func TestCSVFields(t *testing.T) {
 		if allocs := testing.AllocsPerRun(5, func() { AppendCSVField(row[:0], c.v, c.kind, c.nf) }); allocs != 0 {
 			t.Errorf("%s: the field allocates %v times", c.id, allocs)
 		}
+	}
+}
+
+// TestLastDateRounding walks every number in the last 1e-5 of a day before
+// day 2,958,466 under each date and time format. No shown text and no CSV
+// field has a year after 9999, and the field is in ISO 8601 form exactly
+// when Show draws a date or a time rather than the General number.
+func TestLastDateRounding(t *testing.T) {
+	formats := []struct {
+		kind ContentKind
+		nf   NumberFormat
+	}{
+		{ContentNumber, NumberFormat{Kind: NumberDate, Date: DateISO}},
+		{ContentNumber, NumberFormat{Kind: NumberTime, Time: TimeHMS}},
+		{ContentNumber, NumberFormat{Kind: NumberDateTime, Date: DateMDY, Time: TimeAMPM}},
+		{ContentDate, NumberFormat{}},
+		{ContentTime, NumberFormat{}},
+		{ContentDateTime, NumberFormat{}},
+	}
+	drawn, general := 0, 0
+	for x := math.Nextafter(lastDateDay+1, 0); x > lastDateDay+1-1e-5; x = math.Nextafter(x, 0) {
+		for _, f := range formats {
+			v := NumberValue(x)
+			show, field := Show(v, f.kind, f.nf), string(AppendCSVField(nil, v, f.kind, f.nf))
+			if strings.Contains(show, "10000") || strings.Contains(field, "10000") {
+				t.Fatalf("%v under %+v of kind %d: shows %q and is written as %q, a year after 9999", x, f.nf, f.kind, show, field)
+			}
+			date := show != string(appendGeneral(nil, x))
+			if iso := strings.ContainsAny(field, "-:"); iso != date {
+				t.Fatalf("%v under %+v of kind %d: shows %q but is written as %q", x, f.nf, f.kind, show, field)
+			}
+			if date {
+				drawn++
+			} else {
+				general++
+			}
+		}
+	}
+	if drawn == 0 || general == 0 {
+		t.Fatalf("%d numbers drawn as dates and %d in General: the walk does not cross the last date", drawn, general)
 	}
 }
 

@@ -1,7 +1,7 @@
 # Sheet export fixture
 
 One tab and the exact bytes of its CSV export (spec rule 60, technical
-design section 22.2, cases E-01 to E-132; E-86, the byte order mark, is a property of the
+design section 22.2, cases E-01 to E-135; E-86, the byte order mark, is a property of the
 file and has no cell).
 
 | File | Holds |
@@ -21,7 +21,10 @@ as typed and even ones the same value as a formula calculates it. The row
 between E-83 and E-84 is blank. The two rows named `errors` show the
 errors a formula can give that E-78 does not hold. E-85 is the number in
 column D, which is 40 pixels wide: the grid shows `####` there and the
-export shows the full text.
+export shows the full text. E-133 to E-135 are numbers at the end of the
+last date, 9999-12-31, under date and time formats: E-134 holds two cells,
+a time format in B and a date and time format in C, and E-135 is the one
+of the three that stays a date.
 
 The expected bytes were not written by the Go engine. They were computed
 with `check_reference.py`, the independent checker of the reference table

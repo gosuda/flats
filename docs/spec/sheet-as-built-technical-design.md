@@ -1628,7 +1628,7 @@ row of this table has rows in the reference table of section 9.6.
 
 | Area | S1 behavior |
 |---|---|
-| Dates | Day 2 is 1900-01-01. There is no 1900-02-29, so serials before 1900-03-01 match Google Sheets and differ from Excel by one. `DATE` adds 1900 to a year under 1900. A date before day 0 is `#NUM!`. The last date is 9999-12-31, day 2,958,465: `DATE`, `EDATE` and `EOMONTH` give `#NUM!` for a later result, and every function of the date and time group gives `#NUM!` for a date or time argument before day 0 or of day 2,958,466 or later, `DAYS` included. Arithmetic on a date is no date function, so `=DATE(9999,12,31)+1` is 2958466. |
+| Dates | Day 2 is 1900-01-01. There is no 1900-02-29, so serials before 1900-03-01 match Google Sheets and differ from Excel by one. `DATE` adds 1900 to a year under 1900. A date before day 0 is `#NUM!`. The last date is 9999-12-31, day 2,958,465: `DATE`, `EDATE` and `EOMONTH` give `#NUM!` for a later result, and every function of the date and time group gives `#NUM!` for a date or time argument before day 0 or of day 2,958,466 or later, `DAYS` included. Arithmetic on a date is no date function, so `=DATE(9999,12,31)+1` is 2958466, which a date or time format shows in General (section 9.5). |
 | Text length and positions | `LEN`, `LEFT`, `RIGHT`, `MID`, `FIND`, `SEARCH`, `REPLACE` count code points. Excel counts UTF-16 units. |
 | `CEILING`, `FLOOR` | Significance is optional and defaults to 1. Both follow the common programs for every sign: `CEILING(-2.5,-2)` is -4 and `FLOOR(-2.5,-2)` is -2, `CEILING(-2.5,2)` is -2 and `FLOOR(-2.5,2)` is -4. A positive number with a negative significance is `#NUM!`. `CEILING` with a significance of 0 is 0, and `FLOOR` with a significance of 0 is `#DIV/0!`. |
 | `ROUND`, `ROUNDUP`, `ROUNDDOWN`, `TRUNC` | Work on the number rounded to 15 significant digits, half away from zero. Digits default to 0. |
@@ -1683,8 +1683,14 @@ text is its formula, so it is not in this case.
 then to the format's decimals, half away from zero. General shows up to 15
 significant digits and switches to `1.23457E+15` style for a number that
 needs more than 15 digits before the decimal point or more than 9 zeros
-after it. A date or time format on a negative number shows the number in
-General. `Show` does not know column widths. The client replaces a number
+after it. A date or time format shows a number in General when the number
+is negative, or when its day, after the rounding to 15 significant digits
+and to the second, comes after 9999-12-31 (day 2,958,465). This holds for a
+time format too, so `=DATE(9999,12,31)+TIME(23,59,59)+0.6/86400` under
+`hh:mm:ss` shows `2958465.99999537`, not `00:00:00`. `TEXT` with a date or
+time pattern follows the same rule. `Show` and `AppendCSVField` make this
+test with one function, `drawsDate` (section 9.5). `Show` does not know
+column widths. The client replaces a number
 that does not fit by `####`, and a CSV export writes the value under rule
 60, not the text `Show` draws.
 
@@ -1710,7 +1716,11 @@ and its number format. It never reads the shown text:
    whole day writes `00:00:00`, midnight, the time of day that `Show` draws
    in the cell's own time pattern. A date whose value has a fraction of a day, and a value of a
    whole day or more under a time format, are written as a date with
-   time.
+   time. A number that `Show` draws in General under such a pattern,
+   because it is negative or its day rounds past 9999-12-31 (section
+   9.5), is written as in step 3. A number whose rounding to the second
+   stays on 9999-12-31 or earlier also stays there when it is rounded to
+   the millisecond, so no field has a year after 9999.
 3. Any other number is rounded to 15 significant digits, as `Show`
    rounds a number, and written with those digits and no zeros at the end.
    The digits are counted after the rounding, so `999999999999999.9` is
@@ -1740,7 +1750,7 @@ The contract of rule 12 is a set of JSON Lines files in
 `lookup.jsonl` and `date.jsonl` for the seven function groups, and
 `operators.jsonl` for the grammar, coercion, error, reference, number
 format and CSV rows of sections 9.2 to 9.5, and `typed.jsonl` for typed
-entry (section 9.5). The table has 2,603 cases after this change: the 2,521 of PR #248 and 82 new ones. Typed entry into a cell that already has a number format (rule 5) cannot be stated in a typed row and is covered by an engine test of section 22.1. `README.md` in that
+entry (section 9.5). The table has 2,609 cases after this change: the 2,521 of PR #248 and 88 new ones. Typed entry into a cell that already has a number format (rule 5) cannot be stated in a typed row and is covered by an engine test of section 22.1. `README.md` in that
 directory describes the files and lists, under "Chosen behaviors", every
 case where the common programs differ or are silent and the result this
 contract fixes, with its row ids.
@@ -4911,6 +4921,7 @@ browser suite.
 | E-121 to E-126 | E-121 `=1/3`, written as `0.333333333333333`; E-122 `=0.1+0.2`, written as `0.3`; E-123 `=VALUE("1234567890123456")`, written as `1.23456789012346E+15`; E-124 `=10^-10`, written as `0.0000000001`; E-125 `=10^-11`, written as `1E-11`; E-126 a positive percent and a positive currency amount in two cells, written as `0.125` and `1234.5`. |
 | E-127 | Text `1234567890123456` that typed entry kept as text, written without an apostrophe. |
 | E-128 to E-132 | E-128 `=12345678901234567890`, written as `1.23456789012346E+19`; E-129 `=LOG10(1000)`, written as `3`; E-130 `=DATE(2026,3,15)+0.75` under a date format, written as `2026-03-15 18:00:00`; E-131 `=1.5` under a time format, written as `1899-12-31 12:00:00`; E-132 `=-0`, negative zero, written as `0`. |
+| E-133 to E-135 | E-133 `=DATE(9999,12,31)+0.999999999` under `yyyy-mm-dd`, written as `2958466`; E-134 `=DATE(9999,12,31)+TIME(23,59,59)+0.6/86400` under `hh:mm:ss` and under a date and time format, in two cells, each written as `2958465.99999537`, because its day rounds past 9999-12-31 and `Show` draws it in General; E-135 `=DATE(9999,12,31)+TIME(23,59,59)+0.4/86400` under a date and time format, written as `9999-12-31 23:59:59.400`. |
 
 `TestExportBytes` compares the engine's output with `expected.csv`. The
 browser suite downloads the tab, the CLI test writes it, and
@@ -5026,7 +5037,7 @@ digest, cache state, network conditions and raw samples as JSON.
 | Calculation date | `TestCalculationDate` with an injected clock. On the offsite budget with one `TODAY` formula an open connection shows the new value within 60 seconds. On the reference sheet the pass starts within 60 seconds and one delta brings the new values together. A paged read begun before returns the old date on every page. A revision closed before shows the old value, also after a rollback to it on a later day and after a restart (C-02). |
 | Limits | L-01 to L-20, with the stated outcome of each: a refusal, `#VALUE!` or `#LIMIT!`. `scripts/sheet-perf/isolation.mjs` requests another flat once per 100 ms while the `limits` fixture is refused a write, recalculated by an edit, loaded after a restart, rolled back, moved to a new date, viewed as a revision and downloaded as CSV. Every answer arrives within 1 second and every read of the sheet is whole or refused. |
 | Durability | Crash tests of section 22.3 with a kill right after the ack. |
-| Export | E-01 to E-132 and the manual open protocol. |
+| Export | E-01 to E-135 and the manual open protocol. |
 | Accessibility | `scripts/sheet-e2e/a11y.md`, a manual VoiceOver protocol on Safari and Chrome with the steps of the criterion, plus node tests of labels and roles. |
 | Reconnection | `scripts/sheet-e2e/reconnect.mjs` cuts before and after commit, delta and ack. One effect per action. |
 | Recovery | `TestRecoverEveryTab` views and restores each tab of a retained revision. `TestRollbackAtFullQuota`. |

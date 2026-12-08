@@ -400,8 +400,11 @@ A typical flow:
       does for a year of 10000 or more and
       [`DAYS`](https://support.microsoft.com/en-us/excel/functions/days-function)
       for a date outside the valid range. So does a date before day 0. Arithmetic on a date is no date function:
-      `=DATE(9999,12,31)+1` is the number 2958466, and a date format shows
-      it in General.
+      `=DATE(9999,12,31)+1` is the number 2958466, and a date or time
+      format shows it in General. Such a format also shows in General a
+      number that would round, to the second, past 9999-12-31 23:59:59,
+      such as `=DATE(9999,12,31)+TIME(23,59,59)+0.6/86400`. `TEXT` with a
+      date or time pattern gives the General text of such a number.
     - `TEXT` takes the patterns that the number formats of rule 6 can
       express.
     - `TODAY` gives the calculation date of the state it is calculated in
@@ -1019,7 +1022,10 @@ unchanged.
       whole day or more under a time format, are written as a date with
       time. Spreadsheet programs read
       these forms in every region, but they read a field such as
-      `3/4/2026` by the date order of their own region.
+      `3/4/2026` by the date order of their own region. A number that its
+      date or time format shows in General is written as a number, as the
+      bullet above says. Such a number is negative, or past the last date
+      of rule 12, or rounds past it.
     - It writes text as it is, a boolean as `TRUE` or `FALSE`, an error as
       its text, such as `#N/A`, and a blank value as an empty field.
     - A CSV file keeps no formats and no kinds. An amount, a percent and a
@@ -1093,7 +1099,7 @@ reference data generator and the measurement scripts.
 | Calculation date | With the host's date moved forward: on a small sheet (the offsite budget of the typical flow with one `TODAY` formula) an open screen shows the new value within a minute; on the reference sheet the recalculation starts within a minute and the new values appear together when it has ended; a read begun before the change returns the old date on every page; and a revision closed before it still shows the old value. |
 | Limits | Each limit of rule 9 has its stated outcome. A write over a stored limit (tabs, rows, columns, filled cells, formulas, characters of a cell or a formula, nesting, cells read by one formula and by all formulas, typed text, bytes of a call) is refused whole with the limit's name. A text value inside a calculation that would pass 32,767 characters gives `#VALUE!` and the write is accepted. A state whose formulas calculate more text than it may hold is accepted and calculated in limited mode, with `#LIMIT!` exactly where rule 9 puts it, the same on every screen and through `get_sheet`; this is checked for a write that causes it and for a sheet that passes the limit only from a new calculation date on, and every result shows again after an edit brings the total back under the limit. While the host refuses a write, runs the longest recalculation the limits allow, with or without an edit starting it, or produces the largest CSV download, it answers other flats' requests within 1 second, and no reader of the sheet gets partly calculated values. |
 | Durability | An edit shown as Saved is present, with the values that follow from it, after the host process is killed and restarted. |
-| Export | A fixed list of cells, set by the technical design, covers every case of rule 60: each dangerous first character, the full-width ones included, with and without leading spaces, in text typed and text calculated by a formula; negative numbers under every number format, a currency symbol made of letters included, which export as plain numbers; numbers that need an exponent or 15 significant digits, a number whose last bit differs from its 15-digit value, and negative zero; dates, times and dates with time under every date and time format, with and without a fraction of a second, which export in ISO 8601 form; text that holds a semicolon followed by `=`, quotes, commas and line breaks. It exports to the exact expected CSV bytes, and that file, opened in each supported way of rule 60, shows no calculated field. |
+| Export | A fixed list of cells, set by the technical design, covers every case of rule 60: each dangerous first character, the full-width ones included, with and without leading spaces, in text typed and text calculated by a formula; negative numbers under every number format, a currency symbol made of letters included, which export as plain numbers; numbers that need an exponent or 15 significant digits, a number whose last bit differs from its 15-digit value, and negative zero; dates, times and dates with time under every date and time format, with and without a fraction of a second, which export in ISO 8601 form; a number under a date or time format that rounds past 9999-12-31 23:59:59, which exports as a number; text that holds a semicolon followed by `=`, quotes, commas and line breaks. It exports to the exact expected CSV bytes, and that file, opened in each supported way of rule 60, shows no calculated field. |
 | Accessibility | With VoiceOver on Safari and on Chrome, a person moves through the large tab, hears each cell's address and content, edits a formula, switches tabs and hears a refused edit and the save status (rule 20b). |
 | Reconnection | After disconnecting and reconnecting, each unconfirmed edit applies exactly once. |
 | Recovery | Every tab of a retained revision can be viewed and restored. Rollback succeeds with the disk quota full. |

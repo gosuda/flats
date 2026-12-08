@@ -14,15 +14,15 @@ changing an expected value to match the engine.
 | `statistics.jsonl` | 212 | the 14 statistics functions |
 | `conditional.jsonl` | 207 | the 8 conditional totals |
 | `logic.jsonl` | 247 | the 18 logic functions |
-| `text.jsonl` | 409 | the 19 text functions |
+| `text.jsonl` | 411 | the 19 text functions |
 | `lookup.jsonl` | 245 | the 10 lookup functions |
 | `date.jsonl` | 309 | the 14 date and time functions |
-| `operators.jsonl` | 524 | grammar, comparisons, coercion, errors, references, number formats and shown text, CSV fields, the 32,767-character rule, other tabs |
+| `operators.jsonl` | 528 | grammar, comparisons, coercion, errors, references, number formats and shown text, CSV fields, the 32,767-character rule, other tabs |
 | `typed.jsonl` | 79 | typed entry (rule 5) |
 | `check_reference.py` | | the independent checker |
 
-2,524 rows in the eight formula files, 2,603 with `typed.jsonl`:
-1,092 normal, 314 boundary, 494 error and
+2,530 rows in the eight formula files, 2,609 with `typed.jsonl`:
+1,092 normal, 320 boundary, 494 error and
 703 coercion cases. Every function of rule 12 has at least 8
 rows, among them a normal case, an error case and a call with a wrong
 number of arguments.
@@ -34,8 +34,8 @@ text (241 to 348), CSV fields (349 to 414), the length limit on calculated
 text (415 to 427), and from 428 on other tabs, formulas in other cells and
 the grammar, error order, blank value, case folding and formula object
 cases added later. From 490 on: the text order in the comparisons and criteria (490 to 514), the
-full-width guard of rule 60 (515 to 520), the last date (521, 522), 15-digit text in arithmetic (523)
-and a sum near zero (524).
+full-width guard of rule 60 (515 to 520), the last date (521, 522), 15-digit text in arithmetic (523),
+a sum near zero (524) and numbers that round to the second past the last date (525 to 528).
 
 Each file is UTF-8 without a byte order mark, one JSON object per line,
 lines end with a line feed. `typed.jsonl` has its own fields, see below. Ids are stable: new rows are added at the end
@@ -205,6 +205,11 @@ the Go engine shares no code with it.
    "Revision of 2026-11-19" below and was checked against the design before
    its rows were changed. The 82 new rows were written by hand from the
    design, and the checker agreed with every one of them on the first run.
+12. The rows on a number whose day rounds, to the second, past the last
+   date (`operators-525` to `operators-528`, `text-047`, `text-048`) were
+   added after the engine existed. The engine and the checker both drew
+   such a number as 10000-01-01 under a date pattern and as 00:00:00 under
+   a time pattern, and both were corrected with the rows.
 
 The table and the checker have the same author. The checker catches slips
 of arithmetic, counting, rounding and formatting. It does not catch a
@@ -236,7 +241,7 @@ one means changing its rows and the checker together.
 | Text in a position that takes a boolean is `#VALUE!` unless it reads `TRUE` or `FALSE`, capitals aside. Numeric text there is `#VALUE!`. In a range such text is passed over. | Sheets not confirmed | `if-018` to `if-020`, `ifs-014`, `ifs-015`, `not-010` to `not-012`, `and-015` to `and-017`, `or-014`, `or-015`, `xor-013`, `xor-014`, `vlookup-031` to `vlookup-033`, `hlookup-027` to `hlookup-029`, `textjoin-023` to `textjoin-025`, `if-008`, `and-009`, `not-007`, `or-008`, `xor-008`, `ifs-009` |
 | Empty text is no number: `=""+1` and `VALUE("")` are `#VALUE!`. `VALUE` of a boolean is `#VALUE!`. | Sheets (1 and 0) | `operators-104`, `value-020`, `value-024` |
 | `TEXT` returns text that is no number unchanged, reads numeric text and a boolean (as 1 or 0) as numbers, and coerces a pattern that is no text to text. The pattern is checked first, and a pattern outside rule 6 is `#VALUE!` for any value. | Excel on a boolean value and on an empty pattern | `text-035` to `text-042` |
-| `TEXT` with a date or time pattern on a negative number gives the General text, as the number format does. | Excel (`#VALUE!`) | `text-043`, `text-044` |
+| `TEXT` with a date or time pattern on a negative number, or on a number whose day rounds to the second past 9999-12-31, gives the General text, as the number format does. | Excel on a negative number (`#VALUE!`); not confirmed past the last date | `text-043`, `text-044`, `text-047`, `text-048` |
 | `TEXT` accepts a currency prefix before `0` forms and before `#,##0` forms. | neither in effect | `text-045`, `text-046`, `text-009`, `text-012` |
 | Invalid numeric arguments of text functions (a negative count, a start under 1 or past the end, a place number under 1) are `#VALUE!`, as Excel documents. | Sheets may give `#NUM!`, not confirmed | `find-007`, `find-008`, `find-024`, `left-005`, `mid-006`, `mid-007`, `mid-020`, `replace-007`, `replace-008`, `replace-022`, `rept-005`, `right-005`, `search-009`, `search-010`, `search-024`, `substitute-008`, `substitute-026` |
 | `FIND("","")` is 1. | neither | `find-015` |
@@ -273,13 +278,13 @@ one means changing its rows and the checker together.
 | Typed entry: commas set no format, `1e6` is a number, and `007` is the number 7. | both set a Number format for commas | `typed-005`, `typed-003`, `typed-009`, `value-005` |
 | Text order (rule 22, section 9.3): `<`, `<=`, `>`, `>=`, text criteria and the sorted approximate match order two texts by `CompareText`: digits, then the ASCII punctuation in the listed order, then the letters, then other code points by value, with apostrophes and hyphens skipped in the first pass; then the text with fewer apostrophes and hyphens comes first; then code point order. `=` is still equality apart from capitals. | neither in effect; the apostrophe and non-ASCII order is open question 4 of the spec | `operators-490` to `operators-514`, `countif-046` to `countif-052`, `match-047` to `match-050` |
 | Typed entry (rule 5, section 9.5): a whole number of more than 15 digits, before any `%`, stays text. Leading zeros and zeros after the decimal point do not count. `VALUE`, criteria and arithmetic still read such text as a number. | Excel (15 digits kept, the rest zeroed) | `typed-070` to `typed-075` are text; `typed-076` to `typed-079` are numbers (`typed-079` is the 15-digit boundary); `value-025` to `value-032`, `operators-523`, `countif-053` |
-| The last date is 9999-12-31 (rule 12): a date function whose result is after it, or whose argument is after it or before day 0, gives `#NUM!`. Arithmetic on a date is a number, and a date format shows a number past the last date in General. | neither in effect, except that `DATE` and `DAYS` agree with Excel; the date format rule is not confirmed | `date-042`, `date-043`, `edate-023`, `eomonth-022`, `year-017`, `year-018`, `weekday-027`, `hour-016`, `days-020`, `days-021`; `date-044`, `edate-024`, `eomonth-023`, `weekday-028`, `hour-017`, `days-022` as the boundary that is still valid; `operators-521`, `operators-522` |
+| The last date is 9999-12-31 (rule 12): a date function whose result is after it, or whose argument is after it or before day 0, gives `#NUM!`. Arithmetic on a date is a number, and a date or time format shows in General a number past the last date or one whose day rounds to the second past it. | neither in effect, except that `DATE` and `DAYS` agree with Excel; the date format rule is not confirmed | `date-042`, `date-043`, `edate-023`, `eomonth-022`, `year-017`, `year-018`, `weekday-027`, `hour-016`, `days-020`, `days-021`; `date-044`, `edate-024`, `eomonth-023`, `weekday-028`, `hour-017`, `days-022` as the boundary that is still valid; `operators-521`, `operators-522`; `operators-525` to `operators-528` |
 | The CSV field of a cell (rule 60, section 9.5) is computed from its value, content kind and number format, not from the shown text: a number is rounded to 15 significant digits, half away from zero, as `Show` rounds it, and written plain up to 15 digits before the point and 9 zeros after it, otherwise with an exponent; negative zero is `0`. | Excel (shown text) and the earlier rules (17 digits, shown text) | the rows listed under "Revision of 2026-11-19" and "Revision of 2026-11-19: 15 significant digits" |
-| A date, time or date and time value under a date or time pattern is written in ISO 8601 form, rounded to the millisecond. A time that carries to a whole day is `00:00:00`, and a value of a whole day or more under a time format is a date with time (rule 60, spec open question 5). | neither; the earlier rule shows the pattern | the rows listed under "Revision of 2026-11-19" |
+| A date, time or date and time value under a date or time pattern is written in ISO 8601 form, rounded to the millisecond. A time that carries to a whole day is `00:00:00`, and a value of a whole day or more under a time format is a date with time (rule 60, spec open question 5). A number that its date or time format shows in General, such as a negative number or one past the last date, is written as a number. | neither; the earlier rule shows the pattern | the rows listed under "Revision of 2026-11-19" |
 | A text whose first character, after leading spaces, is `=`, `+`, `-`, `@`, a tab, a carriage return, a line feed or one of the full-width `＝`, `＋`, `－`, `＠` gets an apostrophe in the CSV field, also a text that reads as a number, such as `-5` from a formula. A number never does. | Excel (no apostrophe; the full-width signs are not in its list) | `operators-364` to `operators-370`, `operators-379`, `operators-404`, `text-010`, `text-014`, `text-043`, `text-044`; `operators-515` to `operators-520` |
 | `LOG10` of a power of ten is the exact logarithm (`math.log10` of the checker), so its value is `3`, not `2.9999999999999996`; `LOG` with base 10 is the same. Its CSV field is `3`, the 15 significant digits of either double. | neither | `log10-001`, `log10-002`, `log-005` |
 | Addition and subtraction give the double result, so `=1.333+1.225-1.333-1.225` is `-2.220446049250313e-16`, which is `-2.22044604925031E-16` in CSV at 15 significant digits and shows `-2.22045E-16` (rule 11). | Excel (0) | `operators-524` |
-| A date format on a number past the last date shows it in General, and its CSV field is the plain number. | not confirmed | `operators-522` |
+| A date or time format on a number past the last date, or on one whose day rounds to the second past it, shows the number in General, and its CSV field is the plain number. | not confirmed | `operators-522`, `operators-525` to `operators-528` |
 
 ### Revision of 2026-11-19
 
@@ -372,7 +377,8 @@ The export fixture changed in four cells, `E-121`, `E-122`, `E-123` and
 `1.23456789012346E+19`. The cases after `E-127` have one id each: `E-128` is
 `=12345678901234567890`, `E-129` is `=LOG10(1000)` (new, `3`), `E-130` is
 `=DATE(2026,3,15)+0.75` under a date format, `E-131` is `=1.5` under a time
-format, and `E-132` is `=-0` (new, `0`). The fixture has 134 rows and 536 cells.
+format, and `E-132` is `=-0` (new, `0`). The fixture then had 134 rows and 536 cells.
+With `E-133` to `E-135` (section 22.2) it has 137 rows and 548 cells.
 
 ### Exact doubles
 

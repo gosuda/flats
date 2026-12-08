@@ -135,7 +135,10 @@
   ["E-129", "=LOG10(1000)"],
   ["E-130", "=DATE(2026,3,15)+0.75"],
   ["E-131", "=1.5"],
-  ["E-132", "=-0"]
+  ["E-132", "=-0"],
+  ["E-133", "=DATE(9999,12,31)+0.999999999"],
+  ["E-134", "=DATE(9999,12,31)+TIME(23,59,59)+0.6/86400", "=DATE(9999,12,31)+TIME(23,59,59)+0.6/86400"],
+  ["E-135", "=DATE(9999,12,31)+TIME(23,59,59)+0.4/86400"]
  ],
  "formats": [
   {"range": "B45", "format": {"number": {"kind": "general"}}},
@@ -173,7 +176,11 @@
   {"range": "B128", "format": {"number": {"kind": "percent", "decimals": 1}}},
   {"range": "C128", "format": {"number": {"kind": "currency", "symbol": "$", "decimals": 2}}},
   {"range": "B132", "format": {"number": {"kind": "date", "pattern": "yyyy-mm-dd"}}},
-  {"range": "B133", "format": {"number": {"kind": "time", "pattern": "hh:mm"}}}
+  {"range": "B133", "format": {"number": {"kind": "time", "pattern": "hh:mm"}}},
+  {"range": "B135", "format": {"number": {"kind": "date", "pattern": "yyyy-mm-dd"}}},
+  {"range": "B136", "format": {"number": {"kind": "time", "pattern": "hh:mm:ss"}}},
+  {"range": "C136", "format": {"number": {"kind": "datetime", "date": "yyyy-mm-dd", "time": "hh:mm:ss"}}},
+  {"range": "B137", "format": {"number": {"kind": "datetime", "date": "yyyy-mm-dd", "time": "hh:mm:ss"}}}
  ],
  "widths": [{"cols": "D:D", "width": 40}]
 }

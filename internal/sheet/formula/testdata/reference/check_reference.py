@@ -275,8 +275,10 @@ TIME_PATTERNS = ("hh:mm", "hh:mm:ss", "h:mm AM/PM")
 
 def outside_dates(x):
     """A date or time format shows General for a negative number, and for a number
-    of day 2,958,466 or later, which is no date (rules 6 and 12)."""
-    return x < 0 or math.floor(x) > LAST_DAY
+    whose day, after the rounding to 15 significant digits and to the second that
+    the format does, is 2,958,466 or later, which is no date (rules 6 and 12). Its
+    CSV field is then the number (rule 60)."""
+    return x < 0 or split_day_time(x)[0] > LAST_DAY
 
 
 def show_number(x, nf):

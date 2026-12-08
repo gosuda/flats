@@ -42,9 +42,10 @@ func AppendCSVField(dst []byte, v Value, kind ContentKind, nf NumberFormat) []by
 		}
 		switch x := v.num; nf.Kind {
 		case NumberDate, NumberTime, NumberDateTime:
-			// Show draws a negative number, or one past the last date, in
-			// General.
-			if x >= 0 && x < lastDateDay+1 {
+			// Show draws a negative number, or one whose day rounds to
+			// the second past the last date, in General. A number that
+			// stays on the last date also stays there to the millisecond.
+			if drawsDate(x) {
 				return appendISO(dst, x, nf.Kind)
 			}
 		}
