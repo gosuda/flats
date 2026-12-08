@@ -44,7 +44,8 @@ var (
 	livePing time.Duration
 )
 
-// HostConnections returns the number of open sheet connections of the host.
+// HostConnections returns the number of sheet connections of the host,
+// sockets that are still closing included.
 func HostConnections() int64 { return connections.Load() }
 
 // hub holds the connections of one sheet, the delta log for reconnects and
@@ -102,16 +103,55 @@ type hub struct {
 	// session. They are not in conns yet and have no pump.
 	calc  atomic.Bool
 	early map[*conn]struct{}
+
+	// sockets holds every upgraded socket, true for a Public one, until
+	// its handler has returned and its close has ended (freePlace). Until
+	// then it keeps its place in private or public and its share of gauge.
+	sockets map[*wsconn.Conn]bool
+	// gauge is the host's count of connections (connections); a test can
+	// give a hub its own counter.
+	gauge *atomic.Int64
+	// closeGrace is each socket's close grace; only tests set it, zero is
+	// wsconn's 2 seconds.
+	closeGrace time.Duration
 }
 
 func newHub() *hub {
-	return &hub{conns: map[*conn]struct{}{}, early: map[*conn]struct{}{}, snaps: map[snapKey]*snapEntry{}}
+	return &hub{conns: map[*conn]struct{}{}, early: map[*conn]struct{}{}, snaps: map[snapKey]*snapEntry{},
+		sockets: map[*wsconn.Conn]bool{}, gauge: &connections}
 }
 
+// count returns the connections that hold a place under the limits,
+// sockets that are still closing included.
 func (h *hub) count() int64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return int64(h.private + h.public)
+}
+
+// freePlace gives back the place of a socket and its share of the gauge:
+// its handler has returned and its close has ended, or its upgrade failed
+// (ws nil).
+func (h *hub) freePlace(ws *wsconn.Conn, public bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.sockets, ws)
+	if public {
+		h.public--
+	} else {
+		h.private--
+	}
+	h.gauge.Add(-1)
+}
+
+// abortPublic aborts every Public socket, open or still closing. The
+// caller holds h.mu.
+func (h *hub) abortPublic() {
+	for ws, public := range h.sockets {
+		if public {
+			ws.Abort()
+		}
+	}
 }
 
 // start sets the sequence the stream begins at, after a load.
@@ -295,10 +335,9 @@ func (h *hub) wake() {
 func (h *hub) closeAll(code string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.abortPublic()
 	for c := range h.conns {
-		if c.public {
-			c.ws.Abort()
-		} else {
+		if !c.public {
 			if code == "deleted" || code == "renamed" {
 				c.ws.Send(envelope("fatal", "code", code))
 			}
@@ -313,9 +352,9 @@ func (h *hub) withdrawPublic() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.epoch++
+	h.abortPublic()
 	for c := range h.conns {
 		if c.public {
-			c.ws.Abort()
 			c.cancel()
 		}
 	}
@@ -1018,32 +1057,30 @@ func (in *Instance) serveLive(w http.ResponseWriter, r *http.Request, public boo
 	} else {
 		h.private++
 	}
+	h.gauge.Add(1)
+	closeGrace := h.closeGrace
 	h.mu.Unlock()
-	connections.Add(1)
-	defer func() {
-		connections.Add(-1)
-		h.mu.Lock()
-		if public {
-			h.public--
-		} else {
-			h.private--
-		}
-		h.mu.Unlock()
-	}()
-	opts := wsconn.Options{QueuedBytes: privateQueue, PingInterval: livePing}
+	opts := wsconn.Options{QueuedBytes: privateQueue, PingInterval: livePing, CloseGrace: closeGrace}
 	if public {
-		opts = wsconn.Options{QueuedBytes: publicQueue, Shared: publicSendBudget, PingInterval: livePing}
+		opts = wsconn.Options{QueuedBytes: publicQueue, Shared: publicSendBudget, PingInterval: livePing, CloseGrace: closeGrace}
 	}
 	ws, err := wsconn.Upgrade(w, r, opts)
 	if err != nil {
+		h.freePlace(nil, public)
 		return
 	}
+	h.mu.Lock()
+	h.sockets[ws] = public
+	h.mu.Unlock()
 	ctx, cancel := context.WithCancel(in.ctx)
 	c := &conn{in: in, ws: ws, ctx: ctx, cancel: cancel, public: public, epoch: r.Header.Get("X-Flats-Access-Epoch"),
 		wakeCh: make(chan struct{}, 1), cmds: make(chan connCmd, 16), assembly: map[uint64]*assembly{}}
 	defer func() {
 		cancel()
 		ws.Close(1000, "")
+		// The close may still wait for the page after the handler returns.
+		// The socket keeps its place until then.
+		go func() { <-ws.Done(); h.freePlace(ws, public) }()
 		c.amu.Lock()
 		for _, a := range c.assembly {
 			a.timer.Stop()
@@ -1086,10 +1123,12 @@ func (in *Instance) serveLive(w http.ResponseWriter, r *http.Request, public boo
 		return
 	}
 	// Nothing reads the connection while it waits for the load, for its
-	// session or, once admitted, for the answer to an action. A page that
-	// leaves meanwhile is found by the pings of the connection, and what
-	// the connection waits for ends with it, except work the writer has
-	// taken.
+	// session or, once admitted, for the answer to an action. The pings
+	// find only a page whose connection is gone: the connection then ends,
+	// and what it waits for ends with it, except work the writer has
+	// taken. A page that sends its close frame and keeps the connection
+	// open is found only when the connection is read again or the browser
+	// ends it.
 	go func() {
 		select {
 		case <-ws.Done():

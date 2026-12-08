@@ -2351,14 +2351,19 @@ says so, and none is left half done:
   a Private one before it, because its session is stored by the writer
   and its `welcome` waits for that. Nothing reads a connection while it
   waits for its `welcome` or for the answer to one of its actions. A
-  page that leaves meanwhile, also during a load, is found by the pings of
-  its connection, every 30 seconds, and the connection ends, frees its
-  place under the connection limit and drops its presence, whether or not
-  the pass has ended. An action a person had sent before the status
-  arrived waits for the pass or in the queue and is withdrawn when its
-  connection ends. An action the writer has taken is not withdrawn. It
-  finishes, and its receipt answers it when it is sent again. A sent
-  action applies once however often it is sent again (section 12.5).
+  page that leaves meanwhile, also during a load, and whose connection is
+  gone is found by the pings of its connection, every 30 seconds, and the
+  connection ends, frees its place under the connection limit and drops
+  its presence, whether or not the pass has ended. A browser that sends
+  its Close frame and keeps the connection open while it waits for the
+  sheet's Close frame still accepts the pings, so the sheet finds that
+  page only when it reads the connection again, after the `welcome` or
+  the answer to an action, or when the browser ends the connection. An
+  action a person had sent before the status arrived waits for the pass
+  or in the queue and is withdrawn when its connection ends. An action
+  the writer has taken is not withdrawn. It finishes, and its receipt
+  answers it when it is sent again. A sent action applies once however
+  often it is sent again (section 12.5).
 - The host's maintenance does not wait either. Its tick passes over a
   sheet that calculates and imports that sheet's outbox at a later tick.
   An import that a request starts meanwhile records the revisions and
@@ -2819,8 +2824,12 @@ tab without asking for it. When the skipped deltas hold a rollback, the
 connection gets the `reset` instead of the `resync`, and the client starts
 over with a new welcome. From the `resync` until that snapshot is out, the
 connection gets the deltas without the cells and the structure of its tab,
-as for a tab it does not watch. Admission is 64 Private and 256 Public connections per
-sheet. Public snapshot starts are limited to eight per second.
+as for a tab it does not watch. Admission is 64 Private and 256 Public
+connections per sheet. A socket keeps its place until its handler has
+returned and its close has ended ([WebSocket closing
+handshake](websocket-close.md), item 8), and until then it counts as an
+open connection for the calculation date (section 10.6) and the idle stop.
+Public snapshot starts are limited to eight per second.
 
 The shared transport has a write deadline of its own. Before it writes a
 frame, `wsconn` sets one deadline 10 seconds ahead and writes the frame's
@@ -4044,7 +4053,9 @@ connection opens no session, so the server does not read that name, and
 the page loads read-only. When
 the sheet returns to Private, or its route stops, or it is renamed or
 deleted, the core route epoch closes Public sockets and cancels responses
-in progress.
+in progress. The sheet then aborts every Public socket, also one whose
+close still waits for the browser's answer ([WebSocket closing
+handshake](websocket-close.md), item 9).
 
 Content responses are `Cache-Control: no-store`. App files are immutable
 under their content hash. The shell's CSP allows only self for scripts,

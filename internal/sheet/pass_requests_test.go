@@ -572,7 +572,7 @@ func TestPagesThatLeaveStopWaiting(t *testing.T) {
 		if f := c.next("status", "welcome", "fatal"); f["type"] != "status" || f["calculating"] != true {
 			t.Fatalf("%s: the connection got %v first", what, f)
 		}
-		c.ws.Close(1000, "")
+		c.leave()
 		timed(t, what, func() {
 			for deadline := time.Now().Add(shortBound); e.in.hub.count() != 0; time.Sleep(time.Millisecond) {
 				if time.Now().After(deadline) {

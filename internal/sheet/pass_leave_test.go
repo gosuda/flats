@@ -3,6 +3,7 @@ package sheet
 import (
 	"context"
 	"fmt"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -114,7 +115,7 @@ func TestPagesThatLeaveWhileTheirActionWaits(t *testing.T) {
 			if f := editor.next("status"); f["calculating"] != true {
 				t.Fatalf("the editor got %v", f)
 			}
-			editor.ws.Close(1000, "")
+			editor.leave()
 			timed(t, "the end of the connection that left", func() {
 				for deadline := time.Now().Add(shortBound); ; time.Sleep(time.Millisecond) {
 					e.in.smu.Lock()
@@ -172,6 +173,10 @@ func TestPageThatLeavesWhileTheWriterHasItsAction(t *testing.T) {
 	e := start(t)
 	var armed atomic.Bool
 	at, gate := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	open := func() { once.Do(func() { close(gate) }) }
+	// A failed check must not leave the commit held: the stop waits for it.
+	t.Cleanup(open)
 	e.in.fault = func() error {
 		if armed.CompareAndSwap(true, false) {
 			close(at)
@@ -187,13 +192,13 @@ func TestPageThatLeavesWhileTheWriterHasItsAction(t *testing.T) {
 	armed.Store(true)
 	editor.send(action)
 	within(t, "the commit of the action", at)
-	editor.ws.Close(1000, "")
+	editor.leave()
 	// The pings find that the page left while the commit is held.
 	time.Sleep(10 * livePing)
 	if e.in.hub.count() != 1 {
 		t.Fatalf("%d connections, want the one whose action the writer commits", e.in.hub.count())
 	}
-	close(gate)
+	open()
 	for deadline := time.Now().Add(shortBound); e.in.hub.count() != 0; time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("%d connections remain after the commit", e.in.hub.count())
