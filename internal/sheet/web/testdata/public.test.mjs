@@ -107,7 +107,7 @@ function leftovers(doc, words) {
 test('a Public sheet that is withdrawn leaves the screen', async () => {
   const t = await startApp({ server: sheet() });
   // The sheet is in the grid, the tab names, the formula bar, the last
-  // copy, Find and what the page announced.
+  // copy, Find, the totals and what the page announced.
   const words = ['Item', 'Venue', '1200', '2400', '=B2*2', 'Budget', 'Notes', 'venue'];
   t.sel.set(2, 1);
   t.app.changed();
@@ -119,6 +119,23 @@ test('a Public sheet that is withdrawn leaves the screen', async () => {
   t.app.find.show();
   t.app.find.input.value = 'venue';
   fire(t.app.find.input, 'input');
+  // A range selected on the focused grid puts cells in the live region of
+  // the cell and in the totals, while Find stays open.
+  t.sel.set(1, 1);
+  t.app.changed();
+  t.grid.input.focus();
+  key(t, 'ArrowDown', { shiftKey: true });
+  const cellRegion = t.doc.querySelector('#announce-cell');
+  const findRegion = t.doc.querySelector('#announce-find');
+  assert.equal(cellRegion.textContent, 'B2, 1200, selected');
+  assert.equal(findRegion.textContent, '1 match');
+  assert.equal(t.app.status.agg.getAttribute('aria-label'), 'Sum 1200, average 600, 2 numbers');
+  assert.equal(t.app.find.open, true);
+  // The keyboard paths are the one popup a Public page can open: every
+  // menu and the other dialogs edit the sheet or belong to a Private page.
+  t.app.keysBtn.click();
+  const keys = '[role="dialog"].keys';
+  assert.equal(t.doc.querySelectorAll(keys).length, 1);
   // A refused tab leaves a mark and a notice that names it.
   t.server.refusedTabs.add(2);
   t.app.openTab(2);
@@ -141,6 +158,11 @@ test('a Public sheet that is withdrawn leaves the screen', async () => {
   assert.equal(t.app.tabs.el.hidden, true);
   assert.equal(t.app.refused.size, 0);
   assert.equal(t.app.refusedPanel.hidden, true);
+  assert.equal(cellRegion.textContent, '', 'the live region of the cell is empty');
+  assert.equal(findRegion.textContent, '', 'the live region of Find is empty');
+  assert.equal(t.app.status.agg.textContent, '');
+  assert.equal(t.app.status.agg.getAttribute('aria-label'), null, 'the totals have no label');
+  assert.equal(t.doc.querySelectorAll(keys).length, 0, 'the popup is closed');
   assert.deepEqual(leftovers(t.doc, words), [], 'no text, label or field holds the sheet');
   assert.equal(t.app.find.open, false);
   assert.equal(t.app.clipboard.kept, null, 'the last copy is forgotten');
