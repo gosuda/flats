@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/gosuda/flats/internal/wsconn"
 )
@@ -30,10 +29,9 @@ func TestLiveStopClosesPrivateSockets(t *testing.T) {
 			liveUntil(t, ws, "snapshot")
 			tc.stop(f.in)
 
-			_ = ws.NetConn().SetReadDeadline(time.Now().Add(4 * time.Second))
 			fatal := ""
 			for {
-				raw, err := ws.ReadMessage(liveServerFrame)
+				raw, err := liveRead(t, ws, "the stop did not close the socket")
 				if err != nil {
 					var closed *wsconn.CloseError
 					if !errors.As(err, &closed) || closed.Code != 1001 {

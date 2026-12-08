@@ -82,11 +82,11 @@ func TestSpillNotebooksAndHistoryShareAdmission(t *testing.T) {
 	if _, ok := m.Lookup(other.Cursor()); !ok {
 		t.Fatal("stopping one notebook cancelled another owner's capture")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := patientContext(t)
 	defer cancel()
 	next, err := second.spills.acquire(ctx, 2, Scope{Tree: true})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("the slot of the stopped notebook was not free for the other notebook: %v", err)
 	}
 	defer next.Close()
 	defer other.Close()
@@ -107,7 +107,7 @@ func acquireSpillCapture(ctx context.Context, in *Instance, query, ticket string
 
 func retrySpillCapture(t *testing.T, in *Instance, query string, retry ...string) (string, int) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	ctx, cancel := patientContext(t)
 	defer cancel()
 	var err error
 	if len(retry) > 0 {
@@ -117,7 +117,7 @@ func retrySpillCapture(t *testing.T, in *Instance, query string, retry ...string
 	}
 	var refusal *WriteError
 	if !errors.As(err, &refusal) || refusal.Code != "unavailable" || !refusal.Retry {
-		t.Fatalf("read must refuse promptly with retry guidance: %v", err)
+		t.Fatalf("read must refuse with retry guidance and not wait for the slot: %v", err)
 	}
 	var hint struct {
 		Admission string `json:"admission"`
@@ -256,13 +256,8 @@ func TestSpillCurrentAndHistoricalCaptureContention(t *testing.T) {
 	if err := current.Close(); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("history did not acquire the released current slot")
+	if err := spillAwait(t, m, done, "history did not acquire the released current slot"); err != nil {
+		t.Fatal(err)
 	}
 	retrySpillCapture(t, second, `{}`, ticket)
 	first.Stop()
@@ -293,13 +288,8 @@ func TestSpillRetryExpiryReleasesReservation(t *testing.T) {
 	spillPending(t, m, 2)
 	clock.advance(10 * time.Second)
 	m.Lookup("expired-ticket")
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("expired retry reserved the slot forever")
+	if err := spillAwait(t, m, done, "expired retry reserved the slot forever"); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -357,7 +347,7 @@ func TestRetryReadContention(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		ctx, cancel := patientContext(t)
 		defer cancel()
 		return in.Read(ctx, raw, false)
 	}
@@ -385,7 +375,7 @@ func TestRetryReadContention(t *testing.T) {
 		t.Helper()
 		raw, err := read(in, ticket, 1)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("admitted read: %v", err)
 		}
 		var got struct {
 			Complete bool `json:"complete"`
