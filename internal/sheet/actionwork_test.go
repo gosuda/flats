@@ -81,8 +81,7 @@ const never = math.MaxInt64
 
 func (e *env) workDeadline() *workDeadline {
 	d := &workDeadline{at: never}
-	e.in.mu.Lock()
-	e.in.deadline = func(x *txn) func() bool {
+	e.in.deadline.set(func(x *txn) func() bool {
 		d.mu.Lock()
 		d.x, d.work = x, budgetWork{found: -1}
 		d.mu.Unlock()
@@ -98,8 +97,7 @@ func (e *env) workDeadline() *workDeadline {
 			}
 			return used >= d.at
 		}
-	}
-	e.in.mu.Unlock()
+	})
 	return d
 }
 

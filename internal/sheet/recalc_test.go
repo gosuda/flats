@@ -65,8 +65,8 @@ func TestRecalcObserver(t *testing.T) {
 	const pause = 50 * time.Millisecond
 	var paused bool
 	onWriter(e, func() {
-		e.in.deadline = func(x *txn) func() bool {
-			e.in.deadline = nil
+		e.in.deadline.set(func(x *txn) func() bool {
+			e.in.deadline.set(nil)
 			pass := x.wb.pass
 			return func() bool {
 				// The first pass has started, but calc has not returned.
@@ -76,7 +76,7 @@ func TestRecalcObserver(t *testing.T) {
 				}
 				return false
 			}
-		}
+		})
 	})
 	// The range is large enough for the formula budget to check the deadline.
 	e.mustAgent(`{"ops":[{"op":"write","tab":"Sheet1","at":"F1","rows":[["=SUM(G1:K1000)",7]]}]}`)

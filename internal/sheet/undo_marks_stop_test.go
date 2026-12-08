@@ -17,7 +17,7 @@ func stoppingFit(t *testing.T) *env {
 	e.in.mu.Lock()
 	e.in.smu.Lock()
 	t.Cleanup(func() {
-		e.in.undoPool().markWork = nil
+		e.in.undoPool().markWork.set(nil)
 		e.in.smu.Unlock()
 		e.in.mu.Unlock()
 	})
@@ -29,13 +29,13 @@ func stoppingFit(t *testing.T) *env {
 func stopAt(e *env, n int) (work, at *int) {
 	work, at = new(int), new(int)
 	*at = -1
-	e.in.undoPool().markWork = func(k int) {
+	e.in.undoPool().markWork.set(func(k int) {
 		*work += k
 		if *at < 0 && *work >= n {
 			*at = *work
 			e.in.cancel()
 		}
-	}
+	})
 	return work, at
 }
 

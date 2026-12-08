@@ -117,6 +117,10 @@ type Options struct {
 	// needs the file as unavailable. The writer calls it with the
 	// workbook locked, so it must not wait.
 	ScratchRoot func() (string, error)
+
+	// tick, when a test sets it, is the period of the maintenance tick in
+	// place of maintenanceTick.
+	tick time.Duration
 }
 
 // Stats is a snapshot of one instance's counters for host metrics.
@@ -233,11 +237,27 @@ type Instance struct {
 
 	// hook lets tests stop at a step of the write path, and fault lets them
 	// fail the commit of sheet.db.
-	hook  func(step string)
-	fault func() error
+	hook  seam[func(step string)]
+	fault seam[func() error]
 	// deadline, when a test sets it, gives an action the function that
 	// says whether its deadline has passed in place of the clock.
-	deadline func(x *txn) func() bool
+	deadline seam[func(x *txn) func() bool]
+}
+
+// seam holds a function that a test sets on an instance from any
+// goroutine, also while the writer runs. The zero seam holds none.
+type seam[F any] struct{ p atomic.Pointer[F] }
+
+// set installs f, or takes the function out when f is nil.
+func (s *seam[F]) set(f F) { s.p.Store(&f) }
+
+// get returns the function, or nil when none is set.
+func (s *seam[F]) get() F {
+	var f F
+	if p := s.p.Load(); p != nil {
+		f = *p
+	}
+	return f
 }
 
 // Open initializes a sheet, or resumes its durable state after a restart.
@@ -1194,8 +1214,8 @@ func (in *Instance) transaction(ctx context.Context, fn func(*sql.Tx) error) err
 // ends as truncateWAL says.
 func (in *Instance) commit(tx *sql.Tx) error {
 	in.step("commit")
-	if in.fault != nil {
-		if err := in.fault(); err != nil {
+	if f := in.fault.get(); f != nil {
+		if err := f(); err != nil {
 			return errors.Join(err, tx.Rollback())
 		}
 	}
@@ -1227,7 +1247,7 @@ func (in *Instance) noteCalc(b *formula.Budget, passes int) {
 }
 
 func (in *Instance) step(name string) {
-	if in.hook != nil {
-		in.hook(name)
+	if f := in.hook.get(); f != nil {
+		f(name)
 	}
 }

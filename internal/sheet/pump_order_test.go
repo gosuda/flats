@@ -56,12 +56,12 @@ func TestAckBeforeFatal(t *testing.T) {
 		t.Run(bad.name, func(t *testing.T) {
 			e := start(t)
 			var failing atomic.Bool
-			e.in.fault = func() error {
+			e.in.fault.set(func() error {
 				if failing.Load() {
 					return errors.New("the disk is gone")
 				}
 				return nil
-			}
+			})
 			s := serve(e)
 			c := s.dial("private", `{"type":"hello","version":1,"name":"Ann","pending":0}`)
 			c.next("welcome")

@@ -36,15 +36,15 @@ func failWrites(e *env, fail bool) {
 	e.in.mu.Lock()
 	defer e.in.mu.Unlock()
 	if !fail {
-		e.in.undoPool().fault = nil
+		e.in.undoPool().fault.set(nil)
 		return
 	}
-	e.in.undoPool().fault = func(op string) error {
+	e.in.undoPool().fault.set(func(op string) error {
 		if op == "write" {
 			return errors.New("no space left on device")
 		}
 		return nil
-	}
+	})
 }
 
 // sheetUndo returns what the sheet's undo memory counts: payloads and what
@@ -426,9 +426,7 @@ func TestUndoReleasesWriteMarksARevertLeaves(t *testing.T) {
 		e := setup(t)
 		alice := e.person("Alice")
 		seq := e.seq()
-		e.in.mu.Lock()
-		e.in.fault = func() error { return errors.New("injected commit failure") }
-		e.in.mu.Unlock()
+		e.in.fault.set(func() error { return errors.New("injected commit failure") })
 		for k := range tabs {
 			if _, err := alice.try(seq, e.formatRange(fmt.Sprint("Rows", k), 1, rows, 1, 1, `{"bold":true}`)); refusal(err).Reason != "commit" {
 				t.Fatalf("tab %d: a failed commit answered %v", k, err)
@@ -437,9 +435,7 @@ func TestUndoReleasesWriteMarksARevertLeaves(t *testing.T) {
 				t.Fatalf("tab %d: the marks count %d bytes and their maps keep room for %d", k, charged, room)
 			}
 		}
-		e.in.mu.Lock()
-		e.in.fault = nil
-		e.in.mu.Unlock()
+		e.in.fault.set(nil)
 		kept := spare(t, e)
 		t.Logf("the maps of marks keep %d KiB of the heap after the failed commits", kept>>10)
 		if measures && kept > 256<<10 {

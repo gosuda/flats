@@ -524,14 +524,14 @@ func TestLimitRecalculationTime(t *testing.T) {
 	e := start(t, func(o *Options) { o.RecalcLimit = limit })
 	expireNextAction := func() {
 		onWriter(e, func() {
-			e.in.hook = func(step string) {
+			e.in.hook.set(func(step string) {
 				if step != "begin" {
 					return
 				}
-				e.in.hook = nil
+				e.in.hook.set(nil)
 				// The writer has started this action's clock.
 				time.Sleep(2 * limit)
-			}
+			})
 		})
 	}
 	expireNextAction()

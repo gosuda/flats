@@ -177,13 +177,13 @@ func TestPageThatLeavesWhileTheWriterHasItsAction(t *testing.T) {
 	open := func() { once.Do(func() { close(gate) }) }
 	// A failed check must not leave the commit held: the stop waits for it.
 	t.Cleanup(open)
-	e.in.fault = func() error {
+	e.in.fault.set(func() error {
 		if armed.CompareAndSwap(true, false) {
 			close(at)
 			<-gate
 		}
 		return nil
-	}
+	})
 	s := serve(e)
 	editor := s.dial("private", helloNamed)
 	welcome := editor.next("welcome")

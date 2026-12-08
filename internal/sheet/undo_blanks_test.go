@@ -379,12 +379,12 @@ func TestUndoKeepsCollectedStamps(t *testing.T) {
 	})
 	fail := func(e *env, what string, failing *bool) {
 		e.in.mu.Lock()
-		e.in.undoPool().fault = func(op string) error {
+		e.in.undoPool().fault.set(func(op string) error {
 			if *failing && op == what {
 				return errors.New("input/output error")
 			}
 			return nil
-		}
+		})
 		e.in.mu.Unlock()
 	}
 	t.Run("the records cannot be written", func(t *testing.T) {
@@ -449,11 +449,11 @@ func removeBlankFileOnRead(e *env) {
 	e.in.mu.Lock()
 	defer e.in.mu.Unlock()
 	p := e.in.undoPool()
-	p.fault = func(op string) error {
+	p.fault.set(func(op string) error {
 		if op != "blank-read" {
 			return nil
 		}
-		p.fault = nil
+		p.fault.set(nil)
 		b := &p.blanks
 		if err := b.db.Close(); err != nil {
 			e.t.Errorf("close the scratch database before removal: %v", err)
@@ -464,7 +464,7 @@ func removeBlankFileOnRead(e *env) {
 			return err
 		}
 		return errors.New("input/output error")
-	}
+	})
 }
 
 // A read of the collected blank records scans a range of the store where

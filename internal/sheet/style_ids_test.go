@@ -73,14 +73,14 @@ func (s sentinels) check(e *env, when string) {
 func leaveIDs(e *env, n uint64) {
 	in := e.in
 	err := in.execute(context.Background(), &work{run: func() error {
-		in.hook = func(step string) {
+		in.hook.set(func(step string) {
 			if step != "begin" {
 				return
 			}
-			in.hook = nil
+			in.hook.set(nil)
 			s := &in.wb.styles
 			s.next, s.free, s.freeIDs = maxStyleID+1-n, nil, 0
-		}
+		})
 		return nil
 	}})
 	if err != nil {

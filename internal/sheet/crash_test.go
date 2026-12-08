@@ -64,17 +64,17 @@ func TestCrashAtWritePathSteps(t *testing.T) {
 	alice.set("A1", "2")
 	var mu sync.Mutex
 	copies := map[string]*env{}
-	e.in.hook = func(step string) {
+	e.in.hook.set(func(step string) {
 		mu.Lock()
 		defer mu.Unlock()
 		if _, taken := copies[step]; !taken {
 			copies[step] = crashCopy(t, e)
 		}
-	}
+	})
 	base := e.seq()
 	edit := e.setOp("A1", "5")
 	alice.act(base, edit)
-	e.in.hook = nil
+	e.in.hook.set(nil)
 	e.want("B1", "50")
 
 	before, after := copies["commit"], copies["committed"]
@@ -137,16 +137,16 @@ func TestCrashAroundAgentCall(t *testing.T) {
 	e.b.importAll(t)
 	var mu sync.Mutex
 	copies := map[string]*env{}
-	e.in.hook = func(step string) {
+	e.in.hook.set(func(step string) {
 		mu.Lock()
 		defer mu.Unlock()
 		if _, taken := copies[step]; !taken {
 			copies[step] = crashCopy(t, e)
 		}
-	}
+	})
 	call := `{"state":"` + e.state() + `","op_id":"call-1","ops":[{"op":"write","tab":"Sheet1","at":"A1","rows":[[7,"=A1+1"]]}]}`
 	first := e.mustAgent(call)
-	e.in.hook = nil
+	e.in.hook.set(nil)
 	for name, want := range map[string]bool{"commit": false, "committed": true} {
 		c := copies[name]
 		c.open()
@@ -177,15 +177,15 @@ func TestCrashAroundGroupBoundary(t *testing.T) {
 	e.clock.Add(groupIdle + time.Second)
 	var mu sync.Mutex
 	copies := map[string]*env{}
-	e.in.hook = func(step string) {
+	e.in.hook.set(func(step string) {
 		mu.Lock()
 		defer mu.Unlock()
 		if _, taken := copies[step]; !taken {
 			copies[step] = crashCopy(t, e)
 		}
-	}
+	})
 	e.tick()
-	e.in.hook = nil
+	e.in.hook.set(nil)
 	if got := e.b.importAll(t); got != revs+1 {
 		t.Fatalf("the tick recorded %d revisions", got-revs)
 	}
@@ -232,7 +232,7 @@ func TestFailedCommit(t *testing.T) {
 	watcher.watch(1, e.tabID("Sheet1"))
 	seq := e.seq()
 	fail := errors.New("injected commit failure")
-	e.in.fault = func() error { return fail }
+	e.in.fault.set(func() error { return fail })
 	if _, err := alice.try(seq, e.setOp("A1", "9")); refusal(err).Reason != "commit" {
 		t.Fatalf("a failed commit answered %v", err)
 	}
@@ -246,7 +246,7 @@ func TestFailedCommit(t *testing.T) {
 	if err == nil {
 		t.Fatal("the agent call was acknowledged over a failed commit")
 	}
-	e.in.fault = nil
+	e.in.fault.set(nil)
 	check := func(when string) {
 		t.Helper()
 		if e.seq() != seq || e.shown("A1") != "1" || e.shown("B1") != "10" || e.shown("C1") != "kept" || len(e.tabNames()) != 1 {
