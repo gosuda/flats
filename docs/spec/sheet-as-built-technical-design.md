@@ -1331,6 +1331,22 @@ it in the same columns, or right or left of it in the same rows. Any other
 target refuses the operation as `invalid`. A `copy` fill keeps the rule of
 a `copy`.
 
+The writer builds the series of a line with `formula.FillSeriesLive`, the
+form of `FillSeries` that generates only the targets still there. A row or
+column that another writer deleted meanwhile stays in the target, and the
+write skips it. The returned slice still holds a content for each of the n
+targets, so a content keeps the index of its target, and a target before
+the source reads its content from the other end. The slice takes 32 bytes
+a target, so a line of 500,000 targets takes 16,000,000 bytes. The writer
+holds the slice of one line at a time, and the slices of a whole fill take
+at most that much together, because its target has at most the 500,000
+cells of rule 9. The slice stays this size on purpose. The call already
+holds an id of 8 bytes for each target row or column and spends a unit on
+each target cell, so the slice grows with the request, not with the stored
+sheet. A slice of only the live targets would be smaller only when
+deletions race the fill, and the write's skip test would then have to stay
+in step with the series. A higher cell limit needs this choice made again.
+
 `FillSeries` gives a series only for the sources of rule 21a, and returns
 no series for any other source. Its cases:
 
@@ -1432,6 +1448,7 @@ func CompareSort(a, b Value) int                                 // rule 22
 func CompareText(a, b string) int                                // rule 22
 func AppendCSVField(dst []byte, v Value, kind ContentKind, nf NumberFormat) []byte // rule 60
 func FillSeries(src []Content, n int, back, step bool) ([]Content, bool) // rule 21a
+func FillSeriesLive(src []Content, n int, alive func(k int) bool, back, step bool) ([]Content, bool) // section 8.5
 func ParseRange(a1 string) (Range, error)
 func Functions() []FunctionInfo // name, group, argument names
 ```

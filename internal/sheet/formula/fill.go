@@ -26,7 +26,8 @@ func FillSeries(src []Content, n int, back, step bool) ([]Content, bool) {
 // to the source outward, whether the cell is still there. Only the
 // contents of surviving cells are generated; the returned slice still
 // holds all n targets, so a content keeps the index of its target. A nil
-// alive generates every target.
+// alive generates every target. Technical design section 8.5 says why the
+// slice is not cut to the surviving cells.
 func FillSeriesLive(src []Content, n int, alive func(k int) bool, back, step bool) ([]Content, bool) {
 	if len(src) == 0 || n <= 0 {
 		return nil, false
