@@ -409,6 +409,11 @@ func TestCSVFields(t *testing.T) {
 			text("white space "+strconv.QuoteRune(r), s, s)
 		}
 	}
+	// Nor is a character outside White_Space that shows as nothing.
+	for _, r := range []rune{0x180e, 0x200b, 0x2060, 0xfeff} {
+		s := string(r) + "=x"
+		text("not white space "+strconv.QuoteRune(r), s, s)
+	}
 	text("spaces only", "   ", "   ")
 	text("plain", "Rent", "Rent")
 	text("apostrophe inside", "it's", "it's")

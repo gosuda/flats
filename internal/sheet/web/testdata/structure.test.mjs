@@ -415,6 +415,10 @@ test('tab names follow rule 2', () => {
   for (const [a, b] of [['a.b', 'axb'], ['a+b', 'aab'], ['a*b', 'b'], ['a?b', 'b'], ['a|b', 'a'], ['a$', 'a'], ['^a', 'a'], ['a\\d', 'a1'], ['(a)', 'a'], ['[ab]', 'a'], ['a{2}', 'aa']]) {
     assert.equal(sameName(a, b), false, `${a} and ${b}`);
   }
+  // The pattern matches the whole of the other name, not its start or its end.
+  for (const [a, b] of [['Notes', 'My Notes'], ['Story', 'History'], ['Notes', 'Notes 2'], ['His', 'History']]) {
+    assert.equal(sameName(a, b), false, `${a} and ${b}`);
+  }
   assert.equal(tabNameError('aab', [{ id: 1, name: 'a+b' }], 2), null, 'pattern characters in a tab name are literal');
   assert.equal(freeName([{ name: 'ſheet1' }]), 'Sheet2');
 });

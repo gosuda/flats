@@ -519,18 +519,20 @@ class SheetVariableTests(unittest.TestCase):
                 if name.startswith("FLATS_SHEET_") or name == "CHROME":
                     self.assertNotIn(name, found, f"{name} is set in two lanes")
                     found[name] = place
-        # A step of the test job that runs only in its sheet lane sets a
-        # variable to a value that is not empty. A step of the same lane
-        # before it installs node 26.
+        # A step of the test job that runs only in its sheet lane, before
+        # the Tests step, writes a variable with a value that is not empty to
+        # $GITHUB_ENV. A step of the same lane before it installs node 26.
         test = ci.split("\n  test:\n", 1)[1].split("\n\n", 1)[0]
         steps = test.split("\n      - ")
         lane = "if: matrix.lane == 'sheet'"
+        tests = next(i for i, step in enumerate(steps) if step.startswith("name: Tests\n"))
         node = [i for i, step in enumerate(steps) if step.startswith("uses: actions/setup-node@")
                 and re.search(rf"^ +{re.escape(lane)}$", step, re.M)
                 and re.search(r"^ +node-version: 26$", step, re.M)]
         for i, step in enumerate(steps):
-            for name in re.findall(rf"{re.escape(lane)}\n +run: echo \"({self.NAME})=[^\s\"]+\"", step):
+            for name in re.findall(rf"{re.escape(lane)}\n +run: echo \"({self.NAME})=[^\s\"]+\" >> \"\$GITHUB_ENV\"$", step, re.M):
                 self.assertTrue(any(j < i for j in node), f"the sheet lane sets {name} with no earlier step that installs node 26")
+                self.assertLess(i, tests, f"the sheet lane sets {name} after its Tests step")
                 self.assertNotIn(name, found, f"{name} is set in two lanes")
                 found[name] = self.PLACES[3]
         # No other CI file sets a variable of a sheet test.
