@@ -41,8 +41,9 @@ function errorText(data, status) {
   if (data?.code === 'not_found') return 'That revision or tab is no longer retained. Refresh History and choose another.';
   if (data?.code === 'forbidden') return 'History needs a Private route and a request from the sheet’s own origin.';
   if (data?.code === 'unavailable') return 'History is not available right now. Try again shortly.';
-  if (data?.code === 'conflict') return `The sheet changed (${data.reason || 'conflict'}). Refresh History before continuing.`;
-  return `The request failed (${data?.code || status}${data?.reason ? `: ${data.reason}` : ''}).`;
+  if (data?.code === 'conflict') return `The sheet changed (${data.reason || data.detail || 'conflict'}). Refresh History before continuing.`;
+  const why = data?.reason || data?.detail;
+  return `The request failed (${data?.code || status}${why ? `: ${why}` : ''}).`;
 }
 
 // tabName reads a changed tab of a revision summary, which names it

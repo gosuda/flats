@@ -178,6 +178,21 @@ test('pin and unpin a revision from the panel', async () => {
   assert.match(t.panel.textContent, /Unpinned revision 2\./);
 });
 
+test('a refused pin names what the host said', async () => {
+  const detail = 'pin quota full: all 8 pins are in use; unpin a revision first';
+  const t = await open({ 'POST /_sheet/api/pin': [{ status: 409, json: { code: 'conflict', detail } }, { status: 400, json: { code: 'invalid', detail: 'no such revision' } }] });
+  t.rev(2).click();
+  await settle();
+  // Whether revision 2 is pinned depends on the tests before this one.
+  const pin = () => t.panel.querySelector('[data-key="pin"]');
+  pin().click();
+  await settle();
+  assert.equal(t.panel.querySelector('[role="alert"]').textContent, `The sheet changed (${detail}). Refresh History before continuing.`);
+  pin().click();
+  await settle();
+  assert.equal(t.panel.querySelector('[role="alert"]').textContent, 'The request failed (invalid: no such revision).');
+});
+
 test('rollback asks inline in the panel, and Escape or Cancel leaves the sheet as it is', async () => {
   const t = await open();
   t.rev(2).click();
