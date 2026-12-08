@@ -488,6 +488,21 @@ and its log names both numbers. A store that recorded past the cursor before
 this check existed passes it: a release without the check already acknowledged
 those entries.
 
+`board.Open` also refuses to create a store for a flat that has a cursor.
+`flats.db` then imported from a store that is gone: `board.db` does not exist,
+or it exists and was never initialized (an empty file, or a schema with no
+store id). A store created in its place would start empty under a new store
+id. The check above would not apply to it, and its `created` entry would
+become a revision that removes every element. The check for a missing file
+runs before SQLite opens anything, so the refusal creates no file and leaves a
+`-wal` beside the missing file as it is. The flat does not start, and its log
+names the file. The refusal ends when the matching store is back. The `-wal`
+that was left belongs to the file that is gone. When that same file comes
+back, it goes beside the `-wal` that was left. A `board.db` from a backup goes
+in with the `-wal` and `-shm` of that backup, or with none, and never beside
+the files that were left. A flat with no cursor is not checked, which is how a
+board is created.
+
 **Importing** (`importBoardLocked`, under the flat lock). The cursor is
 `content_state.import_store` (the board.db outbox id) and `import_seq`:
 
@@ -565,8 +580,10 @@ buckets, the live images (`assets/<sha256>.<ext>`) and `notebook.json`. A text
 edit changes one block bucket, and unchanged files reuse their hashes. Runtime
 data (incarnations, versions, receipts, undo) never enters these files.
 
-**Opening.** `notebook.Open` refuses a `notebook.db` behind the cursor, as
-[for boards](#boards).
+**Opening.** `notebook.Open` refuses a `notebook.db` behind the cursor, and
+refuses to create a store for a flat that has a cursor, as
+[for boards](#boards). A `notebook.db` that it would create is a missing file,
+a file with no tables, or a store whose first page was never committed.
 
 **Importing** (`importNotebookLocked`, under the flat lock). The cursor is
 `content_state.import_store` (the notebook.db store id) and `import_seq`:
