@@ -4,14 +4,15 @@ Status: partly implemented. The sheet type runs on the host and agents can
 use it, but no success criterion has been measured yet; see
 [Current state](#current-state).
 
-This page describes what pull request 248 builds. It partly implements the S1
-design in [sheet.md](sheet.md). Its rule numbers are the ones that the Go
-comments cite as "spec rule N".
+This page describes the sheet type that the code in `internal/sheet`
+implements, an earlier draft of S1. It is the reference for what a sheet
+does now. A change to that code keeps this page true, and the Go comments
+cite its rule numbers as "spec rule N". The S1 target design is
+[sheet.md](sheet.md). It is not implemented, and work toward it updates
+this page as it lands.
 
-This page sets what the first sheet release (S1) must do, why, and the rules
-a sheet keeps. The
-[technical design](sheet-as-built-technical-design.md) decides the storage format, the
-protocol and where formulas are calculated.
+The [technical design](sheet-as-built-technical-design.md) decides the
+storage format, the protocol and where formulas are calculated.
 
 ## Summary
 
@@ -301,8 +302,8 @@ A typical flow:
      calculation date takes effect when its recalculation has ended; until
      then the sheet stays whole in its previous state.
    - A CSV download is produced row by row and is bounded by the limits of
-     the sheet. Results of agent calls are bounded by the result limit
-     (rules 42 and 43).
+     the sheet. On a Public route rule 56 bounds it further. Results of
+     agent calls are bounded by the result limit (rules 42 and 43).
    - A character is one Unicode code point, in every limit and in the text
      functions.
    - The numbers are planned values ([Open question 1](#open-questions)).
@@ -977,10 +978,32 @@ unchanged.
     widths and settings.
     - Viewers scroll, switch tabs, select and copy cells and download a tab
       as CSV. None of this is saved.
+    - The Public viewers of all sheets on a host share 256 MiB of capture
+      memory: the copies of a tab that the host holds while it sends the
+      tab or a download of it. People on Private routes and agents are not
+      counted in that share. While other Public viewers hold all of it, a
+      tab opens once room is free, and a download is refused as
+      temporarily unavailable and can be tried again.
+    - A few Public viewers that read slowly can hold the whole share for
+      minutes at a time, and again after that. Other Public viewers of
+      every sheet on the host then wait for tabs and get refused downloads
+      for as long as they keep doing so. People on Private routes and
+      agents always keep the other 768 MiB of the host's capture memory.
+    - A tab whose copy needs more than 192 MiB on its own, the share less
+      the 64 MiB that copies kept for reuse may hold, does not open on a
+      Public route, and a download of it is refused. The page says so
+      and asks for that tab again only when the viewer clicks it.
+    - A Public download ends unfinished when the viewer's browser reads it
+      more slowly than section 13 of the technical design allows.
     - There is no editing, undo, presence or History. The revision list and
       earlier revisions are not reachable.
     - When the sheet returns to Private, its route stops, or it is renamed
       or deleted, open Public connections close at once.
+    - A page whose Public connection closed for good removes the sheet from
+      the screen. It empties the grid, the tab names, the formula bar, Find,
+      the selection totals and what it last announced about a cell or a
+      match. It says that the sheet is no longer available there and moves
+      focus to its Try again button.
 57. **Disk quota.** A sheet follows the existing
     [quota rules](content-models.md#quotas) unchanged. A person's edit is
     checked before it applies, including the space its revision will need,

@@ -152,14 +152,31 @@ its copy until 60 seconds after its last page, and a sheet keeps at most
 four of them, so a copy of a large tab can stay counted for that long
 after its reader stopped.
 
+Public routes have a share of 256 MiB of that allowance, for the CSV
+downloads and tab snapshots of every Public viewer on the host, with the
+snapshot frames kept for them. Readers on Private routes and agents are
+not counted in it, so they always keep at least 768 MiB. A few Public
+viewers that read slowly can hold the whole share; other Public viewers
+then wait, and Private readers do not.
+
 When the allowance is used up, an agent read and a CSV download are
 refused as temporarily unavailable (`unavailable` with the reason
 `capture_budget` and `retry: true`), and the same request works once
 other reads have given memory back. A browser that opens a tab shows that
 the sheet is calculating until its snapshot fits. Nothing is lost, and no
-action is needed: it means that several large reads ran at once. A read
-of the largest tab the sheet limits allow fits in the allowance on its
-own. The allowance does not cover the sheets themselves: their content,
+action is needed: it means that several large reads ran at once. A
+Public viewer gets the same answers when the Public share is used up,
+and a Public page says that the host is busy or the sheet is calculating.
+A read of the largest tab the sheet limits allow fits in the allowance on
+its own on a Private route. On a Public route, a tab whose copy needs
+more than 192 MiB, the share less the 64 MiB that snapshot frames kept
+for reuse may hold, does not open, and its download is refused with
+`sheet_capacity`, the limit `public_capture`, `max: 201326592` and
+`retry: false`. A Public download also ends unfinished when the browser
+reads it more slowly than 64 KiB a second on average after its first 30
+seconds.
+
+The allowance does not cover the sheets themselves: their content,
 calculation and undo memory, like the rest of the host's memory, are
 outside it, so the host can use more than 1 GiB in total.
 
@@ -1723,7 +1740,8 @@ flat ID of an approval, and an older Flats refuses it too. Schema 27 added the k
 ([Rotating the key](#rotating-the-key)), and an older Flats refuses it too. Schema 28 added the origin and the header of an
 injected secret ([Calling external APIs](external-api.md)), and an older Flats refuses it too. Schema 29 added the
 [Portal sign-in](networking.md#portal-sign-in) of each flat and the use and the binding of its client secret, and an
-older Flats refuses it too. Every flat starts with sign-in off. Make a copy with
+older Flats refuses it too. Every flat starts with sign-in off. Schema 30 added the revision tables of sheets
+([Revision store](revision-store.md#schema)), and an older Flats refuses it too. Make a copy with
 [`flats backup`](#what-to-back-up) before an upgrade, also before the upgrade to schema 29. To go back to an older
 release,
 restore a backup of the whole data directory that you took before the upgrade, as [flats.db](#flatsdb) says.

@@ -288,6 +288,13 @@ with its `user_version`, so a failed step leaves no trace:
 | 21 | Autopilot settings and their change log ([Autopilot settings](configuration.md#autopilot-settings)) |
 | 22 | Public instance settings; changes reuse the Experiments change log ([Public instance settings](configuration.md#public-instance-settings)) |
 | 23 | Lifetime `flats.created_public_instance` mark for publication on save; existing flats default to 0 |
+| 24 | notebook revision imports and page summaries |
+| 25 | audit log ([Audit log](configuration.md#audit-log)) |
+| 26 | event webhook keys, the flat ID of an approval, and indexes for the audit export ([Event webhook](configuration.md#event-webhook)) |
+| 27 | key ID of each sealed value; a value sealed before keeps an empty ID ([Rotating the key](configuration.md#rotating-the-key)) |
+| 28 | origin and header of an injected secret ([Calling external APIs](external-api.md)) |
+| 29 | Portal sign-in of each flat, off for existing flats, and the use and binding of its client secret ([Portal sign-in](networking.md#portal-sign-in)) |
+| 30 | sheet revision imports and tab summaries ([Revision store](revision-store.md#schema)) |
 
 A database newer than the binary is refused untouched.
 

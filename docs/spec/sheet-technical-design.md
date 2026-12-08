@@ -4,7 +4,11 @@ Status: planned. Nothing on this page is implemented. See the product spec's
 [Current state](sheet.md#current-state).
 Base: `a9191be` (origin/main). Product contract: [sheet.md](sheet.md), S1.
 
-Code for this type exists and partly implements an earlier draft, not this text: see [sheet-as-built-technical-design.md](sheet-as-built-technical-design.md).
+This page is the target technical design of S1, not a description of the
+code. The code in `internal/sheet` follows
+[sheet-as-built-technical-design.md](sheet-as-built-technical-design.md),
+whose section numbers its comments cite. A design found only here is not
+implemented.
 
 This page specifies S1's server, storage, browser and agent contracts. Rule
 numbers link to the product spec. Section numbers refer to this page.
