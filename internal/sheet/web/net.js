@@ -18,11 +18,11 @@ const BUSY_TRIES = 4;
 // under that rate, so none is dropped.
 const PRESENCE_GAP = 60;
 // The frames that carry the state of the grid: the welcome, which names
-// the tab list and the place of the stream, a snapshot, the deltas and a
-// resync, which names the generation of the next snapshot and the tab
-// list.
-const STATE_FRAMES = new Set(['welcome', 'tab_head', 'tab_more', 'rows', 'tab_done', 'delta', 'delta_part', 'resync']);
-const SNAPSHOT_FRAMES = new Set(['tab_head', 'tab_more', 'rows', 'tab_done']);
+// the tab list and the place of the stream, a snapshot or the refusal
+// that stands in its place, the deltas and a resync, which names the
+// generation of the next snapshot and the tab list.
+const STATE_FRAMES = new Set(['welcome', 'tab_head', 'tab_more', 'rows', 'tab_done', 'tab_refused', 'delta', 'delta_part', 'resync']);
+const SNAPSHOT_FRAMES = new Set(['tab_head', 'tab_more', 'rows', 'tab_done', 'tab_refused']);
 
 function defaultConnect() {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -30,18 +30,18 @@ function defaultConnect() {
 }
 
 // Net drives one browser tab's connection. Handlers (all optional):
-// resumable(), welcome(msg, {resumed, replayed}), tabHead(msg), rows(msg), tabDone(msg),
+// resumable(), welcome(msg, {resumed, replayed}), tabHead(msg), rows(msg), tabDone(msg), tabRefused(msg),
 // delta(msg, size) with size() the encoded bytes of the delta, resync(msg), reset(msg), ack(action, msg), peeked(msg),
 // rebased(msg), presence(msg), overwritten(msg), calculating(bool),
 // behind() when the grid the owner holds is no state of the stream,
 // stopped(code, detail), status().
 //
-// welcome, tabHead, rows, tabDone, delta and resync carry the state of the
-// grid. A frame of one of them that this Net refuses, or whose handler
-// throws, has not been taken. So has text that is no frame, and a delta
-// that does not follow the one before it. The owner is told at once
-// (behind), the connection ends as lost() says, and an error goes on to
-// the caller.
+// welcome, tabHead, rows, tabDone, tabRefused, delta and resync carry the
+// state of the grid. A frame of one of them that this Net refuses, or
+// whose handler throws, has not been taken. So has text that is no frame,
+// and a delta that does not follow the one before it. The owner is told
+// at once (behind), the connection ends as lost() says, and an error goes
+// on to the caller.
 export class Net {
   constructor(handlers = {}, { connect = defaultConnect, timers = globalThis, now = () => Date.now() } = {}) {
     this.h = handlers;
@@ -324,6 +324,7 @@ export class Net {
       case 'tab_more': return this.#tabMore(m);
       case 'rows': return this.#rows(m);
       case 'tab_done': return this.#tabDone(m);
+      case 'tab_refused': return this.#tabRefused(m);
       case 'delta':
         if (this.deltaParts) throw new TypeError(`delta ${m.seq} inside the parts of ${this.deltaParts.seq}`);
         return this.#delta(m, () => utf8Length(text ?? JSON.stringify(m)));
@@ -449,6 +450,19 @@ export class Net {
     if (m.tab !== this.tab || m.parts !== this.rowParts) throw new TypeError(`a snapshot of tab ${m.tab} that ends after ${m.parts} parts where ${this.rowParts} came`);
     this.rowParts = null;
     this.h.tabDone?.(m);
+  }
+
+  // A tab_refused answers a watch or a resync of a Public connection in
+  // place of its snapshot: the tab is too large for a Public page (TECH
+  // 12.2). One of an older generation answers a watch the page has left.
+  // The connection goes on with the tab it watched before, and a snapshot
+  // still under way is of an older generation.
+  #tabRefused(m) {
+    if (m.generation < this.generation) return;
+    this.generation = m.generation;
+    this.head = null;
+    this.rowParts = null;
+    this.h.tabRefused?.(m);
   }
 
   // delta_part frames carry the fields of one delta, parts numbered from

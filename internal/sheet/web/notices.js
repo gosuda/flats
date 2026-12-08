@@ -6,7 +6,7 @@
 'use strict';
 
 import { announce } from './a11y.js';
-import { button, h, icon } from './dom.js';
+import { button, h, icon, replace } from './dom.js';
 
 const MAX = 8;       // notices kept on screen (TECH 7.2)
 const SHORT = 6000;  // a notice with nothing to copy leaves by itself
@@ -44,6 +44,9 @@ export class Notices {
   dismiss(id) {
     for (const el of [...this.host.children]) if (el.getAttribute('data-notice') === id) el.remove();
   }
+
+  // clear dismisses every notice, also one that offers text back.
+  clear() { replace(this.host); }
 }
 
 // copyText copies text to the system clipboard and says so on the button.

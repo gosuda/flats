@@ -119,6 +119,11 @@ test('a Public sheet that is withdrawn leaves the screen', async () => {
   t.app.find.show();
   t.app.find.input.value = 'venue';
   fire(t.app.find.input, 'input');
+  // A refused tab leaves a mark and a notice that names it.
+  t.server.refusedTabs.add(2);
+  t.app.openTab(2);
+  assert.match(notices(t).join(' '), /Notes/);
+  assert.equal(t.app.refused.has(2), true);
   assert.notDeepEqual(leftovers(t.doc, words), [], 'the sheet is on the page');
   assert.equal(t.app.cover.hidden, true);
   // the host closes the socket and refuses every new one
@@ -132,6 +137,8 @@ test('a Public sheet that is withdrawn leaves the screen', async () => {
   assert.equal(t.model.tab, null, 'the content is gone from the page');
   assert.equal(t.grid.el.hidden, true);
   assert.equal(t.app.tabs.el.hidden, true);
+  assert.equal(t.app.refused.size, 0);
+  assert.equal(t.app.refusedPanel.hidden, true);
   assert.deepEqual(leftovers(t.doc, words), [], 'no text, label or field holds the sheet');
   assert.equal(t.app.find.open, false);
   assert.equal(t.app.clipboard.kept, null, 'the last copy is forgotten');
@@ -143,6 +150,150 @@ test('a Public sheet that is withdrawn leaves the screen', async () => {
   assert.equal(t.server.sockets.length, 3, 'it does not keep reconnecting');
   find(t.app.cover, 'Try again').click();
   assert.equal(location.reloads, 1);
+});
+
+// refusing is the sheet with tabs too large for a Public page.
+const refusing = (...tabs) => { const server = sheet(); for (const id of tabs) server.refusedTabs.add(id); return server; };
+const watches = (t) => t.server.sockets.flatMap((s) => s.frames('watch'));
+
+test('a refused first tab shows a panel and is not asked for again', async () => {
+  const t = await startApp({ server: refusing(1) });
+  assert.equal(t.model.tab, null);
+  assert.equal(t.app.refusedPanel.hidden, false);
+  assert.equal(t.app.refusedPanel.querySelector('h2').textContent, 'This tab is too large to open here');
+  assert.equal(t.app.refusedPanel.querySelector('p').textContent, 'A public page opens a tab only up to a set size, and “Budget” is larger. Choose another tab.');
+  assert.equal(t.grid.el.hidden, true, 'the panel stands in place of the grid');
+  assert.equal(t.app.tabs.el.hidden, false, 'the tab bar stays');
+  assert.equal(find(t.app.top, 'Download this tab as CSV').disabled, true);
+  t.timers.advance(45000);
+  assert.equal(watches(t).length, 1, 'not when a head is late');
+  assert.equal(t.app.awaiting, false);
+  t.server.socket.recv({ type: 'resync', generation: t.net.generation + 1, seq: String(t.server.seq), date: t.server.date, tabs: t.server.tabInfo() });
+  t.timers.advance(45000);
+  assert.equal(watches(t).length, 1, 'not after a resync');
+  t.server.socket.drop();
+  t.timers.advance(1000);
+  t.server.socket.open();
+  t.timers.advance(45000);
+  assert.equal(watches(t).length, 1, 'not after it connects again');
+  assert.equal(t.app.refusedPanel.hidden, false);
+  // A click on another tab opens it; a click on the refused tab asks once.
+  t.app.tabs.list.children[1].click();
+  assert.equal(shownAt(t, 0, 0), 'Hello');
+  assert.equal(t.app.refusedPanel.hidden, true);
+  assert.equal(t.grid.el.hidden, false);
+  t.app.tabs.list.children[0].click();
+  assert.equal(watches(t).length, 3);
+  assert.deepEqual(notices(t).at(-1), ['warn', 'The tab “Budget” is too large to open on a public page.', null]);
+  assert.equal(t.model.tab.id, 2, 'the tab on screen stays');
+  assert.equal(t.app.refusedPanel.hidden, true);
+  t.timers.advance(45000);
+  assert.equal(watches(t).length, 3);
+  // Nor when the tab on screen is deleted.
+  t.server.deleteTab(2);
+  assert.equal(watches(t).length, 3);
+  assert.equal(t.app.refusedPanel.hidden, false);
+  // A page whose panel shows removes it when the sheet is withdrawn.
+  const u = await startApp({ server: refusing(1) });
+  assert.equal(u.app.refusedPanel.hidden, false);
+  u.server.socket.recv({ type: 'fatal', code: 'forbidden' });
+  assert.equal(u.app.cover.hidden, false);
+  assert.equal(u.app.refusedPanel.hidden, true);
+});
+
+test('an address that names a refused tab opens the first tab', async () => {
+  const t = await startApp({ server: refusing(2), hash: '#/2' });
+  assert.equal(t.model.tab.id, 1, 'the first tab follows the refusal at once');
+  assert.equal(shownAt(t, 1, 0), 'Venue');
+  assert.deepEqual(notices(t).at(-1), ['warn', 'The tab “Notes” is too large to open on a public page.', null]);
+  assert.equal(t.app.refusedPanel.hidden, true);
+  t.timers.advance(45000);
+  assert.equal(watches(t).length, 2);
+});
+
+// resync is the frame of a connection that skipped deltas, and refusal the
+// tab_refused that the host sends in place of the snapshot that follows.
+const resync = (t, generation) => t.server.socket.recv({ type: 'resync', generation, seq: String(t.server.seq), date: t.server.date, tabs: t.server.tabInfo() });
+const refusal = (t, generation, tab) => t.server.socket.recv({ type: 'tab_refused', generation, tab, code: 'sheet_capacity', limit: 'public_capture', max: 201326592 });
+
+test('a tab on screen that the host then refuses leaves the screen for the first tab, or for the panel', async () => {
+  // After a new connection, the tab on screen has grown past the limit.
+  const t = await startApp({ server: sheet() });
+  t.app.tabs.list.children[1].click();
+  assert.equal(t.model.tab.id, 2);
+  t.server.refusedTabs.add(2);
+  t.server.socket.drop();
+  t.timers.advance(1000);
+  t.server.socket.open();
+  assert.equal(t.model.tab.id, 1, 'the first tab takes its place');
+  assert.equal(shownAt(t, 1, 0), 'Venue');
+  assert.deepEqual(notices(t).at(-1), ['warn', 'The tab “Notes” is too large to open on a public page.', null]);
+  assert.equal(t.app.refused.has(2), true);
+  assert.equal(t.app.refusedPanel.hidden, true);
+  // After a resync, the tab on screen is the first one and has grown past
+  // the limit, so the panel takes its place.
+  t.server.refusedTabs.add(1);
+  const generation = t.net.generation + 1;
+  resync(t, generation);
+  refusal(t, generation, 1);
+  assert.equal(t.model.tab, null);
+  assert.equal(t.app.refusedPanel.hidden, false);
+  assert.equal(t.grid.el.hidden, true);
+  const asked = watches(t).length;
+  t.timers.advance(45000);
+  assert.equal(watches(t).length, asked, 'no other tab is asked for');
+});
+
+test('a click on a refused tab clears its mark once the host sends it', async () => {
+  const t = await startApp({ server: refusing(1) });
+  t.server.refusedTabs.delete(1);
+  t.app.tabs.list.children[0].click();
+  assert.equal(t.model.tab.id, 1);
+  assert.equal(shownAt(t, 1, 0), 'Venue');
+  assert.equal(t.app.refused.has(1), false);
+  // A page that kept the mark would ask for no tab on a new connection.
+  const asked = watches(t).length;
+  t.server.socket.drop();
+  t.timers.advance(1000);
+  t.server.socket.open();
+  assert.equal(watches(t).length, asked + 1);
+  assert.equal(watches(t).at(-1).tab, 1);
+  assert.equal(shownAt(t, 1, 0), 'Venue');
+});
+
+test('the notice of a deleted tab on screen says that another tab shows only when one does', async () => {
+  // The first tab is refused, so the panel takes the place of the deleted
+  // tab: in a delta, and after a resync that skipped the deletion.
+  const t = await startApp({ server: refusing(1) });
+  t.app.tabs.list.children[1].click();
+  t.server.deleteTab(2);
+  assert.equal(t.app.refusedPanel.hidden, false);
+  assert.deepEqual(notices(t).at(-1), ['warn', 'The tab “Notes” was deleted.', null]);
+  const u = await startApp({ server: refusing(1) });
+  u.app.tabs.list.children[1].click();
+  u.server.tabs = [u.server.tab(1)];
+  u.server.seq += 1;
+  const generation = u.net.generation + 1;
+  resync(u, generation);
+  assert.deepEqual(notices(u).at(-1), ['warn', 'The tab “Notes” was deleted.', null]);
+  refusal(u, generation, 1);
+  assert.equal(u.app.refusedPanel.hidden, false);
+  // Otherwise the first tab shows.
+  const v = await startApp({ server: sheet() });
+  v.app.tabs.list.children[1].click();
+  v.server.deleteTab(2);
+  assert.equal(v.model.tab.id, 1);
+  assert.deepEqual(notices(v).at(-1), ['warn', 'The tab “Notes” was deleted. Showing another tab.', null]);
+});
+
+test('a Public page says that the host may be busy while a tab waits and when a download fails', async () => {
+  const t = await startApp({ server: sheet() });
+  t.server.socket.recv({ type: 'status', calculating: true });
+  assert.equal(t.app.banners.textContent, 'The host is busy or the sheet is calculating. The tab shows when it is ready.');
+  t.server.socket.recv({ type: 'status', calculating: false });
+  assert.equal(t.app.banners.textContent, '');
+  t.app.downloadCSV();
+  assert.equal(notices(t).at(-1)[1], 'Downloading “Budget.csv”: a CSV file of this tab, one field per cell, up to the last filled cell. If the download fails, the host may be busy. Try again in a moment.');
 });
 
 test('before the first welcome the page says it is connecting, then that it cannot reach the sheet', async () => {

@@ -557,6 +557,10 @@ function plainFormat(f) {
   return out;
 }
 
+// The bytes a Public capture may need on its own: the Public share less
+// what the snapshot cache may hold (TECH 13).
+const PUBLIC_CAPTURE_LIMIT = (256 - 64) * 1024 * 1024;
+
 export class FakeServer {
   // me is the identity the route verified; null is a route without one,
   // where a session's label is the name its first hello gave.
@@ -593,6 +597,9 @@ export class FakeServer {
     this.presence = [];
     this.inbox = [];
     this.busy = false;
+    // Tabs too large for a Public page: a Public watch of one gets
+    // tab_refused in place of its snapshot.
+    this.refusedTabs = new Set();
     // Formulas of the form =Tab!A1: {from: {tab, row, col}, to: {tab, row,
     // col}}. An action that writes `from` recalculates `to` to its value.
     this.dependents = [];
@@ -657,7 +664,7 @@ export class FakeServer {
     if (this.access === 'public' && ['action', 'presence', 'rebase'].includes(m.type)) throw new Error(`a Public client sent ${m.type}`);
     switch (m.type) {
       case 'hello': return this.#hello(ws, m);
-      case 'watch': this.watching.set(ws, m.tab); return this.snapshot(ws, m.generation, m.tab);
+      case 'watch': return this.#watch(ws, m);
       case 'action': return this.#action(ws, m);
       case 'peek': return this.#peek(ws, m);
       case 'rebase': if (this.rebaseAnswer) ws.recv({ type: 'rebased', id: m.id, ...this.rebaseAnswer(m) }); return;
@@ -734,6 +741,20 @@ export class FakeServer {
     this.watching.set(ws, m.tab);
     if (!replay) { this.snapshot(out, 0, m.tab); return; }
     for (const d of this.log) if (BigInt(d.seq) > BigInt(m.watermark)) out.recv(this.#project(ws, d));
+  }
+
+  // #watch answers a watch with a snapshot of the tab, or of the first tab
+  // when that one is gone. A Public connection gets tab_refused for a tab
+  // in refusedTabs instead, and goes on watching the tab it watched
+  // before, as on the host (TECH 12.2).
+  #watch(ws, m) {
+    const t = this.tab(m.tab) ?? this.tabs[0];
+    if (this.access === 'public' && this.refusedTabs.has(t.id)) {
+      ws.recv({ type: 'tab_refused', generation: m.generation, tab: t.id, code: 'sheet_capacity', limit: 'public_capture', max: PUBLIC_CAPTURE_LIMIT });
+      return;
+    }
+    this.watching.set(ws, m.tab);
+    this.snapshot(ws, m.generation, m.tab);
   }
 
   // snapshot sends tab_head, with the tab list and the date, rows and

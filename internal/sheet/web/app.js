@@ -120,6 +120,7 @@ export class App {
     this.headTimer = null;   // asks again for a snapshot whose head does not arrive
     this.needName = false;
     this.tabWanted = Number(location.hash.replace(/^#\/?/, '')) || null;
+    this.refused = new Set(); // tabs the host would not send to this Public page (TECH 19.6)
     this.memory = new Map();  // tab id -> {r, c, top, left}: where the person was
     // Own commits for overwrite notices (rule 30): typed edits and pasted
     // text. An action waits in queued until its sequence is known, from its
@@ -275,6 +276,8 @@ export class App {
       closed: (focused) => { if (focused) this.focusGrid(); },
     });
     this.cover = h('div', { class: 'cover', hidden: true });
+    this.refusedText = h('p');
+    this.refusedPanel = h('div', { class: 'cover', hidden: true }, h('div', { class: 'box', role: 'status' }, h('h2', { text: 'This tab is too large to open here' }), this.refusedText));
     this.tabs = new Tabs({
       open: (id) => this.openTab(id),
       add: (name) => this.#act([ops.addTab(name)], { label: `Add tab ${name}` }, false),
@@ -292,7 +295,7 @@ export class App {
       say: (text, kept) => this.notices.show({ kind: 'bad', text, kept }),
       focusGrid: () => this.focusGrid(),
     }, this.status.agg);
-    this.main = h('div', { class: 'main' }, this.top, this.banners, this.toolbar.el, this.fbar, this.grid.el, this.cover, this.tabs.el);
+    this.main = h('div', { class: 'main' }, this.top, this.banners, this.toolbar.el, this.fbar, this.grid.el, this.refusedPanel, this.cover, this.tabs.el);
     this.histEl = h('aside', { class: 'hist', 'aria-label': 'History', hidden: true });
     this.toasts = h('div', { class: 'toasts', role: 'region', 'aria-label': 'Notices', 'aria-live': 'polite', 'aria-relevant': 'additions' });
     replace(this.root, this.main, this.histEl, this.toasts, this.find.el, this.fillChoice.el, h('div', { class: 'sr', id: 'grid-keys', text: GRID_KEYS }));
@@ -343,6 +346,7 @@ export class App {
       tabHead: (m) => this.#take(() => this.#tabHead(m)),
       rows: (m) => this.#take(() => { this.model.addRows(m); if (!this.view) this.grid.rowsChanged(m.rows.map(([row]) => row)); this.#received(); this.changed(); }),
       tabDone: () => this.#take(() => { this.model.done(); if (!this.view) this.find.search(); this.#received(); this.changed(); }),
+      tabRefused: (m) => this.#tabRefused(m),
       delta: (d, size) => {
         if (d.from && d.from.session_id === this.net.sessionId) this.#ownDelta(d.from.n, d);
         if (!this.rebaser.take(d, size)) this.#applyDelta(d);
@@ -434,10 +438,13 @@ export class App {
   }
 
   // #wanted is the live tab the page should show: the one the person asked
-  // for, else the one on screen, else the first.
+  // for, else the one on screen, else the first. It is never a tab the host
+  // refused, so with the first tab refused too the page wants none.
   #wanted() {
     const model = this.model;
-    return [this.tabWanted, model.tab?.id].find((id) => id != null && model.tabInfo(id)) ?? model.tabs[0]?.id ?? null;
+    const open = (id) => id != null && !!model.tabInfo(id) && !this.refused.has(id);
+    const first = model.tabs[0]?.id;
+    return [this.tabWanted, model.tab?.id].find(open) ?? (open(first) ? first : null);
   }
 
   // awaiting says that the page waits for the head of a snapshot: the grid
@@ -463,6 +470,8 @@ export class App {
   // screen, or watches a tab of the live sheet.
   openTab(id) {
     if (this.view) { if (this.view.tabs.some((t) => t.id === id)) this.history.openTab(id); return; }
+    // A click asks again for a tab the host refused.
+    this.refused.delete(id);
     // The tab that is open and loaded needs no new snapshot. Asking for one
     // would close an edit the person starts right after the click.
     const t = this.model.tab;
@@ -483,6 +492,28 @@ export class App {
     this.tabWanted = id;
     this.net.watch(id);
     this.#expectHead();
+  }
+
+  // #tabRefused takes a tab_refused: the host does not send that tab to a
+  // Public page, because a copy of it alone needs more than the Public
+  // capture limit (TECH 19.6). The page marks the tab and asks for it
+  // again only when the person clicks it. A refused tab on screen gives
+  // way, since the connection no longer watches it. With nothing on
+  // screen the page opens the first tab, as on a first load; when that one
+  // is refused too, the panel says so (#drawPanel).
+  #tabRefused(m) {
+    const model = this.model;
+    this.refused.add(m.tab);
+    if (model.tab?.id === m.tab) { model.close(); this.peekIds.clear(); }
+    this.tabWanted = model.tab?.id ?? null;
+    const want = this.#wanted();
+    if (want != null) {
+      const name = model.tabInfo(m.tab)?.name;
+      this.notices.show({ id: 'refused', kind: 'warn', text: name == null ? 'The tab is too large to open on a public page.' : `The tab “${name}” is too large to open on a public page.` });
+      if (!model.tab) this.#watchLive(want);
+    }
+    this.#expectHead();
+    this.changed();
   }
 
   // #remember keeps where the person was in the live tab. While a revision
@@ -562,11 +593,19 @@ export class App {
     model.setTabs(m.tabs);
     model.date = m.date;
     if (tab && !model.tabInfo(tab.id)) {
-      this.notices.show({ kind: 'warn', text: `The tab “${tab.name}” was deleted. Showing another tab.` });
+      this.#tabGone(tab.name);
       model.close();
       this.peekIds.clear();
     } else if (tab && this.tabWanted != null && !model.tabInfo(this.tabWanted)) this.#watchLive(tab.id);
     this.changed();
+  }
+
+  // #tabGone says that the tab on screen was deleted, and that another tab
+  // shows unless the page wants none: a Public page whose first tab the
+  // host refused shows the panel instead (TECH 19.6).
+  #tabGone(name) {
+    const next = this.#wanted() == null ? '' : ' Showing another tab.';
+    this.notices.show({ kind: 'warn', text: `The tab “${name}” was deleted.${next}` });
   }
 
   // #snapshotComing closes an open editor before a new snapshot replaces
@@ -645,10 +684,11 @@ export class App {
     if (out.tabs && !out.gone && model.tab && this.tabWanted != null && !model.tabInfo(this.tabWanted)) this.#watchLive(model.tab.id);
     if (out.gone) {
       if (this.editor.ed) this.#offerBack(this.editor.close(), 'gone');
-      this.notices.show({ kind: 'warn', text: `The tab “${tab.name}” was deleted. Showing another tab.` });
+      this.#tabGone(tab.name);
       model.close();
       this.peekIds.clear();
-      if (model.tabs.length) this.#watchLive(model.tabs[0].id);
+      const want = this.#wanted();
+      if (want != null) this.#watchLive(want);
     }
     const live = !this.view;
     if (out.struct) {
@@ -843,6 +883,10 @@ export class App {
     this.clipboard.kept = null;
     silence();
     this.grid.paint();
+    // A notice and the panel can name a tab.
+    this.refused.clear();
+    this.refusedPanel.hidden = true;
+    this.notices.clear();
     const text = net.access === 'public'
       ? 'It was open on a public address and is no longer available there. The connection was closed and its content was removed from this screen. Nothing you selected or scrolled was saved.'
       : `${this.stoppedWhy} Nothing was loaded.`;
@@ -1292,7 +1336,10 @@ export class App {
     this.root.appendChild(a);
     a.click();
     a.remove();
-    this.notices.show({ id: 'csv', kind: 'ok', text: `Downloading “${t.name}.csv”: a CSV file of this tab, one field per cell, up to the last filled cell.` });
+    // The page cannot read the answer to the download, so on a Public page
+    // the notice says what to do when the host refuses it as busy.
+    const busy = this.net.access === 'public' ? ' If the download fails, the host may be busy. Try again in a moment.' : '';
+    this.notices.show({ id: 'csv', kind: 'ok', text: `Downloading “${t.name}.csv”: a CSV file of this tab, one field per cell, up to the last filled cell.${busy}` });
   }
 
   // ---- keyboard ----
@@ -1910,6 +1957,7 @@ export class App {
       replace(this.facesEl, this.net.access === 'private' ? this.presence.faces(this.net.me, (e) => this.#people(e.currentTarget)) : null);
     }
     this.#status();
+    this.#drawPanel();
     const t = m.tab;
     const f = t ? this.#activeFormat() : {};
     this.toolbar.render({ format: f, disabled: this.readOnly || !t, unknown: !!t && !this.#activeKnown(), phone: this.theme.phone, frozenRows: t?.frozenRows || 0, frozenCols: t?.frozenCols || 0 });
@@ -1922,6 +1970,20 @@ export class App {
     this.#bar();
     // A sum of cells that have not all arrived is no sum of the selection.
     this.status.totals(t && !this.sel.single && m.knownBox(this.sel.box(), this.sel.kind !== 'cells') ? aggregate(m, this.sel.box()) : null);
+  }
+
+  // #drawPanel shows refusedPanel in place of the grid while the page wants
+  // no tab: the first tab was refused, and so was the tab asked for or the
+  // one on screen, or they are gone (TECH 19.6). The tab bar stays, so the
+  // person can choose another tab.
+  #drawPanel() {
+    const first = this.model.tabs[0];
+    const shown = !this.model.tab && first != null && this.#wanted() == null;
+    this.refusedPanel.hidden = !shown;
+    this.grid.el.hidden = shown || !this.cover.hidden;
+    if (!shown) return;
+    const text = `A public page opens a tab only up to a set size, and “${first.name}” is larger. Choose another tab.`;
+    if (this.refusedText.textContent !== text) this.refusedText.textContent = text;
   }
 
   // #bar shows the active cell's address and content in the formula bar:
@@ -1999,8 +2061,11 @@ export class App {
         button('Retry now', () => net.start(), { class: 'btn' })));
     }
     if (this.calculating) {
-      out.push(h('div', { class: 'banner', role: 'group', 'aria-label': 'Calculating' },
-        h('span', { class: 'grow', text: 'The sheet is calculating. No value is shown partly calculated; the new values appear together. You can scroll, select, switch tabs and copy. Editing returns when it ends.' })));
+      // A Public watch also waits here while the host has no room to copy
+      // the tab, and a Public page cannot edit.
+      const text = net.access === 'public' ? 'The host is busy or the sheet is calculating. The tab shows when it is ready.'
+        : 'The sheet is calculating. No value is shown partly calculated; the new values appear together. You can scroll, select, switch tabs and copy. Editing returns when it ends.';
+      out.push(h('div', { class: 'banner', role: 'group', 'aria-label': 'Calculating' }, h('span', { class: 'grow', text })));
     }
     if (this.#askName && !this.popups.open) {
       out.push(h('div', { class: 'banner', role: 'group', 'aria-label': 'Name' },

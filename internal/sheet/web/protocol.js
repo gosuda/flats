@@ -390,7 +390,9 @@ export function deltaError(m) {
 // frame is matched to its snapshot: a generation that is no whole number
 // could be that of the snapshot under way, so such a frame is not passed
 // over as one of an older snapshot. A head carries the tab list and the
-// date as of its sequence, which the page installs with the grid.
+// date as of its sequence, which the page installs with the grid. A
+// tab_refused stands in place of a snapshot and names the limit the tab
+// passed, in bytes.
 export function snapshotFrameError(m) {
   if (!isSize(m.generation)) return `a ${m.type} whose generation is a ${typeof m.generation}, not a whole number`;
   if (!isId(m.tab)) return `a ${m.type} whose tab is a ${typeof m.tab}, not an id`;
@@ -404,6 +406,10 @@ export function snapshotFrameError(m) {
   }
   if (m.type === 'rows' && !isSize(m.part)) return `rows whose part is a ${typeof m.part}, not a whole number`;
   if (m.type === 'tab_done' && !isSize(m.parts)) return `a tab_done whose count is a ${typeof m.parts}, not a whole number`;
+  if (m.type === 'tab_refused') {
+    if (typeof m.code !== 'string' || typeof m.limit !== 'string') return 'a tab_refused whose code or limit is no text';
+    if (!isSize(m.max)) return `a tab_refused whose max is a ${typeof m.max}, not a whole number`;
+  }
   return null;
 }
 
