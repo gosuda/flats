@@ -87,11 +87,14 @@ type wsHub struct {
 	closeGrace time.Duration
 }
 
-// wsHooks observe the hub in tests.
+// wsHooks observe the hub in tests. connClock also drives it: when set, it
+// is the clock of the buckets of each new Public connection.
 type wsHooks struct {
 	posted     func(*wsEvent)
 	dispatched func(wsEvent)
-	stopping   func() // shutdown, after it stopped the hub and before it closes the sockets
+	stopping   func()                   // shutdown, after it stopped the hub and before it closes the sockets
+	paced      func(wait time.Duration) // pace, with the wait it found for a message and before it waits
+	connClock  func() time.Time
 }
 
 // wsEventQueue bounds the events waiting for the websocket runtime. Readers
@@ -348,6 +351,9 @@ func (h *wsHub) serve(w http.ResponseWriter, r *http.Request, url string, header
 	if public {
 		frames = newTokenBucket(wsPublicConnFrames, wsPublicConnBurst)
 		bytes = newTokenBucket(wsPublicConnBytes, wsPublicConnBytesB)
+		if h.hooks != nil && h.hooks.connClock != nil {
+			frames.now, bytes.now = h.hooks.connClock, h.hooks.connClock
+		}
 	}
 	for {
 		msg, err := c.ReadMessage(MaxWSMessage)
@@ -383,6 +389,9 @@ func (h *wsHub) serve(w http.ResponseWriter, r *http.Request, url string, header
 func (h *wsHub) pace(c *wsconn.Conn, frames, bytes *tokenBucket, size int) bool {
 	wait := max(frames.reserve(1), bytes.reserve(float64(size)),
 		h.publicFrames.reserve(1), h.publicBytes.reserve(float64(size)))
+	if h.hooks != nil && h.hooks.paced != nil {
+		h.hooks.paced(wait)
+	}
 	if wait <= 0 {
 		return true
 	}

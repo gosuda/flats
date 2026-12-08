@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -116,7 +117,7 @@ type readFunc func([]byte) (int, error)
 func (f readFunc) Read(p []byte) (int, error) { return f(p) }
 
 // bodyServer serves readBody over a real connection and reports each result.
-func bodyServer(t *testing.T, after func(r *http.Request)) (*worker, string) {
+func bodyServer(t *testing.T) (*worker, string) {
 	t.Helper()
 	w := &worker{}
 	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -127,37 +128,133 @@ func bodyServer(t *testing.T, after func(r *http.Request)) (*worker, string) {
 			http.Error(rw, err.Error(), http.StatusRequestTimeout)
 			return
 		}
-		if after != nil {
-			after(r)
-		}
 		fmt.Fprintf(rw, "%d", len(body))
 	}))
 	t.Cleanup(srv.Close)
 	return w, strings.TrimPrefix(srv.URL, "http://")
 }
 
-func sendSlowly(t *testing.T, addr string, chunks int, size int, gap time.Duration) (int, string) {
+// stalledUpload declares a body of 100 bytes to addr, sends 7 of them and
+// returns the status of the answer. The rest never comes, so only the body's
+// deadline can answer, however late; the test gives up at its patience.
+func stalledUpload(t *testing.T, addr string) int {
 	t.Helper()
 	conn, err := net.Dial("tcp", addr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(20 * time.Second))
-	fmt.Fprintf(conn, "POST / HTTP/1.1\r\nHost: flat.test\r\nContent-Length: %d\r\n\r\n", chunks*size)
-	for i := 0; i < chunks; i++ {
-		time.Sleep(gap)
-		if _, err := conn.Write(bytes.Repeat([]byte("u"), size)); err != nil {
-			break // the server gave up
-		}
-	}
+	start, end := time.Now(), patience(t)
+	conn.SetDeadline(end)
+	fmt.Fprintf(conn, "POST / HTTP/1.1\r\nHost: flat.test\r\nContent-Length: 100\r\n\r\nstalled")
 	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("stalled body: %v after %s", err, waited(start, end))
 	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
-	return resp.StatusCode, string(b)
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+// deadlineWriter stands for a visitor's connection and records the read
+// deadlines set on it: http.ResponseController passes them to
+// SetReadDeadline.
+type deadlineWriter struct {
+	*httptest.ResponseRecorder
+	mu  sync.Mutex
+	set []time.Time
+}
+
+func (d *deadlineWriter) SetReadDeadline(at time.Time) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.set = append(d.set, at)
+	return nil
+}
+
+// last returns the read deadline in force: the one set last, or none.
+func (d *deadlineWriter) last() (at time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.set) > 0 {
+		at = d.set[len(d.set)-1]
+	}
+	return at
+}
+
+// uploadRate is the documented minimum upload rate in bytes a second
+// (docs/runtime-api-v1.md, "16 KiB/s"), not read from the product.
+const uploadRate = 16 << 10
+
+// steadyBody is a request body of size bytes that arrives in parts of at
+// most uploadRate bytes; the last part ends it, as net/http ends a body of
+// a declared length. For each part it records how many bytes came before it
+// and the read deadline that was then in force on rw. No real time passes
+// between its parts: the deadlines say how long each might have taken.
+type steadyBody struct {
+	rw   *deadlineWriter
+	size int64
+
+	mu    sync.Mutex // the proxy reads the body in a goroutine of its transport
+	sent  int64
+	first time.Time // when the first part was asked for
+	had   []int64
+	by    []time.Time
+}
+
+func (b *steadyBody) Read(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.sent == b.size {
+		return 0, io.EOF
+	}
+	if b.sent == 0 {
+		b.first = time.Now()
+	}
+	b.had, b.by = append(b.had, b.sent), append(b.by, b.rw.last())
+	n := min(int64(len(p)), uploadRate, b.size-b.sent)
+	for i := range p[:n] {
+		p[i] = 'u'
+	}
+	if b.sent += n; b.sent == b.size {
+		return int(n), io.EOF
+	}
+	return int(n), nil
+}
+
+// check fails the test unless each part of b had the read deadline of the
+// minimum upload rate, and the connection has none after the body. The
+// deadline of the first part is bodyGrace after the start of the body, which
+// the product read from the clock between before and the first part. Each
+// later deadline is a second later for every uploadRate bytes that came
+// before its part, to the nanosecond. So an upload at the minimum rate may
+// take longer than the grace period, and no deadline is left that could end
+// the request's context while the handler runs.
+func (b *steadyBody) check(t *testing.T, before time.Time) {
+	t.Helper()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.sent != b.size || len(b.by) < 2 {
+		t.Fatalf("%d of %d bytes were read in %d parts, want all of them in several", b.sent, b.size, len(b.by))
+	}
+	later := make([]time.Duration, len(b.by))
+	for i, by := range b.by {
+		if by.IsZero() {
+			t.Fatalf("the part after %d bytes had no read deadline", b.had[i])
+		}
+		later[i] = by.Sub(b.by[0])
+	}
+	t.Logf("read deadlines of the parts: the first %v after the request was made, the others %v after the first", b.by[0].Sub(before).Round(time.Microsecond), later[1:])
+	for i, got := range later {
+		if want := time.Duration(b.had[i]) * time.Second / uploadRate; got != want {
+			t.Fatalf("the part after %d bytes had until %v after the first part's deadline, want %v", b.had[i], got, want)
+		}
+	}
+	if start := b.by[0].Add(-bodyGrace); start.Before(before) || start.After(b.first) {
+		t.Fatalf("the first part had until %v after the request was made, want bodyGrace (%v) after a start within %v of it", b.by[0].Sub(before), bodyGrace, b.first.Sub(before))
+	}
+	if left := b.rw.last(); !left.IsZero() {
+		t.Fatalf("a read deadline was left on the connection after the body, %v after the first part's", left.Sub(b.by[0]))
+	}
 }
 
 func TestRequestBodyMinimumRate(t *testing.T) {
@@ -166,17 +263,25 @@ func TestRequestBodyMinimumRate(t *testing.T) {
 	old := bodyGrace
 	bodyGrace = 300 * time.Millisecond
 	defer func() { bodyGrace = old }()
-	w, addr := bodyServer(t, nil)
+	w, addr := bodyServer(t)
 
 	// A stalled body times out after the grace period.
-	if code, _ := sendSlowly(t, addr, 1, 10, 3*time.Second); code != http.StatusRequestTimeout {
+	if code := stalledUpload(t, addr); code != http.StatusRequestTimeout {
 		t.Fatalf("stalled body: %d", code)
 	}
 	// An upload that keeps arriving at the minimum rate may take longer than
-	// the grace period: 5 x 16 KiB over 1 s is about 80 KiB/s.
-	if code, body := sendSlowly(t, addr, 5, 16<<10, 200*time.Millisecond); code != http.StatusOK || body != fmt.Sprint(80<<10) {
-		t.Fatalf("steady upload: %d %q", code, body)
+	// the grace period: every 16 KiB gives the rest of the body a second more.
+	rw := &deadlineWriter{ResponseRecorder: httptest.NewRecorder()}
+	up := &steadyBody{rw: rw, size: 5 * uploadRate}
+	r := httptest.NewRequest(http.MethodPost, "http://flat.test/", up)
+	r.ContentLength = up.size
+	before := time.Now()
+	body, release, err := w.readBody(rw, r)
+	release()
+	if err != nil || len(body) != 5*uploadRate {
+		t.Fatalf("steady upload: %d bytes, %v", len(body), err)
 	}
+	up.check(t, before)
 	deadline := time.Now().Add(5 * time.Second)
 	for w.bodies.used != 0 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
@@ -187,18 +292,20 @@ func TestRequestBodyMinimumRate(t *testing.T) {
 }
 
 // After the body is read, its deadline must not end the request's context
-// while the handler still runs.
+// while the handler still runs: readBody leaves no read deadline on the
+// connection. The connection is a recorded one, so that the test does not
+// depend on how soon a real one delivers the body.
 func TestRequestBodyDeadlineCleared(t *testing.T) {
-	old := bodyGrace
-	bodyGrace = 100 * time.Millisecond
-	defer func() { bodyGrace = old }()
-	var ctxErr error
-	_, addr := bodyServer(t, func(r *http.Request) {
-		time.Sleep(500 * time.Millisecond)
-		ctxErr = r.Context().Err()
-	})
-	if code, _ := sendSlowly(t, addr, 1, 10, 0); code != http.StatusOK || ctxErr != nil {
-		t.Fatalf("status %d, context %v", code, ctxErr)
+	t.Parallel()
+	rw := &deadlineWriter{ResponseRecorder: httptest.NewRecorder()}
+	r := httptest.NewRequest(http.MethodPost, "http://flat.test/", strings.NewReader("0123456789"))
+	body, release, err := (&worker{}).readBody(rw, r)
+	release()
+	if err != nil || string(body) != "0123456789" {
+		t.Fatalf("body %q, %v", body, err)
+	}
+	if len(rw.set) < 2 || rw.set[0].IsZero() || !rw.last().IsZero() {
+		t.Fatalf("read deadlines %v, want one for the body and none left after it", rw.set)
 	}
 }
 
@@ -261,45 +368,41 @@ func TestWorkerUnhandledUpgradeUsesBodyBudget(t *testing.T) {
 
 // Through the manager's proxy, a stalled visitor gets 408 from the visitor
 // side even though the worker (another process) keeps its own 30 s grace,
-// a steady upload passes, and a cleared deadline does not end a slow handler.
+// a steady upload passes, and no deadline is left to end a slow handler.
+// The steady upload comes over a recorded connection, where the deadlines
+// that the proxy sets for the visitor can be read.
 func TestProxiedRequestBodyMinimumRate(t *testing.T) {
 	old := bodyGrace
 	bodyGrace = 300 * time.Millisecond
 	defer func() { bodyGrace = old }()
 	m := newManager(t)
-	f := mustStart(t, m, "slow-body", map[string]string{"index.js": `export default { async fetch(req) {
-  const text = await req.text();
-  await new Promise(r => setTimeout(r, 800));
-  return new Response(String(text.length));
-} };`}, "index.js", nil)
-	addr := strings.TrimPrefix(f.srv.URL, "http://")
-	conn, err := net.Dial("tcp", addr)
-	if err != nil {
-		t.Fatal(err)
+	f := mustStart(t, m, "slow-body", map[string]string{"index.js": `export default { async fetch(req) { return new Response(String((await req.text()).length)); } };`}, "index.js", nil)
+	if code := stalledUpload(t, strings.TrimPrefix(f.srv.URL, "http://")); code != http.StatusRequestTimeout {
+		t.Fatalf("stalled body: %d", code)
 	}
-	defer conn.Close()
-	start := time.Now()
-	fmt.Fprintf(conn, "POST / HTTP/1.1\r\nHost: flat.test\r\nContent-Length: 100\r\n\r\nstalled")
-	conn.SetDeadline(time.Now().Add(10 * time.Second))
-	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
-	if err != nil || resp.StatusCode != http.StatusRequestTimeout {
-		t.Fatalf("stalled body: %v %v after %v", resp, err, time.Since(start))
+	rw := &deadlineWriter{ResponseRecorder: httptest.NewRecorder()}
+	up := &steadyBody{rw: rw, size: 5 * uploadRate}
+	r := httptest.NewRequest(http.MethodPost, "http://flat.test/", up)
+	r.ContentLength = up.size
+	before := time.Now()
+	f.inst.ServeHTTP(rw, r)
+	if rw.Code != http.StatusOK || rw.Body.String() != fmt.Sprint(5*uploadRate) {
+		t.Fatalf("steady upload: %d %q", rw.Code, rw.Body)
 	}
-	resp.Body.Close()
-	if code, body := sendSlowly(t, addr, 5, 16<<10, 200*time.Millisecond); code != http.StatusOK || body != fmt.Sprint(80<<10) {
-		t.Fatalf("steady upload: %d %q", code, body)
-	}
-	// The handler outlasts this small body's deadline.
-	if r := f.do(t, http.MethodPost, "/", "hello"); r.status != http.StatusOK || r.body != "5" {
-		t.Fatalf("slow handler: %d %q", r.status, r.body)
-	}
+	up.check(t, before)
 }
 
 // When the worker refuses a body it has not read, the visitor gets the
 // refusal and a closed connection at once, not after its upload deadline.
+// The test puts that deadline, bodyGrace, an hour away, beyond its own
+// deadline: an answer it reads has not waited for it. The worker keeps the
+// stalled uploads as long (testBodyBudgetEnv).
 func TestProxiedEarlyBodyRefusalIsImmediate(t *testing.T) {
-	t.Parallel()
+	old := bodyGrace
+	t.Cleanup(func() { bodyGrace = old }) // after the Manager and the flat have stopped
+	bodyGrace = time.Hour
 	m := newManager(t)
+	m.Env = append(m.Env, testBodyBudgetEnv+"=1")
 	f := mustStart(t, m, "busy-body", map[string]string{"index.js": `export default { async fetch(req) { return new Response(String((await req.text()).length)); } };`}, "index.js", nil)
 	addr := strings.TrimPrefix(f.srv.URL, "http://")
 	open := func(length int, sent string) net.Conn {
@@ -315,21 +418,25 @@ func TestProxiedEarlyBodyRefusalIsImmediate(t *testing.T) {
 	for i := 0; i < maxBufferedBodies/MaxRequestBody; i++ {
 		open(MaxRequestBody, "")
 	}
-	// Give them time to reach the worker; this test cannot see its budget.
-	time.Sleep(2 * time.Second)
+	// The worker is another process: it logs its budget at each reservation.
+	full := fmt.Sprintf("test-body-budget: %d", maxBufferedBodies)
+	if !waitPatiently(t, func() bool { return f.logs.find(full) }) {
+		t.Fatalf("the stalled uploads did not reserve the worker's whole body budget; logs:\n%s", f.logs)
+	}
 	conn := open(1000, "x")
-	start := time.Now()
-	conn.SetDeadline(time.Now().Add(20 * time.Second))
+	start, end := time.Now(), patience(t)
+	conn.SetDeadline(end)
 	br := bufio.NewReader(conn)
 	resp, err := http.ReadResponse(br, nil)
 	if err != nil || resp.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("refusal: %v %v after %v", resp, err, time.Since(start))
+		t.Fatalf("refusal: %v %v after %s", resp, err, waited(start, end))
 	}
 	io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
-	if _, err := br.ReadByte(); err != io.EOF || time.Since(start) > 5*time.Second {
-		t.Fatalf("503 then %v after %v", err, time.Since(start))
+	if _, err := br.ReadByte(); err != io.EOF {
+		t.Fatalf("503 then %v after %s", err, waited(start, end))
 	}
+	t.Logf("refused and closed after %v", time.Since(start).Round(time.Millisecond))
 }
 
 func TestRequestJSONMatchesMarshal(t *testing.T) {

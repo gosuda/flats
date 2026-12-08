@@ -3,6 +3,7 @@ package runtime
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,13 +48,46 @@ func capturePrewarmLog(t *testing.T) func() []childMsg {
 }
 
 func TestPrewarmShellUsedByFirstRuntime(t *testing.T) {
+	// The warm-up cannot make its shell, its slow part, until the test lets
+	// it, so startPrewarm returns before that only if it does not wait for
+	// the shell. The variable is restored after capturePrewarmLog has waited
+	// for the warm-up, which reads it. That wait is why a warm-up let go by
+	// a failed test gets an error and no shell: making one can take longer
+	// than the time that patience leaves before the test binary's deadline.
+	held := make(chan struct{})
+	t.Cleanup(func() { newPrewarmShell = jsengine.NewShell })
+	newPrewarmShell = func(spec jsengine.Spec) (*jsengine.Shell, error) {
+		<-held
+		if t.Failed() {
+			return nil, errors.New("the test failed before it let the warm-up make its shell")
+		}
+		return jsengine.NewShell(spec)
+	}
+	letGo := sync.OnceFunc(func() { close(held) })
+	defer letGo()
 	msgs := capturePrewarmLog(t)
 	cache := t.TempDir()
 	start := time.Now()
-	startPrewarm(prewarmSpec{CacheDir: cache})
-	if since := time.Since(start); since > 50*time.Millisecond {
-		t.Fatalf("startPrewarm blocked for %v", since)
+	returned := make(chan struct{})
+	go func() {
+		startPrewarm(prewarmSpec{CacheDir: cache})
+		close(returned)
+	}()
+	end := patience(t)
+	guard := time.NewTimer(time.Until(end))
+	defer guard.Stop()
+	select {
+	case <-returned:
+	case <-guard.C:
+		t.Fatalf("startPrewarm did not return while its warm-up could not make its shell (after %s)", waited(start, end))
 	}
+	prewarm.mu.Lock()
+	early := prewarm.shell != nil
+	prewarm.mu.Unlock()
+	if m := msgs(); early || len(m) != 0 {
+		t.Fatalf("startPrewarm returned with a warm-up result before the shell could be made: shell %v, messages %+v", early, m)
+	}
+	letGo()
 	waitPrewarm()
 	t.Logf("prewarm took %v", time.Since(start).Round(time.Millisecond))
 	if m := msgs(); len(m) != 1 || m[0].T != "warm" {

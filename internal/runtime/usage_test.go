@@ -650,9 +650,12 @@ func TestServerFlatUsageEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ws.NetConn().SetDeadline(time.Now().Add(10 * time.Second))
+	// The worker answers the open with "ready". The deadline only ends a
+	// read that no answer comes to, before the test binary's own deadline.
+	opened, end := time.Now(), patience(t)
+	ws.NetConn().SetDeadline(end)
 	if msg, err := ws.ReadMessage(MaxWSMessage); err != nil || msg != "ready" {
-		t.Fatalf("%q %v", msg, err)
+		t.Fatalf("%q %v after %s", msg, err, waited(opened, end))
 	}
 	during := metrics()
 	if during.OpenStreams != 1 || during.Requests[core.RoutePrivate][core.Class1xx] != 1 || during.Requests[core.RoutePrivate][core.Class2xx] != uint64(burns) || during.DurationCount != uint64(burns) {

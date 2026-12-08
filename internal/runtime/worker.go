@@ -432,6 +432,15 @@ const (
 
 var bodyGrace = 30 * time.Second // a variable for tests
 
+// bodyTakenHook runs when a request body has reserved memory, with the bytes
+// the worker then holds. It runs under the budget's lock, so its calls are
+// in the order of the reservations; for tests.
+var bodyTakenHook = func(used int64) {}
+
+// handlerLimitHook runs when the worker has set the deadline of a request's
+// handler, with the context that the handler gets; for tests.
+var handlerLimitHook = func(context.Context, *http.Request) {}
+
 var errBodiesBusy = errors.New("request body budget exhausted")
 
 // bodyDeadline is when the next part of a body that began at start and has
@@ -455,6 +464,7 @@ func (b *bodyBudget) take(n int64) bool {
 		return false
 	}
 	b.used += n
+	bodyTakenHook(b.used)
 	return true
 }
 
@@ -570,6 +580,7 @@ func (w *worker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	// Visitor disconnects cancel outbound I/O without destroying the shared VM
 	// or interrupting the handler's DB/FILES work. The VM keeps its deadline.
 	ctx = context.WithValue(ctx, outboundRequestContextKey{}, r.Context())
+	handlerLimitHook(ctx, r)
 	start := time.Now()
 	out, err := w.eng.handle(ctx, reqJSON)
 	// The body is not needed once the handler returns. Writing the response
