@@ -132,6 +132,8 @@ test('a Public sheet that is withdrawn leaves the screen', async () => {
   assert.equal(t.app.cover.hidden, true, 'one lost connection is retried');
   for (const wait of [1000, 2000]) { t.timers.advance(wait); t.server.socket.drop(); }
   assert.equal(t.app.cover.hidden, false);
+  // The browser test finds the cover by its class.
+  assert.equal(t.doc.querySelector('.cover'), t.app.cover, 'the cover is the only .cover');
   assert.equal(t.app.cover.querySelector('[role="alert"] h2').textContent, 'This sheet is not available here');
   assert.match(t.app.cover.textContent, /is no longer available there\. The connection was closed and its content was removed from this screen/);
   assert.equal(t.model.tab, null, 'the content is gone from the page');

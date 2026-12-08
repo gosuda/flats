@@ -213,10 +213,10 @@ svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
 .dialog { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 40px var(--shadow); padding: 20px; width: min(440px, 100%); display: grid; gap: 12px; }
 .dialog h2 { font-size: 16px; }
 .dialog input { height: 34px; font-size: 14px; }
-.cover { flex: 1; display: grid; place-items: center; padding: 24px; text-align: center; }
-.cover .box { max-width: 460px; display: grid; gap: 10px; justify-items: center; }
-.cover h2 { margin: 0; font-size: 18px; }
-.cover p { margin: 0; color: var(--muted); }
+.cover, .refused { flex: 1; display: grid; place-items: center; padding: 24px; text-align: center; }
+.cover .box, .refused .box { max-width: 460px; display: grid; gap: 10px; justify-items: center; }
+.cover h2, .refused h2 { margin: 0; font-size: 18px; }
+.cover p, .refused p { margin: 0; color: var(--muted); }
 
 /* ---------- tab bar ---------- */
 .tabbar { display: flex; align-items: center; gap: 4px; border-top: 1px solid var(--line); background: var(--panel); padding: 0 8px; min-height: 38px; }

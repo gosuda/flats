@@ -277,7 +277,7 @@ export class App {
     });
     this.cover = h('div', { class: 'cover', hidden: true });
     this.refusedText = h('p');
-    this.refusedPanel = h('div', { class: 'cover', hidden: true }, h('div', { class: 'box', role: 'status' }, h('h2', { text: 'This tab is too large to open here' }), this.refusedText));
+    this.refusedPanel = h('div', { class: 'refused', hidden: true }, h('div', { class: 'box', role: 'status' }, h('h2', { text: 'This tab is too large to open here' }), this.refusedText));
     this.tabs = new Tabs({
       open: (id) => this.openTab(id),
       add: (name) => this.#act([ops.addTab(name)], { label: `Add tab ${name}` }, false),
