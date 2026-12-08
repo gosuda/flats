@@ -9,6 +9,7 @@ import { announce } from './a11y.js';
 import { button, h, icon, replace } from './dom.js';
 import { Model } from './model.js';
 import { SERVER_FRAME_MAX, frameType, joinHead, nullPath, tabListError } from './protocol.js';
+import { sameName } from './tabs.js';
 
 const API = '/_sheet/api';
 const PAGE_SIZE = 50;
@@ -343,15 +344,17 @@ export class History {
   }
 
   // restoredName is the name tab recovery will give the open tab: its own
-  // when no live tab has it, else with "(restored)" (rule 52).
+  // when no live tab has it, else with "(restored)" (rule 52). Names are
+  // compared as the server compares them (sameName).
   restoredName() {
     const view = this.view;
     const name = view.tabs.find((t) => t.id === view.tab).name;
-    const used = new Set(this.liveTabs().map((t) => t.name.toLowerCase()));
-    if (!used.has(name.toLowerCase())) return { name, as: name };
+    const live = this.liveTabs();
+    const used = (as) => live.some((t) => sameName(t.name, as));
+    if (!used(name)) return { name, as: name };
     for (let i = 1; ; i++) {
       const as = i === 1 ? `${name} (restored)` : `${name} (restored ${i})`;
-      if (!used.has(as.toLowerCase())) return { name, as };
+      if (!used(as)) return { name, as };
     }
   }
 

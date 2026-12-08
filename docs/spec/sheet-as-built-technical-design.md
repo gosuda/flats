@@ -4706,6 +4706,23 @@ forms of sigma stay apart. A final capital sigma lowers to `ς`, so `ΟΔΟΣ`
 does not find `οδοσ`, and `ς` and `σ` do not find each other, while
 `="ΟΔΟΣ"="οδοσ"` and `="ς"="σ"` are `TRUE`.
 
+Tab names are not compared as Find compares text. Before the tab bar sends
+a new name, it checks rule 2 as the server does. A control character is one
+of Unicode category Cc, U+0000 to U+001F and U+007F to U+009F. Two names are
+the same when a pattern of one, with the `i` and `u` flags, matches the
+whole of the other, which is the simple case folding of section 9.3. So
+`ΟΔΟΣ` and `οδοσ` are the same name, `hiſtory` is the reserved name
+History, and `İ` and `i̇` are two names. The server checks again and
+decides. A Go test writes the classes of code points that `FoldName`
+makes equal to `web/testdata/foldclasses.json` and fails when the file is
+out of date. A client test checks the pattern match against every pair of
+code points in the file: equal within a class, different across classes.
+The file names the Unicode version of the server's fold table, and the Go
+test also fails when that version changes. On a node whose Unicode is
+older than the file's, the client test fails where CI pins node 26 and
+sets `FLATS_NODE_UNICODE_PINNED`, in the `sheet` lane of the `test` job.
+Elsewhere, other CI jobs included, it is skipped with both versions named.
+
 The Public client is the same code
 with editing, presence, undo and History
 modules disabled by the `welcome` access value. The server enforces the

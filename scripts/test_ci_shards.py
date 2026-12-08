@@ -471,7 +471,7 @@ class SheetVariableTests(unittest.TestCase):
     # Where CI sets a variable of a sheet test, as the table writes it, and
     # the text of the CI files that the place stands for.
     PLACES = ("the sheet shards of `scripts/ci-test.sh`", "the `sheet-browser` job",
-              "every job, set by the runner")
+              "every job, set by the runner", "the `sheet` lane of the `test` job")
 
     def section(self):
         gates = (ROOT / "docs/gates.md").read_text()
@@ -519,6 +519,20 @@ class SheetVariableTests(unittest.TestCase):
                 if name.startswith("FLATS_SHEET_") or name == "CHROME":
                     self.assertNotIn(name, found, f"{name} is set in two lanes")
                     found[name] = place
+        # A step of the test job that runs only in its sheet lane sets a
+        # variable to a value that is not empty. A step of the same lane
+        # before it installs node 26.
+        test = ci.split("\n  test:\n", 1)[1].split("\n\n", 1)[0]
+        steps = test.split("\n      - ")
+        lane = "if: matrix.lane == 'sheet'"
+        node = [i for i, step in enumerate(steps) if step.startswith("uses: actions/setup-node@")
+                and re.search(rf"^ +{re.escape(lane)}$", step, re.M)
+                and re.search(r"^ +node-version: 26$", step, re.M)]
+        for i, step in enumerate(steps):
+            for name in re.findall(rf"{re.escape(lane)}\n +run: echo \"({self.NAME})=[^\s\"]+\"", step):
+                self.assertTrue(any(j < i for j in node), f"the sheet lane sets {name} with no earlier step that installs node 26")
+                self.assertNotIn(name, found, f"{name} is set in two lanes")
+                found[name] = self.PLACES[3]
         # No other CI file sets a variable of a sheet test.
         rest = script.replace(other, "") + ci.replace(browser, "")
         for path in [*SCRIPTS.glob("ci-*.sh"), *SCRIPTS.glob("build-*.sh"), *(ROOT / ".github/workflows").glob("*.yml")]:

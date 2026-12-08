@@ -229,6 +229,14 @@ test('a second and third restored name are numbered', async () => {
   assert.ok(find(t.panel, 'Restore tab “Budget” as “Budget (restored 2)”'), 'names are compared without regard to capitals');
 });
 
+test('a restored name is compared with the live tab names as the host compares them', async () => {
+  const t = await open();
+  t.server.push({ tabs: [...t.server.tabInfo(), { id: 5, name: 'Budget (reſtored)', rows: 1, cols: 1, frozen_rows: 0, frozen_cols: 0 }] });
+  t.rev(2).click();
+  await settle();
+  assert.ok(find(t.panel, 'Restore tab “Budget” as “Budget (restored 2)”'), 'a long s folds to s, so the first name is taken');
+});
+
 test('a refused History request says why and leaves the panel usable', async () => {
   const t = await open({ 'POST /_sheet/api/rollback': { status: 422, json: { code: 'sheet_capacity', reason: 'disk_quota' } }, 'GET /_sheet/api/revisions/1': { status: 404, json: { code: 'not_found' } } });
   t.rev(1).click();

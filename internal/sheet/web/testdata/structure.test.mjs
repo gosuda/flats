@@ -1,8 +1,9 @@
 'use strict';
 
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { freeName, tabNameError } from '../tabs.js';
+import { freeName, sameName, tabNameError } from '../tabs.js';
 import { fire } from './dom.mjs';
 import { FakeServer, find, key, notices, shownAt, startApp, type } from './server.mjs';
 
@@ -399,6 +400,51 @@ test('tab names follow rule 2', () => {
   for (const bad of [' a', 'a ', "'a", "a'"]) assert.match(tabNameError(bad, tabs, 1), /start or end/);
   assert.equal(tabNameError("Q1 costs, o'clock", tabs, 1), null);
   assert.equal(freeName([{ name: 'Sheet1' }, { name: 'sheet2' }, { name: 'Budget' }]), 'Sheet3');
+  // The checks are the server's: Unicode category Cc, and FoldName's simple
+  // case folding, which toLowerCase is not.
+  for (const c of ['\u0080', '\u0085', '\u009f']) assert.match(tabNameError(`a${c}b`, tabs, 1), /control character/, `U+${c.codePointAt(0).toString(16)}`);
+  const greek = [...tabs, { id: 3, name: 'σ' }, { id: 4, name: 'ΟΔΟΣ' }, { id: 5, name: 'İ' }];
+  assert.match(tabNameError('ς', greek, 1), /already has this name/, 'a final sigma folds to sigma');
+  assert.match(tabNameError('οδοσ', greek, 1), /already has this name/, 'ΟΔΟΣ lowers to οδος but folds to οδοσ');
+  assert.match(tabNameError('hiſtory', tabs, 1), /cannot be named History/, 'a long s folds to s');
+  assert.equal(tabNameError('i\u0307', greek, 1), null, 'İ folds to itself, so i with a dot above is another name');
+  // sameName makes its pattern of its first argument, the name a tab already
+  // has. Each character that a pattern reads in its own way matches only
+  // itself there.
+  for (const c of '$()*+.?[\\]^{|}') assert.ok(sameName(`a${c}b`, `A${c}B`), `a${c}b`);
+  for (const [a, b] of [['a.b', 'axb'], ['a+b', 'aab'], ['a*b', 'b'], ['a?b', 'b'], ['a|b', 'a'], ['a$', 'a'], ['^a', 'a'], ['a\\d', 'a1'], ['(a)', 'a'], ['[ab]', 'a'], ['a{2}', 'aa']]) {
+    assert.equal(sameName(a, b), false, `${a} and ${b}`);
+  }
+  assert.equal(tabNameError('aab', [{ id: 1, name: 'a+b' }], 2), null, 'pattern characters in a tab name are literal');
+  assert.equal(freeName([{ name: 'ſheet1' }]), 'Sheet2');
+});
+
+// foldclasses.json holds every class of code points that the server's
+// FoldName makes equal (TestFoldClassesAreBuilt writes it), for the
+// Unicode version of its fold table. node checks them only with a Unicode
+// at least as new. The sheet lane of CI's test job pins node 26 and sets
+// FLATS_NODE_UNICODE_PINNED: only there does an older node fail the test,
+// and elsewhere it is skipped.
+test('sameName folds as FoldName: equal within each class of foldclasses.json, different across classes', (t) => {
+  const folds = JSON.parse(readFileSync(new URL('./foldclasses.json', import.meta.url), 'utf8'));
+  const version = (v) => (v || '0.0').split('.').slice(0, 2).map(Number);
+  const [fileMajor, fileMinor] = version(folds.unicode);
+  const [nodeMajor, nodeMinor] = version(process.versions.unicode);
+  if (nodeMajor < fileMajor || (nodeMajor === fileMajor && nodeMinor < fileMinor)) {
+    const why = `node ${process.version} has Unicode ${process.versions.unicode}, older than Unicode ${folds.unicode} of foldclasses.json`;
+    assert.ok(!process.env.FLATS_NODE_UNICODE_PINNED, `${why}, where FLATS_NODE_UNICODE_PINNED says node is pinned`);
+    t.skip(why);
+    return;
+  }
+  const points = folds.classes.flatMap((codes, k) => codes.map((cp) => [String.fromCodePoint(cp), k]));
+  const wrong = [];
+  for (const [a, i] of points) {
+    for (const [b, j] of points) {
+      if (sameName(a, b) !== (i === j)) wrong.push(`${a} ${b}`);
+    }
+  }
+  assert.ok(points.length > 2000, `${points.length} code points in foldclasses.json`);
+  assert.deepEqual(wrong.slice(0, 20), [], `${wrong.length} of ${points.length ** 2} pairs differ from FoldName`);
 });
 
 test('tabs are added, renamed in place and reordered from the menu and by dragging', async () => {
