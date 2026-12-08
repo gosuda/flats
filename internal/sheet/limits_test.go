@@ -462,7 +462,7 @@ func TestLimitCall(t *testing.T) {
 		t.Fatalf("50,001 cells: %v", err)
 	}
 	csv := strings.Repeat("1,2,3,4,5\\n", 10000) + "6"
-	if _, err := DecodeUpdate([]byte(`{"ops":[{"op":"import_csv","tab":"Sheet1","at":"A1","csv":"` + csv + `"}]}`)); refusal(err).Limit != "call_cells" {
+	if _, err := DecodeUpdate([]byte(`{"ops":[{"op":"import_csv","tab":"Sheet1","at":"A1","csv":"` + csv + `"}]}`)); refusal(err).Limit != "call_cells" || refusal(err).Value != 50_001 {
 		t.Fatalf("CSV of 50,001 fields: %v", err)
 	}
 	for _, bad := range []string{
