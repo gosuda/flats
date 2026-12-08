@@ -290,6 +290,37 @@ test('a tab on screen that a resync left behind is asked for again at once after
   assert.equal(shownAt(t, 1, 0), 'Hall');
 });
 
+test('a tab on screen is asked for again after a refusal when another watch went out after its head', async () => {
+  // The viewer opens a second tab and, before its head, a third one that
+  // is too large for a Public page. The host sends the second tab, which
+  // the page passes over, and goes on watching it after the refusal, so
+  // it sends no change of the tab on screen.
+  const server = new FakeServer({ access: 'public', tabs: [
+    { id: 1, name: 'Budget', rows: 20, cols: 4, cells: { '1,0': 'Venue' } },
+    { id: 2, name: 'Notes', rows: 5, cols: 3, cells: { '0,0': 'Hello' } },
+    { id: 3, name: 'Large', rows: 5, cols: 3 },
+  ] });
+  server.refusedTabs.add(3);
+  const t = await startApp({ server });
+  server.paced = true;
+  t.app.tabs.list.children[1].click();
+  t.app.tabs.list.children[2].click();
+  server.deliver();
+  assert.deepEqual(notices(t).at(-1), ['warn', 'The tab “Large” is too large to open on a public page.', null]);
+  assert.deepEqual(watches(t).map((w) => w.tab), [1, 2, 3, 1], 'the tab on screen is asked for again at once');
+  assert.equal(t.model.tab.id, 1);
+  server.setCell(1, 1, 0, 'Hall');
+  assert.equal(shownAt(t, 1, 0), 'Hall', 'a change of the tab on screen reaches the page');
+  // A refused watch right after the head of the tab on screen leaves the
+  // host watching that tab, also the second time.
+  server.paced = false;
+  t.app.tabs.list.children[2].click();
+  t.app.tabs.list.children[2].click();
+  assert.deepEqual(watches(t).map((w) => w.tab), [1, 2, 3, 1, 3, 3]);
+  server.setCell(1, 1, 0, 'Hall 2');
+  assert.equal(shownAt(t, 1, 0), 'Hall 2');
+});
+
 test('a click on a refused tab clears its mark once the host sends it', async () => {
   const t = await startApp({ server: refusing(1) });
   t.server.refusedTabs.delete(1);

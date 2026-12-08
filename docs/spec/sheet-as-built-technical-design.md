@@ -4962,10 +4962,17 @@ the tab on screen, and a notice says that the tab the person asked for
 is too large to open on a public page. The tab on screen can be behind:
 still loading, or left behind by a `resync`. The rest of its snapshot is
 then of an older generation than the refused watch and the page passes
-over it, or the host leaves that snapshot out for the refused watch.
-The page therefore asks for the tab on screen again at once, as when the
-tab asked for is deleted, and that tab is whole and current again
-without a click. With nothing on screen, as when
+over it, or the host leaves that snapshot out for the refused watch. It
+is behind too when another watch went out between its head and the
+refused one. The host goes on watching the tab of the last snapshot it
+started, which can be the other tab, whose snapshot the page passed
+over, and then sends no change of the tab on screen. The page cannot
+tell which tab the host watches, so it counts a whole tab on screen as
+behind unless the refused watch came right after its head, or right
+after an earlier refused watch that kept it. The page asks for a tab on
+screen that is behind again at once, as when the tab asked for is
+deleted, and that tab is whole and current again without a click. With
+nothing on screen, as when
 the address names a refused tab, the page opens the first tab of the
 list, as on a first load, with the same notice. Only when that first
 tab is refused too does a panel in place of the grid say so and ask the

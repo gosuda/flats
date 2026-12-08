@@ -419,7 +419,7 @@ export class App {
   //            taken, a resume was not replayed, a resync arrived, a
   //            structural change met a snapshot still arriving, a
   //            snapshot older than the stream arrived, or a refused watch
-  //            passed over the rest of the snapshot still arriving
+  //            left the tab on screen behind (#tabRefused)
   //   loading  the grid's snapshot is still arriving
   //   current  the grid shows every change up to model.seq, and what the
   //            stream holds beyond that is held for the editor
@@ -507,12 +507,20 @@ export class App {
   // behind, as when the tab asked for is deleted: the host sends no
   // snapshot of it unasked. A resync can have left it behind, and a tab
   // still loading is behind for good, because the rest of its snapshot is
-  // of an older generation than the refused watch and is passed over.
+  // of an older generation than the refused watch and is passed over. The
+  // host goes on watching the tab of the last snapshot it started. That is
+  // the tab on screen only when the refused watch came right after its
+  // head; after another watch it can be a tab whose snapshot the page
+  // passed over, and no change of the tab on screen arrives. A refusal
+  // that keeps the tab moves its generation on to the refused watch's, so
+  // the next refusal finds the tab watched too.
   #tabRefused(m) {
     const model = this.model;
     this.refused.add(m.tab);
     if (model.tab?.id === m.tab) { model.close(); this.peekIds.clear(); }
-    if (this.#grid() === 'loading') model.lag();
+    const t = model.tab;
+    if (this.#grid() === 'current' && m.generation === t.generation + 1) t.generation = m.generation;
+    else if (t) model.lag();
     this.tabWanted = model.tab?.id ?? null;
     const want = this.#wanted();
     if (want != null) {
