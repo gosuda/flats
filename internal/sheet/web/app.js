@@ -417,8 +417,9 @@ export class App {
   //   stale    the stream went on without the grid (model.stale): a
   //            rollback reset the connection, a frame of the grid was not
   //            taken, a resume was not replayed, a resync arrived, a
-  //            structural change met a snapshot still arriving, or a
-  //            snapshot older than the stream arrived
+  //            structural change met a snapshot still arriving, a
+  //            snapshot older than the stream arrived, or a refused watch
+  //            passed over the rest of the snapshot still arriving
   //   loading  the grid's snapshot is still arriving
   //   current  the grid shows every change up to model.seq, and what the
   //            stream holds beyond that is held for the editor
@@ -501,16 +502,23 @@ export class App {
   // way, since the connection no longer watches it. With nothing on
   // screen the page opens the first tab, as on a first load; when that one
   // is refused too, the panel says so (#drawPanel).
+  //
+  // A tab that stays on screen is asked for again at once when it is
+  // behind, as when the tab asked for is deleted: the host sends no
+  // snapshot of it unasked. A resync can have left it behind, and a tab
+  // still loading is behind for good, because the rest of its snapshot is
+  // of an older generation than the refused watch and is passed over.
   #tabRefused(m) {
     const model = this.model;
     this.refused.add(m.tab);
     if (model.tab?.id === m.tab) { model.close(); this.peekIds.clear(); }
+    if (this.#grid() === 'loading') model.lag();
     this.tabWanted = model.tab?.id ?? null;
     const want = this.#wanted();
     if (want != null) {
       const name = model.tabInfo(m.tab)?.name;
       this.notices.show({ id: 'refused', kind: 'warn', text: name == null ? 'The tab is too large to open on a public page.' : `The tab “${name}” is too large to open on a public page.` });
-      if (!model.tab) this.#watchLive(want);
+      if (!model.tab || model.stale) this.#watchLive(want);
     }
     this.#expectHead();
     this.changed();

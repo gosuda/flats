@@ -246,6 +246,50 @@ test('a tab on screen that the host then refuses leaves the screen for the first
   assert.equal(watches(t).length, asked, 'no other tab is asked for');
 });
 
+test('a tab on screen whose snapshot a refused watch cut short is asked for again at once', async () => {
+  // The host is sending the first tab, one row a frame, when the viewer
+  // opens a tab too large for a Public page.
+  const server = refusing(2);
+  server.manual.add('watch');
+  const t = await startApp({ server });
+  const frames = [];
+  server.snapshot({ recv: (m) => frames.push(m) }, t.net.generation, 1, 1);
+  for (const m of frames.splice(0, 2)) server.socket.recv(m);
+  assert.equal(shownAt(t, 0, 0), 'Item');
+  assert.equal(t.model.tab.loading, true);
+  t.app.tabs.list.children[1].click();
+  // The rest of the first tab is of an older generation than that watch.
+  // The host answers the watch after it and goes on watching the first tab.
+  for (const m of frames) server.socket.recv(m);
+  server.manual.delete('watch');
+  refusal(t, t.net.generation, 2);
+  assert.deepEqual(notices(t).at(-1), ['warn', 'The tab “Notes” is too large to open on a public page.', null]);
+  assert.deepEqual(watches(t).map((w) => w.tab), [1, 2, 1], 'the tab on screen is asked for again at once');
+  assert.equal(t.model.tab.id, 1);
+  assert.equal(t.model.tab.loading, false, 'the tab on screen is whole');
+  assert.equal(t.app.awaiting, false);
+  assert.equal(shownAt(t, 1, 0), 'Venue');
+  assert.equal(shownAt(t, 1, 1), '1200');
+  t.timers.advance(45000);
+  assert.equal(watches(t).length, 3);
+});
+
+test('a tab on screen that a resync left behind is asked for again at once after a refusal', async () => {
+  // A resync cuts the connection off, and the viewer opens a tab too
+  // large for a Public page before the snapshot that follows it. The host
+  // then sends no snapshot of the tab the page leaves.
+  const t = await startApp({ server: refusing(2) });
+  resync(t, t.net.generation + 1);
+  assert.equal(t.model.stale, true);
+  t.app.tabs.list.children[1].click();
+  assert.deepEqual(notices(t).at(-1), ['warn', 'The tab “Notes” is too large to open on a public page.', null]);
+  assert.deepEqual(watches(t).map((w) => w.tab), [1, 2, 1], 'the tab on screen is asked for again at once');
+  assert.equal(t.model.tab.id, 1);
+  assert.equal(t.model.stale, false, 'the tab on screen is current again without a wait');
+  t.server.setCell(1, 1, 0, 'Hall');
+  assert.equal(shownAt(t, 1, 0), 'Hall');
+});
+
 test('a click on a refused tab clears its mark once the host sends it', async () => {
   const t = await startApp({ server: refusing(1) });
   t.server.refusedTabs.delete(1);
