@@ -190,7 +190,13 @@ func TestVerifyRefusesASheetOfAnotherSchema(t *testing.T) {
 			if err != nil || len(partials) != 1 {
 				return fmt.Errorf("the copy in progress: %v, %v", partials, err)
 			}
-			target = filepath.Join(partials[0], "data", filepath.FromSlash(rel))
+			// Run names the copy below the canonical folder of --out, and the check
+			// opens it by that name: on macOS /var is a link to /private/var.
+			dir, err := filepath.EvalSymlinks(partials[0])
+			if err != nil {
+				return err
+			}
+			target = filepath.Join(dir, "data", filepath.FromSlash(rel))
 			return os.WriteFile(target, data, 0o600)
 		}
 		_, err = Run(context.Background(), o)
