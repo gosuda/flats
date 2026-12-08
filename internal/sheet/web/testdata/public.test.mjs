@@ -409,7 +409,7 @@ test('a Public page says that the host may be busy while a tab waits and when a 
   t.server.socket.recv({ type: 'status', calculating: false });
   assert.equal(t.app.banners.textContent, '');
   t.app.downloadCSV();
-  assert.equal(notices(t).at(-1)[1], 'Downloading “Budget.csv”: a CSV file of this tab, one field per cell, up to the last filled cell. If the download fails, the host may be busy. Try again in a moment.');
+  assert.equal(notices(t).at(-1)[1], 'Downloading “Budget.csv”: a CSV file of this tab, one field per cell, up to the last filled cell. The download may fail when the host is busy or the tab is too large for a public page.');
 });
 
 test('before the first welcome the page says it is connecting, then that it cannot reach the sheet', async () => {

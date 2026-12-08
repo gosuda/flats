@@ -1363,10 +1363,11 @@ export class App {
     this.root.appendChild(a);
     a.click();
     a.remove();
-    // The page cannot read the answer to the download, so on a Public page
-    // the notice says what to do when the host refuses it as busy.
-    const busy = this.net.access === 'public' ? ' If the download fails, the host may be busy. Try again in a moment.' : '';
-    this.notices.show({ id: 'csv', kind: 'ok', text: `Downloading “${t.name}.csv”: a CSV file of this tab, one field per cell, up to the last filled cell.${busy}` });
+    // The page cannot read the answer to the download, so it cannot tell a
+    // busy host from a tab too large for a Public download. On a Public
+    // page the notice names both, and does not say that a second try helps.
+    const refusals = this.net.access === 'public' ? ' The download may fail when the host is busy or the tab is too large for a public page.' : '';
+    this.notices.show({ id: 'csv', kind: 'ok', text: `Downloading “${t.name}.csv”: a CSV file of this tab, one field per cell, up to the last filled cell.${refusals}` });
   }
 
   // ---- keyboard ----

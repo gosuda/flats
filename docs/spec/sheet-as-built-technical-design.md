@@ -4992,8 +4992,10 @@ is off while no tab is on screen. While a Public watch is pending, the
 banner says that the host is busy or the sheet is calculating and that
 the tab shows when it is ready; the Private banner speaks of editing,
 which a Public page cannot do. The page cannot read the answer to a
-download, so on a Public page the download notice also says that a
-download can fail while the host is busy, and can then be tried again.
+download, so it cannot tell a busy host (503) from a tab too large for a
+Public download (422). On a Public page the download notice therefore
+says that the download may fail when the host is busy or the tab is too
+large for a public page, and does not say that a second try helps.
 When the page stops for good (section 19.2) it also forgets the marks,
 removes the panel and dismisses every notice, since a notice can name a
 tab.
