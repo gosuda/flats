@@ -2916,7 +2916,15 @@ Public snapshot starts are limited to eight per second for each sheet.
 A watch that the snapshot cache answers, with frames or with a refusal,
 takes no start (section 12.2). The cache keeps only the current sequence
 and no entry above 64 MiB, so on a sheet that someone edits most Public
-watches need a start.
+watches need a start. A full cache is a second reason, also on a sheet
+that nobody edits. The cache holds 64 MiB for the whole host and drops
+no entry to make room for another. An entry leaves only when its sheet
+changes or stops, or when the access of its route changes (section
+12.2). The cache also counts the frames that first senders are still
+collecting, however slowly their readers take them. While entries of
+other sheets or slow first senders fill it, a new snapshot cannot keep
+its frames, and every watch of a tab that the cache does not hold needs
+a start.
 
 The pump of a connection takes the watches the client sent in order, and
 skips a watch when a newer one is already queued behind it: the client
@@ -2942,6 +2950,17 @@ start. The number of such connections is bounded only by the 256 Public
 connections of a sheet, as for boards and notebooks. Starts are not
 shared out fairly between connections. Private connections take no
 start.
+
+A watch that waits for a start waits in the pump too, and the pump sends
+nothing else meanwhile, as for the rate above. This wait has no bound.
+It ends when a start is free or the cache answers the watch, and it does
+not give way to a newer watch. When the start comes, the pump captures
+and sends the tab of the watch that waited, whose frames the client
+drops, and only then takes the newer watch. A Public viewer of a sheet
+whose starts other connections take therefore sees the tab on screen
+stop changing after a click on another tab, until a start is free. This
+wait is as old as the start limit. The watch rate and the skip above
+did not change it.
 
 This differs from section 15 of the [S1 technical
 design](sheet-technical-design.md) in three points. There, a Public
