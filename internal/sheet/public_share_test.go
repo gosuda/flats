@@ -502,6 +502,25 @@ func TestRefusedWatchKeepsTheWatchedTab(t *testing.T) {
 	}
 }
 
+// TestRefusedWatchOfAGoneTabNamesTheFirstTab watches a tab that is gone
+// when the host takes the watch. The host captures the first tab in its
+// place, and when that one is too large the tab_refused names the first
+// tab, the one that was captured, not the one asked for (section 12.2).
+func TestRefusedWatchOfAGoneTabNamesTheFirstTab(t *testing.T) {
+	e := start(t)
+	e.mustAgent(`{"ops":[{"op":"add_tab","name":"Gone"}]}`)
+	fillText(e, "Sheet1", 1, 20, "x", formula.MaxTextLen)
+	first, gone := e.tabID("Sheet1"), e.tabID("Gone")
+	e.mustAgent(`{"ops":[{"op":"delete_tab","tab":"Gone"}]}`)
+	snap, _ := captureSizes(t, e, first)
+	limit := snap - 1
+	lowerShare(t, limit)
+	viewer := serve(e).dial("public", helloV1)
+	viewer.next("welcome")
+	viewer.send(watchJSON(1, gone))
+	wantTabRefused(t, viewer.next("tab_refused", "tab_head", "status"), 1, first, limit)
+}
+
 // TestPublicKeptFramesCountInTheShare checks that the frames a Public
 // snapshot keeps in the cache are in the share while the cache holds them.
 func TestPublicKeptFramesCountInTheShare(t *testing.T) {
