@@ -5,10 +5,10 @@ Status: implemented.
 ## Summary
 
 Flats closes every WebSocket it serves with the RFC 6455 closing handshake:
-the sockets of server flats, documents, boards and notebooks. When Flats
-closes a socket with a status code, it sends its Close frame and keeps the
-connection open until the peer answers or ends the connection, for at most
-2 seconds. A visitor behind a proxy, including the host's own proxy to a
+the sockets of server flats, documents, boards, notebooks and sheets. When
+Flats closes a socket with a status code, it sends its Close frame and keeps
+the connection open until the peer answers or ends the connection, for at
+most 2 seconds. A visitor behind a proxy, including the host's own proxy to a
 server flat's worker, then receives the code and reason, because the
 proxy's writes to Flats keep succeeding while the Close frame is on its way.
 
@@ -33,9 +33,9 @@ proxy's writes to Flats keep succeeding while the Close frame is on its way.
    Flats reads after the close began but before its wait started: a ping is
    answered, and the peer's Close frame ends the wait at once.
    Nothing Flats reads after the close began reaches the content type: a
-   board or notebook does not apply it, and a server flat's `message`
-   callback does not run for it. That includes the end of a message whose
-   first part was read before the close began.
+   board, notebook or sheet does not apply it, and a server flat's
+   `message` callback does not run for it. That includes the end of a
+   message whose first part was read before the close began.
 4. A message that Flats had already read from the connection when the close
    began can still reach the content type after it. In a server flat,
    `message` then runs with `readyState` 2 for a message that was waiting in
@@ -75,14 +75,16 @@ proxy's writes to Flats keep succeeding while the Close frame is on its way.
 8. The 2 seconds cover the whole close: the queued messages, the Close
    frame and the wait. A connection counts toward its connection limit
    until its close has ended: the 256 connections per running version of a
-   server flat, and the 64 Private and 256 Public connections of a board or
-   a notebook. A socket that Flats refuses after the upgrade, such as one
-   whose first message is not a valid hello, keeps its place for up to 2
-   seconds.
+   server flat, and the 64 Private and 256 Public connections of a board,
+   a notebook or a sheet. A socket that Flats refuses after the upgrade,
+   such as one whose first message is not a valid hello, keeps its place
+   for up to 2 seconds.
 9. A close without a status code (1006: a failed write, an aborted
    connection or a connection that already ended) closes the connection at
    once, with no Close frame and no wait. Aborting a connection also ends a
-   wait in progress.
+   wait in progress. When a notebook or a sheet loses its Public route or
+   stops, Flats aborts its Public sockets, those still waiting for the peer
+   included.
 10. The owner learns of the close without waiting for the peer's answer. A
     server flat's `close` callback is queued at the latest when the Close
     frame has been sent, or when the connection closed because the Close

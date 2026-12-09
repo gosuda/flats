@@ -11,7 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -175,8 +177,54 @@ func TestMigrationRegistryIsOrdered(t *testing.T) {
 			t.Fatalf("step %d after %d", m.version, migrations[i-1].version)
 		}
 	}
-	if latestVersion() != 29 {
+	if latestVersion() != 30 {
 		t.Fatalf("latest %d", latestVersion())
+	}
+}
+
+// The table under "## Migration" in docs/lifecycle-core-contract.md has one
+// row for each step of migrations, in the order of the steps.
+func TestMigrationStepsHaveDocRows(t *testing.T) {
+	const doc = "docs/lifecycle-core-contract.md"
+	data, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(doc)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, found := strings.Cut(string(data), "\n## Migration\n")
+	if !found {
+		t.Fatalf("%s has no section ## Migration", doc)
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	row := regexp.MustCompile(`^\| (\d+) \| (\S.*) \|$`)
+	var rows, steps, missing, extra []int
+	for _, line := range strings.Split(section, "\n") {
+		if m := row.FindStringSubmatch(line); m != nil {
+			n, err := strconv.Atoi(m[1])
+			if err != nil {
+				t.Fatalf("%s: row %q: %v", doc, line, err)
+			}
+			rows = append(rows, n)
+		}
+	}
+	for _, m := range migrations {
+		steps = append(steps, m.version)
+		if !slices.Contains(rows, m.version) {
+			missing = append(missing, m.version)
+		}
+	}
+	for _, n := range rows {
+		if !slices.Contains(steps, n) {
+			extra = append(extra, n)
+		}
+	}
+	if len(missing) > 0 {
+		t.Errorf("%s has no row for steps %v", doc, missing)
+	}
+	if len(extra) > 0 {
+		t.Errorf("%s has rows for steps %v, which migrations does not have", doc, extra)
+	}
+	if len(missing) == 0 && len(extra) == 0 && !slices.Equal(rows, steps) {
+		t.Errorf("%s lists the steps in the order %v, want %v", doc, rows, steps)
 	}
 }
 
