@@ -39,7 +39,9 @@ func (r *deadlineRecorder) SetWriteDeadline(t time.Time) error {
 // download (section 13) with a stepped clock: the earlier of 15 seconds
 // after the write and 30 seconds after the first write plus the bytes
 // written so far at 64 KiB a second, also when that is already past. A
-// download without a pace always has 15 seconds.
+// download without a pace always has 15 seconds. The paced writer uses the
+// pace that every Public download gets, so a change of its grace or rate
+// fails here.
 func TestPublicCSVPaceDeadlines(t *testing.T) {
 	t0 := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
 	now := t0
@@ -51,7 +53,7 @@ func TestPublicCSVPaceDeadlines(t *testing.T) {
 		}
 	}
 	rec := &deadlineRecorder{header: http.Header{}}
-	paced := &cancelWriter{ctx: context.Background(), w: rec, pace: &csvPace{grace: 30 * time.Second, rate: 64 << 10},
+	paced := &cancelWriter{ctx: context.Background(), w: rec, pace: publicCSVPace.Load(),
 		now: func() time.Time { return now }}
 	write(paced, 0, len(csvBOM))
 	write(paced, 20*time.Second, 64<<10)
