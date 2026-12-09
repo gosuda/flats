@@ -439,8 +439,11 @@ export class App {
   }
 
   // #wanted is the live tab the page should show: the one the person asked
-  // for, else the one on screen, else the first. It is never a tab the host
-  // refused, so with the first tab refused too the page wants none.
+  // for, else the one on screen, else the first. It is never a marked tab,
+  // one the host refused and has not sent since (#tabRefused), so with the
+  // first tab marked too the page wants none. The tab on screen is never
+  // marked: a refusal of it takes it off the screen, and its head clears
+  // its mark (#tabHead).
   #wanted() {
     const model = this.model;
     const open = (id) => id != null && !!model.tabInfo(id) && !this.refused.has(id);
@@ -501,11 +504,12 @@ export class App {
 
   // #tabRefused takes a tab_refused: the host does not send that tab to a
   // Public page, because a copy of it alone needs more than the Public
-  // capture limit (TECH 19.6). The page marks the tab and asks for it
-  // again only when the person clicks it. A refused tab on screen gives
-  // way, since the connection no longer watches it. With nothing on
-  // screen the page opens the first tab, as on a first load; when that one
-  // is refused too, the panel says so (#drawPanel).
+  // capture limit (TECH 19.6). The page marks the tab and does not ask for
+  // it again by itself. A click clears the mark, and so does a head of the
+  // tab, which the host can send unasked (#tabHead). A refused tab on
+  // screen gives way, since the connection no longer watches it. With
+  // nothing on screen the page opens the first tab, as on a first load;
+  // when that one is refused too, the panel says so (#drawPanel).
   //
   // A tab that stays on screen is asked for again at once when it is
   // behind, as when the tab asked for is deleted: the host sends no
@@ -554,7 +558,17 @@ export class App {
   // sequence, so they are installed with the grid, before any edit can
   // start on it. A head older than the stream leaves the stream's own, and
   // the tab is asked for again below.
+  //
+  // A head clears the mark of its tab, as a click does: the host sent the
+  // tab, so it is not refused now. A head the page takes after a refusal
+  // was sent after it, since Net passes over a head of an older
+  // generation, and the host sends a refusal in place of the head of a
+  // tab too large. The host sends a marked tab unasked after a resync over
+  // the deletion of the tab on screen, or for a watch of a tab deleted
+  // before it took the watch: the snapshot is then of the first tab (TECH
+  // 12.2). A marked tab on screen would be one the page never asks for.
   #tabHead(m) {
+    this.refused.delete(m.tab);
     const same = this.model.tab && this.model.tab.id === m.tab;
     const a = same ? this.selection.active() : null;
     const older = this.net.lastSeq != null && seqCmp(m.seq, this.net.lastSeq) < 0;

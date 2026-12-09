@@ -385,6 +385,134 @@ test('the notice of a deleted tab on screen says that another tab shows only whe
   assert.deepEqual(notices(v).at(-1), ['warn', 'The tab “Notes” was deleted. Showing another tab.', null]);
 });
 
+// shrinking is a sheet whose first tab is over the Public capture limit
+// until the owner makes it smaller. Large stays over it.
+const shrinking = () => {
+  const server = new FakeServer({ access: 'public', tabs: [
+    { id: 1, name: 'Budget', rows: 20, cols: 4, cells: { '0,0': 'Item', '1,0': 'Venue', '1,1': '1200' } },
+    { id: 2, name: 'Notes', rows: 5, cols: 3, cells: { '0,0': 'Hello' } },
+    { id: 3, name: 'Other', rows: 5, cols: 3, cells: { '0,0': 'More' } },
+    { id: 4, name: 'Large', rows: 5, cols: 3 },
+  ] });
+  server.refusedTabs.add(1);
+  server.refusedTabs.add(4);
+  return server;
+};
+
+// sentAfterResync opens Notes on a page whose first tab was refused. The
+// owner then makes the first tab smaller and deletes Notes, and the
+// connection gets a resync over the deletion. The tab the host watched is
+// gone, so its snapshot is of the first tab, which the page did not ask
+// for again. It returns the frames of that snapshot, `per` rows a frame,
+// for the test to deliver.
+async function sentAfterResync(server, per) {
+  const t = await startApp({ server });
+  assert.equal(t.app.refusedPanel.hidden, false);
+  t.app.tabs.list.children[1].click();
+  assert.equal(shownAt(t, 0, 0), 'Hello');
+  server.refusedTabs.delete(1);
+  server.tabs = server.tabs.filter((tab) => tab.id !== 2);
+  server.seq += 1;
+  const generation = t.net.generation + 1;
+  resync(t, generation);
+  assert.equal(t.model.tab, null);
+  server.watching.set(server.socket, 1);
+  const frames = [];
+  server.snapshot({ recv: (m) => frames.push(m) }, generation, 1, per);
+  return { t, frames };
+}
+
+// asksOnNewConnection drops the connection of a page that shows the first
+// tab, and checks that the next connection asks for that tab and that a
+// later change of it shows.
+function asksOnNewConnection(t) {
+  const asked = watches(t).length;
+  t.server.socket.drop();
+  t.timers.advance(1000);
+  t.server.socket.open();
+  assert.deepEqual(watches(t).slice(asked).map((w) => w.tab), [1], 'a new connection asks for the tab on screen');
+  assert.equal(t.model.stale, false, 'the tab on screen is current again');
+  t.server.setCell(1, 1, 0, 'Hall');
+  assert.equal(shownAt(t, 1, 0), 'Hall', 'a later change of the tab on screen reaches the page');
+  t.timers.advance(45000);
+  assert.equal(watches(t).length, asked + 1, 'the tab is asked for once');
+}
+
+test('a refused first tab that the host sends after a resync is asked for on a new connection', async () => {
+  const server = shrinking();
+  const { t, frames } = await sentAfterResync(server);
+  for (const m of frames) server.socket.recv(m);
+  assert.equal(t.model.tab.id, 1);
+  assert.equal(shownAt(t, 1, 0), 'Venue');
+  assert.equal(t.app.refusedPanel.hidden, true);
+  asksOnNewConnection(t);
+});
+
+test('a refused first tab that answers a watch of a deleted tab is asked for on a new connection', async () => {
+  // The panel shows and the viewer opens Notes. The owner makes the first
+  // tab smaller and deletes Notes before the host takes the watch, so the
+  // host answers it with the first tab.
+  const server = refusing(1);
+  const t = await startApp({ server });
+  assert.equal(t.app.refusedPanel.hidden, false);
+  server.manual.add('watch');
+  t.app.tabs.list.children[1].click();
+  server.manual.delete('watch');
+  server.refusedTabs.delete(1);
+  server.deleteTab(2);
+  assert.equal(t.model.tab, null);
+  const watch = watches(t).at(-1);
+  assert.equal(watch.tab, 2);
+  server.watching.set(server.socket, 1);
+  server.snapshot(server.socket, watch.generation, watch.tab);
+  assert.equal(t.model.tab.id, 1);
+  assert.equal(shownAt(t, 1, 0), 'Venue');
+  assert.equal(t.app.refusedPanel.hidden, true);
+  asksOnNewConnection(t);
+});
+
+test('a refused first tab that the host sent is asked for again when a later refusal leaves it stale', async () => {
+  // The viewer opens Other and, before its head, Large. The refusal of
+  // Large does not follow the head of the tab on screen.
+  const server = shrinking();
+  const { t, frames } = await sentAfterResync(server);
+  for (const m of frames) server.socket.recv(m);
+  assert.equal(t.model.tab.id, 1);
+  server.paced = true;
+  t.app.tabs.list.children[1].click();
+  t.app.tabs.list.children[2].click();
+  server.deliver();
+  server.paced = false;
+  assert.deepEqual(watches(t).map((w) => w.tab), [1, 2, 3, 4, 1], 'the tab on screen is asked for again at once');
+  assert.deepEqual(notices(t).at(-1), ['warn', 'The tab “Large” is too large to open on a public page.', null]);
+  assert.equal(t.model.tab.id, 1);
+  assert.equal(t.model.stale, false, 'the tab on screen is current again');
+  server.setCell(1, 1, 0, 'Hall');
+  assert.equal(shownAt(t, 1, 0), 'Hall', 'a later change of the tab on screen reaches the page');
+});
+
+test('a refused first tab that the host sent is asked for again when a later refusal cuts its snapshot short', async () => {
+  // The head and the first rows of the first tab are in when the viewer
+  // opens Large. The rest of the snapshot is of an older generation than
+  // that watch, and the host answers the watch after it.
+  const server = shrinking();
+  const { t, frames } = await sentAfterResync(server, 1);
+  for (const m of frames.splice(0, 2)) server.socket.recv(m);
+  assert.equal(shownAt(t, 0, 0), 'Item');
+  assert.equal(t.model.tab.loading, true);
+  server.manual.add('watch');
+  t.app.tabs.list.children[2].click();
+  for (const m of frames) server.socket.recv(m);
+  server.manual.delete('watch');
+  refusal(t, t.net.generation, 4);
+  assert.deepEqual(watches(t).map((w) => w.tab), [1, 2, 4, 1], 'the tab on screen is asked for again at once');
+  assert.equal(t.model.tab.id, 1);
+  assert.equal(t.model.tab.loading, false, 'the tab on screen is whole');
+  assert.equal(shownAt(t, 1, 0), 'Venue', 'a row that only the new snapshot brings shows');
+  server.setCell(1, 1, 0, 'Hall');
+  assert.equal(shownAt(t, 1, 0), 'Hall', 'a later change of the tab on screen reaches the page');
+});
+
 test('a page whose panel shows opens the tab it wants once the tab list changes', async () => {
   // In a delta: the refused first tab is deleted.
   const t = await startApp({ server: refusing(1) });
