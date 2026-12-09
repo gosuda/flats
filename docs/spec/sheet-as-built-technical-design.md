@@ -5022,8 +5022,11 @@ opens no other tab by itself and waits for no head. A click on a marked
 tab clears the mark and asks for it once. The host can also send a
 marked tab without a click. After a `resync` over the deletion of the
 tab on screen, or for a watch of a tab deleted before the host took it,
-its snapshot is of the first tab (sections 12.2 and 12.3), which can be
-under the limit again by then. The head of a marked tab clears the mark,
+its snapshot is of the first tab (sections 12.2 and 12.3). After it
+refuses a new snapshot of the tab it watches, it goes on watching that
+tab (section 12.2), and a later `resync` sends it (section 12.3). In
+each case the tab can be under the limit again by then. The head of a
+marked tab clears the mark,
 as a click does. The page passes over a head of an older generation
 than the refusal, so a head it takes was sent after the refusal, and
 the host sends no head of a tab it refuses. A marked tab is therefore

@@ -566,7 +566,9 @@ export class App {
   // tab too large. The host sends a marked tab unasked after a resync over
   // the deletion of the tab on screen, or for a watch of a tab deleted
   // before it took the watch: the snapshot is then of the first tab (TECH
-  // 12.2). A marked tab on screen would be one the page never asks for.
+  // 12.2). It also goes on watching a tab after it refused a new snapshot
+  // of it, and a later resync sends that tab (TECH 12.3). A marked tab on
+  // screen would be one the page never asks for.
   #tabHead(m) {
     this.refused.delete(m.tab);
     const same = this.model.tab && this.model.tab.id === m.tab;
