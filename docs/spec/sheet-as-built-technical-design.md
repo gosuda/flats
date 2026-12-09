@@ -5019,7 +5019,17 @@ deleted. The tab the page wants is
 never a marked one. When the tab asked for, the tab on screen and the
 first tab of the list are each marked or absent, the page wants no tab,
 opens no other tab by itself and waits for no head. A click on a marked
-tab clears the mark and asks for it once. After a refusal the page keeps
+tab clears the mark and asks for it once. The host can also send a
+marked tab without a click. After a `resync` over the deletion of the
+tab on screen, or for a watch of a tab deleted before the host took it,
+its snapshot is of the first tab (sections 12.2 and 12.3), which can be
+under the limit again by then. The head of a marked tab clears the mark,
+as a click does. The page passes over a head of an older generation
+than the refusal, so a head it takes was sent after the refusal, and
+the host sends no head of a tab it refuses. A marked tab is therefore
+never on screen, and after a new connection, a late head or a refusal
+the page asks for the tab on screen as for any other. After a refusal
+the page keeps
 the tab on screen, and a notice says that the tab the person asked for
 is too large to open on a public page. The tab on screen can be behind:
 still loading, or left behind by a `resync`. The rest of its snapshot is
@@ -5033,7 +5043,11 @@ tell which tab the host watches, so it counts a whole tab on screen as
 behind unless the refused watch came right after its head, or right
 after an earlier refused watch that kept it. The page asks for a tab on
 screen that is behind again at once, as when the tab asked for is
-deleted, and that tab is whole and current again without a click. With
+deleted, and that tab is whole and current again without a click. A
+whole tab on screen that the page asks for again this way takes no
+change from the refusal until the head of its new snapshot arrives, and
+that head can wait for a start (section 12.3) or for room in the Public
+share (section 13). With
 nothing on screen, as when
 the address names a refused tab, the page opens the first tab of the
 list, as on a first load, with the same notice. Only when that first
