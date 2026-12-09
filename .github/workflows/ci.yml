@@ -160,6 +160,16 @@ jobs:
           restore-fallback: ${{ (matrix.lane == 'board' || startsWith(matrix.lane, 'sheet')) && 'test-other' || '' }}
           # The other shard vets every package, so it downloads every module.
           save-modules: ${{ matrix.lane == 'other' }}
+      # The sheet client's fold test needs a node whose Unicode is at least
+      # that of the server's fold table (17.0, node 26). It fails on an older
+      # node only where FLATS_NODE_UNICODE_PINNED is set, and skips elsewhere.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: matrix.lane == 'sheet'
+        with:
+          node-version: 26
+      - name: Mark node as pinned for the sheet client tests
+        if: matrix.lane == 'sheet'
+        run: echo "FLATS_NODE_UNICODE_PINNED=26" >> "$GITHUB_ENV"
       - name: Verify module files
         if: matrix.lane == 'other'
         run: |

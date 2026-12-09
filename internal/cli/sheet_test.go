@@ -119,7 +119,9 @@ func TestSheetCommandsAgainstAHost(t *testing.T) {
 		t.Fatalf("values = %v / %v", read.Rows, read.Shown)
 	}
 
-	want := "\xef\xbb\xbfItem,Amount\r\nVenue,\"$1,200.00\"\r\n\"Food, drinks\",$900.00\r\nTotal,\"$2,100.00\"\r\nBad,#DIV/0!\r\n"
+	// A CSV field is the cell's value, not the text its format shows (spec
+	// rule 60): the amounts are written as plain numbers.
+	want := "\xef\xbb\xbfItem,Amount\r\nVenue,1200\r\n\"Food, drinks\",900\r\nTotal,2100\r\nBad,#DIV/0!\r\n"
 	r = run(t, srv.URL, "", "sheet", "get", "budget", "--tab", "Sheet1", "--format", "csv", "--limit", "3")
 	if r.code != 0 || r.stdout != want {
 		t.Fatalf("csv to standard output: %q", r.stdout)
@@ -220,6 +222,49 @@ func TestSheetGetJoinsARowSplitAcrossPages(t *testing.T) {
 	a, _, _ = notebookTestApp()
 	if err := a.sheetGet(loop, "wide", url.Values{"tab": {"Wide"}}, ""); err == nil || !strings.Contains(err.Error(), "repeated continuation cursor") {
 		t.Fatalf("a repeated cursor = %v", err)
+	}
+}
+
+// The lists of a read print as arrays when they are empty, as the host
+// sent them, and not as null: those of an empty page, and the formats of a
+// read whose pages all have none.
+func TestSheetGetPrintsEmptyListsAsArrays(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		pages map[string]string
+		want  map[string]string
+	}{{
+		name:  "an empty page",
+		pages: map[string]string{"": `{"state":"s_a.1","date":"2026-11-13","tab":"Empty","rows":[],"shown":[],"formats":[],"widths":[]}`},
+		want:  map[string]string{"rows": `[]`, "shown": `[]`, "formats": `[]`},
+	}, {
+		name: "two pages without formats",
+		pages: map[string]string{
+			"":   `{"state":"s_a.1","date":"2026-11-13","tab":"Wide","range":"A1:A2","start":"A1","rows":[[1]],"shown":[["1"]],"formats":[],"next":{"cursor":"c1","start":"A2"}}`,
+			"c1": `{"state":"s_a.1","date":"2026-11-13","tab":"Wide","range":"A1:A2","start":"A2","rows":[[2]],"shown":[["2"]],"formats":[]}`,
+		},
+		want: map[string]string{"rows": `[[1],[2]]`, "shown": `[["1"],["2"]]`, "formats": `[]`},
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := notebookFakeClient{invoke: func(_ context.Context, _, _ string, q url.Values, _ any) (string, error) {
+				return tc.pages[q.Get("cursor")], nil
+			}}
+			a, out, _ := notebookTestApp()
+			a.jsonOut = true
+			if err := a.sheetGet(client, "s", url.Values{"tab": {"Sheet1"}}, ""); err != nil {
+				t.Fatal(err)
+			}
+			var got map[string]json.RawMessage
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			for name, want := range tc.want {
+				if string(got[name]) != want {
+					t.Errorf("%s = %s, want %s", name, got[name], want)
+				}
+			}
+		})
 	}
 }
 

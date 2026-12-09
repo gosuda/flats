@@ -142,21 +142,26 @@ func TestSheetHostBlobStoreCategoriesAndPaths(t *testing.T) {
 	if got, want := s.storeDir("budget", contenttype.Sheet), filepath.Join(s.flatDir("budget"), "revisions"); got != want {
 		t.Fatalf("sheet blob root = %s, want %s", got, want)
 	}
+	// A sheet refusal's text names its category once.
 	for _, tc := range []struct {
-		name string
-		err  error
-		want string
+		name       string
+		err        error
+		want, text string
 	}{
-		{"wrong type", ErrNotSheet, "not_sheet"},
-		{"capacity", ErrSheetCapacity, "sheet_capacity"},
-		{"version model", ErrSheetUnversioned, "invalid"},
-		{"engine capacity", sheetErr(&sheet.WriteError{Code: "sheet_capacity", Limit: "cells"}), "sheet_capacity"},
-		{"engine conflict", sheetErr(&sheet.WriteError{Code: "conflict", Reason: "tab_changed"}), "conflict"},
-		{"engine unavailable", sheetErr(&sheet.WriteError{Code: "unavailable", Retry: true}), "unavailable"},
+		{"wrong type", ErrNotSheet, "not_sheet", ""},
+		{"capacity", ErrSheetCapacity, "sheet_capacity", ""},
+		{"version model", ErrSheetUnversioned, "invalid", ""},
+		{"engine capacity", sheetErr(&sheet.WriteError{Code: "sheet_capacity", Limit: "cells"}), "sheet_capacity", "sheet_capacity:cells"},
+		{"engine conflict", sheetErr(&sheet.WriteError{Code: "conflict", Reason: "tab_changed"}), "conflict", "conflict:tab_changed"},
+		{"engine unavailable", sheetErr(&sheet.WriteError{Code: "unavailable", Retry: true}), "unavailable", "unavailable"},
+		{"host unavailable", sheetErr(fmt.Errorf("%w: sheet budget is not running", ErrUnavailable)), "unavailable", "unavailable:sheet_unavailable:sheet budget is not running"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := ErrorCategory(fmt.Errorf("wrapped: %w", tc.err)); got != tc.want {
 				t.Fatalf("category = %s, want %s", got, tc.want)
+			}
+			if tc.text != "" && tc.err.Error() != tc.text {
+				t.Fatalf("text = %q, want %q", tc.err.Error(), tc.text)
 			}
 		})
 	}
@@ -194,6 +199,60 @@ func TestSheetHostBlobStoreCategoriesAndPaths(t *testing.T) {
 	}
 	if sheetRollbackTarget(sheetRollbackOp(7)) != 7 || sheetRollbackTarget("agent-op") != 0 || sheetRollbackTarget("sheet-rollback:0:x") != 0 {
 		t.Fatal("a rollback op id does not name its target revision")
+	}
+}
+
+// A host error that is no sheet refusal becomes the refusal of its
+// category: unavailable with reason sheet_unavailable, the others with no
+// reason. The detail is the host's message without the words of its
+// category in front, and the category stays the same.
+func TestToSheetErrorPerKind(t *testing.T) {
+	blob := fmt.Errorf("blob 0123456789ab: %w", store.ErrNotFound)
+	for _, tc := range []struct {
+		name         string
+		err          error
+		kind         error
+		code, reason string
+		detail, text string
+	}{
+		{"not_found", fmt.Errorf("revision: %w", store.ErrNotFound), store.ErrNotFound, "not_found", "",
+			"revision: not found", "not_found:revision: not found"},
+		{"sheet_capacity", ErrSheetCapacity, ErrSheetCapacity, "sheet_capacity", "", "", "sheet_capacity"},
+		{"conflict", fmt.Errorf("%w: %w: all %d pins are in use; unpin a revision first", ErrConflict, errPinsFull, 20), ErrConflict, "conflict", "",
+			"pin quota full: all 20 pins are in use; unpin a revision first", "conflict:pin quota full: all 20 pins are in use; unpin a revision first"},
+		{"invalid", fmt.Errorf("%w: budget is a notebook", ErrNotSheet), ErrInvalid, "invalid", "",
+			"flat is not a sheet: budget is a notebook", "invalid:flat is not a sheet: budget is a notebook"},
+		{"unavailable", fmt.Errorf("%w: revision %d of %s has no calculation date", ErrUnavailable, 3, "budget"), ErrUnavailable, "unavailable", "sheet_unavailable",
+			"revision 3 of budget has no calculation date", "unavailable:sheet_unavailable:revision 3 of budget has no calculation date"},
+		{"bare unavailable", ErrUnavailable, ErrUnavailable, "unavailable", "sheet_unavailable", "", "unavailable:sheet_unavailable"},
+		// The words of a category the error does not wrap stay in the
+		// detail.
+		{"words of another category", fmt.Errorf("not found: %w", ErrUnavailable), ErrUnavailable, "unavailable", "sheet_unavailable",
+			"not found: unavailable on this host", "unavailable:sheet_unavailable:not found: unavailable on this host"},
+		// The code follows the table's order, and the words cut off are
+		// those of the first error that leads the message.
+		{"unopened sheet", fmt.Errorf("%w: open the sheet: %w", ErrUnavailable, blob), store.ErrNotFound, "not_found", "",
+			"open the sheet: blob 0123456789ab: not found", "not_found:open the sheet: blob 0123456789ab: not found"},
+		{"stopped sheet", fmt.Errorf("%w: sheet budget is not running: %w", ErrUnavailable, blob), store.ErrNotFound, "not_found", "",
+			"sheet budget is not running: blob 0123456789ab: not found", "not_found:sheet budget is not running: blob 0123456789ab: not found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := toSheetError(tc.err)
+			var refusal *sheet.WriteError
+			if !errors.As(got, &refusal) {
+				t.Fatalf("%v is no refusal", got)
+			}
+			if refusal.Code != tc.code || refusal.Reason != tc.reason || refusal.Retry != (tc.code == "unavailable") || refusal.Detail != tc.detail {
+				t.Errorf("refusal = %+v, want code %q, reason %q and detail %q", refusal, tc.code, tc.reason, tc.detail)
+			}
+			agent := sheetErr(got)
+			if !errors.Is(agent, tc.kind) {
+				t.Errorf("%v does not match %v", agent, tc.kind)
+			}
+			if agent.Error() != tc.text {
+				t.Errorf("text = %q, want %q", agent.Error(), tc.text)
+			}
+		})
 	}
 }
 

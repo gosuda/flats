@@ -172,7 +172,7 @@ const OP = variant('op', {
   format: [['tab', 'rows', 'cols', 'set'], []],
   width: [['tab', 'cols', 'width'], []],
   copy: [['from', 'to', 'mode'], ['cut']],
-  fill: [['tab', 'source', 'target'], []],
+  fill: [['tab', 'source', 'target'], ['mode']],
   insert_rows: [['tab', 'beside', 'side', 'count'], []],
   insert_cols: [['tab', 'beside', 'side', 'count'], []],
   append_rows: [['tab', 'count'], []],
@@ -289,6 +289,8 @@ function checkOp(op) {
     case 'copy': case 'fill': {
       const [from, to] = op.op === 'copy' ? [op.from, op.to] : [op.source, op.target];
       if (op.op === 'copy' && op.mode !== 'all' && op.mode !== 'values') invalid(`the mode ${op.mode}`);
+      // A fill without a mode is a copy.
+      if (op.op === 'fill' && 'mode' in op && !['copy', 'auto', 'series'].includes(op.mode)) invalid(`the mode ${op.mode}`);
       checkIds(from.rows, ROWS_MAX, false);
       checkIds(from.cols, COLS_MAX, false);
       checkIds(to.rows, ROWS_MAX, true);
@@ -555,6 +557,12 @@ function plainFormat(f) {
   return out;
 }
 
+// The bytes a Public capture may need on its own: the Public share less
+// what the snapshot cache may hold (TECH 13).
+const PUBLIC_CAPTURE_LIMIT = (256 - 64) * 1024 * 1024;
+// No test has a connection refuse more watches than this.
+const REFUSALS_MAX = 16;
+
 export class FakeServer {
   // me is the identity the route verified; null is a route without one,
   // where a session's label is the name its first hello gave.
@@ -591,6 +599,9 @@ export class FakeServer {
     this.presence = [];
     this.inbox = [];
     this.busy = false;
+    // Tabs too large for a Public page: a Public watch of one gets
+    // tab_refused in place of its snapshot.
+    this.refusedTabs = new Set();
     // Formulas of the form =Tab!A1: {from: {tab, row, col}, to: {tab, row,
     // col}}. An action that writes `from` recalculates `to` to its value.
     this.dependents = [];
@@ -655,7 +666,7 @@ export class FakeServer {
     if (this.access === 'public' && ['action', 'presence', 'rebase'].includes(m.type)) throw new Error(`a Public client sent ${m.type}`);
     switch (m.type) {
       case 'hello': return this.#hello(ws, m);
-      case 'watch': this.watching.set(ws, m.tab); return this.snapshot(ws, m.generation, m.tab);
+      case 'watch': return this.#watch(ws, m);
       case 'action': return this.#action(ws, m);
       case 'peek': return this.#peek(ws, m);
       case 'rebase': if (this.rebaseAnswer) ws.recv({ type: 'rebased', id: m.id, ...this.rebaseAnswer(m) }); return;
@@ -732,6 +743,25 @@ export class FakeServer {
     this.watching.set(ws, m.tab);
     if (!replay) { this.snapshot(out, 0, m.tab); return; }
     for (const d of this.log) if (BigInt(d.seq) > BigInt(m.watermark)) out.recv(this.#project(ws, d));
+  }
+
+  // #watch answers a watch with a snapshot of the tab, or of the first tab
+  // when that one is gone. A Public connection gets tab_refused for a tab
+  // in refusedTabs instead, and goes on watching the tab it watched
+  // before, as on the host (TECH 12.2). A page that asks again for a
+  // refused tab by itself does so within the answer, frame after frame,
+  // and the test would never end; past REFUSALS_MAX on one connection the
+  // watch throws instead, and the test fails with that error.
+  #watch(ws, m) {
+    const t = this.tab(m.tab) ?? this.tabs[0];
+    if (this.access === 'public' && this.refusedTabs.has(t.id)) {
+      ws.refusals = (ws.refusals ?? 0) + 1;
+      if (ws.refusals > REFUSALS_MAX) throw new Error(`the page asked for a refused tab ${ws.refusals} times on one connection`);
+      ws.recv({ type: 'tab_refused', generation: m.generation, tab: t.id, code: 'sheet_capacity', limit: 'public_capture', max: PUBLIC_CAPTURE_LIMIT });
+      return;
+    }
+    this.watching.set(ws, m.tab);
+    this.snapshot(ws, m.generation, m.tab);
   }
 
   // snapshot sends tab_head, with the tab list and the date, rows and
@@ -932,17 +962,18 @@ export class FakeServer {
   }
 
   #apply(op, d) {
-    if (op.op === 'copy') {
+    if (op.op === 'copy' || op.op === 'fill') {
       // The fake moves no cell, but it answers with the engine's counts:
       // the destinations that applied and those in deleted rows or
       // columns. A row or column the copy adds is a destination that
-      // applied.
-      const to = this.tab(op.to.tab);
-      if (!to || !this.tab(op.from.tab)) return { status: 'ignored', reason: 'gone' };
+      // applied. A fill names one tab, and its target.
+      const dest = op.op === 'copy' ? op.to : { ...op.target, tab: op.tab };
+      const to = this.tab(dest.tab);
+      if (!to || (op.op === 'copy' && !this.tab(op.from.tab))) return { status: 'ignored', reason: 'gone' };
       let applied = 0;
       let ignored = 0;
-      for (const row of targets(op.to.rows, to.rows)) {
-        for (const col of targets(op.to.cols, to.cols)) {
+      for (const row of targets(dest.rows, to.rows)) {
+        for (const col of targets(dest.cols, to.cols)) {
           if ((row === null || to.rows.includes(row)) && (col === null || to.cols.includes(col))) applied++;
           else ignored++;
         }

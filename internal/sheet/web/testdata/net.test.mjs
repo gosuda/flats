@@ -13,7 +13,7 @@ function setup(opts = {}) {
   const events = [];
   const rec = (name) => (...args) => { events.push([name, ...args]); };
   const net = new Net({
-    welcome: rec('welcome'), tabHead: rec('tabHead'), rows: rec('rows'), tabDone: rec('tabDone'), delta: rec('delta'),
+    welcome: rec('welcome'), tabHead: rec('tabHead'), rows: rec('rows'), tabDone: rec('tabDone'), tabRefused: rec('tabRefused'), delta: rec('delta'),
     resync: rec('resync'), reset: rec('reset'), ack: rec('ack'), peeked: rec('peeked'), rebased: rec('rebased'),
     presence: rec('presence'), overwritten: rec('overwritten'), calculating: rec('calculating'), stopped: rec('stopped'),
   }, { connect: () => server.connect(), timers, now: () => timers.now });
@@ -51,6 +51,42 @@ test('watch asks for a snapshot under a new generation and drops frames of older
   server.snapshot(server.socket, 2, 1);
   assert.deepEqual(names().filter((n) => n !== 'welcome'), ['tabHead', 'rows', 'tabDone']);
   assert.equal(of('tabHead')[0][0].seq, '10');
+});
+
+test('a tab_refused of the newest watch is handed on, an older one is passed over, and one that does not fit ends the connection', () => {
+  const refusal = (generation, tab, fields = {}) => ({ type: 'tab_refused', generation, tab, code: 'sheet_capacity', limit: 'public_capture', max: 201326592, ...fields });
+  const { server, net, of } = setup({ access: 'public', tabs: [{ id: 1, name: 'Budget', rows: 4, cols: 2 }, { id: 2, name: 'Notes', rows: 4, cols: 2 }] });
+  server.socket.open();
+  server.manual.add('watch');
+  net.watch(2);
+  net.watch(1);
+  server.socket.recv(refusal(1, 2));
+  assert.equal(of('tabRefused').length, 0, 'the first generation is stale');
+  server.socket.recv(refusal(2, 1));
+  assert.deepEqual(of('tabRefused'), [[refusal(2, 1)]]);
+  assert.equal(net.generation, 2);
+  assert.equal(net.open, true, 'the connection stays');
+  for (const [what, fields] of [
+    ['a generation as text', { generation: '3' }],
+    ['a generation that is no whole number', { generation: 3.5 }],
+    ['no tab', { tab: undefined }],
+    ['a tab of 0', { tab: 0 }],
+    ['no code', { code: undefined }],
+    ['a limit that is no text', { limit: 7 }],
+    ['no max', { max: undefined }],
+    ['a max as text', { max: '201326592' }],
+    ['a max that is no whole number', { max: 1.5 }],
+    ['a negative max', { max: -1 }],
+    ['a max that is null', { max: null }],
+  ]) {
+    const { server, net, of } = setup({ access: 'public' });
+    server.socket.open();
+    server.manual.add('watch');
+    net.watch(1);
+    assert.throws(() => server.socket.recv(refusal(3, 1, fields)), TypeError, what);
+    assert.equal(of('tabRefused').length, 0, what);
+    assert.equal(net.open, false, what);
+  }
 });
 
 test('a head in several frames counts once, when its last tab_more arrived', () => {

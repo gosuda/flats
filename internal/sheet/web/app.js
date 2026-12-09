@@ -5,11 +5,11 @@
 // that boundary.
 'use strict';
 
-import { GRID_KEYS, announce, nextRegion } from './a11y.js';
+import { GRID_KEYS, announce, nextRegion, silence } from './a11y.js';
 import { Clipboard, destination } from './clipboard.js';
 import { $, button, h, icon, plural, replace } from './dom.js';
 import { Editor, Rebaser, barText } from './editor.js';
-import { dragTarget, fillOp, keyFill, union } from './fill.js';
+import { FillChoice, dragTarget, fillOp, keyFill, union } from './fill.js';
 import { Find } from './find.js';
 import { Grid } from './grid.js';
 import { History } from './history.js';
@@ -120,6 +120,7 @@ export class App {
     this.headTimer = null;   // asks again for a snapshot whose head does not arrive
     this.needName = false;
     this.tabWanted = Number(location.hash.replace(/^#\/?/, '')) || null;
+    this.refused = new Set(); // tabs the host would not send to this Public page (TECH 19.6)
     this.memory = new Map();  // tab id -> {r, c, top, left}: where the person was
     // Own commits for overwrite notices (rule 30): typed edits and pasted
     // text. An action waits in queued until its sequence is known, from its
@@ -237,7 +238,7 @@ export class App {
     this.badge = h('span', { class: 'badge', text: 'Public · read-only', hidden: true });
     this.facesEl = h('span', { class: 'faces-slot' });
     this.findBtn = h('button', { type: 'button', class: 'btn', 'aria-label': 'Find in this tab (Ctrl or Cmd+F)', title: 'Find in this tab (Ctrl or Cmd+F)', onclick: () => this.find.show() }, icon('find'), h('span', { class: 'hide-s', text: 'Find' }));
-    this.csvBtn = h('button', { type: 'button', class: 'btn', 'aria-label': 'Download this tab as CSV', title: 'Download this tab as a CSV file of its shown values', onclick: () => this.downloadCSV() }, icon('download'), h('span', { class: 'hide-s', text: 'CSV' }));
+    this.csvBtn = h('button', { type: 'button', class: 'btn', 'aria-label': 'Download this tab as CSV', title: 'Download this tab as a CSV file', onclick: () => this.downloadCSV() }, icon('download'), h('span', { class: 'hide-s', text: 'CSV' }));
     this.histBtn = h('button', { type: 'button', class: 'btn', 'aria-pressed': 'false', 'aria-label': 'History: revisions, tab recovery, rollback', title: 'History: revisions, tab recovery, rollback', onclick: () => this.toggleHistory() }, icon('history'), h('span', { class: 'hide-s', text: 'History' }));
     this.keysBtn = h('button', { type: 'button', class: 'btn', 'aria-haspopup': 'dialog', 'aria-label': `Keyboard paths. ${GRID_KEYS}`, title: 'Keyboard paths', onclick: (e) => this.#keysDialog(e.currentTarget) }, icon('keys'), h('span', { class: 'hide-s', text: 'F6: next region' }));
     this.top = h('header', { class: 'top' }, h('span', { class: 'kind' }, icon('sheet'), h('span', { text: 'Sheet' })), this.titleEl, this.badge, h('span', { class: 'grow' }),
@@ -259,6 +260,7 @@ export class App {
     this.fbar = h('div', { class: 'fbar' }, this.nameBox, h('div', { class: 'fx', 'aria-hidden': 'true', text: 'fx' }), this.bar);
     this.find = new Find({
       model: () => this.cur,
+      selection: () => this.sel,
       // The find field keeps focus while the person steps through matches.
       settle: () => this.#settle(false),
       go: (r, c) => {
@@ -269,7 +271,13 @@ export class App {
       marks: (set) => { this.grid.overlays.hits = set; this.changed(); },
       closed: () => this.focusGrid(),
     });
+    this.fillChoice = new FillChoice({
+      choose: (btn) => this.#fillMenu(btn),
+      closed: (focused) => { if (focused) this.focusGrid(); },
+    });
     this.cover = h('div', { class: 'cover', hidden: true });
+    this.refusedText = h('p');
+    this.refusedPanel = h('div', { class: 'refused', hidden: true }, h('div', { class: 'box', role: 'status' }, h('h2', { text: 'This tab is too large to open here' }), this.refusedText));
     this.tabs = new Tabs({
       open: (id) => this.openTab(id),
       add: (name) => this.#act([ops.addTab(name)], { label: `Add tab ${name}` }, false),
@@ -287,10 +295,10 @@ export class App {
       say: (text, kept) => this.notices.show({ kind: 'bad', text, kept }),
       focusGrid: () => this.focusGrid(),
     }, this.status.agg);
-    this.main = h('div', { class: 'main' }, this.top, this.banners, this.toolbar.el, this.fbar, this.grid.el, this.cover, this.tabs.el);
+    this.main = h('div', { class: 'main' }, this.top, this.banners, this.toolbar.el, this.fbar, this.grid.el, this.refusedPanel, this.cover, this.tabs.el);
     this.histEl = h('aside', { class: 'hist', 'aria-label': 'History', hidden: true });
     this.toasts = h('div', { class: 'toasts', role: 'region', 'aria-label': 'Notices', 'aria-live': 'polite', 'aria-relevant': 'additions' });
-    replace(this.root, this.main, this.histEl, this.toasts, this.find.el, h('div', { class: 'sr', id: 'grid-keys', text: GRID_KEYS }));
+    replace(this.root, this.main, this.histEl, this.toasts, this.find.el, this.fillChoice.el, h('div', { class: 'sr', id: 'grid-keys', text: GRID_KEYS }));
   }
 
   #events() {
@@ -304,6 +312,8 @@ export class App {
       e.returnValue = '';
     });
     addEventListener('resize', () => this.changed());
+    // A scroll of the grid closes the fill button (rule 21a).
+    this.grid.el.addEventListener('scroll', () => this.fillChoice.check(this.selection, this.grid.el.scrollTop, this.grid.el.scrollLeft));
     this.grid.input.addEventListener('keydown', (e) => { if (this.editor.ed) this.editor.key(e); else this.#gridKey(e); });
     this.bar.addEventListener('keydown', (e) => {
       if (this.editor.ed) { this.editor.key(e); return; }
@@ -336,6 +346,7 @@ export class App {
       tabHead: (m) => this.#take(() => this.#tabHead(m)),
       rows: (m) => this.#take(() => { this.model.addRows(m); if (!this.view) this.grid.rowsChanged(m.rows.map(([row]) => row)); this.#received(); this.changed(); }),
       tabDone: () => this.#take(() => { this.model.done(); if (!this.view) this.find.search(); this.#received(); this.changed(); }),
+      tabRefused: (m) => this.#tabRefused(m),
       delta: (d, size) => {
         if (d.from && d.from.session_id === this.net.sessionId) this.#ownDelta(d.from.n, d);
         if (!this.rebaser.take(d, size)) this.#applyDelta(d);
@@ -406,8 +417,9 @@ export class App {
   //   stale    the stream went on without the grid (model.stale): a
   //            rollback reset the connection, a frame of the grid was not
   //            taken, a resume was not replayed, a resync arrived, a
-  //            structural change met a snapshot still arriving, or a
-  //            snapshot older than the stream arrived
+  //            structural change met a snapshot still arriving, a
+  //            snapshot older than the stream arrived, or a refused watch
+  //            left the tab on screen behind (#tabRefused)
   //   loading  the grid's snapshot is still arriving
   //   current  the grid shows every change up to model.seq, and what the
   //            stream holds beyond that is held for the editor
@@ -427,15 +439,25 @@ export class App {
   }
 
   // #wanted is the live tab the page should show: the one the person asked
-  // for, else the one on screen, else the first.
+  // for, else the one on screen, else the first. It is never a marked tab,
+  // one the host refused and has not sent since (#tabRefused), so with the
+  // first tab marked too the page wants none. The tab on screen is never
+  // marked: a refusal of it takes it off the screen, and its head clears
+  // its mark (#tabHead).
   #wanted() {
     const model = this.model;
-    return [this.tabWanted, model.tab?.id].find((id) => id != null && model.tabInfo(id)) ?? model.tabs[0]?.id ?? null;
+    const open = (id) => id != null && !!model.tabInfo(id) && !this.refused.has(id);
+    const first = model.tabs[0]?.id;
+    return [this.tabWanted, model.tab?.id].find(open) ?? (open(first) ? first : null);
   }
 
   // awaiting says that the page waits for the head of a snapshot: the grid
   // is stale, the person asked for another tab, or nothing is on screen.
   get awaiting() { return this.#grid() === 'stale' || this.switching || (this.#grid() === 'none' && this.#wanted() != null); }
+
+  // #idle says that nothing is on screen and the page wants no tab, so it
+  // waits for no head and shows the panel (#drawPanel).
+  get #idle() { return !this.model.tab && this.#wanted() == null; }
 
   // #expectHead asks for the wanted tab again when its head has not arrived
   // after HEAD_WAIT on an open connection, and goes on doing so. No event
@@ -456,6 +478,8 @@ export class App {
   // screen, or watches a tab of the live sheet.
   openTab(id) {
     if (this.view) { if (this.view.tabs.some((t) => t.id === id)) this.history.openTab(id); return; }
+    // A click asks again for a tab the host refused.
+    this.refused.delete(id);
     // The tab that is open and loaded needs no new snapshot. Asking for one
     // would close an edit the person starts right after the click.
     const t = this.model.tab;
@@ -478,6 +502,44 @@ export class App {
     this.#expectHead();
   }
 
+  // #tabRefused takes a tab_refused: the host does not send that tab to a
+  // Public page, because a copy of it alone needs more than the Public
+  // capture limit (TECH 19.6). The page marks the tab and does not ask for
+  // it again by itself. A click clears the mark, and so does a head of the
+  // tab, which the host can send unasked (#tabHead). A refused tab on
+  // screen gives way, since the connection no longer watches it. With
+  // nothing on screen the page opens the first tab, as on a first load;
+  // when that one is refused too, the panel says so (#drawPanel).
+  //
+  // A tab that stays on screen is asked for again at once when it is
+  // behind, as when the tab asked for is deleted: the host sends no
+  // snapshot of it unasked. A resync can have left it behind, and a tab
+  // still loading is behind for good, because the rest of its snapshot is
+  // of an older generation than the refused watch and is passed over. The
+  // host goes on watching the tab of the last snapshot it started. That is
+  // the tab on screen only when the refused watch came right after its
+  // head; after another watch it can be a tab whose snapshot the page
+  // passed over, and no change of the tab on screen arrives. A refusal
+  // that keeps the tab moves its generation on to the refused watch's, so
+  // the next refusal finds the tab watched too.
+  #tabRefused(m) {
+    const model = this.model;
+    this.refused.add(m.tab);
+    if (model.tab?.id === m.tab) { model.close(); this.peekIds.clear(); }
+    const t = model.tab;
+    if (this.#grid() === 'current' && m.generation === t.generation + 1) t.generation = m.generation;
+    else if (t) model.lag();
+    this.tabWanted = model.tab?.id ?? null;
+    const want = this.#wanted();
+    if (want != null) {
+      const name = model.tabInfo(m.tab)?.name;
+      this.notices.show({ id: 'refused', kind: 'warn', text: name == null ? 'The tab is too large to open on a public page.' : `The tab “${name}” is too large to open on a public page.` });
+      if (!model.tab || model.stale) this.#watchLive(want);
+    }
+    this.#expectHead();
+    this.changed();
+  }
+
   // #remember keeps where the person was in the live tab. While a revision
   // is on screen the grid's scroll position is the revision's.
   #remember() {
@@ -496,7 +558,19 @@ export class App {
   // sequence, so they are installed with the grid, before any edit can
   // start on it. A head older than the stream leaves the stream's own, and
   // the tab is asked for again below.
+  //
+  // A head clears the mark of its tab, as a click does: the host sent the
+  // tab, so it is not refused now. A head the page takes after a refusal
+  // was sent after it, since Net passes over a head of an older
+  // generation, and the host sends a refusal in place of the head of a
+  // tab too large. The host sends a marked tab unasked after a resync over
+  // the deletion of the tab on screen, or for a watch of a tab deleted
+  // before it took the watch: the snapshot is then of the first tab (TECH
+  // 12.2). It also goes on watching a tab after it refused a new snapshot
+  // of it, and a later resync sends that tab (TECH 12.3). A marked tab on
+  // screen would be one the page never asks for.
   #tabHead(m) {
+    this.refused.delete(m.tab);
     const same = this.model.tab && this.model.tab.id === m.tab;
     const a = same ? this.selection.active() : null;
     const older = this.net.lastSeq != null && seqCmp(m.seq, this.net.lastSeq) < 0;
@@ -547,19 +621,30 @@ export class App {
   // its sequence: the deltas it skipped, and those the editor held, which
   // are dropped here, may have changed them. When the tab on screen is
   // gone, the host's snapshot is of the first tab, and the page waits for
-  // it with nothing on screen, as after a deletion in a delta.
+  // it with nothing on screen, as after a deletion in a delta. A page that
+  // wanted no tab opens the one the new list lets it want (#install).
   #resynced(m) {
     const model = this.model;
     const tab = model.tab;
+    const idle = this.#idle;
     this.#lag('The sheet was loaded again while you were typing');
     model.setTabs(m.tabs);
     model.date = m.date;
     if (tab && !model.tabInfo(tab.id)) {
-      this.notices.show({ kind: 'warn', text: `The tab “${tab.name}” was deleted. Showing another tab.` });
+      this.#tabGone(tab.name);
       model.close();
       this.peekIds.clear();
     } else if (tab && this.tabWanted != null && !model.tabInfo(this.tabWanted)) this.#watchLive(tab.id);
+    else if (idle) { const want = this.#wanted(); if (want != null) this.#watchLive(want); }
     this.changed();
+  }
+
+  // #tabGone says that the tab on screen was deleted, and that another tab
+  // shows unless the page wants none: a Public page whose first tab the
+  // host refused shows the panel instead (TECH 19.6).
+  #tabGone(name) {
+    const next = this.#wanted() == null ? '' : ' Showing another tab.';
+    this.notices.show({ kind: 'warn', text: `The tab “${name}” was deleted.${next}` });
   }
 
   // #snapshotComing closes an open editor before a new snapshot replaces
@@ -614,6 +699,7 @@ export class App {
   #install(d) {
     const model = this.model;
     const tab = model.tab;
+    const idle = this.#idle;
     const own = d.from && d.from.session_id === this.net.sessionId;
     const tabsBefore = model.tabs;
     const out = model.apply(d);
@@ -638,11 +724,15 @@ export class App {
     if (out.tabs && !out.gone && model.tab && this.tabWanted != null && !model.tabInfo(this.tabWanted)) this.#watchLive(model.tab.id);
     if (out.gone) {
       if (this.editor.ed) this.#offerBack(this.editor.close(), 'gone');
-      this.notices.show({ kind: 'warn', text: `The tab “${tab.name}” was deleted. Showing another tab.` });
+      this.#tabGone(tab.name);
       model.close();
       this.peekIds.clear();
-      if (model.tabs.length) this.#watchLive(model.tabs[0].id);
+      const want = this.#wanted();
+      if (want != null) this.#watchLive(want);
     }
+    // A page that wanted no tab opens the one a changed list lets it want,
+    // as on a first load: no snapshot comes unasked (TECH 19.6).
+    if (idle && out.tabs) { const want = this.#wanted(); if (want != null) this.#watchLive(want); }
     const live = !this.view;
     if (out.struct) {
       if (live) this.grid.layout();
@@ -732,6 +822,9 @@ export class App {
     // did, every cut cell is where it was, and a paste can move it again.
     if (a.meta.cut && results.every((res) => !res.applied)) this.clipboard.unmoved(a.meta.cut);
     if (m.undo) this.#undoResult(a.ops[0].op === 'redo', m.undo);
+    // A fill drag that applied to a cell leaves its button (rule 21a). One
+    // whose cells were all deleted first applied to none.
+    if (a.meta.fillDrag) this.fillChoice.acked(a.n, results[0]?.status === 'applied' && results[0].applied > 0);
     this.changed();
   }
 
@@ -821,11 +914,28 @@ export class App {
     for (const el of [this.fbar, this.grid.el, this.tabs.el]) el.hidden = closed;
     this.cover.hidden = !closed;
     if (!closed) return;
+    // Nothing of the sheet stays on the page: not the grid's cells and
+    // labels, the tab names, the formula bar, Find, a menu, the totals, the
+    // last copy or what a live region last said (TECH 19.2).
     this.model.close();
+    this.model.setTabs([]);
+    this.find.close();
+    this.find.input.value = '';
+    this.popups.close(false);
+    this.bar.value = '';
+    this.clipboard.kept = null;
+    silence();
+    this.grid.paint();
+    // A notice and the panel can name a tab.
+    this.refused.clear();
+    this.refusedPanel.hidden = true;
+    this.notices.clear();
     const text = net.access === 'public'
       ? 'It was open on a public address and is no longer available there. The connection was closed and its content was removed from this screen. Nothing you selected or scrolled was saved.'
       : `${this.stoppedWhy} Nothing was loaded.`;
-    replace(this.cover, h('div', { class: 'box', role: 'alert' }, h('h2', { text: 'This sheet is not available here' }), h('p', { text }), button('Try again', () => location.reload(), { class: 'btn' })));
+    const again = button('Try again', () => location.reload(), { class: 'btn' });
+    replace(this.cover, h('div', { class: 'box', role: 'alert' }, h('h2', { text: 'This sheet is not available here' }), h('p', { text }), again));
+    again.focus();
   }
 
   #stopped(code, detail) {
@@ -892,6 +1002,8 @@ export class App {
   // editing would stop for it and for every action behind it.
   #act(list, { base: prepared, ...meta } = {}, grid = true) {
     if (!this.canWrite(true, grid)) return null;
+    // The next edit closes the button of a fill drag (rule 21a).
+    this.fillChoice.close();
     const tab = this.model.tab.id;
     const base = prepared ?? this.preparedBase ?? this.model.seq;
     if (!this.net.fits(list, base)) {
@@ -1267,7 +1379,11 @@ export class App {
     this.root.appendChild(a);
     a.click();
     a.remove();
-    this.notices.show({ id: 'csv', kind: 'ok', text: `Downloading “${t.name}.csv”: the shown values of this tab, one field per cell, up to the last filled cell.` });
+    // The page cannot read the answer to the download, so it cannot tell a
+    // busy host from a tab too large for a Public download. On a Public
+    // page the notice names both, and does not say that a second try helps.
+    const refusals = this.net.access === 'public' ? ' The download may fail when the host is busy or the tab is too large for a public page.' : '';
+    this.notices.show({ id: 'csv', kind: 'ok', text: `Downloading “${t.name}.csv”: a CSV file of this tab, one field per cell, up to the last filled cell.${refusals}` });
   }
 
   // ---- keyboard ----
@@ -1348,12 +1464,14 @@ export class App {
       this.#cycle(e.shiftKey ? -1 : 1);
       return;
     }
-    if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); this.find.show(); return; }
+    if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); if (this.cur.tab) this.find.show(); return; }
+    if (e.key === 'Escape' && !this.editor.ed && this.fillChoice.open) { e.preventDefault(); this.fillChoice.close(); return; }
     if (e.key === 'Escape' && !this.editor.ed && !this.grid.focused && !this.popups.open) { e.preventDefault(); this.focusGrid(); }
   }
 
   // #cycle moves focus along the F6 route: top bar, toolbar, formula bar,
-  // grid, tab bar, then History and the notices when they are shown.
+  // grid, the button of a fill drag when it shows, tab bar, then History
+  // and the notices when they are shown.
   #cycle(dir) {
     const first = (root, sel) => () => (root.hidden ? null : root.querySelector(sel));
     const regions = [
@@ -1361,6 +1479,7 @@ export class App {
       { name: 'Toolbar', root: this.toolbar.el, target: first(this.toolbar.el, 'button:not([disabled]), select:not([disabled])') },
       { name: 'Formula bar', root: this.fbar, target: () => this.bar },
       { name: 'Grid', root: this.grid.el, target: () => (this.cur.tab ? this.grid.input : null) },
+      { name: 'Fill options', root: this.fillChoice.el, target: () => (this.fillChoice.open ? this.fillChoice.btn : null) },
       { name: 'Tabs', root: this.tabs.el, target: () => this.tabs.list.querySelector('[aria-selected="true"]') || this.tabs.addBtn },
       { name: 'History', root: this.histEl, target: first(this.histEl, 'button') },
       { name: 'Notices', root: this.toasts, target: first(this.toasts, 'button') },
@@ -1577,9 +1696,9 @@ export class App {
     this.changed();
   }
 
-  // #fill sends a fill drag: its source and the target the pointer last
-  // chose, by ids, with the base of the screen the target was chosen on.
-  // A target cell the settle deleted is not filled.
+  // #fill sends a fill drag with mode auto (rule 21a): its source and the
+  // target the pointer last chose, by ids, with the base of the screen the
+  // target was chosen on. A target cell the settle deleted is not filled.
   #fill(d) {
     const src = this.#box(d.source);
     const at = d.hit && this.#hitAfter(d.hit, d.hit);
@@ -1589,13 +1708,52 @@ export class App {
     }
     const t = d.target;
     const m = this.model;
+    const fill = { tab: m.tab.id, source: { rows: packIds(d.source.rows), cols: packIds(d.source.cols) }, target: { rows: packIds(t.rows), cols: packIds(t.cols) } };
     // A fill the page cannot send leaves the selection as it was.
-    if (!this.#act([ops.fill(m.tab.id, { rows: packIds(d.source.rows), cols: packIds(d.source.cols) }, { rows: packIds(t.rows), cols: packIds(t.cols) })], { label: 'fill', base: t.base })) return;
+    const a = this.#act([ops.fill(fill.tab, fill.source, fill.target, 'auto')], { label: 'fill', base: t.base, fillDrag: true });
+    if (!a) return;
     // The selection covers the source and the target cells that are left.
     const u = { ...src };
     for (const id of t.rows) { const r = m.rowIndex(id); if (r >= 0) { u.r1 = Math.min(u.r1, r); u.r2 = Math.max(u.r2, r); } }
     for (const id of t.cols) { const c = m.colIndex(id); if (c >= 0) { u.c1 = Math.min(u.c1, c); u.c2 = Math.max(u.c2, c); } }
     this.selection.range(u.r1, u.c1, u.r2, u.c2);
+    this.fillChoice.expect(a.n, fill, { moved: this.selection.moved, top: this.grid.el.scrollTop, left: this.grid.el.scrollLeft });
+  }
+
+  // #fillMenu offers the fill of the button again by the same ids, as a
+  // copy or as a series. Each is one more fill with the sequence of the
+  // screen on show, so undo takes it back on its own. The fill, as the
+  // next edit, closes the button; a choice the sheet cannot take now, as
+  // while it calculates, says why and leaves the button.
+  #fillMenu(btn) {
+    const r = btn.getBoundingClientRect();
+    const again = (mode, label) => () => {
+      const f = this.fillChoice.open ? this.fillChoice.fill : null;
+      if (f && this.model.tab?.id === f.tab) this.#act([ops.fill(f.tab, f.source, f.target, mode)], { label });
+    };
+    this.popups.menu('Fill options', [
+      { label: 'Copy cells', fn: again('copy', 'fill as a copy') },
+      { label: 'Fill series', fn: again('series', 'fill as a series') },
+    ], { x: r.left, y: r.bottom + 2 });
+  }
+
+  // #fillCheck closes the button of a fill drag once an edit starts, the
+  // selection moves, the grid scrolls, or another tab or a revision is on
+  // screen, and keeps it by the corner of the filled cells. A choice made
+  // while the sheet cannot be edited says why, as any edit does.
+  #fillCheck() {
+    const fc = this.fillChoice;
+    const f = fc.fill;
+    if (!f) return;
+    if (this.editor.ed || this.view || this.model.tab?.id !== f.tab) { fc.close(); return; }
+    fc.check(this.selection, this.grid.el.scrollTop, this.grid.el.scrollLeft);
+    if (!fc.open) return;
+    const b = this.selection.box();
+    const cell = this.grid.cellRect(b.r2, b.c2);
+    const g = this.grid.el.getBoundingClientRect();
+    const host = this.root.getBoundingClientRect();
+    const within = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    fc.place(within(cell.right + 2, g.left, g.right - 32) - host.left, within(cell.bottom + 2, g.top, g.bottom - 32) - host.top);
   }
 
   // #selectForMenu selects what a right click names when the selection
@@ -1812,7 +1970,9 @@ export class App {
     o.people = this.view ? [] : this.presence.outlines(this.model);
     o.handle = !this.readOnly && !this.editor.ed && !this.theme.phone;
     this.grid.paint();
+    this.find.sync();
     if (this.editor.ed) this.editor.placeHint();
+    this.#fillCheck();
     this.#chrome();
     // A stale grid holds ids of a state the host has left; after a rollback
     // they can be ids the host never gave out. Nothing is said from it.
@@ -1834,12 +1994,14 @@ export class App {
     this.histBtn.hidden = this.net.access !== 'private';
     this.histBtn.setAttribute('aria-pressed', String(this.history.open));
     this.csvBtn.disabled = !this.model.tab || !!this.view;
+    this.findBtn.disabled = !m.tab;
     const faces = JSON.stringify([this.net.access, this.net.me, this.presence.people.map((p) => [p.label, p.color, p.verified])]);
     if (faces !== this.facesSig) {
       this.facesSig = faces;
       replace(this.facesEl, this.net.access === 'private' ? this.presence.faces(this.net.me, (e) => this.#people(e.currentTarget)) : null);
     }
     this.#status();
+    this.#drawPanel();
     const t = m.tab;
     const f = t ? this.#activeFormat() : {};
     this.toolbar.render({ format: f, disabled: this.readOnly || !t, unknown: !!t && !this.#activeKnown(), phone: this.theme.phone, frozenRows: t?.frozenRows || 0, frozenCols: t?.frozenCols || 0 });
@@ -1852,6 +2014,20 @@ export class App {
     this.#bar();
     // A sum of cells that have not all arrived is no sum of the selection.
     this.status.totals(t && !this.sel.single && m.knownBox(this.sel.box(), this.sel.kind !== 'cells') ? aggregate(m, this.sel.box()) : null);
+  }
+
+  // #drawPanel shows refusedPanel in place of the grid while the page wants
+  // no tab: the first tab was refused, and so was the tab asked for or the
+  // one on screen, or they are gone (TECH 19.6). The tab bar stays, so the
+  // person can choose another tab.
+  #drawPanel() {
+    const first = this.model.tabs[0];
+    const shown = !this.model.tab && first != null && this.#wanted() == null;
+    this.refusedPanel.hidden = !shown;
+    this.grid.el.hidden = shown || !this.cover.hidden;
+    if (!shown) return;
+    const text = `A public page opens a tab only up to a set size, and “${first.name}” is larger. Choose another tab.`;
+    if (this.refusedText.textContent !== text) this.refusedText.textContent = text;
   }
 
   // #bar shows the active cell's address and content in the formula bar:
@@ -1929,8 +2105,11 @@ export class App {
         button('Retry now', () => net.start(), { class: 'btn' })));
     }
     if (this.calculating) {
-      out.push(h('div', { class: 'banner', role: 'group', 'aria-label': 'Calculating' },
-        h('span', { class: 'grow', text: 'The sheet is calculating. No value is shown partly calculated; the new values appear together. You can scroll, select, switch tabs and copy. Editing returns when it ends.' })));
+      // A Public watch also waits here while the host has no room to copy
+      // the tab, and a Public page cannot edit.
+      const text = net.access === 'public' ? 'The host is busy or the sheet is calculating. The tab shows when it is ready.'
+        : 'The sheet is calculating. No value is shown partly calculated; the new values appear together. You can scroll, select, switch tabs and copy. Editing returns when it ends.';
+      out.push(h('div', { class: 'banner', role: 'group', 'aria-label': 'Calculating' }, h('span', { class: 'grow', text })));
     }
     if (this.#askName && !this.popups.open) {
       out.push(h('div', { class: 'banner', role: 'group', 'aria-label': 'Name' },

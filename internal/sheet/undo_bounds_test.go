@@ -406,7 +406,8 @@ func TestUndoCatchUpExpires(t *testing.T) {
 				t.Fatalf("an undo that expired changed the sheet")
 			}
 			e.in.mu.Lock()
-			e.in.opts.RecalcLimit, e.in.undoPool().fault = limit, nil
+			e.in.opts.RecalcLimit = limit
+			e.in.undoPool().fault.set(nil)
 			e.in.mu.Unlock()
 			wantUndo(t, "undo of the edit before", undo(t, alice), undoAck{Applied: 1})
 			wantUndo(t, "undo with nothing left", undo(t, alice), undoAck{})
@@ -438,12 +439,12 @@ func TestUndoCatchUpExpires(t *testing.T) {
 			t.Fatal("the entry is in a scratch file from the start")
 		}
 		e.in.mu.Lock()
-		e.in.undoPool().fault = func(op string) error {
+		e.in.undoPool().fault.set(func(op string) error {
 			if op == "write" {
 				return errors.New("no space left on device")
 			}
 			return nil
-		}
+		})
 		e.in.mu.Unlock()
 		if ack := bob.do(e.insertRowsOp("D", 600, 1)); status(ack) != "applied" {
 			t.Fatalf("the insert: %s", status(ack))

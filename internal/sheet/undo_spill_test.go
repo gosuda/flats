@@ -491,11 +491,11 @@ func TestUndoScratchCleanup(t *testing.T) {
 	})
 	t.Run("a failed commit", func(t *testing.T) {
 		e, alice := setup(t)
-		e.in.fault = func() error { return errors.New("the disk is gone") }
+		e.in.fault.set(func() error { return errors.New("the disk is gone") })
 		if _, err := alice.try(e.seq(), e.writeTexts("Sheet1", 15, 10, 12000, 9)); err == nil {
 			t.Fatal("the action committed")
 		}
-		e.in.fault = nil
+		e.in.fault.set(nil)
 		// The writer forgets what the failed action admitted as soon as its
 		// commit fails.
 		if files, _ := e.scratch(); files != 3 {
@@ -511,11 +511,11 @@ func TestUndoScratchCleanup(t *testing.T) {
 		if pool, stacks := e.residentUndo(); pool != stacks {
 			t.Fatalf("the pool counts %d bytes and the stacks hold %d", pool, stacks)
 		}
-		e.in.fault = func() error { return errors.New("the disk is gone") }
+		e.in.fault.set(func() error { return errors.New("the disk is gone") })
 		if _, err := alice.try(e.seq(), e.writeTexts("Sheet1", 15, 10, 12000, 9)); err == nil {
 			t.Fatal("the action committed")
 		}
-		e.in.fault = nil
+		e.in.fault.set(nil)
 		e.tick()
 		if files, _ := e.scratch(); files != 3 {
 			t.Fatalf("%d scratch files after a failed commit and a tick", files)
@@ -570,12 +570,12 @@ func TestUndoScratchFailures(t *testing.T) {
 		e, alice := setup(t)
 		failing := true
 		e.in.mu.Lock()
-		e.in.undoPool().fault = func(op string) error {
+		e.in.undoPool().fault.set(func(op string) error {
 			if failing && op == "write" {
 				return errors.New("no space left on device")
 			}
 			return nil
-		}
+		})
 		e.in.mu.Unlock()
 		seq := e.seq()
 		_, err := alice.try(seq, large(e, 1))
@@ -692,12 +692,12 @@ func TestUndoScratchFailures(t *testing.T) {
 		alice.do(large(e, 1))
 		failing := true
 		e.in.mu.Lock()
-		e.in.undoPool().fault = func(op string) error {
+		e.in.undoPool().fault.set(func(op string) error {
 			if failing && op == "read" {
 				return errors.New("input/output error")
 			}
 			return nil
-		}
+		})
 		e.in.mu.Unlock()
 		seq := e.seq()
 		_, err := alice.try(seq, `{"op":"undo"}`)
@@ -734,12 +734,12 @@ func TestUndoScratchFollowsStructure(t *testing.T) {
 	e.tinySegments()
 	touched := 0
 	e.in.mu.Lock()
-	e.in.undoPool().fault = func(op string) error {
+	e.in.undoPool().fault.set(func(op string) error {
 		if op == "read" || op == "write" {
 			touched++
 		}
 		return nil
-	}
+	})
 	e.in.mu.Unlock()
 	bob.do(jsonf(`{"op":"rename_tab","tab":%d,"name":"Info"}`, e.tabID("Data")))
 	bob.do(jsonf(`{"op":"rename_tab","tab":%d,"name":"Totals"}`, e.tabID("Summary")))
@@ -839,12 +839,12 @@ func TestUndoScratchErrorWhileFollowing(t *testing.T) {
 	fail := func(e *env, op string, err error) (stop func()) {
 		failing := true
 		e.in.mu.Lock()
-		e.in.undoPool().fault = func(got string) error {
+		e.in.undoPool().fault.set(func(got string) error {
 			if failing && got == op {
 				return err
 			}
 			return nil
-		}
+		})
 		e.in.mu.Unlock()
 		return func() {
 			e.in.mu.Lock()
@@ -1156,10 +1156,10 @@ func TestUndoScratchEditCostsNoPayloadWork(t *testing.T) {
 	// The deletion writes one payload, its own.
 	touched := map[string]int{}
 	e.in.mu.Lock()
-	e.in.undoPool().fault = func(op string) error {
+	e.in.undoPool().fault.set(func(op string) error {
 		touched[op]++
 		return nil
-	}
+	})
 	e.in.mu.Unlock()
 	if ack := bob.do(e.deleteRowsOp("Sheet1", 100, 35000)); status(ack) != "applied" {
 		t.Fatalf("delete: %s", status(ack))
@@ -1168,7 +1168,7 @@ func TestUndoScratchEditCostsNoPayloadWork(t *testing.T) {
 		t.Fatalf("the deletion touched scratch files: %v; the log has %d segments and %d open edits", touched, segments, open)
 	}
 	e.in.mu.Lock()
-	e.in.undoPool().fault = nil
+	e.in.undoPool().fault.set(nil)
 	e.in.mu.Unlock()
 	for i := entries; i >= 1; i-- {
 		wantUndo(t, fmt.Sprintf("undo %d", i), undo(t, alice), undoAck{Applied: 1})

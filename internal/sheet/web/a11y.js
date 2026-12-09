@@ -5,13 +5,23 @@ import { address } from './protocol.js';
 
 // announce speaks text through a polite live region without moving focus.
 // Save status and notices use #announce; each move in the grid uses
-// #announce-cell so a status never cuts a cell short.
+// #announce-cell so a status never cuts a cell short, and the find count
+// uses #announce-find for the same reason.
 export function announce(text, region = '#announce') {
   const live = document.querySelector(region);
   if (!live) return;
   live.textContent = '';
   const set = () => { live.textContent = text; };
   if (globalThis.requestAnimationFrame) requestAnimationFrame(set); else set();
+}
+
+// silence empties the live regions that speak the sheet's content: the
+// cell the grid is on and the find count.
+export function silence() {
+  for (const region of ['#announce-cell', '#announce-find']) {
+    const live = document.querySelector(region);
+    if (live) live.textContent = '';
+  }
 }
 
 // cellLabel is what a screen reader hears on a cell: its address, what it

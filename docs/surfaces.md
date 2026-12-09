@@ -674,7 +674,7 @@ needs `X-Flats-Sheet: 1`.
 | `GET /` | everyone | Editor; a tab opens at `/#/<tab id>` |
 | `GET /_sheet/app/<version>/…` | everyone | Built-in app files and the function list |
 | `GET /_sheet/ws` | everyone; edits and presence are Private | Live updates |
-| `GET /_sheet/csv?tab=<id>` | everyone | CSV download of one tab |
+| `GET /_sheet/csv?tab=<id>` | everyone; on a Public route within the [Public share and pace](configuration.md#where-data-lives) | CSV download of one tab |
 | `GET /_sheet/api/revisions[/{n}[/tabs/{id}]]`, `POST /_sheet/api/pin`, `POST /_sheet/api/rollback` | Private | History: revisions with their changed tabs, an earlier revision's tab list and tabs, pin and rollback |
 | `POST /_sheet/api/recover` | Private | Bring back one tab from an earlier revision |
 

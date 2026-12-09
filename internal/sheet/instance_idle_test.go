@@ -64,6 +64,13 @@ func TestStopIfIdle(t *testing.T) {
 		t.Fatal("stopped under an open connection")
 	}
 	c.ws.Close(1000, "")
+	// The socket gives its place back once its close has ended, a moment
+	// after its handler returned.
+	for deadline := time.Now().Add(5 * time.Second); e.in.hub.count() != 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d connections remain after the close", e.in.hub.count())
+		}
+	}
 	for deadline := time.Now().Add(5 * time.Second); e.in.inflight.Load() != 0 && time.Now().Before(deadline); {
 		time.Sleep(time.Millisecond)
 	}

@@ -1,8 +1,9 @@
 // Runs the scripted server through the cases the engine is checked against
 // (fakeconform_test.go) and prints what it did as JSON: what came of the
 // text of each frame of frames.json and what the frame left in the sheet,
-// what a hello with an unknown session gets, and the format lists two
-// connections on different tabs receive.
+// what a hello with an unknown session gets, the format lists two
+// connections on different tabs receive, and what a Public connection
+// gets for a tab too large to send it.
 'use strict';
 
 import { readFileSync } from 'node:fs';
@@ -136,4 +137,15 @@ for (const [name, n, op] of [
   structShape(`${name}, watching the tab`, last(a, 'delta'));
   structShape(`${name}, watching another tab`, last(b, 'delta'));
 }
-process.stdout.write(JSON.stringify({ rows, expired, styles, structs }));
+
+// ---- a tab too large for a Public page ----
+
+// A Public watch of a tab whose copy alone needs more than the Public
+// capture limit gets tab_refused in place of the snapshot.
+const pub = sheet();
+pub.access = 'public';
+pub.refusedTabs.add(2);
+const viewer = dial(pub);
+viewer.send(JSON.stringify({ type: 'watch', generation: 1, tab: 2 }));
+const refused = viewer.got.at(-1);
+process.stdout.write(JSON.stringify({ rows, expired, styles, structs, refused }));

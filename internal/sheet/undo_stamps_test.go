@@ -723,12 +723,12 @@ func TestUndoScratchErrorsAreLogged(t *testing.T) {
 		e.in.mu.Lock()
 		p := e.in.undoPool()
 		p.entryMax = -1
-		p.fault = func(op string) error {
+		p.fault.set(func(op string) error {
 			if op == fail {
 				return errors.New("no space left on device")
 			}
 			return nil
-		}
+		})
 		e.in.mu.Unlock()
 		return e, sink, e.person("Alice")
 	}

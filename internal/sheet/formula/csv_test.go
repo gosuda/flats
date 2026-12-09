@@ -27,7 +27,7 @@ type exportFixture struct {
 	} `json:"widths"`
 }
 
-// TestExportFixture checks the export cases E-01 to E-85 of the technical
+// TestExportFixture checks the export cases E-01 to E-142 of the technical
 // design, section 22.2: the fields of every cell of the fixture tab, row by
 // row, are the bytes of expected.csv. The engine's TestExportBytes compares
 // its whole export with the same file.
@@ -84,7 +84,7 @@ func TestExportFixture(t *testing.T) {
 			if cell == nil {
 				continue
 			}
-			got = AppendCSVField(got, Show(sheet.Value(0, p), cell.showKind(), formats[p]))
+			got = AppendCSVField(got, sheet.Value(0, p), cell.showKind(), formats[p])
 		}
 		got = append(got, '\r', '\n')
 	}

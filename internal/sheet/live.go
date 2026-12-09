@@ -30,6 +30,11 @@ const (
 	publicStartsPerS = 8
 	sendBurst        = 128
 	drainWait        = 30 * time.Second
+
+	// A Public connection acts on at most publicWatchesPerS watches a
+	// second, with a burst of publicWatchBurst (section 12.3).
+	publicWatchesPerS = 2
+	publicWatchBurst  = 4
 )
 
 var (
@@ -44,7 +49,8 @@ var (
 	livePing time.Duration
 )
 
-// HostConnections returns the number of open sheet connections of the host.
+// HostConnections returns the number of sheet connections of the host,
+// sockets that are still closing included.
 func HostConnections() int64 { return connections.Load() }
 
 // hub holds the connections of one sheet, the delta log for reconnects and
@@ -102,16 +108,55 @@ type hub struct {
 	// session. They are not in conns yet and have no pump.
 	calc  atomic.Bool
 	early map[*conn]struct{}
+
+	// sockets holds every upgraded socket, true for a Public one, until
+	// its handler has returned and its close has ended (freePlace). Until
+	// then it keeps its place in private or public and its share of gauge.
+	sockets map[*wsconn.Conn]bool
+	// gauge is the host's count of connections (connections); a test can
+	// give a hub its own counter.
+	gauge *atomic.Int64
+	// closeGrace is each socket's close grace; only tests set it, zero is
+	// wsconn's 2 seconds.
+	closeGrace time.Duration
 }
 
 func newHub() *hub {
-	return &hub{conns: map[*conn]struct{}{}, early: map[*conn]struct{}{}, snaps: map[snapKey]*snapEntry{}}
+	return &hub{conns: map[*conn]struct{}{}, early: map[*conn]struct{}{}, snaps: map[snapKey]*snapEntry{},
+		sockets: map[*wsconn.Conn]bool{}, gauge: &connections}
 }
 
+// count returns the connections that hold a place under the limits,
+// sockets that are still closing included.
 func (h *hub) count() int64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return int64(h.private + h.public)
+}
+
+// freePlace gives back the place of a socket and its share of the gauge:
+// its handler has returned and its close has ended, or its upgrade failed
+// (ws nil).
+func (h *hub) freePlace(ws *wsconn.Conn, public bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.sockets, ws)
+	if public {
+		h.public--
+	} else {
+		h.private--
+	}
+	h.gauge.Add(-1)
+}
+
+// abortPublic aborts every Public socket, open or still closing. The
+// caller holds h.mu.
+func (h *hub) abortPublic() {
+	for ws, public := range h.sockets {
+		if public {
+			ws.Abort()
+		}
+	}
 }
 
 // start sets the sequence the stream begins at, after a load.
@@ -295,10 +340,9 @@ func (h *hub) wake() {
 func (h *hub) closeAll(code string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.abortPublic()
 	for c := range h.conns {
-		if c.public {
-			c.ws.Abort()
-		} else {
+		if !c.public {
 			if code == "deleted" || code == "renamed" {
 				c.ws.Send(envelope("fatal", "code", code))
 			}
@@ -313,9 +357,9 @@ func (h *hub) withdrawPublic() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.epoch++
+	h.abortPublic()
 	for c := range h.conns {
 		if c.public {
-			c.ws.Abort()
 			c.cancel()
 		}
 	}
@@ -381,10 +425,11 @@ func (h *hub) admitPublicStart(now time.Time) bool {
 	return true
 }
 
-// publicStartNow is the clock of the Public start limit, and
-// publicStartPause waits before a start that the limit held back is tried
-// again. It returns false when the connection ends first. Tests replace
-// both to step through the limit without waiting.
+// publicStartNow is the clock of the Public start limit and of the watch
+// rate of a Public connection, and publicStartPause waits before a start
+// or a watch that a limit held back is tried again. It returns false when
+// the connection ends first. Tests replace both to step through the
+// limits without waiting.
 var (
 	publicStartNow   = time.Now
 	publicStartPause = func(ctx context.Context) bool {
@@ -448,6 +493,7 @@ type conn struct {
 	intent    uint64       // see rule 2
 	asked     atomic.Int64 // watches the reader has queued
 	served    int64        // watches the pump has taken
+	watches   bucket       // the watch rate of a Public connection
 	wireEpoch uint64       // of the format list the client holds for tab
 	holding   *deltaRec    // the entry the pump sends (deliverOne)
 
@@ -482,6 +528,27 @@ func (r *rate) allow(now time.Time, perSecond int) bool {
 	}
 	r.count++
 	return r.count <= perSecond
+}
+
+// bucket is a token bucket, as the notebook's liveRate: it holds up to
+// burst tokens and gains rate tokens a second.
+type bucket struct {
+	tokens float64
+	last   time.Time
+}
+
+func (b *bucket) take(now time.Time, rate, burst float64) bool {
+	if b.last.IsZero() {
+		b.tokens = burst
+	} else {
+		b.tokens = min(burst, b.tokens+now.Sub(b.last).Seconds()*rate)
+	}
+	b.last = now
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
 }
 
 type assembly struct {
@@ -808,13 +875,28 @@ func (c *conn) cutOff(lagged bool, above int) bool {
 // sequence (captureTab). A tab that is gone gives way to the first tab
 // (openSnapshot). When the capture budget is full the watch stays pending:
 // the client is told to wait, and run tries again when a capture gives
-// room back.
+// room back. A Public capture too large for the share settles the watch
+// with tab_refused in place of the snapshot (section 12.2): the
+// connection forgets a pending watch, keeps the tab it watched and counts
+// the generation as used.
+//
+// A Public connection looks in the snapshot cache before it takes a
+// start, so a watch the cache answers, with frames or a refusal, takes
+// none. While the start limit holds it back it looks again after each
+// pause, so the viewers that wait behind the first capture of a tab get
+// its frames once they are kept.
 func (c *conn) snapshot(generation int, tab TabID) bool {
 	for {
 		c.intent++
 		mine := c.intent
+		var src *snapSource
+		var err error
 		if c.public {
-			for !c.in.hub.admitPublicStart(publicStartNow()) {
+			for {
+				src, err = c.in.openSnapshot(tab, true, c.epoch, false)
+				if src != nil || err != nil || c.in.hub.admitPublicStart(publicStartNow()) {
+					break
+				}
 				if !publicStartPause(c.ctx) {
 					return false
 				}
@@ -822,7 +904,9 @@ func (c *conn) snapshot(generation int, tab TabID) bool {
 		}
 		c.stopWaiting()
 		freed, done := awaitCaptureRoom()
-		src, err := c.in.openSnapshot(tab, c.public, c.epoch)
+		if src == nil && err == nil {
+			src, err = c.in.openSnapshot(tab, c.public, c.epoch, true)
+		}
 		if err != nil {
 			c.want, c.freed, c.freedDone = &connCmd{generation: generation, tab: tab}, freed, done
 			// Two readers that refuse each other free no bytes, so the
@@ -836,6 +920,18 @@ func (c *conn) snapshot(generation int, tab TabID) bool {
 		if !c.tell() {
 			src.close(c.in.hub)
 			return false
+		}
+		if src.refused != nil {
+			src.close(c.in.hub)
+			c.gen = max(c.gen, generation)
+			// A guard for rule 2: nothing in this call changes the intent
+			// today.
+			if c.intent != mine {
+				return true
+			}
+			f := envelope("tab_refused", "generation", generation, "tab", uint64(src.tab), "code", src.refused.Code,
+				"limit", src.refused.Limit, "max", src.refused.Max)
+			return c.room(len(f)) && c.send(f)
 		}
 		c.in.probe("snapshot_captured")
 		how := flowing
@@ -877,7 +973,7 @@ func (c *conn) sendSnapshot(src *snapSource, generation int, mine uint64) bool {
 		return true
 	}
 	c.in.probe("snapshot_stream")
-	entry := &snapEntry{seq: src.seq, wireEpoch: src.wireEpoch}
+	entry := &snapEntry{seq: src.seq, wireEpoch: src.wireEpoch, public: src.key.public}
 	ok := src.enc.run(func(kind string, rest []byte) bool {
 		if !c.room(len(rest) + 64) {
 			return false
@@ -910,12 +1006,15 @@ func (c *conn) stopWaiting() {
 	}
 }
 
+// pendingRetryAfter arms the retry of a pending watch. Tests replace it.
+var pendingRetryAfter = time.After
+
 func (c *conn) run() {
 	defer c.stopWaiting()
 	for {
 		var again <-chan time.Time
 		if c.want != nil {
-			again = time.After(time.Until(c.retryAt))
+			again = pendingRetryAfter(time.Until(c.retryAt))
 		}
 		retry := false
 		select {
@@ -929,7 +1028,7 @@ func (c *conn) run() {
 				return
 			case cmd.watch:
 				c.served++
-				if !c.snapshot(cmd.generation, cmd.tab) {
+				if !c.serveWatch(cmd) {
 					return
 				}
 			default:
@@ -970,6 +1069,24 @@ func (c *conn) run() {
 			}
 		}
 	}
+}
+
+// serveWatch serves a watch the pump took from the queue. A watch with a
+// newer one queued behind it is skipped: the client has left its
+// generation (section 12.3). A Public connection then waits for its watch
+// rate, and skips the watch when a newer one arrives meanwhile. A skipped
+// watch costs no capture, no start and no frame, and does not count
+// against the rate.
+func (c *conn) serveWatch(cmd connCmd) bool {
+	for c.asked.Load() <= c.served {
+		if !c.public || c.watches.take(publicStartNow(), publicWatchesPerS, publicWatchBurst) {
+			return c.snapshot(cmd.generation, cmd.tab)
+		}
+		if !publicStartPause(c.ctx) {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *conn) enqueue(cmd connCmd) bool {
@@ -1018,32 +1135,30 @@ func (in *Instance) serveLive(w http.ResponseWriter, r *http.Request, public boo
 	} else {
 		h.private++
 	}
+	h.gauge.Add(1)
+	closeGrace := h.closeGrace
 	h.mu.Unlock()
-	connections.Add(1)
-	defer func() {
-		connections.Add(-1)
-		h.mu.Lock()
-		if public {
-			h.public--
-		} else {
-			h.private--
-		}
-		h.mu.Unlock()
-	}()
-	opts := wsconn.Options{QueuedBytes: privateQueue, PingInterval: livePing}
+	opts := wsconn.Options{QueuedBytes: privateQueue, PingInterval: livePing, CloseGrace: closeGrace}
 	if public {
-		opts = wsconn.Options{QueuedBytes: publicQueue, Shared: publicSendBudget, PingInterval: livePing}
+		opts = wsconn.Options{QueuedBytes: publicQueue, Shared: publicSendBudget, PingInterval: livePing, CloseGrace: closeGrace}
 	}
 	ws, err := wsconn.Upgrade(w, r, opts)
 	if err != nil {
+		h.freePlace(nil, public)
 		return
 	}
+	h.mu.Lock()
+	h.sockets[ws] = public
+	h.mu.Unlock()
 	ctx, cancel := context.WithCancel(in.ctx)
 	c := &conn{in: in, ws: ws, ctx: ctx, cancel: cancel, public: public, epoch: r.Header.Get("X-Flats-Access-Epoch"),
 		wakeCh: make(chan struct{}, 1), cmds: make(chan connCmd, 16), assembly: map[uint64]*assembly{}}
 	defer func() {
 		cancel()
 		ws.Close(1000, "")
+		// The close may still wait for the page after the handler returns.
+		// The socket keeps its place until then.
+		go func() { <-ws.Done(); h.freePlace(ws, public) }()
 		c.amu.Lock()
 		for _, a := range c.assembly {
 			a.timer.Stop()
@@ -1086,10 +1201,12 @@ func (in *Instance) serveLive(w http.ResponseWriter, r *http.Request, public boo
 		return
 	}
 	// Nothing reads the connection while it waits for the load, for its
-	// session or, once admitted, for the answer to an action. A page that
-	// leaves meanwhile is found by the pings of the connection, and what
-	// the connection waits for ends with it, except work the writer has
-	// taken.
+	// session or, once admitted, for the answer to an action. The pings
+	// find only a page whose connection is gone: the connection then ends,
+	// and what it waits for ends with it, except work the writer has
+	// taken. A page that sends its close frame and keeps the connection
+	// open is found only when the connection is read again or the browser
+	// ends it.
 	go func() {
 		select {
 		case <-ws.Done():

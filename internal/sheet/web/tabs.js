@@ -4,27 +4,37 @@
 'use strict';
 
 import { button, h, icon, replace } from './dom.js';
-import { MAX_TABS } from './protocol.js';
+import { MAX_TAB_NAME, MAX_TABS } from './protocol.js';
 
 const DRAG_START = 6; // pixels a press travels before it is a drag
 
+// sameName says whether two tab names are the same apart from capitals, as
+// the server compares them (formula.FoldName): equal under Unicode simple
+// case folding, one code point at a time. A pattern with the i and u flags
+// folds exactly so; toLowerCase does not (final sigma, long s, dotted I).
+export function sameName(a, b) {
+  return new RegExp(`^${a.replace(/[$()*+.?[\\\]^{|}]/g, '\\$&')}$`, 'iu').test(b);
+}
+
 // tabNameError says why a name cannot be a tab's name (rule 2), or returns
-// null. The server checks again; this only spares a round trip.
+// null. The server checks again; this only spares a round trip. A control
+// character is one of Unicode category Cc, as unicode.IsControl reads it.
 export function tabNameError(name, tabs, self) {
   const n = [...name].length;
-  if (n < 1 || n > 100) return 'A tab name has 1 to 100 characters.';
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: rule 2 excludes control characters
-  if (/[[\]:*?/\\\u0000-\u001f\u007f]/.test(name)) return 'A tab name cannot hold [ ] : * ? / \\ or a control character.';
+  if (n < 1 || n > MAX_TAB_NAME) return `A tab name has 1 to ${MAX_TAB_NAME} characters.`;
+  if (sameName(name, 'history')) return 'A tab cannot be named History, in any capitals.';
+  if (/[[\]:*?/\\\p{Cc}]/u.test(name)) return 'A tab name cannot hold [ ] : * ? / \\ or a control character.';
   if (/^[ ']|[ ']$/.test(name)) return 'A tab name cannot start or end with a space or an apostrophe.';
-  const key = name.toLowerCase();
-  if (tabs.some((t) => t.id !== self && t.name.toLowerCase() === key)) return 'Another tab already has this name.';
+  if (tabs.some((t) => t.id !== self && sameName(t.name, name))) return 'Another tab already has this name.';
   return null;
 }
 
 // freeName picks "SheetN" with the lowest N no tab uses.
 export function freeName(tabs) {
-  const used = new Set(tabs.map((t) => t.name.toLowerCase()));
-  for (let i = 1; ; i++) if (!used.has(`sheet${i}`)) return `Sheet${i}`;
+  for (let i = 1; ; i++) {
+    const name = `Sheet${i}`;
+    if (!tabs.some((t) => sameName(t.name, name))) return name;
+  }
 }
 
 // Tabs draws the bar. cb: open(id), add(name), rename(id, name, base),
@@ -158,7 +168,10 @@ export class Tabs {
   }
 
   #renameField(t) {
-    const input = h('input', { type: 'text', 'aria-label': `New name for tab ${t.name}`, maxlength: '100' });
+    // maxlength counts UTF-16 units, and a code point takes one or two, so
+    // the field holds every name of MAX_TAB_NAME code points; a longer one
+    // gets the message of tabNameError.
+    const input = h('input', { type: 'text', 'aria-label': `New name for tab ${t.name}`, maxlength: String(2 * MAX_TAB_NAME) });
     input.value = t.name;
     let done = false;
     this.endRename = () => { done = true; };

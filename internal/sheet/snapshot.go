@@ -1,6 +1,7 @@
 package sheet
 
 import (
+	"errors"
 	"slices"
 	"strconv"
 	"sync/atomic"
@@ -70,20 +71,26 @@ type snapKey struct {
 	public bool
 	epoch  string // the access epoch of the route
 	shut   uint64 // the hub's count of Public withdrawals
+	csv    bool   // a refused Public CSV download, which counts the tab differently
 }
 
 // snapEntry is the encoded frames of one tab snapshot, kept so that other
-// connections need no capture of their own.
+// connections need no capture of their own, or the refusal of a Public
+// capture too large for the share, kept so that a repeat costs no capture
+// (section 12.2).
 //
 // Every byte of an entry is reserved before the frame that holds it is
-// kept, in two places: in the host-wide cache limit, until the entry
-// leaves the cache or is given up unfinished, and in the capture budget,
-// until the cache and every connection that sends the entry have let go of
-// it. keep, giveUp, hub.cache, hub.dropSnaps and hub.unref are the only
-// places that move those counts.
+// kept: in the host-wide cache limit, until the entry leaves the cache or
+// is given up unfinished, and in the capture budget and, for a Public
+// entry, in the Public share, until the cache and every connection that
+// sends the entry have let go of it. keep, giveUp, hub.cache,
+// hub.dropSnaps and hub.unref are the only places that move those counts.
+// A refusal has no frames and holds no bytes.
 type snapEntry struct {
 	seq       uint64
 	wireEpoch uint64
+	public    bool
+	refused   *WriteError
 	frames    []string // each without its leading {"type":...,"generation":N,
 	kinds     []string
 	bytes     int64
@@ -106,6 +113,12 @@ func (e *snapEntry) keep(kind string, rest []byte) (string, bool) {
 		snapshotCached.Add(-n)
 		return "", false
 	}
+	if e.public && publicCaptureBytes.Add(n) > publicCaptureBudget.Load() {
+		publicCaptureBytes.Add(-n)
+		captureBytes.Add(-n)
+		snapshotCached.Add(-n)
+		return "", false
+	}
 	text := string(rest)
 	e.frames, e.kinds = append(e.frames, text), append(e.kinds, kind)
 	e.bytes += n
@@ -115,8 +128,22 @@ func (e *snapEntry) keep(kind string, rest []byte) (string, bool) {
 // giveUp returns what an entry that never reached the cache reserved.
 func (e *snapEntry) giveUp() {
 	snapshotCached.Add(-e.bytes)
+	e.release()
+	e.frames, e.kinds = nil, nil
+}
+
+// release gives the entry's bytes back to the capture budget and the
+// Public share, and wakes those who wait for room. An entry without bytes
+// wakes nobody.
+func (e *snapEntry) release() {
+	if e.bytes == 0 {
+		return
+	}
 	captureBytes.Add(-e.bytes)
-	e.frames, e.kinds, e.bytes = nil, nil, 0
+	if e.public {
+		publicCaptureBytes.Add(-e.bytes)
+	}
+	e.bytes = 0
 	signalCaptureRoom()
 }
 
@@ -130,11 +157,10 @@ func (h *hub) dropSnaps() {
 }
 
 // unref lets go of a cached entry. The last holder gives its bytes back to
-// the capture budget. The caller holds h.mu.
+// the capture budget and the Public share. The caller holds h.mu.
 func (h *hub) unref(e *snapEntry) {
 	if e.refs--; e.refs == 0 {
-		captureBytes.Add(-e.bytes)
-		signalCaptureRoom()
+		e.release()
 	}
 }
 
@@ -144,7 +170,7 @@ func (h *hub) unref(e *snapEntry) {
 func (h *hub) cache(key snapKey, e *snapEntry) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.last != e.seq || h.wireEpoch != e.wireEpoch || h.epoch != key.shut || h.snaps[key] != nil {
+	if !h.current(key, e) {
 		e.giveUp()
 		return
 	}
@@ -152,9 +178,52 @@ func (h *hub) cache(key snapKey, e *snapEntry) {
 	h.snaps[key] = e
 }
 
+// refuse keeps the refusal of a Public capture too large for the share
+// (section 12.2), under the same checks as cache, so that a repeat at the
+// same sequence is refused without a capture. Dropping it frees nothing.
+func (h *hub) refuse(key snapKey, seq, wireEpoch uint64, err *WriteError) {
+	e := &snapEntry{seq: seq, wireEpoch: wireEpoch, refused: err}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.current(key, e) {
+		e.refs = 1
+		h.snaps[key] = e
+	}
+}
+
+// refused returns the refusal the cache keeps for key at seq, if any. The
+// caller holds h.mu.
+func (h *hub) refused(key snapKey, seq uint64) *WriteError {
+	if e := h.snaps[key]; e != nil && e.seq == seq {
+		return e.refused
+	}
+	return nil
+}
+
+// current reports whether an entry built at e's sequence under key is
+// still what a new connection would be sent: the sheet, the access epoch
+// and the format list are the ones it was built under and no other entry
+// was first. The caller holds h.mu.
+func (h *hub) current(key snapKey, e *snapEntry) bool {
+	return h.last == e.seq && h.wireEpoch == e.wireEpoch && h.epoch == key.shut && h.snaps[key] == nil
+}
+
+// publicCaptureRefusal returns err when it refuses a Public capture that
+// is too large for the share, and nil for any other error.
+func publicCaptureRefusal(err error) *WriteError {
+	var werr *WriteError
+	if errors.As(err, &werr) && werr.Limit == "public_capture" {
+		return werr
+	}
+	return nil
+}
+
 // snapSource is what a connection sends one snapshot from: frames the
 // cache holds, or a capture of its own with the encoder that turns it into
 // frames. The connection closes the source when it is done with it.
+//
+// A source whose capture is too large for the Public share holds only the
+// refusal, from the cache or from its own capture, and nothing to close.
 type snapSource struct {
 	tab       TabID
 	seq       uint64
@@ -162,16 +231,18 @@ type snapSource struct {
 	key       snapKey
 	entry     *snapEntry
 	enc       *snapEncoder
+	refused   *WriteError
 }
 
 func (s *snapSource) close(h *hub) {
-	if s.entry != nil {
+	switch {
+	case s.entry != nil:
 		h.mu.Lock()
 		h.unref(s.entry)
 		h.mu.Unlock()
-		return
+	case s.enc != nil:
+		s.enc.c.release()
 	}
-	s.enc.c.release()
 }
 
 // openSnapshot returns the source of a snapshot of a tab at the current
@@ -183,7 +254,13 @@ func (s *snapSource) close(h *hub) {
 // Before the first Public snapshot of an access epoch the format list is
 // rebuilt first, and also when it is past its bound, which the writer
 // otherwise sees to after every commit (tightenWire).
-func (in *Instance) openSnapshot(tab TabID, public bool, epoch string) (*snapSource, error) {
+//
+// A Public capture too large for the share gives a source with the
+// refusal, which the cache keeps for the next watch of the tab. Without
+// capture, openSnapshot only looks in the cache: it returns nil and no
+// error when the cache holds nothing for the tab or the format list needs
+// a rebuild.
+func (in *Instance) openSnapshot(tab TabID, public bool, epoch string, capture bool) (*snapSource, error) {
 	h := in.hub
 	for {
 		in.mu.RLock()
@@ -197,30 +274,41 @@ func (in *Instance) openSnapshot(tab TabID, public bool, epoch string) (*snapSou
 			return nil, errGone
 		}
 		h.mu.Lock()
-		key := snapKey{t.id, public, epoch, h.epoch}
+		key := snapKey{tab: t.id, public: public, epoch: epoch, shut: h.epoch}
 		rebuild := (public && h.publicWire != publicWireKey(epoch, h.epoch)) || wb.wireLoose()
 		src := &snapSource{tab: t.id, seq: wb.seq, wireEpoch: h.wireEpoch, key: key}
 		if e := h.snaps[key]; e != nil && e.seq == wb.seq && !rebuild {
-			e.refs++
-			src.entry = e
+			if src.refused = e.refused; src.refused == nil {
+				e.refs++
+				src.entry = e
+			}
 		}
 		h.mu.Unlock()
+		if src.entry != nil || src.refused != nil {
+			in.mu.RUnlock()
+			return src, nil
+		}
+		if !capture {
+			in.mu.RUnlock()
+			return nil, nil
+		}
 		if rebuild {
 			in.mu.RUnlock()
 			in.rebuildWire(public, epoch)
 			continue
 		}
-		if src.entry != nil {
-			in.mu.RUnlock()
+		c, head, err := wb.captureTab(t, public)
+		in.mu.RUnlock()
+		if err == nil {
+			if src.enc, err = newSnapEncoder(c, head); err != nil {
+				c.release()
+			}
+		}
+		if src.refused = publicCaptureRefusal(err); src.refused != nil {
+			h.refuse(key, src.seq, src.wireEpoch, src.refused)
 			return src, nil
 		}
-		c, head, err := wb.captureTab(t)
-		in.mu.RUnlock()
 		if err != nil {
-			return nil, err
-		}
-		if src.enc, err = newSnapEncoder(c, head); err != nil {
-			c.release()
 			return nil, err
 		}
 		return src, nil
@@ -316,18 +404,18 @@ func headTabsSize(wb *Workbook) int {
 	return n
 }
 
-// captureTab copies a whole tab and what its tab_head needs of the axes.
-// The caller holds the read lock.
-func (wb *Workbook) captureTab(t *Tab) (*capture, *tabHead, error) {
+// captureTab copies a whole tab and what its tab_head needs of the axes,
+// for a Public route when public is set. The caller holds the read lock.
+func (wb *Workbook) captureTab(t *Tab, public bool) (*capture, *tabHead, error) {
 	full := formula.Range{Last: formula.Pos{Row: int32(t.rows.len()) - 1, Col: int32(t.cols.len()) - 1}}
-	c, err := wb.captureWire(t, full)
+	c, err := wb.captureWire(t, full, public)
 	if err != nil {
 		return nil, nil, err
 	}
 	fixedSize := 64*t.cols.len() + 256 + headTabsSize(wb)
 	if !c.reserve(formula.HeapBytes(uintptr(8*t.rows.len()), false) + formula.HeapBytes(uintptr(fixedSize), false) + tabHeadBytes) {
 		c.release()
-		return nil, nil, unavailable("capture_budget")
+		return nil, nil, c.refusal()
 	}
 	head := &tabHead{rows: slices.Clone(t.rows.ids)}
 	fixed := make([]byte, 0, fixedSize)
@@ -434,7 +522,7 @@ func newSnapEncoder(c *capture, head *tabHead) (*snapEncoder, error) {
 		buffers += formula.HeapBytes(uintptr(n), false)
 	}
 	if !c.reserve(buffers) {
-		return nil, unavailable("capture_budget")
+		return nil, c.refusal()
 	}
 	enc.buf, enc.body = make([]byte, 0, headSize), make([]byte, 0, bodySize)
 	enc.item, enc.scratch = make([]byte, 0, itemSize), make([]byte, 0, scratchSize)

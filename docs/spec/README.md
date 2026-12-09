@@ -10,6 +10,12 @@ change that needs to break one updates the page first.
   shipped yet. When the feature ships, its durable design moves into the
   architecture docs (see below) and the TECH page is removed. Principles that
   span several features, such as the content data models, have no TECH page.
+- The sheet has two pairs. `sheet-as-built.md` and
+  `sheet-as-built-technical-design.md` describe the code in `internal/sheet`
+  and are the reference for it. The Go comments cite their rule and section
+  numbers. `sheet.md` and `sheet-technical-design.md` are the S1 target
+  design and are not implemented. Where the pairs differ, the as-built pair
+  states what the code does.
 - Contracts and references elsewhere in `docs/` (`design.md`,
   `surfaces.md`, the generated references, `agent/`) describe how the
   implemented system behaves now.
@@ -33,7 +39,7 @@ list.
 | [Notebook technical design](notebook-technical-design.md) | partly implemented | N1 notebook architecture, item and concurrency model, storage, protocol, browser editor, agent interface, and validation plan |
 | [Sheet content type](sheet.md) | planned | `type: "sheet"`: a workbook of worksheets with a cell grid, formulas that follow Excel, xlsx and CSV import and export, live collaboration, structured agent operations, and revisions |
 | [Sheet technical design](sheet-technical-design.md) | planned | S1 sheet architecture: row and column identity, formulas that store ids, the deferred dirty mark and lazy calculation, storage, jobs, the xlsx reader and writer, protocol, agent interface, and validation plan |
-| [Sheet content type as built](sheet-as-built.md) | partly implemented | `type: "sheet"` as pull request 248 builds it, a partial implementation of an earlier draft of the S1 design: a spreadsheet of tabs and cells with formulas that people and agents edit together live, with revisions |
+| [Sheet content type as built](sheet-as-built.md) | partly implemented | `type: "sheet"` as the code in `internal/sheet` implements it, a partial implementation of an earlier draft of the S1 design: a spreadsheet of tabs and cells with formulas that people and agents edit together live, with revisions |
 | [Sheet technical design as built](sheet-as-built-technical-design.md) | partly implemented | The architecture of that implementation, whose section numbers the Go comments cite: formula engine, identities and concurrency, storage, protocol, browser grid, agent interface, and validation plan |
 | [Anonymous public editing for boards](board-public-edit.md) | partly implemented | A Public board level where anyone with the link can edit after typing a name, viewers named automatically, and the Share and Permissions controls |
 | [Anonymous public editing for documents](docs-public-edit.md) | partly implemented | The board's "anyone can edit" Public level for documents: guest names, viewers, the guest projection, limits, guest revisions and the shared console controls |

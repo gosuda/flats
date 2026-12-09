@@ -276,7 +276,8 @@ type Format struct {
 // number shows as a date, a time or a date with time when kind is
 // ContentDate, ContentTime or ContentDateTime. For a formula cell pass
 // ContentDate when Formula.DateResult is true and ContentFormula otherwise.
-// A date or time format on a negative number shows the number in General.
+// A date or time format on a negative number, or on one whose day rounds to
+// the second past 9999-12-31, shows the number in General (drawsDate).
 // Show does not know column widths.
 func Show(v Value, kind ContentKind, nf NumberFormat) string {
 	if v.kind == KindText {
@@ -326,9 +327,7 @@ func appendNumber(dst []byte, x float64, nf NumberFormat, currencyThousands bool
 	case NumberCurrency:
 		return appendFixed(dst, x, int(nf.Decimals), currencyThousands, 0, nf.Symbol)
 	case NumberDate, NumberTime, NumberDateTime:
-		// A date or time format on a negative number, or on one past the
-		// year 9999, shows the number in General.
-		if x < 0 || x >= lastDateDay+1 {
+		if !drawsDate(x) {
 			return appendGeneral(dst, x)
 		}
 		days, secs := splitDayTime(x)
@@ -344,4 +343,20 @@ func appendNumber(dst []byte, x float64, nf NumberFormat, currencyThousands bool
 		return dst
 	}
 	return appendGeneral(dst, x)
+}
+
+// drawsDate reports whether a date or time format draws x as a date or a
+// time (rules 6 and 12): x is not negative and its day, after the rounding
+// to 15 significant digits and to the second that Show does, is not after
+// the last date. A number before the last day cannot round past it.
+// Otherwise Show draws x in General, and AppendCSVField writes the number.
+func drawsDate(x float64) bool {
+	if !(x >= 0 && x < lastDateDay+1) {
+		return false
+	}
+	if x < lastDateDay {
+		return true
+	}
+	days, _ := splitDayTime(x)
+	return days <= lastDateDay
 }

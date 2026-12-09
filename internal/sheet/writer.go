@@ -2,6 +2,7 @@ package sheet
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -204,7 +205,7 @@ func (in *Instance) runWriter() {
 			}
 		}
 	}
-	tick := time.NewTicker(maintenanceTick)
+	tick := time.NewTicker(cmp.Or(in.opts.tick, maintenanceTick))
 	defer tick.Stop()
 	var next *work
 	for {
@@ -251,8 +252,8 @@ func (in *Instance) begin(x *txn) {
 	began, limit := time.Now(), in.opts.RecalcLimit
 	x.now, x.log = in.now(), &in.structs
 	x.overdue = func() bool { return time.Since(began) > limit }
-	if in.deadline != nil {
-		x.overdue = in.deadline(x)
+	if f := in.deadline.get(); f != nil {
+		x.overdue = f(x)
 	}
 	x.budget = formula.NewBudget(x.overdue)
 	in.step("begin")

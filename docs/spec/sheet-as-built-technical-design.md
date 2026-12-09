@@ -7,10 +7,12 @@ yet, and [Appendix B](#appendix-b-implementation-notes) for where the
 implementation differs from this page.
 Base: `a9191bed` (origin/main). Product contract: [sheet-as-built.md](sheet-as-built.md), S1.
 
-This page describes what pull request 248 builds. It partly implements the S1
-design in [sheet-technical-design.md](sheet-technical-design.md). Its section
-numbers are the ones that the Go comments of `internal/sheet` cite as
-"technical design, section N".
+This page describes the design that the code in `internal/sheet`
+implements, an earlier draft of S1. It is the reference for that code. A
+change to the code keeps this page true, and the Go comments cite its
+section numbers as "technical design, section N". The S1 target design is
+[sheet-technical-design.md](sheet-technical-design.md). It is not
+implemented.
 
 This page specifies S1's server, formula engine, storage, protocol, browser
 and agent contracts. Rule numbers refer to the product spec. Section numbers
@@ -420,23 +422,91 @@ this release, while their stored commands and browser receipts hash
 requests in other forms, so the mark tells them apart. A restored backup
 keeps the mark, or its absence. The refusal is `unavailable` with reason
 `load`, and its detail names the difference; the host gives it to every
-call to that sheet, which does not start. Neither opening nor checking
-writes to the sheet's directory. Reading a `-wal` file that a crash left
-builds its `-shm` index, so the log is copied to a private temporary
+call to that sheet, which does not start.
+
+Opening and checking a sheet write no content in its directory:
+`sheet.db`, and a `-wal` that was there, keep their bytes until the
+instance's first commit. The files they can add depend on the connection.
+The probe (`inspectDB`, `probe`) reads `sheet.db` as immutable when it has
+no `-wal`, and reads a private copy of the `-wal` when it has one, so a
+check that the probe makes, and a refusal by it (`checkSchema`: a newer
+schema, tables without a version, a sheet from an unreleased build, the
+mark), add no file to the sheet's directory. The instance's own
+connection (`openInspected`) opens `sheet.db` read-write. Like every
+SQLite connection to a WAL database, it builds a `-shm` index beside the
+database it opens, and a `-wal` where there was none (the comment of
+`inspectDB` in `db.go` says this for a read-only connection, and it holds
+for a read-write one too). So a load that reaches that connection, one
+that succeeds or one that the cursor check or a later check refuses, adds
+at most a `-shm` and a `-wal` beside `sheet.db`, and no other file. PR
+#248's text said that opening and checking write nothing in the
+directory; that was true of the probe, and of `sheet.db` and its content.
+
+Reading a `-wal` file that a crash left builds its `-shm` index, so the
+check of that log reads a copy: the log is copied to a private temporary
 directory, beside a link to `sheet.db`, or a copy of it where the file
-system has no links, and read there. The writer bounds that log only by
-the disk quota, which counts it (section 16.5). A reader that holds it,
-such as the snapshot of a backup, keeps every commit made meanwhile in
-it, and a rollback rewrites the whole sheet in one commit. So opening a
-sheet whose `sheet.db` has a `-wal` file does not read either file. The
-load does, at the gate (section 10.5): it copies the log at a check point
-every MiB, and SQLite then recovers it, for the probe and for the
-instance's connection, by reading it once each. SQLite cannot interrupt a
+system has no links, and the probe reads it there. The writer bounds that
+log only by the disk quota, which counts it (section 16.5). A reader that
+holds it, such as the snapshot of a backup, keeps every commit made
+meanwhile in it, and a rollback rewrites the whole sheet in one commit.
+So opening a sheet whose `sheet.db` has a `-wal` file does not read either
+file. The load does, at the gate (section 10.5): it copies the log at a
+check point every MiB, and SQLite recovers the log twice, once from the
+private copy for the probe, and once from the real `-wal` for the
+instance's own connection. That connection (`openInspected`) opens
+`sheet.db` itself, read-write, after the probe. SQLite cannot interrupt a
 recovery, so a stop does not wait for one. The load ends and hands its
 slot at the gate to the opener, which keeps it until SQLite returns,
 closes what it opened, without creating a file, and only then leaves the
 gate. A refusal of such a database comes from the load, and checking the
 sheet does not read it.
+
+Without a `-wal`, `Open` itself checks the import cursor and refuses a
+store behind it. At a host start core then cannot build the flat, and the
+failed build records the `restore` event, as for a board or a notebook
+that does not open (`Service.restore`). When core opens an unloaded sheet
+again for a request (`sheetInstance.openLocked`), that refusal is the
+request's `unavailable` error, with the reason, and records no event.
+
+With a `-wal`, a refusal by the load reaches the flat's events through a
+new field,
+`Options.OnLoadError func(error)`. The load calls it once, from its own
+goroutine, when it ends with an error that is not a stop: a store behind
+the import cursor, a failed preflight or a damaged file. It calls it after
+it has closed every connection it opened. The function must not block.
+Core passes one that records the error on the flat, in a goroutine of its
+own, as an `error` event of kind `restore` with the text `could not load
+the sheet: ` and the error, the event a board or a notebook that does not
+open gets. The instance stays, holds no connection, and refuses every read
+and write until it stops. Reads and the outbox are refused with the load's
+error. Calls that the writer answers itself are refused as `unavailable`
+with reason `load`, and receipt reads as `unavailable` with reason
+`storage`. Both are faults of section 18.3: marked `retry: true`, as every
+`unavailable` is, and not cleared by sending again while the sheet stays
+refused. The cursor check of a store with a `-wal` runs on the instance's
+own connection, so by then SQLite has built that connection's `-shm`
+index beside `sheet.db` (stated above), and the refusal leaves it. A connection that the
+refusal closes is closed without a checkpoint, whatever the size of the
+log: the refusal turns off the checkpoint on close with `keepLogOnClose`
+before it closes. `closeDB` turns off the checkpoint for a long log and
+also when there is no `-wal`, and it lets a short log be checkpointed;
+the refusal does not. So `sheet.db`, and a `-wal` that was
+there, keep their bytes. `keepLogOnClose` reads the driver's handle of
+the connection through fields the driver does not export, and calls
+SQLite with it. It does that only when the binary holds the versions of
+`modernc.org/sqlite` and `modernc.org/libc` it was checked against, v1.63.0
+and v1.80.1, which the constant `auditedSQLiteDriver` names. It reads them
+from the binary's module information (`debug.ReadBuildInfo`) once. With
+another version of either module, a `replace` of either, or a binary
+without module information, it fails before it reads a field. Whoever
+moves either module in `go.mod` checks the new version by hand and changes
+the constant in the same change; a test fails until then. When
+`keepLogOnClose` fails, because the driver is not a version it was
+checked against or no longer has the fields it needs, the refusal still closes the
+connection, so that the instance holds no handle. SQLite may then
+checkpoint a short log into `sheet.db`: the rows stay the same, but the
+bytes do not. The instance writes a `sheet close` warning with that error
+to the host log.
 
 The instance's storage counts as released once every handle of
 `sheet.db` it opened is closed, its own connections' and such an
@@ -451,7 +521,9 @@ log into it first. A stop closes the reading connections while the
 writing one still holds its lock of the file, and the writing one closes
 without that checkpoint when the log holds more than 4 MiB, the size the
 writer truncates a log above after its commits (`SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE`,
-set through the driver's handle of the connection). The writing
+set through the driver's handle of the connection with `keepLogOnClose`;
+when that fails, the stop closes the connection anyway and SQLite may
+checkpoint the log, as for the refusal above). The writing
 connection runs no automatic checkpoint (`wal_autocheckpoint(0)`), which
 would copy the whole log in any commit. The writer checkpoints and
 truncates a log of more than 4 MiB itself after each commit. A stop
@@ -605,7 +677,7 @@ writer stores only such values. These checks are defence in depth for a
 Flats (section 2); the host's `flats.db` has no such checks (section
 16.1). A load reads a field only when its length
 is within the most the writer stores there: 32 for the store id, 10 for a date, the tab order of 50
-tabs, 400 for a tab name, the axes of 100,000 rows or 702 columns in runs
+tabs, 124 for a tab name, the axes of 100,000 rows or 702 columns in runs
 of one id with ids and stamps near their limits, 8 bytes for each chunk,
 512 for a format, 90 for its nine stamps, 131,068 for a text, 73,728
 (`MaxStoredBytes`) for a stored formula, 32,768 for an unreadable one, and
@@ -856,7 +928,7 @@ Browser operations:
 | `format` | tab, rows, cols, `set` | Sets the named format properties. |
 | `width` | tab, cols, `width` | |
 | `copy` | from, to, `mode`, `cut` | Copy inside the sheet. `mode` is `all` or `values`. The server reads the source cells when it applies the operation. A target larger than the source repeats it, and every target cell is written from its source cell, with a formula moved from there. A source tab that is gone leaves the whole target as it was, and a copy that applies to no cell adds no row or column and is ignored as gone. |
-| `fill` | tab, source rows and cols, target rows and cols | Repeats the source over the target. |
+| `fill` | tab, source rows and cols, target rows and cols, `mode` | `mode` is `copy`, `auto` or `series` (section 8.5). The fill handle sends `auto`, Ctrl+D and Ctrl+R send `fill` without `mode`, which means `copy`, and the button after a drag sends the mode it names. |
 | `insert_rows`, `insert_cols` | tab, `beside`, `side`, `count` | `beside` is a row or column id. If it is gone, the insert goes where it was, found through the structural log. If the log does not reach back, the operation is ignored. |
 | `append_rows`, `append_cols` | tab, `count` | Adds at the end. |
 | `delete_rows`, `delete_cols` | tab, ids | Deletes the ids that are still live. |
@@ -1067,9 +1139,9 @@ stay where they are (rule 33). The sort is stable. Its comparisons count on
 the action's budget (section 10.4). A sort that meets the deadline is
 refused and has reordered nothing.
 
-`CompareSort` orders numbers and dates first, then text by case-folded code
-points, then `FALSE`, `TRUE`, then errors. Blank cells come last in both
-directions.
+`CompareSort` orders numbers and dates first, then text in the text order
+of section 9.3, then `FALSE`, `TRUE`, then errors. Blank cells come last in
+both directions.
 
 A formula in a moved row keeps its stored form, which is the shift of rule
 15. The writer checks each such formula. A relative part that would leave
@@ -1248,6 +1320,96 @@ A paste of values writes what each source formula gives at that point of
 the action: the engine recalculates what the earlier operations of the
 action wrote before it reads the source, as a sort does.
 
+A `fill` has a `mode`: `copy`, `auto` or `series`. `copy` repeats the
+source over the target, as a `copy` with `mode: "all"` does. `auto` is the
+fill of rule 21a, and `series` is the same except that one plain number
+adds 1 for each cell. The server reads the source when it applies the
+operation and fills each line on its own: each column for a target above
+or below the source, each row for a target beside it. For a line it calls
+`formula.FillSeries` with the contents of the source cells in order, the
+number of target cells, whether the target lies before the source, and
+whether the mode is `series`. When `FillSeries` returns no series, the line
+is a copy: each target cell is written from its source cell, with a
+formula moved from there. Otherwise each target cell gets its content from
+the series. In both cases each target cell gets the format of its source
+cell, in the same repeating order as a copy. A line without a series is a
+copy of that line's own source cells, which repeat in order along the
+line, each formula moved from its source cell. A fill is checked and
+counted as a copy over the same target, and the writer builds its series
+under the same deadline: `FillSeries` is linear in the source and the
+target, and the writer charges each target cell as a copy does, and the
+bytes of each text it writes. A series text over 32,767 characters refuses the fill with
+`text_length`, as any write over that limit is refused. A fill in `auto`
+or `series` must have its target on one side of its source: below or above
+it in the same columns, or right or left of it in the same rows. Any other
+target refuses the operation as `invalid`. A `copy` fill keeps the rule of
+a `copy`.
+
+The writer builds the series of a line with `formula.FillSeriesLive`, the
+form of `FillSeries` that generates only the targets still there. A row or
+column that another writer deleted meanwhile stays in the target, and the
+write skips it. The returned slice still holds a content for each of the n
+targets, so a content keeps the index of its target, and a target before
+the source reads its content from the other end. The slice takes 32 bytes
+a target, so a line of 500,000 targets takes 16,000,000 bytes. The writer
+holds the slice of one line at a time, and the slices of a whole fill take
+at most that much together, because its target has at most the 500,000
+cells of rule 9. The slice stays this size on purpose. The call already
+holds an id of 8 bytes for each target row or column and spends a unit on
+each target cell, so the slice grows with the request, not with the stored
+sheet. A slice of only the live targets would be smaller only when
+deletions race the fill, and the write's skip test would then have to stay
+in step with the series. A higher cell limit needs this choice made again.
+
+`FillSeries` gives a series only for the sources of rule 21a, and returns
+no series for any other source. Its cases:
+
+- Numbers. One plain number makes no series without `step`, and with
+  `step` adds 1 per cell, or takes 1 per cell for a target before the
+  source. Two or more numbers are fitted by least squares through the
+  values at positions 1 to n, and the series is the line at positions n+1,
+  n+2 and so on, or at 0, -1 and so on for a target before the source. The
+  values are not rounded.
+- Dates and times. Every content a series writes is stored content of
+  section 4.3: a date is a whole day from 1900-01-01 (day 2) to 9999-12-31,
+  a time a whole second of a day, and a date with time a whole second of
+  such a day. So `FillSeries` counts in those units: days for dates, and
+  seconds for times and dates with time. Two or more contents of one kind
+  among date, time and date with time are fitted by least squares in that
+  unit, and each result is rounded half away from zero to a whole day or
+  a whole second. One date or date with time adds one day per cell, and
+  one time adds 3,600 seconds per cell. A time result is taken modulo
+  86,400 seconds. Each content is built from its whole counts the way
+  typed entry (`readValue`) builds it: a date is its whole days, a time is
+  its seconds divided by 86,400, and a date with time is its whole days
+  plus the seconds of that day divided by 86,400, never its total seconds
+  divided by 86,400, which can be another double. So a filled `23:00`
+  holds the same number as a typed `23:00`, compares equal
+  to it and sorts with it. A line whose dates or dates with time would
+  come before 1900-01-01 or after 9999-12-31 has no series.
+- Names. The contents are texts that are all weekday names or all month
+  names, matched without regard to capitals in their full and three-letter
+  English forms, with Saturday and Sunday among the weekdays. One name
+  steps by one. Two or more names step by the distance from one to the
+  next in the cycle, and they make a series only when that distance is the
+  same each time, a distance of none included, which repeats the name.
+  The result has the form, full or three-letter, of the last source cell
+  whose name has one form. `May` has both, so a source of only `May`
+  takes the three-letter form. The result has the capitals of the last
+  source cell: all capitals when every letter of it is a capital, an
+  initial capital when only the first letter is, and small letters
+  otherwise.
+- Texts that end in a number. The final run of ASCII digits is the
+  number, and the text before it is the stem. All source cells must have
+  the same stem, compared exactly, and a number of at most 15 digits. One
+  text steps by one. Two or more are fitted by least squares as numbers
+  are, and each result is rounded half away from zero to a whole number. A
+  number below 0 is written without its sign. A number is written with at
+  least the digits of the last source cell, with zeros in front.
+- No series. A blank cell, a boolean, a formula, an unreadable formula,
+  contents of different kinds, names that do not keep one step, texts with
+  different stems, any other text, and a fitted value that is not finite.
+
 ## 9. Formula engine
 
 ### 9.1 Interface
@@ -1297,7 +1459,10 @@ func ParseTyped(text string) (Content, *NumberFormat)            // rule 5
 func Show(v Value, kind ContentKind, nf NumberFormat) string     // rule 6
 func EditText(c Content, at Pos) string                          // rule 18
 func CompareSort(a, b Value) int                                 // rule 22
-func AppendCSVField(dst []byte, shown string) []byte             // rule 60
+func CompareText(a, b string) int                                // rule 22
+func AppendCSVField(dst []byte, v Value, kind ContentKind, nf NumberFormat) []byte // rule 60
+func FillSeries(src []Content, n int, back, step bool) ([]Content, bool) // rule 21a
+func FillSeriesLive(src []Content, n int, alive func(k int) bool, back, step bool) ([]Content, bool) // section 8.5
 func ParseRange(a1 string) (Range, error)
 func Functions() []FunctionInfo // name, group, argument names
 ```
@@ -1342,7 +1507,7 @@ stored form can then be longer than `MaxStoredBytes`. A scratch file of
 undo history is read with `ParseRetained`, which bounds the room of a
 form instead. The room of a form is its length once each reference has
 become the longest slot a transform can make of it:
-`{'name'!R[-n]C[-n]:R[-n]C[-n]}`, 450 bytes with a tab name of 100 code
+`{'name'!R[-n]C[-n]:R[-n]C[-n]}`, 174 bytes with a tab name of 31 code
 points of four bytes each in apostrophes, or longer by as much as a
 longer name typed in the formula. A transform keeps the text around the
 references and their number, and writes tab names only by a rename or a
@@ -1350,8 +1515,8 @@ cut, so it never gives a form more room. A formula of 8,192 characters
 has at most 4,096 references, since each takes two characters at least,
 and its other text and the tab names written in it take at most four
 bytes for each character. Its room, and that of every form made of it,
-is therefore at most `MaxRetainedBytes`, 4 × 8,192 + 4,096 × 450 bytes:
-1,875,968. `ParseRetained` holds a form to the same 8,192 tokens. The
+is therefore at most `MaxRetainedBytes`, 4 × 8,192 + 4,096 × 174 bytes:
+745,472. `ParseRetained` holds a form to the same 8,192 tokens. The
 transforms themselves check no stored length, so a formula an undo entry
 holds keeps its references through renames, and its undo is refused as
 `formula_length` while its text at its cell is too long. A text value
@@ -1409,12 +1574,35 @@ An empty argument is a blank value.
 | Boolean in arithmetic | `TRUE` is 1 and `FALSE` is 0. |
 | Blank | 0 in arithmetic, empty text in `&`, equal to 0, `""` and `FALSE` in comparisons. A formula that returns a blank cell it read, such as `=A1` for a blank `A1`, has a blank value and shows nothing (rule 11). Excel shows 0. |
 | Comparison of two numbers | Both are rounded to 15 significant digits first, so `=0.1+0.2=0.3` is `TRUE`. |
-| Comparison of text | Text comparison ignores capitals by simple case folding, one code point at a time (Unicode CaseFolding statuses C and S), as `fold_table.go` holds it. That file is generated from `unicode.SimpleFold` of the Go toolchain the repository builds with, and a test fails when the two differ for any code point, so the folding is that of the toolchain's Unicode version. The reference table holds only cases that are the same in both the checker's Python and the Go toolchain (Unicode 13.0.0 and 17.0.0 when the table was written; the three pairs Unicode 15.1 added to simple folding have rows). |
+| Comparison of text | `=` and `<>` compare the case-folded texts. `<`, `<=`, `>`, `>=`, text criteria with those signs, the sorted approximate match and `CompareSort` use `CompareText`, the text order of rule 22, given below this table. Case folding is simple case folding, one code point at a time (Unicode CaseFolding statuses C and S), as `fold_table.go` holds it. That file is generated from `unicode.SimpleFold` of the Go toolchain the repository builds with, and a test fails when the two differ for any code point, so the folding is that of the toolchain's Unicode version. The reference table holds only cases that are the same in both the checker's Python and the Go toolchain (Unicode 13.0.0 and 17.0.0 when the table was written; the three pairs Unicode 15.1 added to simple folding have rows). |
 | Comparison across kinds | Numbers before text before booleans. `=` across kinds is `FALSE`. |
 | A range where one value is needed | `#VALUE!`. |
 | An operand that is an error | That error. With several, the leftmost in evaluation order. |
 | A result that is not finite | `#NUM!`. |
 | A text value above 32,767 code points, intermediate or final | The function or operator that would build it stops and gives `#VALUE!`. |
+
+`CompareText(a, b)` compares two texts in three passes over their case-folded
+code points, and stops at the first pass that tells them apart:
+
+1. Skip every apostrophe (U+0027) and hyphen-minus (U+002D). Compare the
+   remaining code points one at a time by rank: the digits `0` to `9` get
+   ranks 0 to 9, then the space and the other ASCII punctuation in the order
+   ``(space) ! " # $ % & ( ) * , . / : ; ? @ [ \ ] ^ _ ` { | } ~ + < = >``,
+   then the letters `a` to `z`. Every other code point ranks after these, by
+   its value. A text that ends first is the smaller.
+2. The text with fewer apostrophes and hyphens is the smaller.
+3. Compare the case-folded code points by value.
+
+A counted form of `CompareText` also returns the bytes it went through, and
+the sort (`CompareSortCounted`) and the evaluator's `compareText` charge
+them to the budget as they charge `foldOrder` now. Pass 2 goes through
+both texts, so a pair that ties after pass 1 costs the length of both.
+
+The passes read the texts in place and allocate nothing. Two texts that are
+equal after case folding tie, and every other pair has one order, so a sort
+by `CompareText` is a total order and `=` agrees with it. The reference
+table gets rows for punctuation, hyphens, apostrophes and Hangul in `<` and
+in criteria (section 9.6), and the sort tests have the same cases.
 
 Functions read ranges in place through `Grid` and never copy a range.
 `CONCAT`, `TEXTJOIN` and `REPT` check the length limit while they build
@@ -1471,20 +1659,20 @@ row of this table has rows in the reference table of section 9.6.
 
 | Area | S1 behavior |
 |---|---|
-| Dates | Day 2 is 1900-01-01. There is no 1900-02-29, so serials before 1900-03-01 match Google Sheets and differ from Excel by one. `DATE` adds 1900 to a year under 1900. A date before day 0 is `#NUM!`. |
+| Dates | Day 2 is 1900-01-01. There is no 1900-02-29, so serials before 1900-03-01 match Google Sheets and differ from Excel by one. `DATE` adds 1900 to a year under 1900. A date before day 0 is `#NUM!`. The last date is 9999-12-31, day 2,958,465: `DATE`, `EDATE` and `EOMONTH` give `#NUM!` for a later result, and every function of the date and time group gives `#NUM!` for a date or time argument before day 0 or of day 2,958,466 or later, `DAYS` included. Arithmetic on a date is no date function, so `=DATE(9999,12,31)+1` is 2958466, which a date or time format shows in General (section 9.5). |
 | Text length and positions | `LEN`, `LEFT`, `RIGHT`, `MID`, `FIND`, `SEARCH`, `REPLACE` count code points. Excel counts UTF-16 units. |
 | `CEILING`, `FLOOR` | Significance is optional and defaults to 1. Both follow the common programs for every sign: `CEILING(-2.5,-2)` is -4 and `FLOOR(-2.5,-2)` is -2, `CEILING(-2.5,2)` is -2 and `FLOOR(-2.5,2)` is -4. A positive number with a negative significance is `#NUM!`. `CEILING` with a significance of 0 is 0, and `FLOOR` with a significance of 0 is `#DIV/0!`. |
 | `ROUND`, `ROUNDUP`, `ROUNDDOWN`, `TRUNC` | Work on the number rounded to 15 significant digits, half away from zero. Digits default to 0. |
 | `MOD`, `QUOTIENT`, `INT` | `MOD` takes the sign of the divisor. `QUOTIENT` truncates. `INT` rounds down. |
 | `LOG` | Base defaults to 10. |
 | Totals and statistics | Text and booleans in a range are passed over. A direct argument that is a boolean or numeric text counts. `RANK` is the equal rank with an optional order. |
-| Conditional totals | Criteria read `=`, `<>`, `<`, `<=`, `>`, `>=`, and the wildcards `*`, `?` and `~`, without regard to capitals. `"100"` matches the number 100 and the text `100`. `AVERAGEIF` with no match is `#DIV/0!`. `MAXIFS` and `MINIFS` with no match are 0. |
+| Conditional totals | Criteria read `=`, `<>`, `<`, `<=`, `>`, `>=`, and the wildcards `*`, `?` and `~`, without regard to capitals. Text after `<`, `<=`, `>` or `>=` is compared by `CompareText`. `"100"` matches the number 100 and the text `100`. `AVERAGEIF` with no match is `#DIV/0!`. `MAXIFS` and `MINIFS` with no match are 0. |
 | `SUMPRODUCT` | Text and booleans count as 0. Ranges of different sizes are `#VALUE!`. |
 | `CONCATENATE` | A range argument is `#VALUE!`. `CONCAT` and `TEXTJOIN` accept ranges. |
 | `TEXT` | Accepts `0`, `0.00` with 0 to 10 decimals, `#,##0` forms, `0%` forms, a currency prefix of 1 to 3 letters or currency signs, and the date and time patterns of rule 6. Any other pattern is `#VALUE!`. |
 | `VALUE` | Reads text as rule 5 reads typed entry and returns the number. |
 | `INDEX` | Returns one value. A row or column of 0 is `#VALUE!`. The reference form is not supported. |
-| `MATCH`, `VLOOKUP`, `HLOOKUP` | Default to the sorted approximate match, done as a binary search. Exact match accepts wildcards for text. Results on unsorted data with approximate match are deterministic and are not part of the contract. |
+| `MATCH`, `VLOOKUP`, `HLOOKUP` | Default to the sorted approximate match, done as a binary search that orders text by `CompareText`. Exact match accepts wildcards for text. Results on unsorted data with approximate match are deterministic and are not part of the contract. |
 | `XLOOKUP` | Four arguments at most. Exact match only. A return range wider than one row or column is `#VALUE!`. |
 | `ROW`, `COLUMN` | Without an argument they give the formula's own cell. With a range they give its first row or column. |
 | `WEEKDAY` | Types 1, 2 and 3. Other types are `#NUM!`. |
@@ -1498,30 +1686,85 @@ row of this table has rows in the reference table of section 9.6.
 operations, for `import csv` and for `VALUE`. It accepts exactly the forms
 the rule lists, including a number that ends in an exponent such as
 `1.5E+20`. Month names are the three-letter English forms without regard
-to capitals.
+to capitals. For entry, which is the browser `set` and `write` (typed
+text and a paste of typed strings) and the agent `import csv`, a
+number form stays text when its value before any `%` is whole and its
+mantissa has more than 15 digits, counted without leading zeros and
+without zeros at the end after the decimal point. The sign, commas and a
+currency sign do not change this. So `1234567890123456`,
+`1234567890123456.0`, `1.234567890123456E15` and `1234567890123456%` are
+text, while `1.5E+20`, `123456789012345` and `12345678901234567.5` are
+numbers.
+`VALUE`, the conversion of text in arithmetic (section 9.3) and criteria
+read the same text as a number. The agent `write cells` takes JSON values
+and is not entry, so a JSON number of 16 digits stays a number.
+`EditText` writes a whole number content with more than 15 significant
+digits as its plain digits below 10^21, and from 10^21 on with an exponent
+of all its significant digits, as PR #248 did, and a whole number with at most 15
+significant digits that needs more than 15 digits before the decimal
+point with an exponent, such as `1.5E+20`, which entry reads back as the
+same number. So the one content whose edit text entry does not read back
+is a whole number with more than 15 significant digits: committing its
+digits as typed makes the cell text (rule 5). It comes from an agent's
+JSON value, a paste of values, or typed text such as
+`12345678901234567.5`, which is not whole as typed. A formula cell's edit
+text is its formula, so it is not in this case.
 
 `Show` implements rule 6. It rounds the number to 15 significant digits,
 then to the format's decimals, half away from zero. General shows up to 15
 significant digits and switches to `1.23457E+15` style for a number that
 needs more than 15 digits before the decimal point or more than 9 zeros
-after it. A date or time format on a negative number shows the number in
-General. `Show` does not know column widths. The client replaces a number
-that does not fit by `####`, and a CSV export always uses the full text.
+after it. A date or time format shows a number in General when the number
+is negative, or when its day, after the rounding to 15 significant digits
+and to the second, comes after 9999-12-31 (day 2,958,465). This holds for a
+time format too, so `=DATE(9999,12,31)+TIME(23,59,59)+0.6/86400` under
+`hh:mm:ss` shows `2958465.99999537`, not `00:00:00`. `TEXT` with a date or
+time pattern follows the same rule. `Show` and `AppendCSVField` make this
+test with one function, `drawsDate` (section 9.5). `Show` does not know
+column widths. The client replaces a number
+that does not fit by `####`, and a CSV export writes the value under rule
+60, not the text `Show` draws.
 
 A formula cell without a number format whose `DateResult` is true is shown
 with the `yyyy-mm-dd` format (rule 11).
 
-`AppendCSVField` implements rule 60 on the shown text alone:
+`AppendCSVField` implements rule 60 on the cell's value, its content kind
+and its number format. It never reads the shown text:
 
-1. Let `t` be the field without its leading U+0020 spaces. If `t` starts
-   with `=`, `+`, `@`, a tab, a carriage return or a line feed, put an
-   apostrophe before the whole field.
-2. If `t` starts with `-`, put the apostrophe unless the whole field is a
-   minus sign, at most one of `$`, `€`, `£`, `¥` and `₩`, digits with
-   optional commas between groups of three, optional decimals after a
-   period, and then either an exponent such as `E+20` or a `%`, or neither.
-   This is the number form of rule 5, so `-1.5E+20` gets no apostrophe.
-3. If the field now holds a comma, a semicolon, a tab, a quotation mark, a
+1. A blank value is an empty field. A boolean is `TRUE` or `FALSE`, and an
+   error is its text.
+2. A number that `Show` would draw with a date, time or date and time
+   pattern, which includes a formula whose `DateResult` is true and a date
+   or time content under General, is written in ISO 8601 form:
+   `yyyy-mm-dd` for a date, `hh:mm:ss` for a time and `yyyy-mm-dd
+   hh:mm:ss` for a date with time. The value is first rounded to the
+   millisecond, an S1 choice of rule 60 that drops a part of a
+   millisecond, and a carry goes on into the seconds, minutes, hours and
+   days. The seconds get a fraction of three digits when that rounded
+   value is not a whole second, which is when its milliseconds are not 0.
+   A time content is always below one day (rule 4). It stays a time, and so
+   does a value below one day under a time format: a carry that reaches a
+   whole day writes `00:00:00`, midnight, the time of day that `Show` draws
+   in the cell's own time pattern. A date whose value has a fraction of a day, and a value of a
+   whole day or more under a time format, are written as a date with
+   time. A number that `Show` draws in General under such a pattern,
+   because it is negative or its day rounds past 9999-12-31 (section
+   9.5), is written as in step 3. A number whose rounding to the second
+   stays on 9999-12-31 or earlier also stays there when it is rounded to
+   the millisecond, so no field has a year after 9999.
+3. Any other number is rounded to 15 significant digits, as `Show`
+   rounds a number, and written with those digits and no zeros at the end.
+   The digits are counted after the rounding, so `999999999999999.9` is
+   written as `1E+15`. It is plain when it needs at most 15 digits before
+   the decimal point and at most 9 zeros after it, and otherwise has an exponent of the form
+   `1.23456789012346E+15` or `1E-11`. Negative zero is written as `0`.
+4. Text is the text. Let `t` be the text without its leading U+0020 and
+   U+3000 spaces, the space and the ideographic space. No other character
+   is removed, so a text that starts with U+00A0 keeps it in `t`.
+   If `t` starts with `=`, `+`, `-`, `@`, a tab, a carriage return, a line
+   feed, U+FF1D, U+FF0B, U+FF0D or U+FF20, put an apostrophe before the
+   whole field.
+5. If the field now holds a comma, a semicolon, a tab, a quotation mark, a
    carriage return or a line feed, wrap it in quotation marks and double
    each quotation mark inside.
 
@@ -1540,7 +1783,7 @@ The contract of rule 12 is a set of JSON Lines files in
 `lookup.jsonl` and `date.jsonl` for the seven function groups, and
 `operators.jsonl` for the grammar, coercion, error, reference, number
 format and CSV rows of sections 9.2 to 9.5, and `typed.jsonl` for typed
-entry (section 9.5). The table has 2,521 cases. Typed entry into a cell that already has a number format (rule 5) cannot be stated in a typed row and is covered by an engine test of section 22.1. `README.md` in that
+entry (section 9.5). The table has 2,611 cases after this change: the 2,521 of PR #248 and 90 new ones. Typed entry into a cell that already has a number format (rule 5) cannot be stated in a typed row and is covered by an engine test of section 22.1. `README.md` in that
 directory describes the files and lists, under "Chosen behaviors", every
 case where the common programs differ or are silent and the result this
 contract fixes, with its row ids.
@@ -1625,6 +1868,19 @@ where it applies.
 The three readers of the Formulas criterion use one projection each: the
 browser's cell text must equal `shown`, `get_sheet` must return `value`
 (and `shown` when asked), and the CSV export of the cell must equal `csv`.
+
+This change of the settled decisions rewrites part of the table. Every row
+whose `csv` field differs from what rule 60 now writes gets the new field,
+and the `README.md` beside the table records the reason. Such rows include
+percents, currency amounts, dates and times, General exponents, which
+General writes with 6 significant digits and rule 60 with up to 15, and
+text that starts with `-`. Rows whose `value` changes, for the text order, the last date and
+typed numbers of more than 15 digits, are changed the same way. New rows
+cover `CompareText` in `<`, `<=`, `>`, `>=` and criteria (punctuation,
+hyphens, apostrophes, Hangul and Latin), `DATE`, `EDATE`, `EOMONTH`,
+`DAYS` and `YEAR` at the last date and after it, and the typed forms of
+rule 5 with more than 15 digits. `check_reference.py` follows the same
+rules, so it still checks every row on its own.
 
 `TestReferenceTable` in the formula package checks `value`, `shown` and
 `csv` for every line. `TestReferenceCoverage` enforces the minimum cases.
@@ -2138,14 +2394,19 @@ says so, and none is left half done:
   a Private one before it, because its session is stored by the writer
   and its `welcome` waits for that. Nothing reads a connection while it
   waits for its `welcome` or for the answer to one of its actions. A
-  page that leaves meanwhile, also during a load, is found by the pings of
-  its connection, every 30 seconds, and the connection ends, frees its
-  place under the connection limit and drops its presence, whether or not
-  the pass has ended. An action a person had sent before the status
-  arrived waits for the pass or in the queue and is withdrawn when its
-  connection ends. An action the writer has taken is not withdrawn. It
-  finishes, and its receipt answers it when it is sent again. A sent
-  action applies once however often it is sent again (section 12.5).
+  page that leaves meanwhile, also during a load, and whose connection is
+  gone is found by the pings of its connection, every 30 seconds, and the
+  connection ends, frees its place under the connection limit and drops
+  its presence, whether or not the pass has ended. A browser that sends
+  its Close frame and keeps the connection open while it waits for the
+  sheet's Close frame still accepts the pings, so the sheet finds that
+  page only when it reads the connection again, after the `welcome` or
+  the answer to an action, or when the browser ends the connection. An
+  action a person had sent before the status arrived waits for the pass
+  or in the queue and is withdrawn when its connection ends. An action
+  the writer has taken is not withdrawn. It finishes, and its receipt
+  answers it when it is sent again. A sent action applies once however
+  often it is sent again (section 12.5).
 - The host's maintenance does not wait either. Its tick passes over a
   sheet that calculates and imports that sheet's outbox at a later tick.
   An import that a request starts meanwhile records the revisions and
@@ -2344,8 +2605,9 @@ checks limits on the state after the action and reverts the whole action.
 | Characters of calculated text in one state, 50,000,000 | none, the state shows `#LIMIT!` | Running total of the overlay pass (section 10.3). No refusal. |
 | Characters of one text value in a calculation, 32,767 | none, the value is `#VALUE!` | Every function and operator that builds text |
 | Bytes of an agent write call, 8 MiB, without its `slug` member | `call_bytes` | MCP and API body limits, then the decoder |
-| Cells of an agent write call, 50,000 | `call_cells` | Decoder |
+| Cells of an agent write call, 50,000 | `call_cells` | Decoder. It splits the text of an `import_csv` into at most the cells the call has left, 50,000 less the cells of the call's earlier operations, and only counts the fields after them, so a refused text allocates no more than one at the limit. The refusal's value is the call's count with every field of the text, as before. |
 | Cells and bytes of a read page, 10,000 and 4 MiB | none, the page ends early | `read.go` |
+| Capture memory of Public readers, 256 MiB for the host (rule 56) | `public_capture`, for one capture that alone needs more than 192 MiB, the share less the snapshot cache's 64 MiB | `capture.reserve`, for a Public CSV download and a Public snapshot (section 13). It bounds reads only and refuses no write. |
 | Time of an action's guards, operations and recalculations, 10 s | `recalculation_time` | `Budget` deadline, and the clock at each checkpoint of the writer (section 10.4) |
 | What one action or call holds until it ends, 288,000,000 bytes | `action_changes` | Count of the journal, looked at where the deadline is, after each recalculation of the action and behind its last entries (section 6) |
 | Disk quota | reason `disk_quota` | Section 16.5 |
@@ -2438,8 +2700,10 @@ tab holds. The tab list, column runs, widths and frozen counts are bounded
 by the 50 tabs and the 702 columns and always fit the first frame. One cell is at most its value and
 its `edit` text, each at most 32,767 code points of at most 6 bytes, which
 fits one frame. The send queue of either access class holds at least one
-such frame, so every tab the limits allow loads on a Private and on a
-Public connection.
+such frame, so every tab the limits allow loads on a Private connection.
+On a Public connection the frames fit too, but a tab loads only when its
+capture is within the Public capture limit of section 13, 192 MiB, and a
+larger tab gets `tab_refused` (below).
 
 A cell is a positional array `[col id, kind, value, shown, edit, style]`
 with trailing defaults left out. `kind` is `n`, `t`, `b` or `e`, with the
@@ -2462,6 +2726,43 @@ is still the current one and its epoch is the connection's. Every change of
 a route's access advances the epoch and drops every entry, a withdrawal and
 a republication included. No connection ever gets a snapshot followed by a
 replay of older deltas.
+
+A Public connection looks in the cache before it takes a Public start
+(section 12.3), so a watch that the cache answers, with frames or with a
+refusal, costs no start and no capture. A watch that needs a capture, or
+a rebuild of the format list for a new Public epoch, takes a start.
+While a start is held back the connection looks in the cache again after
+each pause, so the viewers that wait behind the first capture of a tab
+get its kept frames once it is cached.
+
+A Public capture that alone needs more than the Public capture limit of
+section 13, 192 MiB, is not sent. In place of the snapshot the
+connection gets
+`tab_refused {generation, tab, code: "sheet_capacity", limit:
+"public_capture", max}`. The generation is the one of the watch or the
+resync the frame answers. The tab is the tab that was captured, which is
+the first tab when the one asked for is gone. `max` is that limit in
+bytes. The connection stays open and goes on watching the tab it watched
+before, or no tab when it watched none or a resync cut it off, and gets
+deltas for that as section 12.3 says. The generation of the refused watch
+counts as used, so a later resync goes above it.
+
+A refusal settles its watch as a snapshot does. The connection forgets a
+pending watch of section 13, so no retry follows it. A client that was
+told `status {calculating: true}` for that watch gets `status
+{calculating: false}` before `tab_refused`. A watch that the pump skips
+because a newer one is queued (section 12.3) gets no refusal.
+
+The hub keeps the refusal as a cache entry without frames, for the tab at
+S under the connection's access epoch and wire epoch. A later watch of
+that tab gets `tab_refused` again from the cache, with no capture and no
+start, until the sequence or an epoch moves and the cache drops the
+entry. Then the next watch captures the tab again. An entry without
+frames holds no bytes, so dropping it wakes no watch that waits for the
+capture budget. A Public CSV download refused for the same reason leaves
+an entry of its own, marked as a download, because a download and a
+snapshot count the same tab differently (section 13). A Private
+connection has no share and never gets `tab_refused`.
 
 A snapshot belongs to one intent of its connection: the watch or the
 resync it answers. Deltas up to S go out before its head. If they cannot,
@@ -2606,8 +2907,68 @@ tab without asking for it. When the skipped deltas hold a rollback, the
 connection gets the `reset` instead of the `resync`, and the client starts
 over with a new welcome. From the `resync` until that snapshot is out, the
 connection gets the deltas without the cells and the structure of its tab,
-as for a tab it does not watch. Admission is 64 Private and 256 Public connections per
-sheet. Public snapshot starts are limited to eight per second.
+as for a tab it does not watch. Admission is 64 Private and 256 Public
+connections per sheet. A socket keeps its place until its handler has
+returned and its close has ended ([WebSocket closing
+handshake](websocket-close.md), item 8), and until then it counts as an
+open connection for the calculation date (section 10.6) and the idle stop.
+Public snapshot starts are limited to eight per second for each sheet.
+A watch that the snapshot cache answers, with frames or with a refusal,
+takes no start (section 12.2). The cache keeps only the current sequence
+and no entry above 64 MiB, so on a sheet that someone edits most Public
+watches need a start. A full cache is a second reason, also on a sheet
+that nobody edits. The cache holds 64 MiB for the whole host and drops
+no entry to make room for another. An entry leaves only when its sheet
+changes or stops, or when the access of its route changes (section
+12.2). The cache also counts the frames that first senders are still
+collecting, however slowly their readers take them. While entries of
+other sheets or slow first senders fill it, a new snapshot cannot keep
+its frames, and every watch of a tab that the cache does not hold needs
+a start.
+
+The pump of a connection takes the watches the client sent in order, and
+skips a watch when a newer one is already queued behind it: the client
+has left the skipped watch's generation and drops its frames anyway. A
+skipped watch costs no capture, no start and no frame. The same holds on
+both access classes, and a `resync` already skips the tab it would send
+when a watch is queued.
+
+The pump of a Public connection also acts on at most 2 watches a second,
+with a burst of 4. It counts a watch when it takes it from the queue,
+after the skip above, so a skipped watch does not count. A watch over the
+rate waits in the pump until the rate allows it, about half a second at
+most, and is skipped if a newer watch arrives meanwhile. The connection
+stays open and gets no refusal. While the pump waits it sends nothing
+else, so the deltas, `peeked` answers and status frames of that
+connection wait with the watch. A resync and the retry of a pending
+watch (section 13) do not count. A Private connection has no such rate.
+
+The rate bounds one connection, not a sheet. Four Public connections
+that watch uncached tabs at their rate take all eight starts of a sheet
+each second, and the other Public viewers of that sheet then wait for a
+start. The number of such connections is bounded only by the 256 Public
+connections of a sheet, as for boards and notebooks. Starts are not
+shared out fairly between connections. Private connections take no
+start.
+
+A watch that waits for a start waits in the pump too, and the pump sends
+nothing else meanwhile, as for the rate above. This wait has no bound.
+It ends when a start is free or the cache answers the watch, and it does
+not give way to a newer watch. When the start comes, the pump captures
+and sends the tab of the watch that waited, whose frames the client
+drops, and only then takes the newer watch. A Public viewer of a sheet
+whose starts other connections take therefore sees the tab on screen
+stop changing after a click on another tab, until a start is free. This
+wait is as old as the start limit. The watch rate and the skip above
+did not change it.
+
+This differs from section 15 of the [S1 technical
+design](sheet-technical-design.md) in three points. There, a Public
+connection may start 4 watches a second with a burst of 8; here 2 with a
+burst of 4. There, a request over a rate is answered with a retry hint
+and no work; here a watch over a rate waits. There, Public starts are
+also limited to 32 a second for the host; here no host-wide start limit
+is built.
 
 The shared transport has a write deadline of its own. Before it writes a
 frame, `wsconn` sets one deadline 10 seconds ahead and writes the frame's
@@ -2813,7 +3174,7 @@ copies 400,000 records, estimated at 10 to 20 ms.
 |---|---|---|
 | Browser `watch` | One tab at the current sequence. Its kept frames are shared only as section 12.2 allows | Until its last frame is in the send queue |
 | `get_sheet` with a range | The requested range, trimmed to its used part | 60 seconds after the last page was taken |
-| `get_sheet` with `format: "csv"` | Same, with shown text | Same |
+| `get_sheet` with `format: "csv"` | Same, with each cell's value, kind and number format for its field (section 9.5) | Same |
 | Browser CSV download | The used range of one tab | The response |
 | History and `get_revision` | From the cached revision workbook of section 10.5, calculated with the revision's closing date | Same rules as the live readers. A History tab is written to its response frame by frame, for as long as the response takes |
 
@@ -2848,6 +3209,54 @@ capture is charged while it is built: its row list before that is
 allocated, then the cells of each row before they are copied. A capture that meets a full budget gives back what
 it holds and is refused, so readers that are refused together never hold
 more than the budget.
+
+Public readers have a share of that budget: 256 MiB for the host
+(`publicCaptureBudget`), counted in `publicCaptureBytes` (rule 56). A
+capture for a Public route, which is a browser CSV download or the
+snapshot of a Public connection, is charged to the share and to the
+budget before each allocation, and gives back to both. The share is a
+bound and reserves nothing: other readers may use the bytes that Public
+readers do not hold. The frames that a Public snapshot keeps for the
+cache are not part of its capture, but they are charged to the share as
+well as to the cache and the budget, as below, for as long as the cache
+or a connection that sends them holds them. Everything Public readers
+hold in the budget is therefore in the share, the kept frames of an
+entry that the cache dropped while slow connections still send it
+included. A Public capture is refused in one of two ways, after it has
+given back what it holds:
+
+- When its own bytes and the next charge together pass the Public
+  capture limit, the share less the snapshot cache's 64 MiB
+  (`publicCaptureBudget` less `snapshotCacheMax`, 192 MiB), the capture
+  is too large whatever other readers hold. It is refused as
+  `sheet_capacity` with `limit: "public_capture"`, `max: 201326592` and
+  `retry: false`. A CSV download gets 422 and leaves a
+  refusal in the snapshot cache (section 12.2), so a Public download of
+  the same tab at the same sequence gets 422 again without a capture. A
+  Public connection gets `tab_refused`. This check comes first.
+- Otherwise, when the share or the budget is full because of other
+  captures, the capture is refused as `unavailable` with reason
+  `capture_budget`, as any capture is. A CSV download gets 503 with
+  `Retry-After: 1`, and the watch of a Public connection stays pending,
+  as below.
+
+When no reader holds part of the share, only the frames in the snapshot
+cache can, at most 64 MiB for the host, so a capture of at most 192 MiB
+always fits beside them. A capture within the limit is therefore never
+refused for its size, and its pending watch loads once the readers in
+the share let go, also on a sheet that nobody edits. A larger capture may
+first be refused as `unavailable` while other readers hold part of the
+share; its pending watch tries again and gets `tab_refused` once nothing
+stops it before the limit. A tab between 192 and 256 MiB is refused on a
+Public route although it would fit an empty share. Agent reads, History
+and every capture of a Private connection are charged to the budget
+only.
+
+A download and a snapshot count the same tab differently. A snapshot
+copies the whole format list and charges its encoder's buffers. A
+download keeps only the formats its cells use and charges its field
+buffer. A tab near 192 MiB can therefore open on a Public connection and
+not download, or download and not open.
 
 Everything a capture retains is counted for as long as it lives, at what
 the allocator takes for it. Its lists are allocated at the length they
@@ -2901,6 +3310,19 @@ a page of such a read is charged at most about 35 MB while it is built
 from the limits, and builds a tab of the parts that are charged most for
 their size to check the charges against the heap.
 
+Public readers hold at most 256 MiB of the budget, their captures and
+the frames their snapshots keep together, so at least 768 MiB, about 805
+MB, stays for Private readers and agents. A Private capture larger than
+that needs a tab near several limits at once. It waits, or is refused as
+`unavailable`, while Public readers hold their whole share, and gets its
+capture when they let go. Public captures are bounded by the share
+together and each by the limit of 192 MiB. A tab of 500,000 text cells
+of 100 ASCII characters over 50,000
+rows, the cell and text limits at once, takes about 112.5 MiB as a CSV
+download, so two such downloads fit the share together while the cache
+holds little, and a third is refused as `unavailable` until one of them
+ends.
+
 Counting a capture's own list also takes the sorted format indices of its
 cells, 4 bytes each, which are counted while the capture is built and
 given back then. The map that finds the formulas a capture already keeps
@@ -2920,10 +3342,12 @@ their text):
   connection, which has its own bound, or the HTTP response of a History
   read, which is written frame by frame and never built as a whole.
 - A frame that is kept for the snapshot cache is reserved first, in the
-  cache's 64 MiB and in the capture budget, and stays charged to the
-  capture budget until the cache has dropped it and every connection that
-  sends it has finished. When either has no room the snapshot is sent
-  without being kept.
+  cache's 64 MiB, in the capture budget and, for a Public snapshot, in
+  the Public share. It stays charged to the budget and the share until
+  the cache has dropped it and every connection that sends it has
+  finished. When one of them has no room the snapshot is sent without
+  being kept. A refusal kept in the cache has no frames, charges nothing
+  and, when it is dropped, wakes no waiting watch.
 - The capture stays charged until its last frame was handed on.
 
 When the budget is full, an agent and a CSV download get `unavailable`
@@ -2932,7 +3356,11 @@ which gets `status {calculating: true}`. The server tries the watch again
 when a capture gives bytes back, and after one to two seconds in any case.
 When it succeeds the connection gets `status {calculating: false}` and the
 snapshot under the generation of the watch. A newer `watch` replaces a
-pending one.
+pending one. A Public CSV download also gets `unavailable` when the
+Public share is full, and a Public `watch` also stays pending then. A
+Public capture that alone needs more than the limit is not pending: its
+watch gets `tab_refused`, the connection forgets the watch, and it is not
+tried again (section 12.2).
 
 The notebook uses scratch spill files because a retained notebook read can
 exceed 1 GiB. A sheet read cannot exceed the sheet limits, so captures stay
@@ -2954,6 +3382,88 @@ field buffer. The download never builds a row or the file in memory
 download and of a History tab has 15 seconds, so a client that stops
 reading ends its response, and the capture that response holds, after
 that time.
+
+A Public CSV download must also keep a pace. Its first write, the byte
+order mark, starts its clock. The deadline of each write is the earlier of
+15 seconds after the write starts and 30 seconds after the first write
+plus the time that the bytes written so far, this write's included, take
+at 64 KiB a second (`publicCSVPace`, which tests replace). The time of
+the bytes is their number times one second divided by the rate, in
+`time.Duration` and in that order, which stays inside 64 bits up to about
+9.2 GB written, far above the most a Public download writes (below). A
+reader that is slower on average ends the response at the first write
+past the deadline, and the capture goes back to the budget and the
+share. A Public download therefore holds its capture for at most 30
+seconds after its first write plus the time its bytes take at 64 KiB a
+second. For example, the tab of 500,000 text cells above writes about
+50.5 MB of CSV, so its Public download holds its capture for at most
+about 13.3 minutes. Without the pace, a reader that takes 64 KiB every
+15 seconds would hold it for about 3.2 hours. A Private download and a
+History tab keep only the 15 seconds a write.
+
+The capture limit does not bound the bytes of a download. A blank cell
+of the used range writes a separator that the capture does not count,
+and a field writes each quotation mark of its text twice. Beside its
+separator, a field writes no more than the capture counts for its cell,
+120 bytes for its place and at least the bytes of its text, and one more
+byte for each quotation mark. A Public download within the limit
+therefore writes at most the byte order mark, 703 bytes of separators
+for each of 100,000 rows of 702 columns (70,300,000 bytes), the
+201,326,592 bytes of the limit, and one byte for each of the 100,000,000
+characters of typed and calculated text that rule 9 allows. That is
+371,626,595 bytes, about 372 MB. At 64 KiB a second after the 30
+seconds, the longest that one Public download can hold its capture is
+about 95 minutes.
+
+Both deadlines reach the connection through `http.ResponseController`,
+which passes the host's response writers on the way: `usageWriter`,
+`privateLinkWriter` and the `statusWriter` of the metrics each unwrap to
+the writer they wrap. A listener whose connections do not apply write
+deadlines gives a download neither the 15 seconds nor the pace. Such a
+download still ends when its request is cancelled.
+
+A Public snapshot has no pace of its own. Only the deadline that `wsconn`
+gives each frame (section 12.3) bounds how long it holds its capture. A
+snapshot holds its capture until its last frame is in the send queue,
+and the connection takes at most 10 seconds for each frame before that
+one. That is a pace only for full frames. A reader that takes a frame of
+512 KiB in 10 seconds reads 51.2 KiB a second, near the pace of a Public
+download, but a frame of 2,000 short rows, or a frame that large cells
+leave part empty, has the same 10 seconds.
+
+A frame ends at 2,000 rows, or before a cell that would take it past
+512 KiB. When the cells are small next to a frame, a tab of R rows whose
+frames hold B bytes therefore takes at most about R / 2,000 + B / 512
+KiB frames. For example, the tab of 500,000 text cells is about 58 MB of
+frames, 111 full frames, and holds its capture for at most about 19 to
+23 minutes. A tab of 100,000 short rows takes at least 50 frames, so a
+reader that takes 10 seconds a frame holds its capture for about 8
+minutes.
+
+The frames of a tab can be many times its capture, so the capture limit
+does not bound them. JSON writes a control character as six bytes where
+the capture and CSV count one, and a text cell whose text starts with
+`=` carries its text twice, as its value and as the text to edit. Take a
+tab of 1,525 text cells, each `=` and 32,766 control characters, and
+1,525 formulas whose results are 32,767 control characters each, the two
+kinds in turn. It holds about the 50,000,000 characters of typed text
+and the 50,000,000 characters of calculated text that rule 9 allows. Its
+capture is about 100 MB and its frames about 899 MB. A text cell takes
+about 393 KB of a frame and a formula about 197 KB, so no two cells
+share a frame, and its snapshot takes about 3,052 frames. A reader that
+takes 10 seconds a frame, about 29 KB a second, holds that capture for
+about 8.5 hours. Cells of other kinds beside these can add frames. A
+pace for Public snapshots would bound this hold as the pace bounds a
+download, and it is not built (section 23).
+
+The share bounds what all such readers hold together. A few slow
+downloads, or a few slow readers of large tabs that the snapshot cache
+does not hold when they ask, can still hold most of it for as long as
+they go on (rule 56). Each such reader takes a capture of its own. The
+cache does not hold a tab after a change of its sheet, before the
+connection that captured it first has queued its last frame, or when
+its frames do not fit in what is left of the cache's 64 MiB (section
+12.3).
 
 One page of a capture is built at a time. Requests that repeat a cursor
 take turns, so together they use the capture's one field buffer and build
@@ -3801,7 +4311,7 @@ until the next one succeeds.
 | `GET /` | Embedded shell. The open tab is the fragment `#/<tab id>`. | Reader |
 | `GET /_sheet/app/<version>/<file>` | Embedded modules, styles and `functions.json` | Reader |
 | `GET /_sheet/ws` | Upgrade and stream | Reader. Actions and presence are Private only. |
-| `GET /_sheet/csv?tab=<id>` | CSV download of one tab | Reader |
+| `GET /_sheet/csv?tab=<id>` | CSV download of one tab | Reader. On a Public route, within the Public share and pace of section 13. |
 | `GET /_sheet/api/revisions` | History list with tab summaries | Private |
 | `GET /_sheet/api/revisions/<n>`, `/tabs/<id>` and `/tabs/<id>/cell` | Revision tab list, tab frames and the typed content of one cell | Private |
 | `POST /_sheet/api/recover`, `/pin`, `/rollback` | Tab recovery, pin, rollback | Private |
@@ -3819,7 +4329,9 @@ pins no revision (rule 54).
 A Public connection is admitted under the current Public route epoch and
 gets a snapshot of a sequence that is current at or after its admission,
 never older content (section 12.2). The Public projection is an allow-list: tab list, snapshot frames, deltas
-without `from`, `peek` answers, the calculation date and CSV (rule 56). It
+without `from`, `peek` answers, the calculation date and CSV (rule 56),
+and `tab_refused` for a tab whose capture needs more than the Public
+capture limit (section 12.2). It
 excludes session data, presence, overwrite notices, agent notes, receipts
 and every History route. The style list of a Public snapshot holds only
 formats that cells use when the Public epoch gets its first snapshot and
@@ -3831,7 +4343,9 @@ connection opens no session, so the server does not read that name, and
 the page loads read-only. When
 the sheet returns to Private, or its route stops, or it is renamed or
 deleted, the core route epoch closes Public sockets and cancels responses
-in progress.
+in progress. The sheet then aborts every Public socket, also one whose
+close still waits for the browser's answer ([WebSocket closing
+handshake](websocket-close.md), item 9).
 
 Content responses are `Cache-Control: no-store`. App files are immutable
 under their content hash. The shell's CSP allows only self for scripts,
@@ -3989,10 +4503,10 @@ send one. The CLI always does, also when the file holds an empty one.
 | Category | When |
 |---|---|
 | `not_sheet` (new) | A sheet tool is called on a flat of another type. |
-| `sheet_capacity` (new) | A stored limit of section 11 with its `limit` name, or `reason: "disk_quota"`. |
+| `sheet_capacity` (new) | A stored limit of section 11 with its `limit` name, or `reason: "disk_quota"`. On a Public route only, the browser's CSV download is also refused with `limit: "public_capture"` and `retry: false` when its capture alone needs more than the Public capture limit of 192 MiB (section 13), and a Public connection gets the same fields in `tab_refused`. No agent tool returns that limit. |
 | `conflict` | `state_required`, `state_unknown`, `state_too_old`, `rolled_back`, `tab_changed`, `structure_changed`, `guard`, `read_expired`, `op_id_reuse`. The agent reads again and resends. |
 | `invalid` | Malformed call, unknown operation or field, a field twice, bad address, bad tab name, a value of the wrong JSON type. The reason names the field at fault, such as `at`, `count` or `frozen_rows`: the field of the operation or of the call, `cell` for what is wrong inside a cell of `rows`, `field` for a field that belongs to no operation or to no call, `op` for an unknown operation, and `json` for bytes that are no JSON. A count that passes a stored limit is `sheet_capacity`, not `invalid`: an insert of more rows than a tab holds, or a copy from or to more cells than a sheet holds. Also a Draft, version, preview or deployment tool called on a sheet (`ErrSheetUnversioned`), with a message that names the sheet and revision tools (rule 45). |
-| `unavailable` | Marked `retry: true`, with one exception under `revision`. Reasons that pass, so that the same call sent again after a moment goes through: `calculating`, while the sheet loads or recalculates without an edit (section 10.5); `measurement`, while the flat's disk use is measured; `stopped`, for an instance that is stopping, after which the host opens a new one for a later call (section 3.2); `writer_backpressure` and `outbox_backpressure`, while other writes are queued or wait for their import; `capture_budget`, while reads hold the capture budget of section 13; and `undo_scratch`, when a write could not read the stamps of a cleared cell from the host's scratch storage (Appendix B, engine item 19). That one passes when the storage answers again, and at the latest when the host gives the store up after eight errors in a row. `ids_exhausted` passes too when a write found no free style id: the next tick, a few seconds later, frees the ids that states gave back (section 4.4). Faults, which sending again does not clear while their cause lasts: `load`, when the instance could not read or calculate the stored sheet, which it answers until the host opens the sheet again, and when `sheet.db` comes from an unreleased development build (section 5); `storage` and `commit`, when `sheet.db` could not be read or written; `revision`, when a retained revision could not be read or calculated, with `retry: false` when the calculation of a rollback's target failed; `ids_exhausted` when a tab, row or column counter is used up (section 4.1); and `sheet_unavailable`, which the host answers when it has no reason from the sheet. Then the sheet is not running or could not be opened, or the host could not measure its disk use or read a revision, and the error text says which. |
+| `unavailable` | Marked `retry: true`, with one exception under `revision`. Reasons that pass, so that the same call sent again after a moment goes through: `calculating`, while the sheet loads or recalculates without an edit (section 10.5); `measurement`, while the flat's disk use is measured; `stopped`, for an instance that is stopping, after which the host opens a new one for a later call (section 3.2); `writer_backpressure` and `outbox_backpressure`, while other writes are queued or wait for their import; `capture_budget`, while reads hold the capture budget of section 13, or, for a Public CSV download, while other Public readers hold the Public share; and `undo_scratch`, when a write could not read the stamps of a cleared cell from the host's scratch storage (Appendix B, engine item 19). That one passes when the storage answers again, and at the latest when the host gives the store up after eight errors in a row. `ids_exhausted` passes too when a write found no free style id: the next tick, a few seconds later, frees the ids that states gave back (section 4.4). Faults, which sending again does not clear while their cause lasts: `load`, when the instance could not read or calculate the stored sheet, which it answers until the host opens the sheet again, and when `sheet.db` comes from an unreleased development build (section 5); `storage` and `commit`, when `sheet.db` could not be read or written; `revision`, when a retained revision could not be read or calculated, with `retry: false` when the calculation of a rollback's target failed; `ids_exhausted` when a tab, row or column counter is used up (section 4.1); and `sheet_unavailable`, which the host answers when it has no reason from the sheet. Then the sheet is not running or could not be opened, or the host could not measure its disk use or read a revision, and the error text says which. |
 | `not_found`, `forbidden`, `no_revisions` | Existing meanings. A read that names a tab the sheet does not have is `not_found` with reason `tab`; a write that names one is `conflict` with reason `tab_changed`. |
 
 The management API maps `sheet_capacity` to 422, `invalid` to 400,
@@ -4011,6 +4525,15 @@ the request and is left out when none is declared; the decoder leaves it
 out the same way for arguments longer than that, which it does not read. A
 host error without a sheet refusal is `unavailable` with reason
 `sheet_unavailable` and `retry: true` through the API and through MCP.
+A read of a retained revision and the History routes give any other host
+error its own category, `not_found`, `sheet_capacity`, `conflict` or
+`invalid`, with no reason, because no reason of this section names its
+cause. The `detail` of a host error is the host's message without the
+words of its category in front, such as `unavailable on this host:`. The
+`error` text of a refusal names its category once, then the reason and
+the detail, such as `conflict:op_id_reuse`,
+`unavailable:sheet_unavailable:sheet budget is not running` or
+`not_found:revision: not found`.
 
 ### 18.4 Revision tools, API and CLI
 
@@ -4170,6 +4693,17 @@ in parts that are each a JSON value (section 12), and a History tab in
 lines of one frame each (section 16.4). Lists from the wire are added to
 the client's own one item at a time, never as the arguments of one call.
 
+A Public page stops for good after a `fatal` frame, or after its connection
+closed three times in a row. It then covers the grid with a notice that the
+sheet is no longer available there, and keeps nothing of the sheet. It
+drops the tab list and the open tab, and draws the grid again with no tab,
+which removes the grid's labels. It empties the formula bar and the label
+of the selection totals, closes Find and any menu, forgets the last copy,
+and empties the live regions `#announce-cell` and `#announce-find`. Find
+cannot open while no tab is open. Focus moves to the notice's Try again
+button, which reloads the page. The system clipboard belongs to the person
+and keeps what they copied.
+
 ### 19.3 Grid
 
 The grid is one scroll container. Its content has the full height and width
@@ -4207,7 +4741,13 @@ of the overscan. The formula bar is a labeled text field that mirrors the
 editor. The tab bar is a `role="tablist"`. Menus and dialogs are named,
 take focus and return it to the text area. Save status, refusals, ignored
 and overwritten edits, agent activity and the find count go to
-`aria-live="polite"` regions.
+`aria-live="polite"` regions. The find count is spoken at once after one
+of Find's own actions, and otherwise when its text changes. While a tab
+loads or no tab is shown, the field shows no count and nothing is spoken.
+When all cells of the tab have arrived, the count is spoken once after a
+change of tab or after one of Find's own actions in that time, and
+otherwise when its text has changed. A revision that opens or closes is a
+change of tab here. An empty field speaks nothing.
 
 Tab and Shift+Tab move between cells and never leave the grid. F6 and
 Shift+F6 move focus through the top bar, the toolbar, the formula bar, the
@@ -4262,7 +4802,14 @@ cells by ids at each move, and sends both with the sequence of the screen
 the target was chosen on. A delta that deletes a row or column of the
 source or takes its tab, including one the settle applies, ends the drag
 with a notice, even when an undo brings the source back, so no other cell
-becomes the source. While editing, Enter commits and moves
+becomes the source. A fill drag sends `mode: "auto"`. When its ack shows
+that it applied, a button by the filled cells offers "Copy cells" and
+"Fill series". Each sends one more `fill` with the same source and target
+ids, `mode: "copy"` or `mode: "series"`, and the sequence of its own
+screen, so it is an action of its own for undo. The button closes on the
+next edit, selection change or scroll, and on Escape, and it can be
+reached from the keyboard. Ctrl+D and Ctrl+R send `fill` without `mode`, which means `copy`, and show
+no button. While editing, Enter commits and moves
 down, Tab commits and moves right, each with Shift for the opposite
 direction, and Escape cancels (rule 21). An editor that closes forgets the
 `rebase` exchange it asked for (section 8.4), whether held deltas wait or
@@ -4423,10 +4970,114 @@ then shows the live state as it is. Text copied from a revision is pasted
 as typed text.
 
 Find runs in the client over the shown text of the open tab, so it works
-the same on a Public route (rule 20a). The Public client is the same code
+the same on a Public route (rule 20a). Its matches are in reading order.
+The active cell is the cell that the formula bar names, which is the
+cell a click or the keys put the selection's cursor on. Find keeps an
+anchor: the active cell when the field opens, set again whenever the
+selection moves for another reason than Find, such as a person's move or
+a reload of the tab that restores the selection, and not when Find moves
+it. Opening the field selects
+nothing. Each change of its text selects the first match at or after the
+anchor, else the first match of the tab, and leaves the selection when
+nothing matches. Next goes to the first match after the active cell and
+Previous to the last match before it, wrapping round the ends. Find
+matches text by `toLowerCase` on both sides, which differs from the simple
+case folding of section 9.3: `İ` lowers to two code points, and the two
+forms of sigma stay apart. A final capital sigma lowers to `ς`, so `ΟΔΟΣ`
+does not find `οδοσ`, and `ς` and `σ` do not find each other, while
+`="ΟΔΟΣ"="οδοσ"` and `="ς"="σ"` are `TRUE`.
+
+Tab names are not compared as Find compares text. Before the tab bar sends
+a new name, it checks rule 2 as the server does. A control character is one
+of Unicode category Cc, U+0000 to U+001F and U+007F to U+009F. Two names are
+the same when a pattern of one, with the `i` and `u` flags, matches the
+whole of the other, which is the simple case folding of section 9.3. So
+`ΟΔΟΣ` and `οδοσ` are the same name, `hiſtory` is the reserved name
+History, and `İ` and `i̇` are two names. The server checks again and
+decides. A Go test writes the classes of code points that `FoldName`
+makes equal to `web/testdata/foldclasses.json` and fails when the file is
+out of date. A client test checks the pattern match against every pair of
+code points in the file: equal within a class, different across classes.
+The file names the Unicode version of the server's fold table, and the Go
+test also fails when that version changes. On a node whose Unicode is
+older than the file's, the client test fails where CI pins node 26 and
+sets `FLATS_NODE_UNICODE_PINNED`, in the `sheet` lane of the `test` job.
+Elsewhere, other CI jobs included, it is skipped with both versions named.
+
+The Public client is the same code
 with editing, presence, undo and History
 modules disabled by the `welcome` access value. The server enforces the
 boundary (section 17).
+
+The export button and its notice name a CSV file of the tab (rule 60).
+They no longer say that the file holds shown values.
+
+A Public page that gets `tab_refused` marks that tab and does not ask for
+it again by itself: not when a head is late (`HEAD_WAIT`), not after a
+`resync`, not after it connects again and not when the tab on screen is
+deleted. The tab the page wants is
+never a marked one. When the tab asked for, the tab on screen and the
+first tab of the list are each marked or absent, the page wants no tab,
+opens no other tab by itself and waits for no head. A click on a marked
+tab clears the mark and asks for it once. The host can also send a
+marked tab without a click. After a `resync` over the deletion of the
+tab on screen, or for a watch of a tab deleted before the host took it,
+its snapshot is of the first tab (sections 12.2 and 12.3). After it
+refuses a new snapshot of the tab it watches, it goes on watching that
+tab (section 12.2), and a later `resync` sends it (section 12.3). In
+each case the tab can be under the limit again by then. The head of a
+marked tab clears the mark,
+as a click does. The page passes over a head of an older generation
+than the refusal, so a head it takes was sent after the refusal, and
+the host sends no head of a tab it refuses. A marked tab is therefore
+never on screen, and after a new connection, a late head or a refusal
+the page asks for the tab on screen as for any other. After a refusal
+the page keeps
+the tab on screen, and a notice says that the tab the person asked for
+is too large to open on a public page. The tab on screen can be behind:
+still loading, or left behind by a `resync`. The rest of its snapshot is
+then of an older generation than the refused watch and the page passes
+over it, or the host leaves that snapshot out for the refused watch. It
+is behind too when another watch went out between its head and the
+refused one. The host goes on watching the tab of the last snapshot it
+started, which can be the other tab, whose snapshot the page passed
+over, and then sends no change of the tab on screen. The page cannot
+tell which tab the host watches, so it counts a whole tab on screen as
+behind unless the refused watch came right after its head, or right
+after an earlier refused watch that kept it. The page asks for a tab on
+screen that is behind again at once, as when the tab asked for is
+deleted, and that tab is whole and current again without a click. A
+whole tab on screen that the page asks for again this way takes no
+change from the refusal until the head of its new snapshot arrives, and
+that head can wait for a start (section 12.3) or for room in the Public
+share (section 13). With
+nothing on screen, as when
+the address names a refused tab, the page opens the first tab of the
+list, as on a first load, with the same notice. Only when that first
+tab is refused too does a panel in place of the grid say so and ask the
+person to choose another tab, and the tab bar stays. When a delta or a
+`resync` changes the tab list while the panel shows, and the page now
+wants a tab, as when the refused first tab is deleted or another tab
+moves in front of it, the page opens that tab at once, as on a first
+load. It never shows an empty grid with neither a tab nor the panel.
+The refused tab can
+also be the one on screen, after a `resync` or a new connection, once
+that tab has grown past the limit. The page then removes it from the
+screen, since the connection no longer watches it, and goes on as with
+nothing on screen. It opens the first tab of the list with a notice that
+names the removed tab or, when the first tab is marked, shows the
+panel. The CSV button
+is off while no tab is on screen. While a Public watch is pending, the
+banner says that the host is busy or the sheet is calculating and that
+the tab shows when it is ready; the Private banner speaks of editing,
+which a Public page cannot do. The page cannot read the answer to a
+download, so it cannot tell a busy host (503) from a tab too large for a
+Public download (422). On a Public page the download notice therefore
+says that the download may fail when the host is busy or the tab is too
+large for a public page, and does not say that a second try helps.
+When the page stops for good (section 19.2) it also forgets the marks,
+removes the panel and dismisses every notice, since a notice can name a
+tab.
 
 ## 20. Changes elsewhere in Flats
 
@@ -4642,13 +5293,20 @@ browser suite.
 | Id | Cells |
 |---|---|
 | E-01 to E-42 | Each first character of `=`, `+`, `-`, `@`, tab, carriage return and line feed, with 0, 1 and 3 leading spaces, as typed text and as text a formula calculates. |
-| E-43 to E-58 | A negative number in General, Number with and without the thousands separator, Percent, Currency with `$` and Text, typed and calculated. None gets an apostrophe. |
-| E-59 to E-64 | Negative currency with the signs `€`, `£`, `¥`, `₩` (no apostrophe) and with the letter symbols `CHF` and `kr` (apostrophe, the field arrives as text). |
-| E-65 to E-68 | A negative number under a date and a time format, and one that General shows as `-1.5E+20` (no apostrophe). Text `-5` typed with an apostrophe and built by `="-"&"5"` (no apostrophe, both read as numbers). |
+| E-43 to E-58 | A negative number in General, Number with and without the thousands separator, Percent, Currency with `$` and Text, typed and calculated. Each is written as a plain number, such as `-1234.5`, with no apostrophe. |
+| E-59 to E-64 | Negative currency with the signs `€`, `£`, `¥`, `₩` and with the letter symbols `CHF` and `kr`. Each is written as a plain number, with no apostrophe. |
+| E-65 to E-68 | A negative number under a date and a time format, which `Show` draws in General and the export writes as a number, and `-1.5E20`, written as `-1.5E+20`, all with no apostrophe. Text `-5` typed with an apostrophe and built by `="-"&"5"`, which get the apostrophe and arrive as text. |
 | E-69 to E-76 | A comma, a semicolon, a tab, a quotation mark, a line break and CR LF inside text, text that holds a semicolon followed by `=`, and a comma after a dangerous first character. |
 | E-77 to E-84 | Booleans, each error, Korean text, an emoji, text typed as `'007`, text that starts with an apostrophe, a blank cell between filled ones, a blank row inside the used range. |
 | E-85 | A number in a 40 px column that shows `####` on screen. |
 | E-86 | The byte order mark: the browser download and the CLI output start with `EF BB BF`, and `get_sheet` with `format: "csv"` does not. `expected.csv` holds the bytes after the mark. |
+| E-87 to E-110 | Each of the full-width `＝`, `＋`, `－` and `＠`, with 0, 1 and 3 leading spaces, as typed text and as text a formula calculates. Each gets the apostrophe. |
+| E-111 to E-120 | A date under each of the three date formats, a time under each of the three time formats, a date with time, `=TIME(14,30,0)+0.25/86400` under `hh:mm:ss` written as `14:30:00.250`, a date that `DATE` calculates in a cell with no number format, and a time that a formula calculates under a time format. Each is written in ISO 8601 form. |
+| E-121 to E-126 | E-121 `=1/3`, written as `0.333333333333333`; E-122 `=0.1+0.2`, written as `0.3`; E-123 `=VALUE("1234567890123456")`, written as `1.23456789012346E+15`; E-124 `=10^-10`, written as `0.0000000001`; E-125 `=10^-11`, written as `1E-11`; E-126 a positive percent and a positive currency amount in two cells, written as `0.125` and `1234.5`. |
+| E-127 | Text `1234567890123456` that typed entry kept as text, written without an apostrophe. |
+| E-128 to E-132 | E-128 `=12345678901234567890`, written as `1.23456789012346E+19`; E-129 `=LOG10(1000)`, written as `3`; E-130 `=DATE(2026,3,15)+0.75` under a date format, written as `2026-03-15 18:00:00`; E-131 `=1.5` under a time format, written as `1899-12-31 12:00:00`; E-132 `=-0`, negative zero, written as `0`. |
+| E-133 to E-135 | E-133 `=DATE(9999,12,31)+0.999999999` under `yyyy-mm-dd`, written as `2958466`; E-134 `=DATE(9999,12,31)+TIME(23,59,59)+0.6/86400` under `hh:mm:ss` and under a date and time format, in two cells, each written as `2958465.99999537`, because its day rounds past 9999-12-31 and `Show` draws it in General; E-135 `=DATE(9999,12,31)+TIME(23,59,59)+0.4/86400` under a date and time format, written as `9999-12-31 23:59:59.400`. |
+| E-136 to E-142 | E-136 to E-141 `=` after 1 and 3 ideographic spaces (U+3000) and after a space and an ideographic space, as typed text and as text a formula calculates. Each gets the apostrophe before the whole field. E-142 text that starts with a no-break space and then `=`, written as it is. |
 
 `TestExportBytes` compares the engine's output with `expected.csv`. The
 browser suite downloads the tab, the CLI test writes it, and
@@ -4675,6 +5333,26 @@ and at it:
 | L-15, L-16 | A recalculation over the time limit, with the limit lowered by a test option. An edit over the disk quota, and any edit while over quota. |
 | L-17 | Not a refusal: the range chain `A2=SUM(A1:A1)` to `A100000=SUM(A99999:A99999)`. One edit of `A1` updates all 99,999 formulas in under 1 second, and the budget counter shows work linear in the chain. With the time limit lowered, the same edit is refused during dependency work. |
 | L-18 | Not a refusal: eight layers of 1,600 formulas, each reading the layer before with `COUNTIF` and giving empty text before a set date and 32,767 characters from that date on (12,800 formulas, 17,920,000 static reads). Move the calculation date past it, then restart the host, then read a revision closed after it. | Each of the three recalculations completes in at most two passes, and the budget counter shows at most twice the reads of one ordinary pass. The state is in limited mode and the same cells show `#LIMIT!` each time. |
+| L-20 | A retained formula form of `MaxRetainedBytes` + 1 bytes, 745,473, in an undo scratch file. Not a refusal: one of 745,472 bytes. The longer one is damaged and its undo is `lost`. |
+| L-19 | A tab name of 32 code points, and `History`, `HISTORY` and `history`, by add, rename and agent call, each refused as `invalid`. Not a refusal: a tab name of 31 code points. |
+
+**Fill, order and entry cases.** Go tests in the formula and sheet
+packages, and the browser suite for the ones marked B:
+
+| Id | Case | Expected |
+|---|---|---|
+| F-01 | `FillSeries` for each case of rule 21a, down and up: one date, one date with time, one time from `22:00`, full and short weekday and month names in all capitals, an initial capital, small letters and `mONDAY`, `Monday, Wednesday`, `Jan, Apr, Jul`, `May`, `April, May`, `Mon, Mon`, `Item1`, `Item09`, `Item1` dragged up past 0, `1, 2`, `100, 95`, `1, 2, 4`, `2026-01-01, 2026-01-02, 2026-01-04`, two dates with time, `22:00, 23:00`, `00:30, 01:00` dragged up, `Item1, Item3`, `Item1, Item2, Item4`. | The values of rule 21a, exactly: `Friday, Sunday`; `Oct, Jan`; `mONDAY` gives `tuesday`; `May` gives `Jun`; `April, May` gives `June`; `Mon, Mon` gives `Mon, Mon`; `1, 2, 4` gives 16/3 and 41/6 as doubles; the three dates give whole days; `00:00` after `23:00`; `00:00, 23:30` up; `09:00, 09:20` gives `09:40, 10:00`; two dates with time twenty minutes apart that run through `1900-01-25 20:09:37` give it with the number of the typed `1900-01-25 20:09:37`; `Item5, Item7`. Every date, time and date with time is compared by its number with the content that typed entry gives for the same text. `1900-01-02` dragged up two cells has no series. |
+| F-02 | `FillSeries` with no series: one plain number in `auto`, `TRUE`, a formula, a blank among numbers, a number and a text, text with no final number, `Mon, Tue, Thu`, a weekday and a month name, `Item1, Task2`, a final number of 16 digits, a date series that passes 9999-12-31. | No series, so the line is a copy. One plain number in `series` adds 1 per cell, and takes 1 per cell up. |
+| F-06 | A fill in `auto` and in `series` of each source of F-01 and F-02 that holds dates or times, down and up, then a stop and a load of the sheet: `22:00` down three cells, `09:00, 09:20` down four, `1900-01-01` up two, two dates with time twenty minutes apart down four, a series of dates with time that runs through `1900-01-25 20:09:37`, and a series past midnight. | The sheet loads again. Each filled cell shows the same value as before the stop, and the grid, `get_sheet`, the formula bar, the CSV, the revision and an undo read from its scratch file give the same date or time. A filled time equals, and sorts with, the typed time it shows. |
+| F-05 | A fill in `auto` whose target is both below and beside the source, and one whose series makes a text of 32,768 characters. | Refused as `invalid`, and refused with `text_length`. The same target in `copy` applies as a copy does. |
+| F-03 (B) | Cells `A1:C2` hold `1, 2` in column A, `Mon, Tue` in column B and `=ROW()*10` twice in column C. A drag of the handle down over two rows, then "Copy cells", then undo twice. | `3, 4`, `Wed, Thu` and `=ROW()*10` moved; then `1, 2`, `Mon, Tue` and the formulas copied; then the series again; then the cells as before. Ctrl+D over `A1:C4` copies row 1 over the rest. |
+| F-04 | A fill whose target is larger than the limit of an action, and one whose source row is deleted before it applies. | Refused whole as a copy is; ignored as gone. |
+| O-01 | `CompareText` and `CompareSort` on the ASCII order, `coop` and `co-op`, `ab` and `a-c`, `ab` and `a'b`, `a` and `A`, Hangul and Latin, a text that ends first. | The order of rule 22, a tie only for `a` and `A`, and the same result in both directions with the sign changed. |
+| O-02 | The same pairs through `<`, `=`, `COUNTIF(range,"<b")`, `MATCH(x,range,1)` on a column sorted by the sort, and a sort of 100,000 texts within the deadline of section 8.3. | `<` and criteria agree with the sort, `=` is `TRUE` only apart from capitals, and `MATCH` finds each key. |
+| T-01 | Typed entry of `1234567890123456`, `-1,234,567,890,123,456`, `1234567890123456.0`, `1.234567890123456E15`, `1234567890123456%`, `$1234567890123456`, `0001234567890123`, `123456789012345`, `1.5E+20` and `12345678901234567.5`, by typing, paste and `import csv`. | Text for the first six. A number for the last four. `VALUE` of each text is a number. |
+| T-02 | `DATE(10000,1,1)`, `DATE(9999,12,32)`, `EDATE(DATE(9999,12,31),1)`, `EOMONTH(DATE(9999,12,1),1)`, `YEAR`, `WEEKDAY`, `HOUR` and `DAYS(2958466,1)` of 2958466, and `YEAR(-1)` and `DAYS(1,-1)`. `=DATE(9999,12,31)+1`. | `#NUM!` for each, except that `DATE(9999,12,31)` is 2958465 and `=DATE(9999,12,31)+1` is the number 2958466. |
+| T-04 | The edit text of a number typed as `1.5E+20`, of one typed as `12345678901234567.5`, and of the JSON number 1234567890123456 written by `write cells`; each committed again as typed. | `1.5E+20`, then a number again; `12345678901234568`, then text; `1234567890123456`, then text. |
+| T-03 (B) | Cells `B2` and `D2` hold `xy`, and `B5` holds `x`. The active cell is `C2`. Open Find, then type `x`, then Next, then Previous, then click `A4` and Next, then add `y` to the text, then add `z`, then clear the text, reload the tab with the selection restored to `D2`, open Find and type `x`. Find of `a*` over cells holding `a*` and `ab`. Find of `ΟΔΟΣ` over a cell holding `οδοσ`. | Opening selects nothing; typing selects `D2`; Next selects `B5`; Previous selects `D2`; after the click Next selects `B5`; `xy` selects `B2`, the first match of the tab, since none follows the anchor `A4`; `xyz` leaves `B2` selected and the field shows "No matches"; after the reload, `x` selects `D2`, the first match at the restored anchor. Only the cell with `a*` matches. `ΟΔΟΣ` finds nothing. |
 
 ### 22.3 Crash, lifecycle and security tests
 
@@ -4684,8 +5362,41 @@ restart they compare content, calculated values, receipts, a single
 revision per entry, holds and sweep roots, and check that undo history is
 empty and says so. Fault injection covers a failed
 commit (memory is reverted and matches the database), a `sheet.db` behind
-the import cursor, a missing blob during rollback and interrupted rename
-and deletion journals.
+the import cursor, with and without a `-wal` and with an open edit group in
+it, a missing blob during rollback and interrupted rename and deletion
+journals. The hooks a test sets on an instance are atomic pointers: the
+step, commit fault and deadline hooks of the writer, and the fault and
+mark-count hooks of its undo scratch storage. A test sets and clears them
+from any goroutine while the writer and its maintenance tick run. A test
+option shortens the tick to a millisecond, and a race test sets every hook
+while ticks and a person's actions read them. For a store behind the
+cursor without a `-wal`, the test checks
+the `restore` event at a host start and the `unavailable` refusal when an
+unloaded sheet opens again. For a store behind the cursor, with a `-wal`
+shorter than the long-log bound of `closeDB` and with one longer, the
+test checks that
+`sheet.db` and its `-wal` keep their bytes through the refusal and the
+stop of the instance, that every read and write is refused, with the load's error for a read,
+`unavailable` with reason `load` for a person's action, which the writer
+answers itself, and `unavailable` with reason `storage` for a receipt
+read, and that the flat has one `restore` event. The file checks, for a
+store without a `-wal` and one with a `-wal`: a refusal by the probe,
+such as a sheet from an unreleased build, leaves the directory with the
+files it held before, byte for byte; a load that reaches the instance's
+own connection, one that succeeds and one that the cursor check refuses,
+leaves no file other than `sheet.db`, a `-wal` and a `-shm`; and in every
+case `sheet.db`, and a `-wal` that was there, keep their bytes. A run with a test hook that makes
+`keepLogOnClose` fail checks that the rows stay the same, that the
+instance holds no handle, and that the host log has the `sheet close`
+warning. A test reads the module information of the test binary and fails
+when the versions of `modernc.org/sqlite` and `modernc.org/libc` are not
+the ones `auditedSQLiteDriver` names, or either is replaced. Another
+makes the version check fail and checks that `keepLogOnClose` returns
+its error without calling SQLite, and that the close then goes on as
+when the fields are missing. A backup test copies a running host while a session holds
+an open edit group of people's actions, and checks that the restored sheet
+holds every acknowledged action and that the group later closes as one
+revision.
 
 Raw HTTP and WebSocket tests forge access, identity and epoch headers, send
 wrong origins, and send `action`, `presence`, `rebase` and History requests
@@ -4693,6 +5404,55 @@ on a Public connection. They check that Public frames hold only the
 allow-list, that a Public reader gets nothing older than its admission
 (C-01), and that route withdrawal closes sockets and CSV responses at once.
 A quota refusal must reach no other connection.
+
+The tests of the Public share run one at a time. Each measures the
+capture of its tab with the share lifted and sets the share to the cache
+limit plus that size, holds part of the share by charging it directly,
+so that no reader has to stall, and compares the budget and the share
+with what they were before it. With part of the share held, a Public
+download is `unavailable` with reason `capture_budget` and a Public
+watch is pending, while a Private download and a Private watch of the
+same tab go through. With a Public capture limit below the tab's
+capture, a Public download gets 422 with `limit: "public_capture"`, a
+Public watch gets `tab_refused` and keeps its connection and its deltas,
+and a second watch or download of the tab at the same sequence is
+refused from the cache without a capture or a start. With a Public entry
+in the cache, a watch of a tab whose capture is just under the limit
+gets its head without an edit, and one just over it gets `tab_refused`
+at once. A cached entry raises the share while the cache holds it. An
+entry that a Public client which never reads still sends keeps the share
+raised after an edit has dropped it from the cache, until that client
+closes, and then the share is back where it was. A frame that finds no
+room in the share is not kept, and the budget, the cache and the share
+are as they were. A pending watch whose tab is then refused, from a
+capture or from the cache, gets one `status {calculating: false}` and
+one `tab_refused`, and its connection arms no retry after that; the test
+replaces the retry timer and sends a `peek` behind the refusal, so that
+it knows the pump went round. The pace is checked on the deadlines that
+`cancelWriter` sets, with an injected clock and a recording writer. A
+download through the instance into a recording writer gets the deadlines
+of the pace on a Public route and the whole write wait on a Private one.
+A core test downloads a tab of a Public sheet through the flat's route
+and checks only that the deadlines reach the connection's writer through
+the host's response writers. One socket test checks only that a
+Public download whose reader stops ends well before the write wait. Its
+tab is 100 cells of 32,767 four-byte characters, about 13.1 MB of CSV.
+Its client caps its receive buffer before it connects and the test
+server caps its send buffer, so the download stalls whatever the
+machine's buffer sizes. Once the download has ended the client reads
+what the server wrote, which must be less than the file.
+On a macOS loopback a stalled reader let the server write about 575 KiB
+with a capped receive buffer and 1.25 MiB with the default one before
+the writes waited. Before the pace, with the write wait set to 60
+seconds, such a download ended only after those 60 seconds. With the
+start clock stepped and the pump held at a probe, a watch that the
+snapshot cache answers takes no Public start, a Public connection's
+fifth watch at one instant waits while another connection's cached
+watches go on, and of five queued watches only the last gets a snapshot,
+on both access classes. Two `import_csv` calls of 8 MiB, one of commas
+and one of line ends, are each refused with `call_cells` and the count
+of every field, and each allocates less than a fixed bound, which is
+checked outside the race detector.
 
 ### 22.4 Success criteria
 
@@ -4717,17 +5477,29 @@ digest, cache state, network conditions and raw samples as JSON.
 | Remote display | `remote.mjs`. Five sessions, two edits per second each for 60 seconds, server receive to remote paint, with clock calibration and its uncertainty. |
 | Concurrent editing | `convergence.mjs`. The same load plus an insert every 5 seconds and a sort every 10 seconds. After the drain every screen equals a fresh server capture and the reference model replayed in receive order. |
 | Structure cases | Section 22.2, S-01 to S-48, and the contract cases C-01 to C-14 for the rules outside structure. |
+| Value and editing cases | Section 22.2, the fill, order and entry cases F-01 to F-06, O-01, O-02 and T-01 to T-04, and the tab name case L-19. |
 | Formulas | `TestReferenceTable`, then `scripts/sheet-e2e/reference.mjs` loads every file through `update_sheet` and compares the grid's shown text, `get_sheet` values and the CSV field. |
 | Calculation date | `TestCalculationDate` with an injected clock. On the offsite budget with one `TODAY` formula an open connection shows the new value within 60 seconds. On the reference sheet the pass starts within 60 seconds and one delta brings the new values together. A paged read begun before returns the old date on every page. A revision closed before shows the old value, also after a rollback to it on a later day and after a restart (C-02). |
-| Limits | L-01 to L-18, with the stated outcome of each: a refusal, `#VALUE!` or `#LIMIT!`. `scripts/sheet-perf/isolation.mjs` requests another flat once per 100 ms while the `limits` fixture is refused a write, recalculated by an edit, loaded after a restart, rolled back, moved to a new date, viewed as a revision and downloaded as CSV. Every answer arrives within 1 second and every read of the sheet is whole or refused. |
+| Limits | L-01 to L-20, with the stated outcome of each: a refusal, `#VALUE!` or `#LIMIT!`. `scripts/sheet-perf/isolation.mjs` requests another flat once per 100 ms while the `limits` fixture is refused a write, recalculated by an edit, loaded after a restart, rolled back, moved to a new date, viewed as a revision and downloaded as CSV. Every answer arrives within 1 second and every read of the sheet is whole or refused. |
 | Durability | Crash tests of section 22.3 with a kill right after the ack. |
-| Export | E-01 to E-86 and the manual open protocol. |
+| Export | E-01 to E-142 and the manual open protocol. |
 | Accessibility | `scripts/sheet-e2e/a11y.md`, a manual VoiceOver protocol on Safari and Chrome with the steps of the criterion, plus node tests of labels and roles. |
 | Reconnection | `scripts/sheet-e2e/reconnect.mjs` cuts before and after commit, delta and ack. One effect per action. |
 | Recovery | `TestRecoverEveryTab` views and restores each tab of a retained revision. `TestRollbackAtFullQuota`. |
 | Refusal | The Public tests of section 22.3 with C-01, and the quota cases L-16 and C-03 with a second connection. |
 | Agent | `scripts/sheet-agent-eval`. A real agent with `topic.sheet` and the tools builds the offsite budget, a person inserts a row and adds a column, the agent's next write is refused by rule 36, the resent write applies, and the person's row and column are unchanged. Run in both Autopilot modes. |
 | Dependencies | Start one binary with the server runtime disabled and no network. Open, edit and export a sheet. |
+
+**Checks by hand in Excel.** Before release a person runs these in a
+current Excel for Windows and records each result beside the case it
+checks: the cut of rule 15, with a `SUM` elsewhere over the cut cells;
+the typed entry of `3/15`, `Mar 15` and `JAN 1` in a cell with the
+General format (rule 5); each fill case of F-01 and F-02 that rule 21a marks as an S1 choice; and
+the pairs of O-01 that differ by apostrophes or hold characters outside
+ASCII, sorted ascending. A result that differs from S1 goes to the
+requester: a fill result with open question 3, a text order result with
+open question 4, and a result for typed entry or the cut with open
+question 6 of the product spec. It does not change a rule by itself.
 
 ### 22.5 Repository gates
 
@@ -4757,6 +5529,8 @@ list lacks.
 | The client holds a whole tab. | A tab at the cell limit may not load on a phone. | Measure. Section 25, question 4. |
 | Sticky frozen cells and recycled rows scroll poorly in Safari. | The scrolling criterion fails. | Fall back to four panes with `aria-owns`, decided in the unit C spike. |
 | A formula editor holds structural deltas back. | That person sees other people's inserts, deletes and sorts up to 500 ms plus one round trip late while typing a formula. | The hold ends with the exchange, and a commit is correct either way, because the server adjusts from the base. |
+| Public readers that read slowly hold the Public share. | Other Public viewers of every sheet on the host wait for tabs and get `unavailable` for downloads, for as long as a few slow downloads, or a few slow WebSocket readers of large tabs that the snapshot cache does not hold when they ask, go on (rule 56). A Private capture of more than 768 MiB waits with them. A tab between 192 and 256 MiB is refused on a Public route although it would fit an empty share. One download holds its capture for at most about 95 minutes, and one snapshot for up to 10 seconds a frame, about 8.5 hours for a tab of control characters at the text limits (section 13). | The share bounds what Public readers hold. The pace bounds how long a download holds its capture. Only the frame deadline bounds a snapshot, and it is a pace only for full frames. The refusal cache stops repeated captures of a tab that is too large. A pace for Public snapshots, a count of downloads per sheet, an answer to `HEAD` without a capture and a start rate for Public downloads are left for later. |
+| A few Public connections take every start of a sheet. | Four Public connections that watch uncached tabs at their rate take the eight starts a second of a sheet, and the other Public viewers of that sheet wait for a start. | The cache answers watches of an unchanged tab without a start. A fair share of starts between connections is left for later. |
 
 ## 24. Questions for the product spec
 
@@ -4849,7 +5623,8 @@ read: those values, and a text other than `"all"` for `Ids`, a run that
 has not two numbers or names no id, `{new: k}` with k below 1 or in an
 operation that adds no rows or columns, a color, an alignment or a field
 of a number format outside rule 6, a width, a count or a frozen count
-outside its bounds, a `mode` other than `all` and `values`, and `values`
+outside its bounds, a `mode` of a `copy` other than `all` and `values`, a
+`mode` of a `fill` other than `copy`, `auto` and `series`, and `values`
 of another size than its rows and columns.
 
 ```text
@@ -4884,6 +5659,13 @@ S -> C rows     {generation, tab, part: integer, rows: [[row, CellOut[]], ...]}
 S -> C tab_done {generation, tab, parts: integer}
                  in tab_head, tab_more, rows and tab_done, generation is an integer of
                  at least 0 and tab an id
+S -> C tab_refused {generation, tab, code: "sheet_capacity",
+                 limit: "public_capture", max: integer}
+                 Public connections only: in place of the snapshot of the watch or
+                 resync of that generation, for a tab whose capture alone needs more
+                 than max bytes, the Public share less the snapshot cache; the
+                 connection stays open and
+                 forgets a pending watch the frame settles
 S -> C delta    {seq: decimal, from?: {session_id, n: decimal}, date?: string,
                  tabs?: TabInfo[], struct?: StructEdit[],
                  widths?: [[col, width: integer], ...],
@@ -4946,7 +5728,8 @@ TabInfo    = {id, name, rows: integer, cols: integer, frozen_rows, frozen_cols}
 Op         = one of the operations of section 7.1, with the fields named there;
              rows, cols and ids are "all" or one list of ids, runs
              [first, count] and {new: integer}, as that table says;
-             optional are at (set), cut (copy), desc (sort), name and
+             optional are at (set), cut (copy), desc (sort), mode (fill,
+             copy when absent), name and
              before: integer | null (add_tab and move_tab, null or
              absent for the end); set is a Format
 Format     = {bold?, italic?, underline?, strikethrough?, wrap?: bool | null,
@@ -5342,7 +6125,13 @@ Engine:
     ms a call waits for a sheet that calculates (section 10.5) have no
     injected clock in production code. The tests step the first through
     two package variables, hold the second by taking the slots, and
-    measure the third against a bound with room for a busy machine.
+    measure the third against a bound with room for a busy machine. The
+    watch rate of a Public connection (section 12.3) reads the same two
+    variables, so the same tests step it. The Public share and the pace
+    of a Public download (section 13) are atomic package variables, which
+    tests replace and restore, and the clock of the pace is a field of the
+    writer. The wait before a pending watch is tried again is a package
+    function, which tests replace.
 
     The scripts and manual protocols section 22.4 names
     (`scripts/sheet-perf/*`, `scripts/sheet-e2e/*`,
@@ -5412,7 +6201,7 @@ Engine:
     checksum does not fit, and also when its bytes are intact and it
     counts what cannot be there: more cells, rows, ids or characters than
     the bytes that follow can hold, or than a sheet can have (an axis of
-    100,000 ids, a row of 702 cells, a tab name of 100 code points, the
+    100,000 ids, a row of 702 cells, a tab name of 31 code points, the
     cells one action can change). Ids are written as runs of two values
     for any number of them, so the file and each segment of the edit log
     are also damaged when their runs stand for more ids than were written
@@ -5797,6 +6586,11 @@ Engine:
     waits for room, and during a `resync` and its snapshot. The connection
     ends without a `fatal` frame, and the client reconnects by the resume
     and snapshot rules of section 12.5.
+28. Sections 12.2 and 13, the Public share: earlier text of section 12.2
+    said that every tab the limits allow loads on a Public connection as
+    well as on a Private one. Since the share, a tab whose capture alone
+    needs more than 192 MiB, the share less the snapshot cache, does not
+    load on a Public connection, and rule 56 states that.
 
 Host:
 

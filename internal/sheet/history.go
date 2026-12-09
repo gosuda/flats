@@ -99,7 +99,7 @@ func (in *Instance) serveHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	// A revision workbook is read-only once it is calculated, so its
 	// capture needs no lock.
-	c, head, err := wb.captureTab(t)
+	c, head, err := wb.captureTab(t, false)
 	if err != nil {
 		writeError(w, err)
 		return

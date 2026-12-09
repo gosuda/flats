@@ -745,11 +745,14 @@ def version_rows(h: Host, slug: str) -> dict[str, Any]:
         versions = conn.execute("SELECT number, hash, published, pruned FROM versions WHERE flat = ? ORDER BY number",
                                 (slug,)).fetchall()
         numbers = conn.execute("SELECT number FROM version_numbers WHERE flat = ? ORDER BY number", (slug,)).fetchall()
+        draft = conn.execute("SELECT revision, hash, dirty FROM drafts WHERE flat = ?", (slug,)).fetchall()
+        revisions = conn.execute("SELECT revision, hash FROM draft_revisions WHERE flat = ? ORDER BY revision",
+                                 (slug,)).fetchall()
     except sqlite3.Error as error:
         raise AssertionError(f"{slug}: cannot read the version rows: {error}") from error
     finally:
         conn.close()
-    return {"versions": versions, "version_numbers": numbers}
+    return {"versions": versions, "version_numbers": numbers, "draft": draft, "draft_revisions": revisions}
 
 
 def approval_states(h: Host) -> list[tuple[str, str]]:
@@ -765,7 +768,7 @@ def notebook_writes_need_no_approval(h: Host, pending: str) -> None:
     require(before["versions"], 'notebook snapshot has no creation row')
     written = h.mcp('update_notebook', slug='boundary-notebook', op_id='lc-2', ops=[NOTEBOOK_PAGE])
     require(not written.get('approval') and not written.get('deploy'), f"notebook write requested an approval: {written}")
-    require(version_rows(h, 'boundary-notebook') == before, 'notebook write changed the version rows')
+    require(version_rows(h, 'boundary-notebook') == before, 'notebook write changed the version or Draft rows')
     require(approval_states(h) == approvals_before, 'notebook write changed the approval list')
     require(h.ok('GET', f'/api/approvals/{pending}')['status'] == 'pending', 'notebook write decided existing approval')
 
@@ -774,14 +777,16 @@ def sheet_writes_need_no_approval(h: Host, pending: str) -> None:
     h.mcp('create_flat', slug='boundary-sheet', type='sheet')
     require(h.flat('boundary-sheet')['type'] == 'sheet', 'MCP create_flat did not create a sheet')
     state = h.mcp('get_sheet', slug='boundary-sheet')['state']
+    before = version_rows(h, 'boundary-sheet')
+    approvals_before = approval_states(h)
+    require(before["versions"], 'sheet snapshot has no creation row')
     written = h.mcp('update_sheet', slug='boundary-sheet', state=state, op_id='lc-3', ops=[SHEET_WRITE])
     require(not written.get('approval') and not written.get('deploy') and written.get('revision') == 2,
             f"sheet write requested an approval or recorded no revision: {written}")
     total = h.mcp('get_sheet', slug='boundary-sheet', tab='Sheet1', range='B2')['rows'][0][0]
     require(total == {"formula": "=SUM(B1:B1)", "value": 0}, f"sheet write did not calculate: {total}")
-    flat = h.flat('boundary-sheet')
-    require(not flat.get('live_version') and not flat.get('version_count') and not flat.get('draft'),
-            'sheet write allocated a website version or Draft')
+    require(version_rows(h, 'boundary-sheet') == before, 'sheet write changed the version or Draft rows')
+    require(approval_states(h) == approvals_before, 'sheet write changed the approval list')
     require(h.ok('GET', f'/api/approvals/{pending}')['status'] == 'pending', 'sheet write decided existing approval')
 
 
@@ -795,7 +800,7 @@ def board_writes_need_no_approval(h: Host, pending: str) -> None:
     h.mcp('update_board', slug='boundary-board', op_id='lc-board-2', ops=[{'op': 'add', 'el': {'type': 'sticky', 'text': 'census'}}])
     require(len(h.mcp('get_board', slug='boundary-board')['elements']) == elements_before + 1,
             'board write did not land')
-    require(version_rows(h, 'boundary-board') == before, 'board write changed the version rows')
+    require(version_rows(h, 'boundary-board') == before, 'board write changed the version or Draft rows')
     require(approval_states(h) == approvals_before, 'board write changed the approval list')
     require(h.ok('GET', f'/api/approvals/{pending}')['status'] == 'pending', 'board write decided existing approval')
 

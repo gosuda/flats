@@ -44,6 +44,20 @@ const (
 // allocation.
 var captureBytes atomic.Int64
 
+// publicCaptureBudget is the share of captureBudget that the captures of
+// Public routes and the frames their snapshots keep may hold together,
+// and publicCaptureBytes is what they hold (spec rule 56). The share bounds
+// Public readers and reserves nothing. Tests lower it.
+var (
+	publicCaptureBudget = func() *atomic.Int64 { n := new(atomic.Int64); n.Store(256 << 20); return n }()
+	publicCaptureBytes  atomic.Int64
+)
+
+// publicCaptureLimit is the most one Public capture may hold: the share
+// less what the snapshot cache may keep, so that kept frames never stop a
+// capture within it once other readers let go.
+func publicCaptureLimit() int64 { return publicCaptureBudget.Load() - snapshotCacheMax }
+
 // captureRoom tells those who wait for the capture budget that a capture
 // gave bytes back.
 var captureRoom = struct {
@@ -122,6 +136,11 @@ type capture struct {
 	used    time.Time
 	csv     bool
 	include [3]bool // shown, formats, widths
+	// public is set for a capture of a Public route, which is charged to
+	// the Public share as well, and tooLarge once it was refused because
+	// it alone would pass publicCaptureLimit.
+	public, tooLarge bool
+
 	limit   int
 	rev     int
 	holders atomic.Int32 // beside the request that built it
@@ -138,14 +157,48 @@ type capture struct {
 }
 
 // reserve charges n more bytes to the capture. It reports false, and
-// charges nothing, when the host-wide budget has no room for them.
+// charges nothing, when the host-wide budget has no room for them, or for
+// a Public capture when the Public share has none or the capture would
+// pass publicCaptureLimit on its own. That last check comes first, so a
+// capture too large for any share is told so whatever others hold.
 func (c *capture) reserve(n int64) bool {
+	if c.public {
+		if c.bytes+n > publicCaptureLimit() {
+			c.tooLarge = true
+			return false
+		}
+		if publicCaptureBytes.Add(n) > publicCaptureBudget.Load() {
+			publicCaptureBytes.Add(-n)
+			return false
+		}
+	}
 	if captureBytes.Add(n) > captureBudget {
 		captureBytes.Add(-n)
+		if c.public {
+			publicCaptureBytes.Add(-n)
+		}
 		return false
 	}
 	c.bytes += n
 	return true
+}
+
+// unreserve gives n of the capture's bytes back, to the budget and to the
+// Public share.
+func (c *capture) unreserve(n int64) {
+	captureBytes.Add(-n)
+	if c.public {
+		publicCaptureBytes.Add(-n)
+	}
+	c.bytes -= n
+}
+
+// refusal returns the refusal of a capture that reserve turned down.
+func (c *capture) refusal() *WriteError {
+	if c.tooLarge {
+		return capacity("public_capture", publicCaptureLimit(), 0)
+	}
+	return unavailable("capture_budget")
 }
 
 // hold adds a holder to a capture that has one.
@@ -161,8 +214,7 @@ func (c *capture) release() {
 	}
 	c.rows, c.formats, c.widths, c.field = nil, nil, nil, nil
 	if c.bytes != 0 {
-		captureBytes.Add(-c.bytes)
-		c.bytes = 0
+		c.unreserve(c.bytes)
 		signalCaptureRoom()
 	}
 }
@@ -178,27 +230,29 @@ func (c *capture) release() {
 //
 // The capture holds a format list of its own with the formats its cells
 // use, and its cells name their formats by their index there.
-func (wb *Workbook) captureRange(t *Tab, r formula.Range, trim bool) (*capture, error) {
-	return wb.captureCells(t, r, trim, false)
+//
+// A capture for a Public route (public) is charged to the Public share as
+// well (section 13).
+func (wb *Workbook) captureRange(t *Tab, r formula.Range, trim, public bool) (*capture, error) {
+	return wb.captureCells(t, r, trim, false, public)
 }
 
 // captureWire is captureRange for a snapshot, whose cells name their
 // formats by their index in the workbook's format list as the stream does.
 // The capture holds a copy of the whole list.
-func (wb *Workbook) captureWire(t *Tab, r formula.Range) (*capture, error) {
-	return wb.captureCells(t, r, false, true)
+func (wb *Workbook) captureWire(t *Tab, r formula.Range, public bool) (*capture, error) {
+	return wb.captureCells(t, r, false, true, public)
 }
 
 // captureCells is captureRange, and captureWire when wire is true.
-func (wb *Workbook) captureCells(t *Tab, r formula.Range, trim, wire bool) (*capture, error) {
+func (wb *Workbook) captureCells(t *Tab, r formula.Range, trim, wire, public bool) (*capture, error) {
 	c := &capture{seq: wb.seq, date: wb.date, tab: t.id, first: r.First,
-		last: formula.Pos{Row: r.First.Row - 1, Col: r.First.Col - 1}}
+		last: formula.Pos{Row: r.First.Row - 1, Col: r.First.Col - 1}, public: public}
 	refuse := func() (*capture, error) {
 		// Waiting readers are not woken for a part that was never whole:
 		// refused readers would otherwise wake each other in turn.
-		captureBytes.Add(-c.bytes)
-		c.bytes = 0
-		return nil, unavailable("capture_budget")
+		c.unreserve(c.bytes)
+		return nil, c.refusal()
 	}
 	// The tab may be renamed while the capture lives, so the capture keeps
 	// a copy of the name.
@@ -448,8 +502,7 @@ func (c *capture) ownFormats(wire []formula.Format) bool {
 			}
 		}
 	}
-	captureBytes.Add(-scratch)
-	c.bytes -= scratch
+	c.unreserve(scratch)
 	return true
 }
 

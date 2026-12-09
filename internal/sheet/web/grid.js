@@ -301,6 +301,8 @@ export class Grid {
       for (const el of this.rowEls.values()) el.remove();
       this.rowEls.clear();
       this.headRow.hidden = true;
+      // With no tab the labels would still name the tab and cell last drawn.
+      if (!t) { this.el.removeAttribute('aria-label'); this.input.removeAttribute('aria-label'); }
       return;
     }
     this.headRow.hidden = false;

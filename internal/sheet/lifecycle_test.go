@@ -145,17 +145,17 @@ func TestReadsWaitForTheFirstCommitOfARecoveredSheet(t *testing.T) {
 			letFinish := sync.OnceFunc(func() { close(finish) })
 			defer letFinish()
 			if failing {
-				in.fault = func() error { return errors.New("the disk is full") }
+				in.fault.set(func() error { return errors.New("the disk is full") })
 			} else {
 				var once sync.Once
-				in.hook = func(step string) {
+				in.hook.set(func(step string) {
 					if step == "commit" {
 						once.Do(func() {
 							close(committing)
 							<-finish
 						})
 					}
-				}
+				})
 			}
 			let()
 			if failing {
@@ -582,12 +582,12 @@ func TestAStopEndsARunningCheckpoint(t *testing.T) {
 	e := start(t, unhurried)
 	var armed atomic.Bool
 	entered, let := make(chan struct{}), make(chan struct{})
-	e.in.hook = func(step string) {
+	e.in.hook.set(func(step string) {
 		if step == "checkpoint" && armed.CompareAndSwap(true, false) {
 			close(entered)
 			<-let
 		}
-	}
+	})
 	// A failure while the commit is held lets it go before the cleanup's
 	// stop waits for the writer.
 	letGo := sync.OnceFunc(func() { close(let) })

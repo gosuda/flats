@@ -74,11 +74,11 @@ func TestHostSheetManagementRoutes(t *testing.T) {
 		code                    int
 		category, want          string
 	}{
-		{"write without state", "POST", base, `{"ops":[` + rows + `]}`, 409, "conflict", "state_required"},
+		{"write without state", "POST", base, `{"ops":[` + rows + `]}`, 409, "conflict", `"error":"conflict:state_required"`},
 		{"slug in the body", "POST", base, `{"slug":"other","ops":[]}`, 400, "invalid", "slug"},
 		{"unknown field", "POST", base, `{"state":"` + state + `","ops":[],"extra":1}`, 400, "invalid", "extra"},
 		{"missing tab", "GET", base + "?tab=Gone", "", 404, "not_found", "Gone"},
-		{"missing revision", "GET", base + "?tab=Sheet1&revision=9", "", 404, "not_found", ""},
+		{"missing revision", "GET", base + "?tab=Sheet1&revision=9", "", 404, "not_found", `"error":"not_found:revision: not found"`},
 		{"bad selector", "GET", base + "?limit=0", "", 400, "invalid", "limit"},
 		{"missing flat", "GET", srv.URL + "/api/flats/absent/sheet", "", 404, "not_found", ""},
 	} {

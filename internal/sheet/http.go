@@ -144,7 +144,7 @@ func (in *Instance) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		in.serveLive(w, r, !private)
 	case p == "/_sheet/csv":
 		if readMethod(w, r) {
-			in.serveCSV(w, r)
+			in.serveCSV(w, r, !private)
 		}
 	case p == "/_sheet/api/revisions" || strings.HasPrefix(p, "/_sheet/api/revisions/"):
 		if !private {
@@ -312,9 +312,13 @@ func (app *appBundle) serve(w http.ResponseWriter, r *http.Request, name string)
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 }
 
-// serveCSV downloads one tab as a CSV file of its shown values, from a
-// capture of its used range. The file starts with the byte order mark.
-func (in *Instance) serveCSV(w http.ResponseWriter, r *http.Request) {
+// serveCSV downloads one tab as a CSV file of its values (spec rule 60),
+// from a capture of its used range. The file starts with the byte order
+// mark. A download on a Public route is charged to the Public share and
+// keeps a pace (section 13). When its capture is too large for the share
+// the snapshot cache keeps the refusal, and the same download is refused
+// from there until the sheet changes.
+func (in *Instance) serveCSV(w http.ResponseWriter, r *http.Request, public bool) {
 	id, err := strconv.ParseUint(r.URL.Query().Get("tab"), 10, 64)
 	if err != nil {
 		writeError(w, invalidf("tab", "tab is a tab id"))
@@ -334,6 +338,7 @@ func (in *Instance) serveCSV(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	h := in.hub
 	in.mu.RLock()
 	wb := in.wb
 	t := wb.byID[TabID(id)]
@@ -342,16 +347,34 @@ func (in *Instance) serveCSV(w http.ResponseWriter, r *http.Request) {
 		writeError(w, &WriteError{Code: "not_found", Reason: "tab"})
 		return
 	}
-	rows, cols := t.used()
-	c, err := wb.captureRange(t, formula.Range{Last: formula.Pos{Row: rows - 1, Col: cols - 1}}, true)
-	in.mu.RUnlock()
-	if err != nil {
-		writeError(w, err)
-		return
+	var key snapKey
+	var seq, wireEpoch uint64
+	if public {
+		h.mu.Lock()
+		key = snapKey{tab: t.id, public: true, epoch: r.Header.Get("X-Flats-Access-Epoch"), shut: h.epoch, csv: true}
+		seq, wireEpoch = wb.seq, h.wireEpoch
+		refused := h.refused(key, seq)
+		h.mu.Unlock()
+		if refused != nil {
+			in.mu.RUnlock()
+			writeError(w, refused)
+			return
+		}
 	}
-	defer c.release()
-	if !c.reserveCSV() {
-		writeError(w, unavailable("capture_budget"))
+	rows, cols := t.used()
+	c, err := wb.captureRange(t, formula.Range{Last: formula.Pos{Row: rows - 1, Col: cols - 1}}, true, public)
+	in.mu.RUnlock()
+	if err == nil {
+		defer c.release()
+		if !c.reserveCSV() {
+			err = c.refusal()
+		}
+	}
+	if err != nil {
+		if refused := publicCaptureRefusal(err); refused != nil {
+			h.refuse(key, seq, wireEpoch, refused)
+		}
+		writeError(w, err)
 		return
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
@@ -362,6 +385,9 @@ func (in *Instance) serveCSV(w http.ResponseWriter, r *http.Request) {
 	// Core cancels the request when the route is withdrawn; the response
 	// then ends at the next row.
 	out := &cancelWriter{ctx: r.Context(), w: w}
+	if public {
+		out.pace = publicCSVPace.Load()
+	}
 	if _, err := io.WriteString(out, csvBOM); err != nil {
 		return
 	}
@@ -371,11 +397,18 @@ func (in *Instance) serveCSV(w http.ResponseWriter, r *http.Request) {
 // cancelWriter ends a streamed response at its first write after the
 // request is cancelled, and gives each write responseWriteWait, so that a
 // client that stops reading cannot hold the response, its capture and the
-// sheet's use for longer.
+// sheet's use for longer. A paced response must also keep its pace.
 type cancelWriter struct {
 	ctx context.Context
 	w   http.ResponseWriter
 	rc  *http.ResponseController
+	// pace is the pace of a Public download, nil for other responses. now
+	// is its clock, time.Now when nil. start is the time of the first
+	// write and written the bytes written before this one.
+	pace    *csvPace
+	now     func() time.Time
+	start   time.Time
+	written int64
 }
 
 func (cw *cancelWriter) Write(p []byte) (int, error) {
@@ -386,6 +419,33 @@ func (cw *cancelWriter) Write(p []byte) (int, error) {
 		cw.rc = http.NewResponseController(cw.w)
 	}
 	// A writer that takes no deadline writes without one.
-	_ = cw.rc.SetWriteDeadline(time.Now().Add(responseWriteWait))
-	return cw.w.Write(p)
+	_ = cw.rc.SetWriteDeadline(cw.deadline(len(p)))
+	n, err := cw.w.Write(p)
+	cw.written += int64(n)
+	return n, err
+}
+
+// deadline returns the deadline of a write of n bytes: responseWriteWait
+// after it starts and, for a paced response, no later than the grace after
+// the first write plus the time the bytes written so far, these included,
+// take at the pace's rate. The bytes times a second, in nanoseconds, stay
+// within 64 bits up to about 9.2 GB written, far above a Public capture.
+func (cw *cancelWriter) deadline(n int) time.Time {
+	now := time.Now
+	if cw.now != nil {
+		now = cw.now
+	}
+	at := now()
+	wait := at.Add(responseWriteWait)
+	if cw.pace == nil {
+		return wait
+	}
+	if cw.start.IsZero() {
+		cw.start = at
+	}
+	paced := cw.start.Add(cw.pace.grace + time.Duration(cw.written+int64(n))*time.Second/time.Duration(cw.pace.rate))
+	if paced.Before(wait) {
+		return paced
+	}
+	return wait
 }

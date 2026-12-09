@@ -143,13 +143,13 @@ func TestRefusedDeletionKeepsItsFormulasLive(t *testing.T) {
 	e.in.mu.Lock()
 	p := e.in.undoPool()
 	p.entryMax = 1
-	p.fault = func(op string) error {
+	p.fault.set(func(op string) error {
 		if op == "write" {
 			writes++
 			return errors.New("no space left on device")
 		}
 		return nil
-	}
+	})
 	e.in.mu.Unlock()
 	// loose reports whether the formula record at an address has no node
 	// in the dependency index.
@@ -194,9 +194,7 @@ func TestRefusedDeletionKeepsItsFormulasLive(t *testing.T) {
 			t.Fatalf("%s has no node after the index was built again", c.saved)
 		}
 	}
-	e.in.mu.Lock()
-	p.fault = nil
-	e.in.mu.Unlock()
+	p.fault.set(nil)
 	if ack := alice.set("A1", "5"); status(ack) != "applied" {
 		t.Fatal(status(ack))
 	}

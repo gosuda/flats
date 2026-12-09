@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -13,6 +14,22 @@ import (
 // responseWriteWait bounds each write of a streamed response. Tests
 // shorten it.
 var responseWriteWait = 15 * time.Second
+
+// csvPace is the pace a Public CSV download keeps (section 13): after
+// grace from its first write, it ends when it has written less than rate
+// bytes a second on average.
+type csvPace struct {
+	grace time.Duration
+	rate  int64
+}
+
+// publicCSVPace is the pace of every Public CSV download. Tests replace
+// it.
+var publicCSVPace = func() *atomic.Pointer[csvPace] {
+	p := new(atomic.Pointer[csvPace])
+	p.Store(&csvPace{grace: 30 * time.Second, rate: 64 << 10})
+	return p
+}()
 
 var csvBuffers = sync.Pool{New: func() any { b := make([]byte, 0, 64<<10); return &b }}
 
@@ -31,14 +48,9 @@ func (c *capture) csvField(dst []byte, row *capRow, ci *int, col int32) []byte {
 		}
 		if *ci < len(row.cells) && row.cells[*ci].col == col {
 			cell := &row.cells[*ci]
-			if cell.val.Kind() == formula.KindText {
-				// A text shows as it is: the field is built from the
-				// cell's own text, with no copy between.
-				dst = formula.AppendCSVField(dst, cell.val.Text())
-			} else {
-				var shown [shownMax]byte
-				dst = formula.AppendCSVField(dst, string(cell.appendShown(shown[:0], c.formats)))
-			}
+			// The field is built from the cell's value, its kind and its
+			// number format, with no copy of its text between.
+			dst = formula.AppendCSVField(dst, cell.val, showKind(cell.content, cell.f), c.formats[cell.style].Number)
 		}
 	}
 	if col < c.last.Col {

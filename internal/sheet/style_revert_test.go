@@ -127,13 +127,9 @@ func TestStylesOfChangesThatDoNotCommitGo(t *testing.T) {
 			for i := range ops {
 				ops[i] = e.formatOp(fmt.Sprintf("Sheet1!C%d", i+1), symbolFormat(1+n*cells+i))
 			}
-			e.in.mu.Lock()
-			e.in.fault = func() error { return errors.New("injected commit failure") }
-			e.in.mu.Unlock()
+			e.in.fault.set(func() error { return errors.New("injected commit failure") })
 			_, err := alice.try(e.seq(), ops...)
-			e.in.mu.Lock()
-			e.in.fault = nil
-			e.in.mu.Unlock()
+			e.in.fault.set(nil)
 			if refusal(err).Reason != "commit" {
 				t.Fatalf("round %d: a failed commit answered %v", n, err)
 			}
@@ -147,12 +143,12 @@ func TestStylesOfChangesThatDoNotCommitGo(t *testing.T) {
 		// action is refused after its formats applied.
 		e.in.mu.Lock()
 		e.in.undoPool().entryMax = -1
-		e.in.undoPool().fault = func(op string) error {
+		e.in.undoPool().fault.set(func(op string) error {
 			if op == "write" {
 				return errors.New("no space left on device")
 			}
 			return nil
-		}
+		})
 		e.in.mu.Unlock()
 		check(t, e, func(t *testing.T, n int) {
 			ops := make([]string, cells)

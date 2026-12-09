@@ -39,6 +39,7 @@ type recorder struct {
 	steps      []replayStep
 	seq        uint64 // the newest sequence a frame brought
 	done       int    // generation of the newest tab_done
+	refused    int    // generation of the newest tab_refused
 	closed     bool
 	generation int
 }
@@ -78,6 +79,8 @@ func (s *site) record(route, hello string) *recorder {
 			case f.Type == "delta_part" && f.Part != f.Parts-1:
 			case f.Type == "tab_done":
 				r.done = f.Generation
+			case f.Type == "tab_refused":
+				r.refused = f.Generation
 			case seq > r.seq:
 				r.seq = seq
 			}
@@ -126,6 +129,22 @@ func (r *recorder) sync() {
 // sends by itself after the welcome.
 func (r *recorder) watch(tab TabID) {
 	r.t.Helper()
+	gen := r.sendWatch(tab)
+	r.until("the snapshot", func() bool { return r.done == gen })
+}
+
+// watchRefused asks for a tab as watch does and waits for the tab_refused
+// that the server sends in place of its snapshot.
+func (r *recorder) watchRefused(tab TabID) {
+	r.t.Helper()
+	gen := r.sendWatch(tab)
+	r.until("the refusal", func() bool { return r.refused == gen })
+}
+
+// sendWatch sends a watch of a tab under the next generation and returns
+// that generation.
+func (r *recorder) sendWatch(tab TabID) int {
+	r.t.Helper()
 	r.sync()
 	r.generation++
 	gen := r.generation
@@ -137,7 +156,7 @@ func (r *recorder) watch(tab TabID) {
 	if err := r.ws.Send(fmt.Sprintf(`{"type":"watch","generation":%d,"tab":%d}`, gen, tab)); err != nil {
 		r.t.Fatal(err)
 	}
-	r.until("the snapshot", func() bool { return r.done == gen })
+	return gen
 }
 
 // taken returns the steps so far and the kinds of frames among them.
@@ -238,6 +257,17 @@ func (e *env) clientView(tab string) map[string]any {
 		"tab": map[string]any{"id": float64(t.id), "name": t.name, "loading": false, "rows": ids(t.rows.ids), "cols": ids(t.cols.ids),
 			"frozen_rows": float64(t.frozenRows), "frozen_cols": float64(t.frozenCols), "widths": widths, "cells": cells},
 	}
+}
+
+// watchesOf lists the watches the client sent during a replay, each as
+// its generation and tab.
+func watchesOf(got map[string]any) []string {
+	var watched []string
+	for _, w := range got["watches"].([]any) {
+		m := w.(map[string]any)
+		watched = append(watched, fmt.Sprint(m["generation"], ":", m["tab"]))
+	}
+	return watched
 }
 
 // replay runs the real client over the recorded frames and returns what it
@@ -354,14 +384,19 @@ func compareClient(got, want map[string]any) []string {
 // head needs tab_more frames and whose widest row needs several rows
 // frames, and a return to the first tab. The real client then reads the
 // recorded frames under Node, and what it holds and draws must be the
-// engine's own state of the tab at three points of the session.
+// engine's own state of the tab at three points of the session. Last, a
+// new Public connection opens the first tab and asks for the large one
+// under a lowered Public capture limit. Its client must still hold the
+// first tab as the engine has it, and say that the large tab is too large
+// to open.
 //
 // This proves that the client's handling of welcome, tab_head, tab_more,
-// rows, tab_done, delta and delta_part gives the engine's cells, formats,
-// axes, widths, settings and tab list for this session. It does not cover
-// frames the session does not produce (resync, reset, the answers to peek
-// and rebase, presence), what the client sends, or how a browser lays the
-// grid out; the client's own tests and the browser suite hold those.
+// rows, tab_done, tab_refused, delta and delta_part gives the engine's
+// cells, formats, axes, widths, settings and tab list for this session.
+// It does not cover frames the session does not produce (resync, reset,
+// the answers to peek and rebase, presence), what the client sends, or
+// how a browser lays the grid out; the client's own tests and the browser
+// suite hold those.
 func TestClientAppliesEngineFrames(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -529,11 +564,7 @@ func TestClientAppliesEngineFrames(t *testing.T) {
 			if got["sockets"] != float64(1) || strings.Contains(fmt.Sprint(got["notices"]), "loaded again") {
 				t.Errorf("%s, %s: the client opened %v sockets and showed the notices %v", p.name, r.route, got["sockets"], got["notices"])
 			}
-			var watched []string
-			for _, w := range got["watches"].([]any) {
-				m := w.(map[string]any)
-				watched = append(watched, fmt.Sprint(m["generation"], ":", m["tab"]))
-			}
+			watched := watchesOf(got)
 			if want := []string{fmt.Sprint("1:", first), fmt.Sprint("2:", big), fmt.Sprint("3:", first)}[:p.kinds[i]["tab_done"]]; !reflect.DeepEqual(watched, want) {
 				t.Errorf("%s, %s: the client watched %v, the recording %v", p.name, r.route, watched, want)
 			}
@@ -541,5 +572,27 @@ func TestClientAppliesEngineFrames(t *testing.T) {
 				t.Errorf("%s, %s: %s", p.name, r.route, diff)
 			}
 		}
+	}
+
+	// A Public page keeps the tab on screen when the host refuses the next
+	// tab it asks for. With the Public capture limit lowered below the copy
+	// of the large tab, a new Public connection opens the first tab and
+	// then asks for the large one.
+	snap, _ := captureSizes(t, e, big)
+	lowerShare(t, snap-1)
+	viewer := s.record("public", helloV1)
+	viewer.watch(first)
+	viewer.watchRefused(big)
+	steps, _ := viewer.taken()
+	got := replay(t, node, steps)
+	notices, _ := got["notices"].([]any)
+	if got["sockets"] != float64(1) || len(notices) == 0 || notices[len(notices)-1] != "The tab “Big” is too large to open on a public page." {
+		t.Errorf("a refused tab: the client opened %v sockets and showed the notices %v", got["sockets"], got["notices"])
+	}
+	if watched, want := watchesOf(got), []string{fmt.Sprint("1:", first), fmt.Sprint("2:", big)}; !reflect.DeepEqual(watched, want) {
+		t.Errorf("a refused tab: the client watched %v, the recording %v", watched, want)
+	}
+	for _, diff := range compareClient(got, e.clientView("Sheet1")) {
+		t.Errorf("a refused tab: %s", diff)
 	}
 }

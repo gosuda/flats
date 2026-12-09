@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf16"
+
+	"github.com/gosuda/flats/internal/sheet/formula"
 )
 
 // codeUnits writes a text as its UTF-16 code units, four hex digits each,
@@ -35,7 +37,8 @@ var fakeLeavesOut = []string{`"op":"copy"`, `"op":"fill"`, `"op":"sort"`, `{"new
 // TestFakeServerConformance runs the scripted server of the client's Node
 // tests against the engine: the frame table, a session token the server
 // does not know, the format list a connection gets for a tab it does not
-// watch, and the structural operations of a delta on two connections. The
+// watch, the structural operations of a delta on two connections, and the
+// tab_refused a Public connection gets for a tab too large for it. The
 // scripted server gets the text of every frame of the table as the engine
 // does (TestFrameTableAgainstEngine) and is held to the same row: what
 // comes of the frame, what a frame that is read leaves (the cells, the
@@ -83,9 +86,10 @@ func TestFakeServerConformance(t *testing.T) {
 			Widths  map[string]int             `json:"widths"`
 			Formats map[string]json.RawMessage `json:"formats"`
 		} `json:"rows"`
-		Expired []string `json:"expired"`
-		Styles  []string `json:"styles"`
-		Structs []string `json:"structs"`
+		Expired []string       `json:"expired"`
+		Styles  []string       `json:"styles"`
+		Structs []string       `json:"structs"`
+		Refused map[string]any `json:"refused"`
 	}
 	if err := json.Unmarshal(out, &fake); err != nil {
 		t.Fatalf("conform.mjs output: %v\n%s", err, out)
@@ -249,5 +253,37 @@ func TestFakeServerConformance(t *testing.T) {
 	}
 	if strings.Join(structs, "\n") != strings.Join(fake.Structs, "\n") {
 		t.Errorf("structural operations differ.\nengine:\n%s\nscripted server:\n%s", strings.Join(structs, "\n"), strings.Join(fake.Structs, "\n"))
+	}
+
+	// A Public watch of a tab whose copy alone needs more than the Public
+	// capture limit gets tab_refused in place of the snapshot. The engine's
+	// limit is lowered below the copy of its second tab, so its frame names
+	// the lowered limit. The scripted server is held to the limit the
+	// engine has when nothing lowers it. conform.mjs watches its second
+	// tab, whose id is 2.
+	refusal := func(f map[string]any, tab TabID, limit int64) string {
+		shown := maps.Clone(f)
+		if shown["tab"] == float64(tab) {
+			shown["tab"] = "the watched tab"
+		}
+		if shown["max"] == float64(limit) {
+			shown["max"] = "the limit"
+		}
+		data, _ := json.Marshal(shown)
+		return string(data)
+	}
+	unlowered := publicCaptureLimit()
+	pub := start(t)
+	pub.mustAgent(`{"ops":[{"op":"add_tab","name":"Two"}]}`)
+	fillText(pub, "Two", 1, 20, "x", formula.MaxTextLen)
+	big := pub.tabID("Two")
+	snap, _ := captureSizes(t, pub, big)
+	lowerShare(t, snap-1)
+	viewer := serve(pub).dial("public", helloV1)
+	viewer.next("welcome")
+	viewer.send(watchJSON(1, big))
+	got := refusal(viewer.next("tab_refused", "tab_head", "status"), big, publicCaptureLimit())
+	if want := refusal(fake.Refused, 2, unlowered); got != want {
+		t.Errorf("a Public watch of a tab too large differs.\nengine: %s\nscripted server: %s", got, want)
 	}
 }

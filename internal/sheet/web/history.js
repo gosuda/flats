@@ -9,6 +9,7 @@ import { announce } from './a11y.js';
 import { button, h, icon, replace } from './dom.js';
 import { Model } from './model.js';
 import { SERVER_FRAME_MAX, frameType, joinHead, nullPath, tabListError } from './protocol.js';
+import { sameName } from './tabs.js';
 
 const API = '/_sheet/api';
 const PAGE_SIZE = 50;
@@ -40,8 +41,9 @@ function errorText(data, status) {
   if (data?.code === 'not_found') return 'That revision or tab is no longer retained. Refresh History and choose another.';
   if (data?.code === 'forbidden') return 'History needs a Private route and a request from the sheet’s own origin.';
   if (data?.code === 'unavailable') return 'History is not available right now. Try again shortly.';
-  if (data?.code === 'conflict') return `The sheet changed (${data.reason || 'conflict'}). Refresh History before continuing.`;
-  return `The request failed (${data?.code || status}${data?.reason ? `: ${data.reason}` : ''}).`;
+  if (data?.code === 'conflict') return `The sheet changed (${data.reason || data.detail || 'conflict'}). Refresh History before continuing.`;
+  const why = data?.reason || data?.detail;
+  return `The request failed (${data?.code || status}${why ? `: ${why}` : ''}).`;
 }
 
 // tabName reads a changed tab of a revision summary, which names it
@@ -343,15 +345,17 @@ export class History {
   }
 
   // restoredName is the name tab recovery will give the open tab: its own
-  // when no live tab has it, else with "(restored)" (rule 52).
+  // when no live tab has it, else with "(restored)" (rule 52). Names are
+  // compared as the server compares them (sameName).
   restoredName() {
     const view = this.view;
     const name = view.tabs.find((t) => t.id === view.tab).name;
-    const used = new Set(this.liveTabs().map((t) => t.name.toLowerCase()));
-    if (!used.has(name.toLowerCase())) return { name, as: name };
+    const live = this.liveTabs();
+    const used = (as) => live.some((t) => sameName(t.name, as));
+    if (!used(name)) return { name, as: name };
     for (let i = 1; ; i++) {
       const as = i === 1 ? `${name} (restored)` : `${name} (restored ${i})`;
-      if (!used.has(as.toLowerCase())) return { name, as };
+      if (!used(as)) return { name, as };
     }
   }
 

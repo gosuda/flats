@@ -163,6 +163,12 @@ func (c *client) kinds() []string {
 	return out
 }
 
+// leave ends the connection as a page that goes away does: its close
+// frame, then the end of the connection, without waiting for the host's
+// answer. The host finds that the page left when a write fails, such as
+// a ping, unless it reads the close frame first.
+func (c *client) leave() { c.ws.CloseBy(1000, "", time.Now()) }
+
 // closed waits for the connection to end.
 func (c *client) closed() bool {
 	_, ok := c.wait("never")

@@ -51,11 +51,11 @@ func TestFirstCommitKeepsAFormatUnderAReusedStyleID(t *testing.T) {
 		return 0
 	}
 	before := e.dump()
-	e.setFault(func() error { return fmt.Errorf("injected commit failure") })
+	e.in.fault.set(func() error { return fmt.Errorf("injected commit failure") })
 	if _, err := e.agent(bold); err == nil {
 		t.Fatal("the first commit was acknowledged over a failed commit")
 	}
-	e.setFault(nil)
+	e.in.fault.set(nil)
 	if after := e.dump(); after != before {
 		t.Fatalf("the failed first commit changed the sheet:\n%s", dumpDiff(before, after))
 	}

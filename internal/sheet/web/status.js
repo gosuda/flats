@@ -48,7 +48,7 @@ export class Status {
   }
 
   totals(a) {
-    if (!a) { replace(this.agg); return; }
+    if (!a) { replace(this.agg); this.agg.removeAttribute('aria-label'); return; }
     const part = (label, value) => h('span', {}, `${label} `, h('b', { text: value }));
     replace(this.agg, part('Sum', plain(a.sum)), part('Average', plain(a.average)), part('Count', String(a.count)));
     this.agg.setAttribute('aria-label', `Sum ${plain(a.sum)}, average ${plain(a.average)}, ${plural(a.count, 'number')}`);

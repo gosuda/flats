@@ -236,7 +236,7 @@ func escapedWrite(e *env, tab string) {
 // deleted, another one is added and moved to the front, a third one is
 // renamed and the calculation date moves. Each change is a delta the
 // connection never gets, because the connection skips to the newest
-// sequence: once when its send queue cannot take the next delta, and once
+// sequence: once when it falls behind while its pump is held, and once
 // when the host revokes a delta it was sending in parts. The resync
 // itself carries the tab list and the date, and the snapshot after it is
 // of the first tab of the list, since the watched one is gone. The real
@@ -270,9 +270,10 @@ func resyncAcrossTabChanges(t *testing.T, node, how, route string) {
 		escapedWrite(e, "Sheet1")
 		pushed = e.seq()
 	} else {
-		// The reader stops inside a delta of many parts. The deltas after
-		// it push it out of the log while the connection still sends it,
-		// and its charge does not fit the held budget: the host revokes it.
+		// The reader stops inside a delta of many parts. The date move
+		// below pushes it out of the log while the connection still sends
+		// it, and its charge does not fit the held budget, so the host
+		// revokes it.
 		old := deltaHeldBudget.Load()
 		deltaHeldBudget.Store(1 << 20)
 		t.Cleanup(func() { deltaHeldBudget.Store(old) })
@@ -285,6 +286,13 @@ func resyncAcrossTabChanges(t *testing.T, node, how, route string) {
 	e.mustAgent(`{"ops":[{"op":"rename_tab","tab":"Two","name":"Renamed"}]}`)
 	e.mustAgent(`{"ops":[{"op":"add_tab","name":"Added"},{"op":"write","tab":"Added","at":"A1","rows":[["first"]]}]}`)
 	e.mustAgent(`{"ops":[{"op":"move_tab","tab":"Added","to":1}]}`)
+	e.mustAgent(`{"ops":[{"op":"delete_tab","tab":"Sheet1"}]}`)
+	// The date moves last. The clock goes a day on, past the log's hour,
+	// so the delta of the date pushes every older entry out of the log.
+	// In the revoked case the host revokes the large delta there, and
+	// nothing holds the pump that sends it. The pump resyncs at once,
+	// from the sequence that is newest then, so a change made after
+	// this one could be left out of the resync.
 	day := e.calcDate()
 	e.clock.Add(24 * time.Hour)
 	if err := e.in.syncDate(context.Background()); err != nil {
@@ -293,10 +301,14 @@ func resyncAcrossTabChanges(t *testing.T, node, how, route string) {
 	if e.calcDate() == day {
 		t.Fatal("the date did not move")
 	}
-	e.mustAgent(`{"ops":[{"op":"delete_tab","tab":"Sheet1"}]}`)
 	changed := e.seq()
+	e.in.hub.mu.Lock()
+	floor := e.in.hub.floor
+	e.in.hub.mu.Unlock()
+	if floor < pushed {
+		t.Fatalf("the date move left delta %d in the log, which reaches back to %d", pushed, floor)
+	}
 	if how == "revoked" {
-		escapedWrite(e, "Renamed")
 		for deadline := time.Now().Add(10 * time.Second); deltaHeld.Load() != before; time.Sleep(time.Millisecond) {
 			if time.Now().After(deadline) {
 				t.Fatalf("the revoked delta is still held: %d bytes", deltaHeld.Load()-before)

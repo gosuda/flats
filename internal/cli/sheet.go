@@ -85,8 +85,9 @@ func (a *app) sheetGet(c sheetClient, slug string, q url.Values, output string) 
 	path := "/api/flats/" + pathEscape(slug) + "/sheet"
 	revision := q.Get("revision")
 	var merged map[string]json.RawMessage
-	var rows, shown [][]json.RawMessage
-	var formats []json.RawMessage
+	// The lists start empty, not nil, so an empty list prints as [].
+	rows, shown := [][]json.RawMessage{}, [][]json.RawMessage{}
+	formats := []json.RawMessage{}
 	var csv strings.Builder
 	var out *csvExport
 	seen := map[string]bool{}

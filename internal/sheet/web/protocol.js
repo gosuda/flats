@@ -18,6 +18,7 @@ export const MAX_WIDTH = 1000;
 export const MAX_FROZEN_ROWS = 20;
 export const MAX_FROZEN_COLS = 10;
 export const MAX_TABS = 50;
+export const MAX_TAB_NAME = 31; // code points of a tab name (rule 2)
 
 // POSITION_BASE is the index of the first row or column wherever the wire
 // carries a position instead of an id: `at` of `set`, `rebase` and
@@ -209,7 +210,9 @@ export const ops = {
   format: (tab, rows, cols, set) => ({ op: 'format', tab, rows, cols, set }),
   width: (tab, cols, width) => ({ op: 'width', tab, cols, width }),
   copy: (from, to, mode, cut) => ({ op: 'copy', from, to, mode, cut }),
-  fill: (tab, source, target) => ({ op: 'fill', tab, source, target }),
+  // A fill's mode is copy, auto or series. One without a mode is a copy,
+  // in the shape Ctrl+D and Ctrl+R have always sent.
+  fill: (tab, source, target, mode) => (mode == null ? { op: 'fill', tab, source, target } : { op: 'fill', tab, source, target, mode }),
   insertRows: (tab, beside, side, count) => ({ op: 'insert_rows', tab, beside, side, count }),
   insertCols: (tab, beside, side, count) => ({ op: 'insert_cols', tab, beside, side, count }),
   appendRows: (tab, count) => ({ op: 'append_rows', tab, count }),
@@ -387,7 +390,9 @@ export function deltaError(m) {
 // frame is matched to its snapshot: a generation that is no whole number
 // could be that of the snapshot under way, so such a frame is not passed
 // over as one of an older snapshot. A head carries the tab list and the
-// date as of its sequence, which the page installs with the grid.
+// date as of its sequence, which the page installs with the grid. A
+// tab_refused stands in place of a snapshot and names the limit the tab
+// passed, in bytes.
 export function snapshotFrameError(m) {
   if (!isSize(m.generation)) return `a ${m.type} whose generation is a ${typeof m.generation}, not a whole number`;
   if (!isId(m.tab)) return `a ${m.type} whose tab is a ${typeof m.tab}, not an id`;
@@ -401,6 +406,10 @@ export function snapshotFrameError(m) {
   }
   if (m.type === 'rows' && !isSize(m.part)) return `rows whose part is a ${typeof m.part}, not a whole number`;
   if (m.type === 'tab_done' && !isSize(m.parts)) return `a tab_done whose count is a ${typeof m.parts}, not a whole number`;
+  if (m.type === 'tab_refused') {
+    if (typeof m.code !== 'string' || typeof m.limit !== 'string') return 'a tab_refused whose code or limit is no text';
+    if (!isSize(m.max)) return `a tab_refused whose max is a ${typeof m.max}, not a whole number`;
+  }
   return null;
 }
 
