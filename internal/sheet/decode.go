@@ -607,10 +607,9 @@ func (op *AgentOp) check(cells *int) *WriteError {
 		}
 		op.at = r.First
 		if op.Op == "import_csv" {
-			op.fields = parseCSV(op.csv)
-			for _, line := range op.fields {
-				*cells += len(line)
-			}
+			var n int
+			op.fields, n = parseCSV(op.csv, max(0, maxCallCells-*cells))
+			*cells += n
 			return nil
 		}
 		if !op.rowsList {
@@ -927,38 +926,63 @@ func appendClock(dst []byte, num float64) []byte {
 }
 
 // parseCSV splits CSV text into rows of fields by RFC 4180. Lines end with
-// CR LF or LF, and an empty line is a row of one empty field.
-func parseCSV(text string) [][]string {
-	var rows [][]string
+// CR LF or LF, and an empty line is a row of one empty field. It keeps the
+// first keep fields in their rows and only counts the others, so a text of
+// more fields than a call may write costs no memory past them: fields is
+// the number of fields of the whole text.
+func parseCSV(text string, keep int) (rows [][]string, fields int) {
 	var row []string
 	var field []byte
 	text = strings.TrimPrefix(text, csvBOM)
-	quoted, wasQuoted := false, false
+	// quoted says the parser is inside the quotes of a field.
+	// wasQuoted says the field began with a quote.
+	// filled says the field has a character, kept or not.
+	// comma says a comma ended the last field, so its line has another
+	// field, even an empty one.
+	quoted, wasQuoted, filled, comma := false, false, false, false
 	for i := 0; i < len(text); i++ {
 		ch := text[i]
 		switch {
 		case quoted && ch == '"' && i+1 < len(text) && text[i+1] == '"':
-			field = append(field, '"')
-			i++
+			i++ // a doubled quote is one quote of the field
 		case quoted && ch == '"':
 			quoted = false
-		case quoted:
-			field = append(field, ch)
-		case ch == '"' && len(field) == 0 && !wasQuoted:
+			continue
+		case quoted: // any other character of a quoted field, taken after the switch
+		case ch == '"' && !filled && !wasQuoted:
 			quoted, wasQuoted = true, true
-		case ch == ',':
-			row, field, wasQuoted = append(row, string(field)), field[:0], false
-		case ch == '\n' || (ch == '\r' && i+1 < len(text) && text[i+1] == '\n'):
+			continue
+		case ch == ',', ch == '\n', ch == '\r' && i+1 < len(text) && text[i+1] == '\n':
+			if fields < keep {
+				row = append(row, string(field))
+			}
+			fields++
+			field, filled, wasQuoted, comma = field[:0], false, false, ch == ','
 			if ch == '\r' {
 				i++
 			}
-			rows, row, field, wasQuoted = append(rows, append(row, string(field))), nil, field[:0], false
-		default:
+			if !comma {
+				if len(row) > 0 {
+					rows = append(rows, row)
+				}
+				row = nil
+			}
+			continue
+		}
+		// ch is a character of the field.
+		filled = true
+		if fields < keep {
 			field = append(field, ch)
 		}
 	}
-	if len(field) > 0 || len(row) > 0 || wasQuoted {
-		rows = append(rows, append(row, string(field)))
+	if filled || comma || wasQuoted {
+		if fields < keep {
+			row = append(row, string(field))
+		}
+		fields++
+		if len(row) > 0 {
+			rows = append(rows, row)
+		}
 	}
-	return rows
+	return rows, fields
 }

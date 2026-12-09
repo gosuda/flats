@@ -93,11 +93,11 @@ func (e *env) group(acts ...func()) int {
 		// The window and the hook belong to the writer's goroutine.
 		_ = in.execute(context.Background(), &work{run: func() error {
 			window, groupCommitWindow = groupCommitWindow, time.Hour
-			in.hook = func(step string) {
+			in.hook.set(func(step string) {
 				if step == "commit" {
 					commits++
 				}
-			}
+			})
 			close(held)
 			<-gate
 			return nil
@@ -112,7 +112,8 @@ func (e *env) group(acts ...func()) int {
 		open()
 		wg.Wait()
 		_ = in.execute(context.Background(), &work{run: func() error {
-			in.hook, groupCommitWindow = nil, window
+			in.hook.set(nil)
+			groupCommitWindow = window
 			return nil
 		}})
 	})
@@ -133,7 +134,8 @@ func (e *env) group(acts ...func()) int {
 	wg.Wait()
 	n := 0
 	err := in.execute(context.Background(), &work{run: func() error {
-		n, in.hook, groupCommitWindow = commits, nil, window
+		in.hook.set(nil)
+		n, groupCommitWindow = commits, window
 		return nil
 	}})
 	if err != nil {
@@ -268,7 +270,7 @@ func (e *env) holdWriter() (release func()) {
 func (e *env) failCommits(from int) (restore func()) {
 	e.t.Helper()
 	set := func(fault func() error) {
-		if err := e.in.execute(context.Background(), &work{run: func() error { e.in.fault = fault; return nil }}); err != nil {
+		if err := e.in.execute(context.Background(), &work{run: func() error { e.in.fault.set(fault); return nil }}); err != nil {
 			e.t.Fatal(err)
 		}
 	}

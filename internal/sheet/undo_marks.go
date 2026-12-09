@@ -608,7 +608,7 @@ func (c *markCounts) advance(o uint64) {
 
 // count adds work for markWork.
 func (p *undoScratch) count(n int) {
-	if p.markWork != nil {
-		p.markWork(n)
+	if f := p.markWork.get(); f != nil {
+		f(n)
 	}
 }

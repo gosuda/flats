@@ -145,9 +145,7 @@ func TestFailedDateChangeIsRefused(t *testing.T) {
 			s := serve(e)
 			tab := e.tabID("Sheet1")
 			day := e.calcDate()
-			e.in.mu.Lock()
-			e.in.fault = func() error { return errors.New("injected commit failure") }
-			e.in.mu.Unlock()
+			e.in.fault.set(func() error { return errors.New("injected commit failure") })
 			e.clock.Add(24 * time.Hour)
 			ask := func() (int, string, error) {
 				if how == "download" {
@@ -173,9 +171,7 @@ func TestFailedDateChangeIsRefused(t *testing.T) {
 				}
 			}
 			e.want("Sheet1!A1", "0")
-			e.in.mu.Lock()
-			e.in.fault = nil
-			e.in.mu.Unlock()
+			e.in.fault.set(nil)
 			code, body, err := ask()
 			switch how {
 			case "download":

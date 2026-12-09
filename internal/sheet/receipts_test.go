@@ -388,20 +388,20 @@ func TestFailedCommitKeepsRowlessReceipts(t *testing.T) {
 		}
 	}
 	fail := errors.New("injected commit failure")
-	e.in.fault = func() error { return fail }
+	e.in.fault.set(func() error { return fail })
 	next := uint64(1000*receiptCache + 1)
 	if _, err := submitRaw(e, p.s, next, e.seq(), op); refusal(err).Reason != "commit" {
 		t.Fatalf("an action whose commit fails: %v", err)
 	}
-	e.in.fault = nil
+	e.in.fault.set(nil)
 	answers("after a failed refusal")
 
 	e.b.setQuota(1 << 40)
-	e.in.fault = func() error { return fail }
+	e.in.fault.set(func() error { return fail })
 	if _, err := submitRaw(e, p.s, next, e.seq(), op); refusal(err).Reason != "commit" {
 		t.Fatalf("an applied action whose commit fails: %v", err)
 	}
-	e.in.fault = nil
+	e.in.fault.set(nil)
 	if !p.s.rowless {
 		t.Fatal("the session has a row after its commit failed")
 	}
@@ -608,13 +608,13 @@ func TestFailedCommitKeepsSheetReceipts(t *testing.T) {
 	}
 	before := e.keptList()
 	last := e.person("Late")
-	e.in.fault = func() error { return errors.New("injected commit failure") }
+	e.in.fault.set(func() error { return errors.New("injected commit failure") })
 	for range 3 {
 		if _, err := submitRaw(e, last.s, 1, e.seq(), ops); refusal(err).Reason != "commit" {
 			t.Fatalf("an action whose commit fails: %v", err)
 		}
 	}
-	e.in.fault = nil
+	e.in.fault.set(nil)
 	if after := e.keptList(); !slices.Equal(after, before) {
 		t.Fatalf("the sheet keeps %d receipts after the failed commits, %d before", len(after), len(before))
 	}

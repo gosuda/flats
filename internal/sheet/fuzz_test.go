@@ -645,7 +645,7 @@ func calculate(t *testing.T, wb *Workbook) {
 	wb.apply(out, nil, 0)
 	wb.settle()
 	for _, tab := range wb.tabs {
-		c, head, err := wb.captureTab(tab)
+		c, head, err := wb.captureTab(tab, false)
 		if err != nil {
 			continue // the capture budget of the host is full
 		}

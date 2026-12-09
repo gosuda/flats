@@ -166,18 +166,14 @@ func TestAcknowledgeCountsStoredBytesOnce(t *testing.T) {
 		}
 		return n - before
 	}
-	e.in.mu.Lock()
-	e.in.fault = func() error { return errors.New("injected commit failure") }
-	e.in.mu.Unlock()
+	e.in.fault.set(func() error { return errors.New("injected commit failure") })
 	if err := e.in.Acknowledge(ctx, through, 1000); err == nil {
 		t.Fatal("the acknowledgement committed")
 	}
 	if got := usage(); got != 0 {
 		t.Fatalf("an acknowledgement that did not commit added %d bytes", got)
 	}
-	e.in.mu.Lock()
-	e.in.fault = nil
-	e.in.mu.Unlock()
+	e.in.fault.set(nil)
 	for i := 0; i < 2; i++ {
 		if err := e.in.Acknowledge(ctx, through, 1000); err != nil {
 			t.Fatal(err)

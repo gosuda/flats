@@ -303,8 +303,8 @@ func (b *blankStore) failed(err error) error {
 }
 
 func (b *blankStore) fault(op string) error {
-	if b.pool.fault != nil {
-		return b.pool.fault(op)
+	if f := b.pool.fault.get(); f != nil {
+		return f(op)
 	}
 	return nil
 }

@@ -125,17 +125,13 @@ func TestTabsGiveBackTheRoomTheyNoLongerUse(t *testing.T) {
 		e := setup(t)
 		alice := e.person("Alice")
 		seq := e.seq()
-		e.in.mu.Lock()
-		e.in.fault = func() error { return errors.New("injected commit failure") }
-		e.in.mu.Unlock()
+		e.in.fault.set(func() error { return errors.New("injected commit failure") })
 		for k := range tabs {
 			if _, err := alice.try(seq, e.formatRange(fmt.Sprint("Rows", k), 1, rows, 1, 3, `{"bold":true}`)); refusal(err).Reason != "commit" {
 				t.Fatalf("tab %d: a failed commit answered %v", k, err)
 			}
 		}
-		e.in.mu.Lock()
-		e.in.fault = nil
-		e.in.mu.Unlock()
+		e.in.fault.set(nil)
 		wantSpare(t, e)
 	})
 	t.Run("formats of their own that a refused call gave cells", func(t *testing.T) {

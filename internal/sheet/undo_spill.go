@@ -76,7 +76,7 @@ type undoScratch struct {
 	marksBelow uint64
 	// markWork, when a test sets it, counts the marks and the history
 	// entries that the fitting of the marks looks at (markFit).
-	markWork func(n int)
+	markWork seam[func(n int)]
 
 	// admitted holds the entries of actions that have not committed yet.
 	admitted []*undoEntry
@@ -86,7 +86,7 @@ type undoScratch struct {
 
 	// fault lets tests fail a "write" or a "read" of a payload, and a
 	// "blank-write" or a "blank-read" of the collected blank records.
-	fault func(op string) error
+	fault seam[func(op string) error]
 
 	// blanks keeps the collected blank records (undo_blanks.go).
 	blanks blankStore
@@ -1379,8 +1379,8 @@ func (p *undoScratch) flushEdits() error {
 	if len(l.open) == 0 {
 		return nil
 	}
-	if p.fault != nil {
-		if err := p.fault("edits-write"); err != nil {
+	if f := p.fault.get(); f != nil {
+		if err := f("edits-write"); err != nil {
 			return err
 		}
 	}
@@ -1507,8 +1507,8 @@ func (l *editLog) replay(p *undoScratch, w *undoWait, c *followRun, apply func([
 }
 
 func (p *undoScratch) readEdits(seg *editSegment) ([]loggedEdit, error) {
-	if p.fault != nil {
-		if err := p.fault("edits-read"); err != nil {
+	if f := p.fault.get(); f != nil {
+		if err := f("edits-read"); err != nil {
 			return nil, err
 		}
 	}
@@ -1638,8 +1638,8 @@ const (
 )
 
 func (p *undoScratch) write(e *undoEntry) (*undoFile, error) {
-	if p.fault != nil {
-		if err := p.fault("write"); err != nil {
+	if f := p.fault.get(); f != nil {
+		if err := f("write"); err != nil {
 			return nil, err
 		}
 	}
@@ -1697,8 +1697,8 @@ func (p *undoScratch) write(e *undoEntry) (*undoFile, error) {
 // the check and things of the decoding, and read then returns
 // errSpillLate.
 func (p *undoScratch) read(wb *Workbook, e *undoEntry, late func() bool) (*undoEntry, error) {
-	if p.fault != nil {
-		if err := p.fault("read"); err != nil {
+	if f := p.fault.get(); f != nil {
+		if err := f("read"); err != nil {
 			return nil, err
 		}
 	}

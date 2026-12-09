@@ -15,6 +15,15 @@ export function announce(text, region = '#announce') {
   if (globalThis.requestAnimationFrame) requestAnimationFrame(set); else set();
 }
 
+// silence empties the live regions that speak the sheet's content: the
+// cell the grid is on and the find count.
+export function silence() {
+  for (const region of ['#announce-cell', '#announce-find']) {
+    const live = document.querySelector(region);
+    if (live) live.textContent = '';
+  }
+}
+
 // cellLabel is what a screen reader hears on a cell: its address, what it
 // shows, "formula" or "error" when they apply, and "selected" when the
 // cell is part of a range.

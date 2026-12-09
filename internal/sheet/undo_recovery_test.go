@@ -160,14 +160,14 @@ func TestUndoForgetsTheEntryOfAFailedRecovery(t *testing.T) {
 	// The recovery's payload goes to a scratch file.
 	e.in.mu.Lock()
 	e.in.undoPool().entryMax = -1
-	e.in.fault = func() error { return errors.New("injected commit failure") }
+	e.in.fault.set(func() error { return errors.New("injected commit failure") })
 	e.in.mu.Unlock()
 	seq, before := e.seq(), e.dump()
 	if _, err := alice.recover(rev, data); refusal(err).Code != "unavailable" {
 		t.Fatalf("the recovery whose commit fails answered %v", err)
 	}
 	e.in.mu.Lock()
-	e.in.fault = nil
+	e.in.fault.set(nil)
 	admitted := len(e.in.scratch.admitted)
 	e.in.mu.Unlock()
 	if e.seq() != seq || e.dump() != before {

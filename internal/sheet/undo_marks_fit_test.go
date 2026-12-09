@@ -41,7 +41,7 @@ func TestUndoFitLooksAtEachMarkOnce(t *testing.T) {
 	rows := int(min(bound/200, 20000))
 	var work int
 	e.in.mu.Lock()
-	e.in.undoPool().markWork = func(n int) { work += n }
+	e.in.undoPool().markWork.set(func(n int) { work += n })
 	e.in.mu.Unlock()
 	// The newest marks take the sheet past its bound.
 	for {
@@ -54,7 +54,7 @@ func TestUndoFitLooksAtEachMarkOnce(t *testing.T) {
 		}
 	}
 	e.in.mu.Lock()
-	e.in.undoPool().markWork = nil
+	e.in.undoPool().markWork.set(nil)
 	e.in.mu.Unlock()
 	wantSheetBound(t, e, "after the marks")
 	for i, p := range people {
@@ -168,11 +168,11 @@ func TestUndoExpiryLooksAtEachEntryOnce(t *testing.T) {
 	held := p.resident
 	bound := held - (held-int64(sessions*each)*entryBytes)/2
 	p.instanceMax = bound
-	p.markWork = func(n int) { work += n }
+	p.markWork.set(func(n int) { work += n })
 	e.in.mu.Unlock()
 	e.tick()
 	e.in.mu.Lock()
-	p.markWork = nil
+	p.markWork.set(nil)
 	resident := p.resident
 	e.in.mu.Unlock()
 	if resident > bound {

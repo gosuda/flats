@@ -7,6 +7,10 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"runtime/debug"
+	"slices"
+	"strings"
+	"sync"
 	"sync/atomic"
 
 	"modernc.org/libc"
@@ -62,10 +66,14 @@ func closeConns(db, rdb *sql.DB, keepLog bool) error {
 // SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE of sqlite3_db_config, which the driver
 // does not offer. It calls it with the driver's own handle of the
 // connection, and fails when the driver no longer has the fields that hold
-// it.
+// it. It reads those fields only in a binary with the driver versions they
+// were checked against (driverAudit), and fails before that otherwise.
 func keepLogOnClose(conn any) error {
 	if err := keepLogFault.Load(); err != nil {
 		return *err
+	}
+	if err := driverAudit(); err != nil {
+		return fmt.Errorf("sheet.db checkpoint on close: %w", err)
 	}
 	v := reflect.ValueOf(conn)
 	if v.Kind() != reflect.Pointer || v.Elem().Kind() != reflect.Struct {
@@ -92,3 +100,36 @@ func keepLogOnClose(conn any) error {
 // error, as it fails when the driver no longer has the fields that hold the
 // handle of a connection. It is nil outside tests.
 var keepLogFault atomic.Pointer[error]
+
+// auditedSQLiteDriver names the versions of the driver modules whose
+// unexported fields keepLogOnClose was checked against. Whoever moves
+// either module in go.mod checks the fields of the new version and changes
+// this list in the same change; TestKeepLogDriverIsAudited fails until then.
+const auditedSQLiteDriver = "modernc.org/sqlite@v1.63.0 modernc.org/libc@v1.80.1"
+
+// auditDriver checks the module information of a binary, as
+// debug.ReadBuildInfo returns it, against auditedSQLiteDriver: each module
+// must be there at its version and not replaced.
+func auditDriver(info *debug.BuildInfo, ok bool) error {
+	if !ok || info == nil {
+		return fmt.Errorf("the binary has no module information to check against %s", auditedSQLiteDriver)
+	}
+	for _, audited := range strings.Fields(auditedSQLiteDriver) {
+		path, version, _ := strings.Cut(audited, "@")
+		i := slices.IndexFunc(info.Deps, func(m *debug.Module) bool { return m.Path == path })
+		switch {
+		case i < 0:
+			return fmt.Errorf("the binary has no %s; the driver was checked at %s", path, version)
+		case info.Deps[i].Replace != nil:
+			to := info.Deps[i].Replace
+			return fmt.Errorf("the binary replaces %s %s with %s %s; the driver was checked at %s", path, info.Deps[i].Version, to.Path, to.Version, version)
+		case info.Deps[i].Version != version:
+			return fmt.Errorf("the binary has %s %s; the driver was checked at %s", path, info.Deps[i].Version, version)
+		}
+	}
+	return nil
+}
+
+// driverAudit audits the driver of this binary once. A test replaces it to
+// make the audit fail.
+var driverAudit = sync.OnceValue(func() error { return auditDriver(debug.ReadBuildInfo()) })

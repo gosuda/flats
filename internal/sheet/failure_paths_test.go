@@ -204,7 +204,9 @@ func TestBaseBehindStructuralLog(t *testing.T) {
 // in the second is held back: its connection gets no frame of the tab, an
 // edit made meanwhile is part of the snapshot it gets later, and other
 // connections go on. Private connections are not counted. When the second
-// has passed, eight more starts are let through.
+// has passed, eight more starts are let through. The snapshot cache
+// answers a watch of an unchanged sequence without a start (section
+// 12.2), so an edit of another tab comes before each watch here.
 func TestPublicSnapshotStartRate(t *testing.T) {
 	var mu sync.Mutex
 	now := time.Date(2026, 11, 13, 9, 0, 0, 0, time.UTC)
@@ -236,12 +238,18 @@ func TestPublicSnapshotStartRate(t *testing.T) {
 	}
 
 	e := start(t)
-	e.mustAgent(`{"ops":[{"op":"write","tab":"Sheet1","at":"A1","rows":[["before"]]}]}`)
+	e.mustAgent(`{"ops":[{"op":"add_tab","name":"Other"},{"op":"write","tab":"Sheet1","at":"A1","rows":[["before"]]}]}`)
 	s := serve(e)
 	tab := e.tabID("Sheet1")
 	key := cellKey(e, "A1")
+	edits := 0
+	uncache := func() {
+		edits++
+		e.mustAgent(fmt.Sprintf(`{"ops":[{"op":"write","tab":"Other","at":"A1","rows":[[%d]]}]}`, edits))
+	}
 	viewers := make([]*client, publicStartsPerS)
 	for i := range viewers {
+		uncache()
 		viewers[i] = s.dial("public", helloV1)
 		viewers[i].next("welcome")
 		if _, cells := viewers[i].watch(1, tab); cells[key][2] != "before" {
@@ -249,6 +257,7 @@ func TestPublicSnapshotStartRate(t *testing.T) {
 		}
 	}
 
+	uncache()
 	ninth := s.dial("public", helloV1)
 	ninth.next("welcome")
 	ninth.send(fmt.Sprintf(`{"type":"watch","generation":1,"tab":%d}`, tab))
@@ -262,8 +271,11 @@ func TestPublicSnapshotStartRate(t *testing.T) {
 	if _, cells := person.watch(1, tab); cells[key][2] != "during" {
 		t.Fatalf("a private connection got A1 = %v while a Public start was held back", cells[key])
 	}
-	if d := viewers[0].next("delta"); d["cells"] == nil {
-		t.Fatalf("a viewer with a snapshot got the delta %v", d)
+	// The deltas of the other tab carry no cells of this one.
+	for d := viewers[0].next("delta"); d["cells"] == nil; d = viewers[0].next("delta") {
+		if d["seq"] == fmt.Sprint(e.seq()) {
+			t.Fatalf("a viewer with a snapshot got the delta %v", d)
+		}
 	}
 
 	// The same instant, and an instant short of a second later: still held.
@@ -294,10 +306,12 @@ func TestPublicSnapshotStartRate(t *testing.T) {
 	// The limit counts again from here: the snapshot above and seven more
 	// are this second's eight, and the next one is held back.
 	for i := 0; i < publicStartsPerS-1; i++ {
+		uncache()
 		if head, _ := viewers[i].watch(2, tab); head["generation"] != float64(2) {
 			t.Fatalf("viewer %d: head %v", i, head)
 		}
 	}
+	uncache()
 	viewers[7].send(fmt.Sprintf(`{"type":"watch","generation":2,"tab":%d}`, tab))
 	within(t, "holding a ninth start of the next second back", held)
 	advance(time.Second)

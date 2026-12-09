@@ -225,6 +225,49 @@ func TestSheetGetJoinsARowSplitAcrossPages(t *testing.T) {
 	}
 }
 
+// The lists of a read print as arrays when they are empty, as the host
+// sent them, and not as null: those of an empty page, and the formats of a
+// read whose pages all have none.
+func TestSheetGetPrintsEmptyListsAsArrays(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		pages map[string]string
+		want  map[string]string
+	}{{
+		name:  "an empty page",
+		pages: map[string]string{"": `{"state":"s_a.1","date":"2026-11-13","tab":"Empty","rows":[],"shown":[],"formats":[],"widths":[]}`},
+		want:  map[string]string{"rows": `[]`, "shown": `[]`, "formats": `[]`},
+	}, {
+		name: "two pages without formats",
+		pages: map[string]string{
+			"":   `{"state":"s_a.1","date":"2026-11-13","tab":"Wide","range":"A1:A2","start":"A1","rows":[[1]],"shown":[["1"]],"formats":[],"next":{"cursor":"c1","start":"A2"}}`,
+			"c1": `{"state":"s_a.1","date":"2026-11-13","tab":"Wide","range":"A1:A2","start":"A2","rows":[[2]],"shown":[["2"]],"formats":[]}`,
+		},
+		want: map[string]string{"rows": `[[1],[2]]`, "shown": `[["1"],["2"]]`, "formats": `[]`},
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := notebookFakeClient{invoke: func(_ context.Context, _, _ string, q url.Values, _ any) (string, error) {
+				return tc.pages[q.Get("cursor")], nil
+			}}
+			a, out, _ := notebookTestApp()
+			a.jsonOut = true
+			if err := a.sheetGet(client, "s", url.Values{"tab": {"Sheet1"}}, ""); err != nil {
+				t.Fatal(err)
+			}
+			var got map[string]json.RawMessage
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			for name, want := range tc.want {
+				if string(got[name]) != want {
+					t.Errorf("%s = %s, want %s", name, got[name], want)
+				}
+			}
+		})
+	}
+}
+
 // sheetWriteTap records how many pages the export had fetched at each
 // write, so a test can tell streaming from a final write of one string.
 type sheetWriteTap struct {

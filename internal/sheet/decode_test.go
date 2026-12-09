@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -425,4 +427,117 @@ func TestAgentWriteKeepsEmptyText(t *testing.T) {
 		t.Fatalf("writing null still reads %v", out["rows"])
 	}
 	live(`{"value":true}`, `{"value":0}`)
+}
+
+// An import_csv text with more fields than a call writes is refused with
+// the count of all its fields, and its parse keeps no more of it than a
+// call may write: a call of 8 MiB of commas or of line feeds allocates
+// little more than its text.
+func TestImportCSVPastCallCellsAllocatesLittle(t *testing.T) {
+	const head, tail = `{"ops":[{"op":"import_csv","tab":"Sheet1","at":"A1","csv":"`, `"}]}`
+	room := maxCallBytes - len(head) - len(tail)
+	for _, tc := range []struct {
+		name, unit string
+		fields     func(units int) int64
+	}{
+		{"commas", ",", func(units int) int64 { return int64(units) + 1 }},
+		{"line feeds", `\n`, func(units int) int64 { return int64(units) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			units := room / len(tc.unit)
+			call := []byte(head + strings.Repeat(tc.unit, units) + tail)
+			var before, after runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+			_, err := DecodeUpdate(call)
+			runtime.ReadMemStats(&after)
+			if r := refusal(err); r.Limit != "call_cells" || r.Max != maxCallCells || r.Value != tc.fields(units) {
+				t.Fatalf("the refusal is %+v, want call_cells with the value %d", r, tc.fields(units))
+			}
+			if spent := after.TotalAlloc - before.TotalAlloc; measures && spent > 64<<20 {
+				t.Fatalf("the decode of a call of %d bytes allocated %d MiB", len(call), spent>>20)
+			}
+		})
+	}
+}
+
+// parseWholeCSV is parseCSV as it was before it kept only part of the
+// fields: every field in rows. TestParseCSVKeepsAndCounts compares with it.
+func parseWholeCSV(text string) [][]string {
+	var rows [][]string
+	var row []string
+	var field []byte
+	text = strings.TrimPrefix(text, csvBOM)
+	quoted, wasQuoted := false, false
+	for i := 0; i < len(text); i++ {
+		ch := text[i]
+		switch {
+		case quoted && ch == '"' && i+1 < len(text) && text[i+1] == '"':
+			field = append(field, '"')
+			i++
+		case quoted && ch == '"':
+			quoted = false
+		case quoted:
+			field = append(field, ch)
+		case ch == '"' && len(field) == 0 && !wasQuoted:
+			quoted, wasQuoted = true, true
+		case ch == ',':
+			row, field, wasQuoted = append(row, string(field)), field[:0], false
+		case ch == '\n' || (ch == '\r' && i+1 < len(text) && text[i+1] == '\n'):
+			if ch == '\r' {
+				i++
+			}
+			rows, row, field, wasQuoted = append(rows, append(row, string(field))), nil, field[:0], false
+		default:
+			field = append(field, ch)
+		}
+	}
+	if len(field) > 0 || len(row) > 0 || wasQuoted {
+		rows = append(rows, append(row, string(field)))
+	}
+	return rows
+}
+
+// TestParseCSVKeepsAndCounts parses texts with every kind of field and line
+// end, keeping none, one, two, all and more than all of their fields. The
+// rows hold the first fields that parseWholeCSV gives, as many as kept, and
+// the count is the number of all of them.
+func TestParseCSVKeepsAndCounts(t *testing.T) {
+	for _, text := range []string{
+		"",
+		csvBOM,
+		csvBOM + "a,b\r\nc",
+		"a,b\nc,d,e\nf",
+		`"a""b",c`,
+		"\"line\nfeed\",x\n\"cr\r\nlf\"",
+		`a,""`,
+		`""`,
+		`"`,
+		"a,",
+		"a,b,\n,",
+		"\n\n",
+		"a\rb\r",
+		"a\r\n\r\nb",
+		`a"b,"c"d,"e"",f`,
+	} {
+		whole := parseWholeCSV(text)
+		all := 0
+		for _, row := range whole {
+			all += len(row)
+		}
+		for _, keep := range []int{0, 1, 2, all, all + 5} {
+			want, left := [][]string(nil), keep
+			for _, row := range whole {
+				if left == 0 {
+					break
+				}
+				n := min(len(row), left)
+				want, left = append(want, row[:n]), left-n
+			}
+			rows, fields := parseCSV(text, keep)
+			if fields != all || !reflect.DeepEqual(rows, want) {
+				t.Errorf("%q keeping %d: %q and %d fields, want %q and %d", text, keep, rows, fields, want, all)
+			}
+		}
+	}
 }

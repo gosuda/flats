@@ -130,7 +130,7 @@ func TestSnapshotCaptureCountsItsFormats(t *testing.T) {
 	checkCaptureRetention(t, func(e *env) (func() int64, func()) {
 		tab := e.tabID("Other")
 		e.in.mu.RLock()
-		c, _, err := e.in.wb.captureTab(e.in.wb.byID[tab])
+		c, _, err := e.in.wb.captureTab(e.in.wb.byID[tab], false)
 		list := e.in.wb.wire.list
 		e.in.mu.RUnlock()
 		if err != nil {
@@ -182,7 +182,7 @@ func TestCaptureKindsCountTheirHeap(t *testing.T) {
 			return c, nil, err
 		}},
 		{"snapshot", func() (*capture, any, error) {
-			c, head, err := e.in.wb.captureTab(tab)
+			c, head, err := e.in.wb.captureTab(tab, false)
 			if err != nil {
 				return nil, nil, err
 			}

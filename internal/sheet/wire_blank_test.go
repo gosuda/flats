@@ -47,7 +47,7 @@ func TestBlankRecordsLeaveTheFormatListBounded(t *testing.T) {
 		before = wb.count.blanks
 		e.in.mu.Unlock()
 		var src *snapSource
-		if src, err = e.in.openSnapshot(tab, false, ""); err == nil {
+		if src, err = e.in.openSnapshot(tab, false, "", true); err == nil {
 			copied = len(src.enc.c.formats)
 			src.close(e.in.hub)
 		}

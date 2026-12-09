@@ -131,7 +131,11 @@ func TestSheetReplayAcrossToolAndAPI(t *testing.T) {
 	if err != nil || !res.IsError {
 		t.Fatalf("another request under a stored op_id: %v, error %v", err, res != nil && res.IsError)
 	}
-	if raw, _ := json.Marshal(res.Content); !strings.Contains(string(raw), "op_id_reuse") {
-		t.Fatalf("another request under a stored op_id answered %s", raw)
+	text, ok := res.Content[0].(*mcp.TextContent)
+	if !ok {
+		t.Fatalf("another request under a stored op_id answered with %T, want text", res.Content[0])
+	}
+	if !strings.HasPrefix(text.Text, "conflict:op_id_reuse\n") {
+		t.Fatalf("another request under a stored op_id answered %s", text.Text)
 	}
 }

@@ -7,10 +7,12 @@ yet, and [Appendix B](#appendix-b-implementation-notes) for where the
 implementation differs from this page.
 Base: `a9191bed` (origin/main). Product contract: [sheet-as-built.md](sheet-as-built.md), S1.
 
-This page describes what pull request 248 builds. It partly implements the S1
-design in [sheet-technical-design.md](sheet-technical-design.md). Its section
-numbers are the ones that the Go comments of `internal/sheet` cite as
-"technical design, section N".
+This page describes the design that the code in `internal/sheet`
+implements, an earlier draft of S1. It is the reference for that code. A
+change to the code keeps this page true, and the Go comments cite its
+section numbers as "technical design, section N". The S1 target design is
+[sheet-technical-design.md](sheet-technical-design.md). It is not
+implemented.
 
 This page specifies S1's server, formula engine, storage, protocol, browser
 and agent contracts. Rule numbers refer to the product spec. Section numbers
@@ -489,8 +491,18 @@ log: the refusal turns off the checkpoint on close with `keepLogOnClose`
 before it closes. `closeDB` turns off the checkpoint for a long log and
 also when there is no `-wal`, and it lets a short log be checkpointed;
 the refusal does not. So `sheet.db`, and a `-wal` that was
-there, keep their bytes. When `keepLogOnClose` fails, because the driver
-no longer has the fields it needs, the refusal still closes the
+there, keep their bytes. `keepLogOnClose` reads the driver's handle of
+the connection through fields the driver does not export, and calls
+SQLite with it. It does that only when the binary holds the versions of
+`modernc.org/sqlite` and `modernc.org/libc` it was checked against, v1.63.0
+and v1.80.1, which the constant `auditedSQLiteDriver` names. It reads them
+from the binary's module information (`debug.ReadBuildInfo`) once. With
+another version of either module, a `replace` of either, or a binary
+without module information, it fails before it reads a field. Whoever
+moves either module in `go.mod` checks the new version by hand and changes
+the constant in the same change; a test fails until then. When
+`keepLogOnClose` fails, because the driver is not a version it was
+checked against or no longer has the fields it needs, the refusal still closes the
 connection, so that the instance holds no handle. SQLite may then
 checkpoint a short log into `sheet.db`: the rows stay the same, but the
 bytes do not. The instance writes a `sheet close` warning with that error
@@ -509,7 +521,9 @@ log into it first. A stop closes the reading connections while the
 writing one still holds its lock of the file, and the writing one closes
 without that checkpoint when the log holds more than 4 MiB, the size the
 writer truncates a log above after its commits (`SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE`,
-set through the driver's handle of the connection). The writing
+set through the driver's handle of the connection with `keepLogOnClose`;
+when that fails, the stop closes the connection anyway and SQLite may
+checkpoint the log, as for the refusal above). The writing
 connection runs no automatic checkpoint (`wal_autocheckpoint(0)`), which
 would copy the whole log in any commit. The writer checkpoints and
 truncates a log of more than 4 MiB itself after each commit. A stop
@@ -2591,8 +2605,9 @@ checks limits on the state after the action and reverts the whole action.
 | Characters of calculated text in one state, 50,000,000 | none, the state shows `#LIMIT!` | Running total of the overlay pass (section 10.3). No refusal. |
 | Characters of one text value in a calculation, 32,767 | none, the value is `#VALUE!` | Every function and operator that builds text |
 | Bytes of an agent write call, 8 MiB, without its `slug` member | `call_bytes` | MCP and API body limits, then the decoder |
-| Cells of an agent write call, 50,000 | `call_cells` | Decoder |
+| Cells of an agent write call, 50,000 | `call_cells` | Decoder. It splits the text of an `import_csv` into at most the cells the call has left, 50,000 less the cells of the call's earlier operations, and only counts the fields after them, so a refused text allocates no more than one at the limit. The refusal's value is the call's count with every field of the text, as before. |
 | Cells and bytes of a read page, 10,000 and 4 MiB | none, the page ends early | `read.go` |
+| Capture memory of Public readers, 256 MiB for the host (rule 56) | `public_capture`, for one capture that alone needs more than 192 MiB, the share less the snapshot cache's 64 MiB | `capture.reserve`, for a Public CSV download and a Public snapshot (section 13). It bounds reads only and refuses no write. |
 | Time of an action's guards, operations and recalculations, 10 s | `recalculation_time` | `Budget` deadline, and the clock at each checkpoint of the writer (section 10.4) |
 | What one action or call holds until it ends, 288,000,000 bytes | `action_changes` | Count of the journal, looked at where the deadline is, after each recalculation of the action and behind its last entries (section 6) |
 | Disk quota | reason `disk_quota` | Section 16.5 |
@@ -2685,8 +2700,10 @@ tab holds. The tab list, column runs, widths and frozen counts are bounded
 by the 50 tabs and the 702 columns and always fit the first frame. One cell is at most its value and
 its `edit` text, each at most 32,767 code points of at most 6 bytes, which
 fits one frame. The send queue of either access class holds at least one
-such frame, so every tab the limits allow loads on a Private and on a
-Public connection.
+such frame, so every tab the limits allow loads on a Private connection.
+On a Public connection the frames fit too, but a tab loads only when its
+capture is within the Public capture limit of section 13, 192 MiB, and a
+larger tab gets `tab_refused` (below).
 
 A cell is a positional array `[col id, kind, value, shown, edit, style]`
 with trailing defaults left out. `kind` is `n`, `t`, `b` or `e`, with the
@@ -2709,6 +2726,43 @@ is still the current one and its epoch is the connection's. Every change of
 a route's access advances the epoch and drops every entry, a withdrawal and
 a republication included. No connection ever gets a snapshot followed by a
 replay of older deltas.
+
+A Public connection looks in the cache before it takes a Public start
+(section 12.3), so a watch that the cache answers, with frames or with a
+refusal, costs no start and no capture. A watch that needs a capture, or
+a rebuild of the format list for a new Public epoch, takes a start.
+While a start is held back the connection looks in the cache again after
+each pause, so the viewers that wait behind the first capture of a tab
+get its kept frames once it is cached.
+
+A Public capture that alone needs more than the Public capture limit of
+section 13, 192 MiB, is not sent. In place of the snapshot the
+connection gets
+`tab_refused {generation, tab, code: "sheet_capacity", limit:
+"public_capture", max}`. The generation is the one of the watch or the
+resync the frame answers. The tab is the tab that was captured, which is
+the first tab when the one asked for is gone. `max` is that limit in
+bytes. The connection stays open and goes on watching the tab it watched
+before, or no tab when it watched none or a resync cut it off, and gets
+deltas for that as section 12.3 says. The generation of the refused watch
+counts as used, so a later resync goes above it.
+
+A refusal settles its watch as a snapshot does. The connection forgets a
+pending watch of section 13, so no retry follows it. A client that was
+told `status {calculating: true}` for that watch gets `status
+{calculating: false}` before `tab_refused`. A watch that the pump skips
+because a newer one is queued (section 12.3) gets no refusal.
+
+The hub keeps the refusal as a cache entry without frames, for the tab at
+S under the connection's access epoch and wire epoch. A later watch of
+that tab gets `tab_refused` again from the cache, with no capture and no
+start, until the sequence or an epoch moves and the cache drops the
+entry. Then the next watch captures the tab again. An entry without
+frames holds no bytes, so dropping it wakes no watch that waits for the
+capture budget. A Public CSV download refused for the same reason leaves
+an entry of its own, marked as a download, because a download and a
+snapshot count the same tab differently (section 13). A Private
+connection has no share and never gets `tab_refused`.
 
 A snapshot belongs to one intent of its connection: the watch or the
 resync it answers. Deltas up to S go out before its head. If they cannot,
@@ -2858,7 +2912,63 @@ connections per sheet. A socket keeps its place until its handler has
 returned and its close has ended ([WebSocket closing
 handshake](websocket-close.md), item 8), and until then it counts as an
 open connection for the calculation date (section 10.6) and the idle stop.
-Public snapshot starts are limited to eight per second.
+Public snapshot starts are limited to eight per second for each sheet.
+A watch that the snapshot cache answers, with frames or with a refusal,
+takes no start (section 12.2). The cache keeps only the current sequence
+and no entry above 64 MiB, so on a sheet that someone edits most Public
+watches need a start. A full cache is a second reason, also on a sheet
+that nobody edits. The cache holds 64 MiB for the whole host and drops
+no entry to make room for another. An entry leaves only when its sheet
+changes or stops, or when the access of its route changes (section
+12.2). The cache also counts the frames that first senders are still
+collecting, however slowly their readers take them. While entries of
+other sheets or slow first senders fill it, a new snapshot cannot keep
+its frames, and every watch of a tab that the cache does not hold needs
+a start.
+
+The pump of a connection takes the watches the client sent in order, and
+skips a watch when a newer one is already queued behind it: the client
+has left the skipped watch's generation and drops its frames anyway. A
+skipped watch costs no capture, no start and no frame. The same holds on
+both access classes, and a `resync` already skips the tab it would send
+when a watch is queued.
+
+The pump of a Public connection also acts on at most 2 watches a second,
+with a burst of 4. It counts a watch when it takes it from the queue,
+after the skip above, so a skipped watch does not count. A watch over the
+rate waits in the pump until the rate allows it, about half a second at
+most, and is skipped if a newer watch arrives meanwhile. The connection
+stays open and gets no refusal. While the pump waits it sends nothing
+else, so the deltas, `peeked` answers and status frames of that
+connection wait with the watch. A resync and the retry of a pending
+watch (section 13) do not count. A Private connection has no such rate.
+
+The rate bounds one connection, not a sheet. Four Public connections
+that watch uncached tabs at their rate take all eight starts of a sheet
+each second, and the other Public viewers of that sheet then wait for a
+start. The number of such connections is bounded only by the 256 Public
+connections of a sheet, as for boards and notebooks. Starts are not
+shared out fairly between connections. Private connections take no
+start.
+
+A watch that waits for a start waits in the pump too, and the pump sends
+nothing else meanwhile, as for the rate above. This wait has no bound.
+It ends when a start is free or the cache answers the watch, and it does
+not give way to a newer watch. When the start comes, the pump captures
+and sends the tab of the watch that waited, whose frames the client
+drops, and only then takes the newer watch. A Public viewer of a sheet
+whose starts other connections take therefore sees the tab on screen
+stop changing after a click on another tab, until a start is free. This
+wait is as old as the start limit. The watch rate and the skip above
+did not change it.
+
+This differs from section 15 of the [S1 technical
+design](sheet-technical-design.md) in three points. There, a Public
+connection may start 4 watches a second with a burst of 8; here 2 with a
+burst of 4. There, a request over a rate is answered with a retry hint
+and no work; here a watch over a rate waits. There, Public starts are
+also limited to 32 a second for the host; here no host-wide start limit
+is built.
 
 The shared transport has a write deadline of its own. Before it writes a
 frame, `wsconn` sets one deadline 10 seconds ahead and writes the frame's
@@ -3100,6 +3210,54 @@ allocated, then the cells of each row before they are copied. A capture that mee
 it holds and is refused, so readers that are refused together never hold
 more than the budget.
 
+Public readers have a share of that budget: 256 MiB for the host
+(`publicCaptureBudget`), counted in `publicCaptureBytes` (rule 56). A
+capture for a Public route, which is a browser CSV download or the
+snapshot of a Public connection, is charged to the share and to the
+budget before each allocation, and gives back to both. The share is a
+bound and reserves nothing: other readers may use the bytes that Public
+readers do not hold. The frames that a Public snapshot keeps for the
+cache are not part of its capture, but they are charged to the share as
+well as to the cache and the budget, as below, for as long as the cache
+or a connection that sends them holds them. Everything Public readers
+hold in the budget is therefore in the share, the kept frames of an
+entry that the cache dropped while slow connections still send it
+included. A Public capture is refused in one of two ways, after it has
+given back what it holds:
+
+- When its own bytes and the next charge together pass the Public
+  capture limit, the share less the snapshot cache's 64 MiB
+  (`publicCaptureBudget` less `snapshotCacheMax`, 192 MiB), the capture
+  is too large whatever other readers hold. It is refused as
+  `sheet_capacity` with `limit: "public_capture"`, `max: 201326592` and
+  `retry: false`. A CSV download gets 422 and leaves a
+  refusal in the snapshot cache (section 12.2), so a Public download of
+  the same tab at the same sequence gets 422 again without a capture. A
+  Public connection gets `tab_refused`. This check comes first.
+- Otherwise, when the share or the budget is full because of other
+  captures, the capture is refused as `unavailable` with reason
+  `capture_budget`, as any capture is. A CSV download gets 503 with
+  `Retry-After: 1`, and the watch of a Public connection stays pending,
+  as below.
+
+When no reader holds part of the share, only the frames in the snapshot
+cache can, at most 64 MiB for the host, so a capture of at most 192 MiB
+always fits beside them. A capture within the limit is therefore never
+refused for its size, and its pending watch loads once the readers in
+the share let go, also on a sheet that nobody edits. A larger capture may
+first be refused as `unavailable` while other readers hold part of the
+share; its pending watch tries again and gets `tab_refused` once nothing
+stops it before the limit. A tab between 192 and 256 MiB is refused on a
+Public route although it would fit an empty share. Agent reads, History
+and every capture of a Private connection are charged to the budget
+only.
+
+A download and a snapshot count the same tab differently. A snapshot
+copies the whole format list and charges its encoder's buffers. A
+download keeps only the formats its cells use and charges its field
+buffer. A tab near 192 MiB can therefore open on a Public connection and
+not download, or download and not open.
+
 Everything a capture retains is counted for as long as it lives, at what
 the allocator takes for it. Its lists are allocated at the length they
 are counted for and never grow, and nothing it holds shares memory that
@@ -3152,6 +3310,19 @@ a page of such a read is charged at most about 35 MB while it is built
 from the limits, and builds a tab of the parts that are charged most for
 their size to check the charges against the heap.
 
+Public readers hold at most 256 MiB of the budget, their captures and
+the frames their snapshots keep together, so at least 768 MiB, about 805
+MB, stays for Private readers and agents. A Private capture larger than
+that needs a tab near several limits at once. It waits, or is refused as
+`unavailable`, while Public readers hold their whole share, and gets its
+capture when they let go. Public captures are bounded by the share
+together and each by the limit of 192 MiB. A tab of 500,000 text cells
+of 100 ASCII characters over 50,000
+rows, the cell and text limits at once, takes about 112.5 MiB as a CSV
+download, so two such downloads fit the share together while the cache
+holds little, and a third is refused as `unavailable` until one of them
+ends.
+
 Counting a capture's own list also takes the sorted format indices of its
 cells, 4 bytes each, which are counted while the capture is built and
 given back then. The map that finds the formulas a capture already keeps
@@ -3171,10 +3342,12 @@ their text):
   connection, which has its own bound, or the HTTP response of a History
   read, which is written frame by frame and never built as a whole.
 - A frame that is kept for the snapshot cache is reserved first, in the
-  cache's 64 MiB and in the capture budget, and stays charged to the
-  capture budget until the cache has dropped it and every connection that
-  sends it has finished. When either has no room the snapshot is sent
-  without being kept.
+  cache's 64 MiB, in the capture budget and, for a Public snapshot, in
+  the Public share. It stays charged to the budget and the share until
+  the cache has dropped it and every connection that sends it has
+  finished. When one of them has no room the snapshot is sent without
+  being kept. A refusal kept in the cache has no frames, charges nothing
+  and, when it is dropped, wakes no waiting watch.
 - The capture stays charged until its last frame was handed on.
 
 When the budget is full, an agent and a CSV download get `unavailable`
@@ -3183,7 +3356,11 @@ which gets `status {calculating: true}`. The server tries the watch again
 when a capture gives bytes back, and after one to two seconds in any case.
 When it succeeds the connection gets `status {calculating: false}` and the
 snapshot under the generation of the watch. A newer `watch` replaces a
-pending one.
+pending one. A Public CSV download also gets `unavailable` when the
+Public share is full, and a Public `watch` also stays pending then. A
+Public capture that alone needs more than the limit is not pending: its
+watch gets `tab_refused`, the connection forgets the watch, and it is not
+tried again (section 12.2).
 
 The notebook uses scratch spill files because a retained notebook read can
 exceed 1 GiB. A sheet read cannot exceed the sheet limits, so captures stay
@@ -3205,6 +3382,88 @@ field buffer. The download never builds a row or the file in memory
 download and of a History tab has 15 seconds, so a client that stops
 reading ends its response, and the capture that response holds, after
 that time.
+
+A Public CSV download must also keep a pace. Its first write, the byte
+order mark, starts its clock. The deadline of each write is the earlier of
+15 seconds after the write starts and 30 seconds after the first write
+plus the time that the bytes written so far, this write's included, take
+at 64 KiB a second (`publicCSVPace`, which tests replace). The time of
+the bytes is their number times one second divided by the rate, in
+`time.Duration` and in that order, which stays inside 64 bits up to about
+9.2 GB written, far above the most a Public download writes (below). A
+reader that is slower on average ends the response at the first write
+past the deadline, and the capture goes back to the budget and the
+share. A Public download therefore holds its capture for at most 30
+seconds after its first write plus the time its bytes take at 64 KiB a
+second. For example, the tab of 500,000 text cells above writes about
+50.5 MB of CSV, so its Public download holds its capture for at most
+about 13.3 minutes. Without the pace, a reader that takes 64 KiB every
+15 seconds would hold it for about 3.2 hours. A Private download and a
+History tab keep only the 15 seconds a write.
+
+The capture limit does not bound the bytes of a download. A blank cell
+of the used range writes a separator that the capture does not count,
+and a field writes each quotation mark of its text twice. Beside its
+separator, a field writes no more than the capture counts for its cell,
+120 bytes for its place and at least the bytes of its text, and one more
+byte for each quotation mark. A Public download within the limit
+therefore writes at most the byte order mark, 703 bytes of separators
+for each of 100,000 rows of 702 columns (70,300,000 bytes), the
+201,326,592 bytes of the limit, and one byte for each of the 100,000,000
+characters of typed and calculated text that rule 9 allows. That is
+371,626,595 bytes, about 372 MB. At 64 KiB a second after the 30
+seconds, the longest that one Public download can hold its capture is
+about 95 minutes.
+
+Both deadlines reach the connection through `http.ResponseController`,
+which passes the host's response writers on the way: `usageWriter`,
+`privateLinkWriter` and the `statusWriter` of the metrics each unwrap to
+the writer they wrap. A listener whose connections do not apply write
+deadlines gives a download neither the 15 seconds nor the pace. Such a
+download still ends when its request is cancelled.
+
+A Public snapshot has no pace of its own. Only the deadline that `wsconn`
+gives each frame (section 12.3) bounds how long it holds its capture. A
+snapshot holds its capture until its last frame is in the send queue,
+and the connection takes at most 10 seconds for each frame before that
+one. That is a pace only for full frames. A reader that takes a frame of
+512 KiB in 10 seconds reads 51.2 KiB a second, near the pace of a Public
+download, but a frame of 2,000 short rows, or a frame that large cells
+leave part empty, has the same 10 seconds.
+
+A frame ends at 2,000 rows, or before a cell that would take it past
+512 KiB. When the cells are small next to a frame, a tab of R rows whose
+frames hold B bytes therefore takes at most about R / 2,000 + B / 512
+KiB frames. For example, the tab of 500,000 text cells is about 58 MB of
+frames, 111 full frames, and holds its capture for at most about 19 to
+23 minutes. A tab of 100,000 short rows takes at least 50 frames, so a
+reader that takes 10 seconds a frame holds its capture for about 8
+minutes.
+
+The frames of a tab can be many times its capture, so the capture limit
+does not bound them. JSON writes a control character as six bytes where
+the capture and CSV count one, and a text cell whose text starts with
+`=` carries its text twice, as its value and as the text to edit. Take a
+tab of 1,525 text cells, each `=` and 32,766 control characters, and
+1,525 formulas whose results are 32,767 control characters each, the two
+kinds in turn. It holds about the 50,000,000 characters of typed text
+and the 50,000,000 characters of calculated text that rule 9 allows. Its
+capture is about 100 MB and its frames about 899 MB. A text cell takes
+about 393 KB of a frame and a formula about 197 KB, so no two cells
+share a frame, and its snapshot takes about 3,052 frames. A reader that
+takes 10 seconds a frame, about 29 KB a second, holds that capture for
+about 8.5 hours. Cells of other kinds beside these can add frames. A
+pace for Public snapshots would bound this hold as the pace bounds a
+download, and it is not built (section 23).
+
+The share bounds what all such readers hold together. A few slow
+downloads, or a few slow readers of large tabs that the snapshot cache
+does not hold when they ask, can still hold most of it for as long as
+they go on (rule 56). Each such reader takes a capture of its own. The
+cache does not hold a tab after a change of its sheet, before the
+connection that captured it first has queued its last frame, or when
+its frames do not fit in what is left of the cache's 64 MiB (section
+12.3).
 
 One page of a capture is built at a time. Requests that repeat a cursor
 take turns, so together they use the capture's one field buffer and build
@@ -4052,7 +4311,7 @@ until the next one succeeds.
 | `GET /` | Embedded shell. The open tab is the fragment `#/<tab id>`. | Reader |
 | `GET /_sheet/app/<version>/<file>` | Embedded modules, styles and `functions.json` | Reader |
 | `GET /_sheet/ws` | Upgrade and stream | Reader. Actions and presence are Private only. |
-| `GET /_sheet/csv?tab=<id>` | CSV download of one tab | Reader |
+| `GET /_sheet/csv?tab=<id>` | CSV download of one tab | Reader. On a Public route, within the Public share and pace of section 13. |
 | `GET /_sheet/api/revisions` | History list with tab summaries | Private |
 | `GET /_sheet/api/revisions/<n>`, `/tabs/<id>` and `/tabs/<id>/cell` | Revision tab list, tab frames and the typed content of one cell | Private |
 | `POST /_sheet/api/recover`, `/pin`, `/rollback` | Tab recovery, pin, rollback | Private |
@@ -4070,7 +4329,9 @@ pins no revision (rule 54).
 A Public connection is admitted under the current Public route epoch and
 gets a snapshot of a sequence that is current at or after its admission,
 never older content (section 12.2). The Public projection is an allow-list: tab list, snapshot frames, deltas
-without `from`, `peek` answers, the calculation date and CSV (rule 56). It
+without `from`, `peek` answers, the calculation date and CSV (rule 56),
+and `tab_refused` for a tab whose capture needs more than the Public
+capture limit (section 12.2). It
 excludes session data, presence, overwrite notices, agent notes, receipts
 and every History route. The style list of a Public snapshot holds only
 formats that cells use when the Public epoch gets its first snapshot and
@@ -4242,10 +4503,10 @@ send one. The CLI always does, also when the file holds an empty one.
 | Category | When |
 |---|---|
 | `not_sheet` (new) | A sheet tool is called on a flat of another type. |
-| `sheet_capacity` (new) | A stored limit of section 11 with its `limit` name, or `reason: "disk_quota"`. |
+| `sheet_capacity` (new) | A stored limit of section 11 with its `limit` name, or `reason: "disk_quota"`. On a Public route only, the browser's CSV download is also refused with `limit: "public_capture"` and `retry: false` when its capture alone needs more than the Public capture limit of 192 MiB (section 13), and a Public connection gets the same fields in `tab_refused`. No agent tool returns that limit. |
 | `conflict` | `state_required`, `state_unknown`, `state_too_old`, `rolled_back`, `tab_changed`, `structure_changed`, `guard`, `read_expired`, `op_id_reuse`. The agent reads again and resends. |
 | `invalid` | Malformed call, unknown operation or field, a field twice, bad address, bad tab name, a value of the wrong JSON type. The reason names the field at fault, such as `at`, `count` or `frozen_rows`: the field of the operation or of the call, `cell` for what is wrong inside a cell of `rows`, `field` for a field that belongs to no operation or to no call, `op` for an unknown operation, and `json` for bytes that are no JSON. A count that passes a stored limit is `sheet_capacity`, not `invalid`: an insert of more rows than a tab holds, or a copy from or to more cells than a sheet holds. Also a Draft, version, preview or deployment tool called on a sheet (`ErrSheetUnversioned`), with a message that names the sheet and revision tools (rule 45). |
-| `unavailable` | Marked `retry: true`, with one exception under `revision`. Reasons that pass, so that the same call sent again after a moment goes through: `calculating`, while the sheet loads or recalculates without an edit (section 10.5); `measurement`, while the flat's disk use is measured; `stopped`, for an instance that is stopping, after which the host opens a new one for a later call (section 3.2); `writer_backpressure` and `outbox_backpressure`, while other writes are queued or wait for their import; `capture_budget`, while reads hold the capture budget of section 13; and `undo_scratch`, when a write could not read the stamps of a cleared cell from the host's scratch storage (Appendix B, engine item 19). That one passes when the storage answers again, and at the latest when the host gives the store up after eight errors in a row. `ids_exhausted` passes too when a write found no free style id: the next tick, a few seconds later, frees the ids that states gave back (section 4.4). Faults, which sending again does not clear while their cause lasts: `load`, when the instance could not read or calculate the stored sheet, which it answers until the host opens the sheet again, and when `sheet.db` comes from an unreleased development build (section 5); `storage` and `commit`, when `sheet.db` could not be read or written; `revision`, when a retained revision could not be read or calculated, with `retry: false` when the calculation of a rollback's target failed; `ids_exhausted` when a tab, row or column counter is used up (section 4.1); and `sheet_unavailable`, which the host answers when it has no reason from the sheet. Then the sheet is not running or could not be opened, or the host could not measure its disk use or read a revision, and the error text says which. |
+| `unavailable` | Marked `retry: true`, with one exception under `revision`. Reasons that pass, so that the same call sent again after a moment goes through: `calculating`, while the sheet loads or recalculates without an edit (section 10.5); `measurement`, while the flat's disk use is measured; `stopped`, for an instance that is stopping, after which the host opens a new one for a later call (section 3.2); `writer_backpressure` and `outbox_backpressure`, while other writes are queued or wait for their import; `capture_budget`, while reads hold the capture budget of section 13, or, for a Public CSV download, while other Public readers hold the Public share; and `undo_scratch`, when a write could not read the stamps of a cleared cell from the host's scratch storage (Appendix B, engine item 19). That one passes when the storage answers again, and at the latest when the host gives the store up after eight errors in a row. `ids_exhausted` passes too when a write found no free style id: the next tick, a few seconds later, frees the ids that states gave back (section 4.4). Faults, which sending again does not clear while their cause lasts: `load`, when the instance could not read or calculate the stored sheet, which it answers until the host opens the sheet again, and when `sheet.db` comes from an unreleased development build (section 5); `storage` and `commit`, when `sheet.db` could not be read or written; `revision`, when a retained revision could not be read or calculated, with `retry: false` when the calculation of a rollback's target failed; `ids_exhausted` when a tab, row or column counter is used up (section 4.1); and `sheet_unavailable`, which the host answers when it has no reason from the sheet. Then the sheet is not running or could not be opened, or the host could not measure its disk use or read a revision, and the error text says which. |
 | `not_found`, `forbidden`, `no_revisions` | Existing meanings. A read that names a tab the sheet does not have is `not_found` with reason `tab`; a write that names one is `conflict` with reason `tab_changed`. |
 
 The management API maps `sheet_capacity` to 422, `invalid` to 400,
@@ -4264,6 +4525,15 @@ the request and is left out when none is declared; the decoder leaves it
 out the same way for arguments longer than that, which it does not read. A
 host error without a sheet refusal is `unavailable` with reason
 `sheet_unavailable` and `retry: true` through the API and through MCP.
+A read of a retained revision and the History routes give any other host
+error its own category, `not_found`, `sheet_capacity`, `conflict` or
+`invalid`, with no reason, because no reason of this section names its
+cause. The `detail` of a host error is the host's message without the
+words of its category in front, such as `unavailable on this host:`. The
+`error` text of a refusal names its category once, then the reason and
+the detail, such as `conflict:op_id_reuse`,
+`unavailable:sheet_unavailable:sheet budget is not running` or
+`not_found:revision: not found`.
 
 ### 18.4 Revision tools, API and CLI
 
@@ -4422,6 +4692,17 @@ into one text: a snapshot comes in frames inside the server limit, a delta
 in parts that are each a JSON value (section 12), and a History tab in
 lines of one frame each (section 16.4). Lists from the wire are added to
 the client's own one item at a time, never as the arguments of one call.
+
+A Public page stops for good after a `fatal` frame, or after its connection
+closed three times in a row. It then covers the grid with a notice that the
+sheet is no longer available there, and keeps nothing of the sheet. It
+drops the tab list and the open tab, and draws the grid again with no tab,
+which removes the grid's labels. It empties the formula bar and the label
+of the selection totals, closes Find and any menu, forgets the last copy,
+and empties the live regions `#announce-cell` and `#announce-find`. Find
+cannot open while no tab is open. Focus moves to the notice's Try again
+button, which reloads the page. The system clipboard belongs to the person
+and keeps what they copied.
 
 ### 19.3 Grid
 
@@ -4731,6 +5012,73 @@ boundary (section 17).
 The export button and its notice name a CSV file of the tab (rule 60).
 They no longer say that the file holds shown values.
 
+A Public page that gets `tab_refused` marks that tab and does not ask for
+it again by itself: not when a head is late (`HEAD_WAIT`), not after a
+`resync`, not after it connects again and not when the tab on screen is
+deleted. The tab the page wants is
+never a marked one. When the tab asked for, the tab on screen and the
+first tab of the list are each marked or absent, the page wants no tab,
+opens no other tab by itself and waits for no head. A click on a marked
+tab clears the mark and asks for it once. The host can also send a
+marked tab without a click. After a `resync` over the deletion of the
+tab on screen, or for a watch of a tab deleted before the host took it,
+its snapshot is of the first tab (sections 12.2 and 12.3). After it
+refuses a new snapshot of the tab it watches, it goes on watching that
+tab (section 12.2), and a later `resync` sends it (section 12.3). In
+each case the tab can be under the limit again by then. The head of a
+marked tab clears the mark,
+as a click does. The page passes over a head of an older generation
+than the refusal, so a head it takes was sent after the refusal, and
+the host sends no head of a tab it refuses. A marked tab is therefore
+never on screen, and after a new connection, a late head or a refusal
+the page asks for the tab on screen as for any other. After a refusal
+the page keeps
+the tab on screen, and a notice says that the tab the person asked for
+is too large to open on a public page. The tab on screen can be behind:
+still loading, or left behind by a `resync`. The rest of its snapshot is
+then of an older generation than the refused watch and the page passes
+over it, or the host leaves that snapshot out for the refused watch. It
+is behind too when another watch went out between its head and the
+refused one. The host goes on watching the tab of the last snapshot it
+started, which can be the other tab, whose snapshot the page passed
+over, and then sends no change of the tab on screen. The page cannot
+tell which tab the host watches, so it counts a whole tab on screen as
+behind unless the refused watch came right after its head, or right
+after an earlier refused watch that kept it. The page asks for a tab on
+screen that is behind again at once, as when the tab asked for is
+deleted, and that tab is whole and current again without a click. A
+whole tab on screen that the page asks for again this way takes no
+change from the refusal until the head of its new snapshot arrives, and
+that head can wait for a start (section 12.3) or for room in the Public
+share (section 13). With
+nothing on screen, as when
+the address names a refused tab, the page opens the first tab of the
+list, as on a first load, with the same notice. Only when that first
+tab is refused too does a panel in place of the grid say so and ask the
+person to choose another tab, and the tab bar stays. When a delta or a
+`resync` changes the tab list while the panel shows, and the page now
+wants a tab, as when the refused first tab is deleted or another tab
+moves in front of it, the page opens that tab at once, as on a first
+load. It never shows an empty grid with neither a tab nor the panel.
+The refused tab can
+also be the one on screen, after a `resync` or a new connection, once
+that tab has grown past the limit. The page then removes it from the
+screen, since the connection no longer watches it, and goes on as with
+nothing on screen. It opens the first tab of the list with a notice that
+names the removed tab or, when the first tab is marked, shows the
+panel. The CSV button
+is off while no tab is on screen. While a Public watch is pending, the
+banner says that the host is busy or the sheet is calculating and that
+the tab shows when it is ready; the Private banner speaks of editing,
+which a Public page cannot do. The page cannot read the answer to a
+download, so it cannot tell a busy host (503) from a tab too large for a
+Public download (422). On a Public page the download notice therefore
+says that the download may fail when the host is busy or the tab is too
+large for a public page, and does not say that a second try helps.
+When the page stops for good (section 19.2) it also forgets the marks,
+removes the panel and dismisses every notice, since a notice can name a
+tab.
+
 ## 20. Changes elsewhere in Flats
 
 Every path below was checked at the base commit. A sheet is a new content
@@ -5016,7 +5364,13 @@ empty and says so. Fault injection covers a failed
 commit (memory is reverted and matches the database), a `sheet.db` behind
 the import cursor, with and without a `-wal` and with an open edit group in
 it, a missing blob during rollback and interrupted rename and deletion
-journals. For a store behind the cursor without a `-wal`, the test checks
+journals. The hooks a test sets on an instance are atomic pointers: the
+step, commit fault and deadline hooks of the writer, and the fault and
+mark-count hooks of its undo scratch storage. A test sets and clears them
+from any goroutine while the writer and its maintenance tick run. A test
+option shortens the tick to a millisecond, and a race test sets every hook
+while ticks and a person's actions read them. For a store behind the
+cursor without a `-wal`, the test checks
 the `restore` event at a host start and the `unavailable` refusal when an
 unloaded sheet opens again. For a store behind the cursor, with a `-wal`
 shorter than the long-log bound of `closeDB` and with one longer, the
@@ -5034,7 +5388,12 @@ leaves no file other than `sheet.db`, a `-wal` and a `-shm`; and in every
 case `sheet.db`, and a `-wal` that was there, keep their bytes. A run with a test hook that makes
 `keepLogOnClose` fail checks that the rows stay the same, that the
 instance holds no handle, and that the host log has the `sheet close`
-warning. A backup test copies a running host while a session holds
+warning. A test reads the module information of the test binary and fails
+when the versions of `modernc.org/sqlite` and `modernc.org/libc` are not
+the ones `auditedSQLiteDriver` names, or either is replaced. Another
+makes the version check fail and checks that `keepLogOnClose` returns
+its error without calling SQLite, and that the close then goes on as
+when the fields are missing. A backup test copies a running host while a session holds
 an open edit group of people's actions, and checks that the restored sheet
 holds every acknowledged action and that the group later closes as one
 revision.
@@ -5045,6 +5404,55 @@ on a Public connection. They check that Public frames hold only the
 allow-list, that a Public reader gets nothing older than its admission
 (C-01), and that route withdrawal closes sockets and CSV responses at once.
 A quota refusal must reach no other connection.
+
+The tests of the Public share run one at a time. Each measures the
+capture of its tab with the share lifted and sets the share to the cache
+limit plus that size, holds part of the share by charging it directly,
+so that no reader has to stall, and compares the budget and the share
+with what they were before it. With part of the share held, a Public
+download is `unavailable` with reason `capture_budget` and a Public
+watch is pending, while a Private download and a Private watch of the
+same tab go through. With a Public capture limit below the tab's
+capture, a Public download gets 422 with `limit: "public_capture"`, a
+Public watch gets `tab_refused` and keeps its connection and its deltas,
+and a second watch or download of the tab at the same sequence is
+refused from the cache without a capture or a start. With a Public entry
+in the cache, a watch of a tab whose capture is just under the limit
+gets its head without an edit, and one just over it gets `tab_refused`
+at once. A cached entry raises the share while the cache holds it. An
+entry that a Public client which never reads still sends keeps the share
+raised after an edit has dropped it from the cache, until that client
+closes, and then the share is back where it was. A frame that finds no
+room in the share is not kept, and the budget, the cache and the share
+are as they were. A pending watch whose tab is then refused, from a
+capture or from the cache, gets one `status {calculating: false}` and
+one `tab_refused`, and its connection arms no retry after that; the test
+replaces the retry timer and sends a `peek` behind the refusal, so that
+it knows the pump went round. The pace is checked on the deadlines that
+`cancelWriter` sets, with an injected clock and a recording writer. A
+download through the instance into a recording writer gets the deadlines
+of the pace on a Public route and the whole write wait on a Private one.
+A core test downloads a tab of a Public sheet through the flat's route
+and checks only that the deadlines reach the connection's writer through
+the host's response writers. One socket test checks only that a
+Public download whose reader stops ends well before the write wait. Its
+tab is 100 cells of 32,767 four-byte characters, about 13.1 MB of CSV.
+Its client caps its receive buffer before it connects and the test
+server caps its send buffer, so the download stalls whatever the
+machine's buffer sizes. Once the download has ended the client reads
+what the server wrote, which must be less than the file.
+On a macOS loopback a stalled reader let the server write about 575 KiB
+with a capped receive buffer and 1.25 MiB with the default one before
+the writes waited. Before the pace, with the write wait set to 60
+seconds, such a download ended only after those 60 seconds. With the
+start clock stepped and the pump held at a probe, a watch that the
+snapshot cache answers takes no Public start, a Public connection's
+fifth watch at one instant waits while another connection's cached
+watches go on, and of five queued watches only the last gets a snapshot,
+on both access classes. Two `import_csv` calls of 8 MiB, one of commas
+and one of line ends, are each refused with `call_cells` and the count
+of every field, and each allocates less than a fixed bound, which is
+checked outside the race detector.
 
 ### 22.4 Success criteria
 
@@ -5121,6 +5529,8 @@ list lacks.
 | The client holds a whole tab. | A tab at the cell limit may not load on a phone. | Measure. Section 25, question 4. |
 | Sticky frozen cells and recycled rows scroll poorly in Safari. | The scrolling criterion fails. | Fall back to four panes with `aria-owns`, decided in the unit C spike. |
 | A formula editor holds structural deltas back. | That person sees other people's inserts, deletes and sorts up to 500 ms plus one round trip late while typing a formula. | The hold ends with the exchange, and a commit is correct either way, because the server adjusts from the base. |
+| Public readers that read slowly hold the Public share. | Other Public viewers of every sheet on the host wait for tabs and get `unavailable` for downloads, for as long as a few slow downloads, or a few slow WebSocket readers of large tabs that the snapshot cache does not hold when they ask, go on (rule 56). A Private capture of more than 768 MiB waits with them. A tab between 192 and 256 MiB is refused on a Public route although it would fit an empty share. One download holds its capture for at most about 95 minutes, and one snapshot for up to 10 seconds a frame, about 8.5 hours for a tab of control characters at the text limits (section 13). | The share bounds what Public readers hold. The pace bounds how long a download holds its capture. Only the frame deadline bounds a snapshot, and it is a pace only for full frames. The refusal cache stops repeated captures of a tab that is too large. A pace for Public snapshots, a count of downloads per sheet, an answer to `HEAD` without a capture and a start rate for Public downloads are left for later. |
+| A few Public connections take every start of a sheet. | Four Public connections that watch uncached tabs at their rate take the eight starts a second of a sheet, and the other Public viewers of that sheet wait for a start. | The cache answers watches of an unchanged tab without a start. A fair share of starts between connections is left for later. |
 
 ## 24. Questions for the product spec
 
@@ -5249,6 +5659,13 @@ S -> C rows     {generation, tab, part: integer, rows: [[row, CellOut[]], ...]}
 S -> C tab_done {generation, tab, parts: integer}
                  in tab_head, tab_more, rows and tab_done, generation is an integer of
                  at least 0 and tab an id
+S -> C tab_refused {generation, tab, code: "sheet_capacity",
+                 limit: "public_capture", max: integer}
+                 Public connections only: in place of the snapshot of the watch or
+                 resync of that generation, for a tab whose capture alone needs more
+                 than max bytes, the Public share less the snapshot cache; the
+                 connection stays open and
+                 forgets a pending watch the frame settles
 S -> C delta    {seq: decimal, from?: {session_id, n: decimal}, date?: string,
                  tabs?: TabInfo[], struct?: StructEdit[],
                  widths?: [[col, width: integer], ...],
@@ -5708,7 +6125,13 @@ Engine:
     ms a call waits for a sheet that calculates (section 10.5) have no
     injected clock in production code. The tests step the first through
     two package variables, hold the second by taking the slots, and
-    measure the third against a bound with room for a busy machine.
+    measure the third against a bound with room for a busy machine. The
+    watch rate of a Public connection (section 12.3) reads the same two
+    variables, so the same tests step it. The Public share and the pace
+    of a Public download (section 13) are atomic package variables, which
+    tests replace and restore, and the clock of the pace is a field of the
+    writer. The wait before a pending watch is tried again is a package
+    function, which tests replace.
 
     The scripts and manual protocols section 22.4 names
     (`scripts/sheet-perf/*`, `scripts/sheet-e2e/*`,
@@ -6163,6 +6586,11 @@ Engine:
     waits for room, and during a `resync` and its snapshot. The connection
     ends without a `fatal` frame, and the client reconnects by the resume
     and snapshot rules of section 12.5.
+28. Sections 12.2 and 13, the Public share: earlier text of section 12.2
+    said that every tab the limits allow loads on a Public connection as
+    well as on a Private one. Since the share, a tab whose capture alone
+    needs more than 192 MiB, the share less the snapshot cache, does not
+    load on a Public connection, and rule 56 states that.
 
 Host:
 
