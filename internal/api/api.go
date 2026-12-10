@@ -82,6 +82,9 @@ type ConsoleDomainAdmin interface {
 type Server struct {
 	Svc    *core.Service
 	System System
+	// LocalCredential is the local credential that the host wrote at its start (docs/spec/built-in-auth.md, rule 48).
+	// The host commands take it and no other credential; empty takes none.
+	LocalCredential string
 }
 
 // Handler returns the API mux (mount at /).
@@ -198,6 +201,15 @@ func (s *Server) Handler() http.Handler {
 			h("POST /flats/{slug}/sheet", s.updateSheet)
 			h("PUT /flats/{slug}/signin/secret", s.putSignInSecret)
 			h("DELETE /flats/{slug}/signin/secret", s.deleteSignInSecret)
+			h("GET /auth", s.hostCommand(s.authStatus))
+			h("PUT /auth/oidc", s.hostCommand(s.setOIDC))
+			h("PATCH /auth/oidc", s.hostCommand(s.changeOIDCAllow))
+			h("DELETE /auth/oidc", s.hostCommand(s.oidcOff))
+			h("PUT /auth/oidc/secret", s.hostCommand(s.setOIDCSecret))
+			h("DELETE /auth/oidc/secret", s.hostCommand(s.deleteOIDCSecret))
+			h("GET /tokens", s.hostCommand(s.listTokens))
+			h("POST /tokens", s.hostCommand(s.createToken))
+			h("DELETE /tokens/{name}", s.hostCommand(s.revokeToken))
 		}
 	}
 	return mux
@@ -305,6 +317,8 @@ func statusOf(err error) int {
 		return http.StatusPreconditionFailed
 	case errors.Is(err, core.ErrInvalid), errors.Is(err, slug.ErrInvalid):
 		return http.StatusBadRequest
+	case errors.Is(err, core.ErrUnauthenticated):
+		return http.StatusUnauthorized
 	case errors.Is(err, core.ErrForbidden), errors.Is(err, core.ErrAutopilotOff), errors.Is(err, core.ErrAutopilotNotAllowed):
 		return http.StatusForbidden
 	case errors.Is(err, core.ErrConflict), errors.Is(err, core.ErrNotDeployed), errors.Is(err, core.ErrUnavailable),

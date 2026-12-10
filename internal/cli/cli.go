@@ -63,9 +63,9 @@ var ConfigUsage = "config <subcommand> [args]"
 // configPath and dataDir select the defaults.
 var EnsureConfig func(ctx context.Context, configPath, dataDir string, serveArgs []string, out io.Writer) (string, string, error)
 
-// hooks lists every hook above with a pointer to it. A flats binary wires
-// all of them in init (internal/clihooks), and the tests of both entry points
-// check Unwired.
+// hooks lists every hook above, and DataDir of auth.go, with a pointer to it.
+// A flats binary wires all of them in init (internal/clihooks), and the tests
+// of both entry points check Unwired.
 var hooks = []struct {
 	name string
 	ptr  any
@@ -78,6 +78,7 @@ var hooks = []struct {
 	{"Backup", &Backup},
 	{"Audit", &Audit},
 	{"EnsureConfig", &EnsureConfig},
+	{"DataDir", &DataDir},
 }
 
 // Unwired names the hooks that are still nil. A command whose hook is nil
@@ -176,6 +177,8 @@ func init() {
 		{"network", "manage server HTTP(S) origin permissions", "network ls <slug>\n       flats network set <slug> <origin>...\n       flats network clear <slug>", (*app).network},
 		{"secret", "manage server-flat secrets", "secret set <slug> <NAME> [--origin URL --header NAME]   (value from stdin; with --origin and --header the host sends the value as that header of each fetch to that https origin, and it is not in env)\n       flats secret rm <slug> <NAME>\n       flats secret ls <slug>\n       flats secret backup-key [--out path] [--password-file path] [--config path | --data dir]\n       flats secret restore-key [--from path] [--password-file path] [--config path | --data dir]\n       flats secret rotate-key [--out file] [--password-file path] [--yes] [--config path | --data dir]\n       flats secret reset [--yes] [--config path | --data dir]", (*app).secret},
 		{"signin", "manage the Portal sign-in of a flat (it protects the Portal URL only)", "signin show <slug> [--json]\n       flats signin set <slug> oidc --issuer URL --client-id ID --allow ENTRY [--allow ENTRY ...] [--reason TEXT]\n       flats signin set <slug> credential --allow SUBJECT [--allow SUBJECT ...] [--reason TEXT]\n       flats signin off <slug> [--reason TEXT]\n       flats signin secret set <slug> --issuer URL --client-id ID   (value from stdin)\n       flats signin secret rm <slug>\n       flats signin revoke <slug>", (*app).signin},
+		{"auth", "set up console sign-in on the host (stored; nothing checks it yet)", "auth status [--json]\n       flats auth oidc set --issuer URL --client-id ID --allow ENTRY [--allow ENTRY ...]\n       flats auth oidc allow add ENTRY [ENTRY ...]\n       flats auth oidc allow rm ENTRY [ENTRY ...]\n       flats auth oidc off\n       flats auth oidc secret set --issuer URL --client-id ID   (value from stdin)\n       flats auth oidc secret rm\n       each form also takes [--config path | --data dir] and works only on the host", (*app).auth},
+		{"token", "make, list and revoke client tokens on the host (stored; nothing checks them yet)", "token create NAME --scope agent|read [--expires DURATION|TIME] [--json]\n       flats token ls [--json]\n       flats token revoke NAME\n       each form also takes [--config path | --data dir] and works only on the host", (*app).token},
 		{"approvals", "list approval requests, or wait for one to be decided", "approvals [--status pending|approved|rejected|failed]\n       flats approvals wait <id> [--timeout seconds]", (*app).approvals},
 		{"status", "show server and service status", "status", (*app).status},
 		{"install", "run `flats serve` at login (launchd/systemd/scheduled task)", "install [--config path] [--data dir] [--executable path] [-- legacy serve flags...]", (*app).install},
@@ -232,6 +235,8 @@ var commandAbout = map[string]string{
 		"standalone skill file is current. The check changes nothing. `flats update` replaces a CLI that\n" +
 		"the check reports as incompatible.",
 	"signin": signInAbout,
+	"auth":   authAbout,
+	"token":  tokenAbout,
 }
 
 // printCommandHelp prints the usage line, then the synopsis and the longer
@@ -421,6 +426,9 @@ func printAPIError(w io.Writer, e *apiError) {
 	printProblems(w, e.Body.Problems)
 	if h := e.Body.Health; h != nil {
 		printHealth(w, *h)
+	}
+	if e.Hint != "" {
+		fmt.Fprintln(w, e.Hint)
 	}
 }
 

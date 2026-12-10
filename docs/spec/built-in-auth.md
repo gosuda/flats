@@ -1,6 +1,12 @@
 # Built-in authentication
 
-Status: planned. Nothing of this spec is implemented. The current behavior is under [Current state](#current-state).
+Status: partly implemented. The first pull request of the [Delivery](#delivery) is in: schema 31 (rule 77); the
+sign-in setting and its client secret as stored data (rules 12 to 15, and rule 17 without the end of sessions); the
+forms of rule 16 except `loopback`, `sessions revoke` and `link`; client tokens as stored data with their commands
+(rules 34 to 38, and the columns of rule 44); the local credential (rules 48 to 53); the routes under `/api/auth` and
+`/api/tokens`, which answer only a loopback request (the test of rule 1) with the local credential (rules 49, 66 and
+67); and the audit kinds of rule 73 for them. Nothing checks a session or a client token yet, and every other request
+works as [Current state](#current-state) describes the host before this spec.
 
 ## Summary
 
@@ -84,7 +90,7 @@ The request is issue #139 (step 10 of #237). The operator decided its five desig
 In scope: who needs which credential on which route (the access matrix), the sign-in setting and its host commands,
 console sign-in and operator sessions, client tokens, the local credential of the CLI, console links for a strict
 loopback, the strict loopback setting, the records of approvals and Autopilot decisions, the upgrade, the audit kinds,
-the webhook event, the CLI and MCP relay as token clients, the discovery documents, a liveness route, schema 30, and the
+the webhook event, the CLI and MCP relay as token clients, the discovery documents, a liveness route, schema 31, and the
 docs.
 
 Out of scope:
@@ -166,7 +172,7 @@ The author of this spec decided these points, and each can change in review:
 - **An approval records the token that requested it.** Autopilot can then refuse a token that decides its own request.
 - **One new webhook type, `access.changed`.** The operator learns of a new token or a change of who can sign in without
   reading the audit log.
-- **The OIDC client secret is an operator key** with the ID `console-oidc`. Schema 30 rebuilds `host_keys` for it, so
+- **The OIDC client secret is an operator key** with the ID `console-oidc`. Schema 31 rebuilds `host_keys` for it, so
   rotation, recovery, reset and backup checks treat it with no new code path.
 
 ## Terms
@@ -271,7 +277,8 @@ The author of this spec decided these points, and each can change in review:
     2). `flats help auth` names each form and says that every form works only on the host.
 17. Each change that the host stores raises the sequence by 1 and writes an audit row (rule 73). A change of the issuer
     or the client ID, and `oidc off`, end every session. Removing an entry ends every session that no entry matches any
-    more (rule 28). Adding an entry ends none.
+    more (rule 28). Adding an entry ends none. `oidc off` keeps no sequence, so the next `oidc set` starts it at 1, and
+    the `auth.oidc.off` row carries the number that the change would have given.
 18. After `oidc set`, the host fetches the discovery document of the issuer (rule 24) with a limit of 15 seconds and
     reports the result in the answer. A failure is a warning, and the host stores the setting anyway, because a provider
     can be down for a while. `flats auth status` shows the last check, its time and its error.
@@ -463,7 +470,7 @@ The author of this spec decided these points, and each can change in review:
 
 ## Approvals and Autopilot
 
-59. An approval records who requested it: schema 30 adds `requested_token_id` (the token's ID or null) and
+59. An approval records who requested it: schema 31 adds `requested_token_id` (the token's ID or null) and
     `requested_by` to `approvals`. `requested_by` is `token:<name>` for a token, `cli` for the local credential, the
     decider form of rule 60 for a console request, and empty for a request without a credential. A revoked token's name
     stays. A repeated request that returns an approval that is already open keeps its first requester.
@@ -599,11 +606,11 @@ elsewhere.
 
 ## Compatibility
 
-77. Schema 30 adds the tables `operator_signin` (at most one row, none while sign-in is off: issuer, client ID,
+77. Schema 31 adds the tables `operator_signin` (at most one row, none while sign-in is off: issuer, client ID,
     allowlist, sequence, secret binding, last check), `loopback_mode` (one row, `open` after the migration),
     `operator_sessions` and `client_tokens`, adds `requested_token_id` and `requested_by` to `approvals`, and rebuilds
     `host_keys` with `console-oidc` in its `CHECK`. The migration runs in the transaction of the version bump, after the
-    backup that every migration makes. An older release refuses a database of schema 30. The tests that name schema 29
+    backup that every migration makes. An older release refuses a database of schema 31. The tests that name schema 30
     as the latest change with it.
 78. `config.json` does not change and its schema stays 5. No key changes its default. The remote refusal is a breaking
     change of the release, and the release notes start with it and with the two commands that restore remote access.
@@ -766,7 +773,7 @@ domain, `http://` and `https://` external origin). No test needs the network.
 - Approvals: `requested_token_id` and `requested_by` for each surface; `decided_by` for each kind of session; an
   Autopilot decision by the requesting token is refused with `autopilot_self_decision`, and one by another token passes;
   a `read` token sees no Autopilot tool.
-- The upgrade: a database of schema 29 migrates with no session and no token; each remote answer of rule 63; loopback
+- The upgrade: a database of schema 30 migrates with no session and no token; each remote answer of rule 63; loopback
   unchanged; the start log line; `/healthz`; the discovery test of rule 65.
 - Audit and webhook: each row of rule 73 and each operation of rule 74 with its fields, and no secret value in any.
 - The CLI: `flats connect` with a token and the file mode; the saved token goes to no other origin (another `--url`,
@@ -787,7 +794,7 @@ domain, `http://` and `https://` external origin). No test needs the network.
 About five pull requests, each one reviewed and tested before the next, none of which makes remote access fail until the
 fourth:
 
-1. Storage and host commands: schema 30, the local credential, `flats auth` and `flats token`, the routes under
+1. Storage and host commands: schema 31, the local credential, `flats auth` and `flats token`, the routes under
    `/api/auth` and `/api/tokens`, the audit kinds. Nothing is enforced yet.
 2. Tokens in use: `Authorization` on `/api`, `/mcp` and `/metrics`, the scopes, the MCP read variant, the approval
    records and Autopilot's self-decision check, `flats connect`, `flats mcp` and `mcp-config`. The host checks a token

@@ -91,6 +91,8 @@ Out of scope:
    - `logs/`, `cache/`, `run/`, `runtime/`, `backups/` and `flats.lock`. `cache/`
      holds the scratch files of running notebooks and sheets
      (`cache/notebook-spills/`, `cache/sheet-undo/`), which are never in a copy;
+   - `cli.credential`, the local credential that the host writes again at each start, and its temporary file
+     `.cli.credential-*` ([built-in authentication](built-in-auth.md), rule 53);
    - the `-wal`, `-shm` and `-journal` file of each SQLite database, because the
      snapshot of rule 4 holds its commits;
    - below a flat's directory: `health-check/`, `restore-trial/` and the

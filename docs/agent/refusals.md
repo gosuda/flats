@@ -238,6 +238,15 @@ publication of a Draft and wait for approval first. For `update_document`, the
 document is not running: save it with `save_document`, which starts it at
 once.
 
+## unauthenticated
+
+The request did not send the credential that its route needs, or sent one that
+the host does not take: a malformed, unknown, expired or revoked one. The host
+commands under `/api/auth` and `/api/tokens` take only the local credential of
+the `flats` command on the host. Ask the operator to run the `flats auth` or
+`flats token` command on the host. Do not look for the credential or try
+another one.
+
 ## forbidden
 
 This surface may not perform the action, for example

@@ -67,6 +67,7 @@ var migrations = []migration{
 	{28, "fetch bindings of secrets", addFetchBindings},
 	{29, "portal sign-in", addSignIn},
 	{30, "sheet revision imports and tabs", addSheetRevisions},
+	{31, "built-in authentication", addOperatorAccess},
 }
 
 func latestVersion() int { return migrations[len(migrations)-1].version }
@@ -81,7 +82,7 @@ type Info struct {
 	Version int          `json:"version"` // PRAGMA user_version
 	Latest  int          `json:"latest"`  // newest schema this build supports
 	IsFlats bool         `json:"is_flats"`
-	HasData bool         `json:"has_data"`          // some table other than host_binding and Experiments settings has a row
+	HasData bool         `json:"has_data"`          // some table other than host_binding, Experiments settings and the loopback mode has a row
 	Binding *HostBinding `json:"binding,omitempty"` // nil when no host is bound
 }
 
@@ -139,8 +140,8 @@ func Inspect(path string) (Info, error) {
 		return info, fmt.Errorf("%w: no tables but schema version %d", ErrNotFlats, info.Version)
 	}
 	for _, t := range tables {
-		// Experiments settings always hold their row, even on an empty host.
-		if t == "host_binding" || t == "autopilot" || t == "public_instance" || info.HasData {
+		// Experiments settings and the loopback mode always hold their row, even on an empty host.
+		if t == "host_binding" || t == "autopilot" || t == "public_instance" || t == "loopback_mode" || info.HasData {
 			continue
 		}
 		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM "`+strings.ReplaceAll(t, `"`, `""`)+`")`).Scan(&info.HasData); err != nil {

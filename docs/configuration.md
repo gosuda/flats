@@ -45,6 +45,9 @@ the data directory is.
                               (beside the key when host.secret_key_path names it)
   secret.key.recovery         that key encrypted under a recovery password (optional)
   secret.key.recovery.id      the ID of the key in that copy
+  cli.credential              the local credential of the running host and its port,
+                              mode 0600: new at each start, removed at stop, never
+                              copied by flats backup; keep it as private as secret.key
   backups/                    flats.db copies taken before a schema migration
                               (newest 3) and the archived network-provider.json
   runtime/docs/               generated read-only docs app modules (recreated as needed)
@@ -185,7 +188,7 @@ calculation and undo memory, like the rest of the host's memory, are
 outside it, so the host can use more than 1 GiB in total.
 
 Operator keys (the Tailscale auth key, the NetBird setup key, a zrok token
-waiting to be used, and the URL and signing secret of the event webhook) are kept in `flats.db`, encrypted with `secret.key`; see
+waiting to be used, the URL and signing secret of the event webhook, and the client secret of console sign-in) are kept in `flats.db`, encrypted with `secret.key`; see
 [Operator keys](#operator-keys). `config.json` holds no key. It holds a path to
 the key file only when you set `host.secret_key_path`.
 
@@ -232,7 +235,7 @@ Required:
   setup key, and NetBird lists a new peer per name.
 
 `cloudflare-quick/` is optional: without it each public flat's quick tunnel
-gets a new random address. Logs, caches, sockets and the lock are rebuilt.
+gets a new random address. Logs, caches, sockets, the lock and `cli.credential` are rebuilt.
 
 To back up, run this on the machine of the data directory, with the host running
 or stopped:
@@ -869,6 +872,7 @@ events or API responses:
 | zrok account token | connects the zrok account | until connected; the zrok environment in `zrok-environment/` then holds it |
 | Webhook URL (`webhook-url`) | the address that the [event webhook](#event-webhook) posts to | until removed |
 | Webhook signing secret (`webhook-secret`) | signs every event of the webhook | until removed |
+| Console sign-in client secret (`console-oidc`) | the OIDC client secret of console sign-in, bound to an issuer and a client ID ([Built-in authentication](spec/built-in-auth.md), rule 15); this release stores it and does not use it yet | until removed with `flats auth oidc secret rm` or `flats auth oidc off` |
 
 Each value is sealed with AES-256-GCM under `secret.key`, with
 `"host-key\x00"` followed by the key's name as additional data, so a stored
@@ -904,6 +908,9 @@ A key reaches Flats in one of these ways:
   - The two keys of the [event webhook](#event-webhook), `webhook-url` and
     `webhook-secret`, have no console page and no start input. `flats key` is
     the only way to set, list and remove them.
+  - `flats key ls` lists `console-oidc`, and `flats key set` and `rm` refuse it:
+    `flats auth oidc secret set --issuer URL --client-id ID` and
+    `flats auth oidc secret rm` change it on the running host, with its binding.
 - **At start**, in this order of priority:
   1. the flags `--tailscale-authkey-file` (`--authkey-file` for a legacy
      service), `--zrok-token-file` and `--netbird-setup-key-file`, each naming
@@ -1666,8 +1673,9 @@ and the command refuse the file and say to move it away.
 
 Every change of a sealed value, every key backup, key restore, key rotation and reset, every change of the visibility
 of a flat that an approval applies, every change of the origin grants or of a provider permission of a flat that
-the console or `flats network set` makes, and every applied change of the Portal sign-in of a flat, access link of it
-and end of its sessions writes one event to the audit log in
+the console or `flats network set` makes, every applied change of the Portal sign-in of a flat, access link of it
+and end of its sessions, and every change of the console sign-in setting and every client token made or revoked with
+`flats auth` and `flats token` writes one event to the audit log in
 `flats.db` (the table `audit_events`, schema version 25). It is separate from the log of a flat, which Flats
 trims to `system.events_keep` events and removes with the flat. The audit log is append-only, is never trimmed,
 and the deletion or rename of a flat does not change it. The grants that a new flat starts with, and the Tailscale grant
@@ -1679,8 +1687,8 @@ its name.
 | --- | --- | --- |
 | `secret.set` | a flat secret is stored or replaced | `created`: true for a new name; `origin` and `header` for an injected secret; `use` (`signin`), `issuer` and `client_id` for the client secret of [Portal sign-in](networking.md#portal-sign-in) |
 | `secret.delete` | a secret is deleted, by `flats secret reset`, or with its flat | `approval`: the approval that deleted the flat, when there is one; `use` (`signin`) for the client secret of Portal sign-in |
-| `key.set` | an operator key value is stored or replaced | `replaced`; `from` (`flag`, `env` or `config`) for a start input or a migration |
-| `key.delete` | an operator key value is removed, or a waiting zrok token is used up | `reason`: `removed` or `connected` |
+| `key.set` | an operator key value is stored or replaced | `replaced`; `from` (`flag`, `env` or `config`) for a start input or a migration; `issuer` and `client_id`, the binding, for `console-oidc` |
+| `key.delete` | an operator key value is removed, or a waiting zrok token is used up | `reason`: `removed` or `connected`; `issuer` and `client_id` for `console-oidc` |
 | `key.backup` | `flats secret backup-key` wrote the recovery copy, or `flats secret rotate-key` wrote it again for the new key | `key_id`, and `out` when `--out` wrote a second copy |
 | `key.restore` | `flats secret restore-key` wrote the key | `key_id`, `out`, and how many sealed values the key `opened` of the `total` |
 | `key.reset` | `flats secret reset` deleted the stored values | how many `secrets` and `keys`; each value also has its own delete event |
@@ -1691,11 +1699,15 @@ its name.
 | `signin.set` | an approval applied a change of the Portal sign-in of a flat | `from` and `to`, each with `provider`, `issuer`, `client_id` and the `count` of entries; the `added` and the `removed` entries; the `approval`. Entries that do not fit into 4 KiB are cut, with `truncated` |
 | `signin.link` | the console issued an access link of Portal sign-in | `subject`, `host` and `expires_at`, never the link |
 | `signin.revoke` | the sessions and the access links of a flat ended: by `flats signin revoke` or the console, or because a rename or a deletion gave its Portal identity a new token secret | none for a revocation; `cause` (`rename` or `delete`) otherwise |
+| `auth.oidc.set` | `flats auth oidc set`, `allow add` or `allow rm` changed the console sign-in setting | `issuer`, `client_id`, the `count` of entries, the `added` and the `removed` entries, and the sequence `seq`. Entries that do not fit into 4 KiB are cut, with `truncated` |
+| `auth.oidc.off` | `flats auth oidc off` removed the setting | `seq` |
+| `token.create` | `flats token create` made a client token (the token is the name of the event) | `name`, `scope` and `expires_at` (`null` without an expiry), never the value |
+| `token.revoke` | `flats token revoke` removed a client token (the token is the name of the event) | `name` and `scope` |
 
 Each event has a time, the slug and the ID of the flat when it concerns one, the name of the secret or key, the
 channel (`via`) and the actor. The channel is `console`, `cli` (`flats secret set` or `rm`, `flats network set`,
 `flats signin secret set` or `rm`, `flats signin revoke` or `flats rename`, through the loopback
-API), `api` (a call of the loopback API without the CLI header, for `signin.revoke` only), `mcp` (for
+API, and `flats auth` and `flats token` with the local credential), `api` (a call of the loopback API without the CLI header, for `signin.revoke` only), `mcp` (for
 `signin.revoke` only, when the host removes a new board or notebook because the first write that created it failed),
 `command` (a command that you ran on the host), `start` (an input that the host read at start, or the zrok
 enrolment after it), `migration` (the import of a legacy key), `flat-delete`, or `autopilot` (an agent decided, under [Autopilot](#autopilot-settings),
@@ -1703,8 +1715,9 @@ the approval of a visibility change or of the deletion of a flat, which writes `
 of that agent is the actor). The actor is the identity that the
 channel knows. For the console it is the text that the console records for approvals: a tailnet user or node, a
 NetBird peer, the external origin, or the address of the caller. For a command it is the name of the operating-system
-user, which is `root` under `sudo`. For `cli`, `api`, `mcp`, `start`, `migration` and `flat-delete` it is empty: the
-CLI header is a claim of the client and not an identity. The log holds these names for as long as the host keeps `flats.db`, so
+user, which is `root` under `sudo`. For `flats auth` and `flats token` it is `the host CLI`, because only a reader of
+the data directory holds the local credential. For the other `cli` events and for `api`, `mcp`, `start`, `migration`
+and `flat-delete` it is empty: the CLI header is a claim of the client and not an identity. The log holds these names for as long as the host keeps `flats.db`, so
 treat it as you treat the approval records.
 
 ```sh
@@ -1745,8 +1758,10 @@ flat ID of an approval, and an older Flats refuses it too. Schema 27 added the k
 injected secret ([Calling external APIs](external-api.md)), and an older Flats refuses it too. Schema 29 added the
 [Portal sign-in](networking.md#portal-sign-in) of each flat and the use and the binding of its client secret, and an
 older Flats refuses it too. Every flat starts with sign-in off. Schema 30 added the revision tables of sheets
-([Revision store](revision-store.md#schema)), and an older Flats refuses it too. Make a copy with
-[`flats backup`](#what-to-back-up) before an upgrade, also before the upgrade to schema 29. To go back to an older
+([Revision store](revision-store.md#schema)), and an older Flats refuses it too. Schema 31 added the console sign-in
+setting, client tokens and the tables of [built-in authentication](spec/built-in-auth.md) that later releases fill,
+and an older Flats refuses it too. Make a copy with
+[`flats backup`](#what-to-back-up) before an upgrade, also before the upgrade to schema 31. To go back to an older
 release,
 restore a backup of the whole data directory that you took before the upgrade, as [flats.db](#flatsdb) says.
 

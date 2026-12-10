@@ -28,6 +28,9 @@ func TestClassify(t *testing.T) {
 		{"logs", classExcluded, ""},
 		{"backups/flats.v1.db", classExcluded, ""},
 		{"flats.lock", classExcluded, ""},
+		{"cli.credential", classExcluded, ""},
+		{".cli.credential-1234", classExcluded, ""},
+		{"flats/a/cli.credential", classHost, ""},
 		{"secret.key", classHost, ""},
 		{"tsnet/n.json", classHost, ""},
 		{"flats/.lifecycle/rename.a.b.json", classHost, ""},
@@ -96,7 +99,7 @@ func populated(t *testing.T) *fixture {
 	f.write("config-history/c1.json", "{}")
 	f.write(nameRecovery, "recovery copy")
 	f.write(nameRecoveryID, "id")
-	for _, p := range []string{"logs/a.log", "cache/x", "run/s.sock", "runtime/docs/m.js", "backups/flats.v1.db", nameLock,
+	for _, p := range []string{"logs/a.log", "cache/x", "run/s.sock", "runtime/docs/m.js", "backups/flats.v1.db", nameLock, nameCredential, ".cli.credential-1",
 		"flats/s/health-check/x", "flats/s/data.restore/x", "flats/s/data.restore-old/x", "flats/b/revisions/tmp/t", "flats/s/restore-trial/x"} {
 		f.write(p, "excluded")
 	}
@@ -142,14 +145,14 @@ func TestRunCopiesEveryClassAndVerifies(t *testing.T) {
 	}
 	for _, p := range []string{
 		"data/logs/a.log", "data/cache/x", "data/run/s.sock", "data/runtime/docs/m.js", "data/backups/flats.v1.db", "data/flats.lock",
-		"data/flats/s/health-check/x", "data/flats/s/data.restore/x", "data/flats/s/data.restore-old/x", "data/flats/b/revisions/tmp/t",
+		"data/cli.credential", "data/.cli.credential-1", "data/flats/s/health-check/x", "data/flats/s/data.restore/x", "data/flats/s/data.restore-old/x", "data/flats/b/revisions/tmp/t",
 		"data/flats/s/restore-trial/x", "data/flats/s/snapshots/failed-v1-3.sqlite", "data/flats/s/snapshots/failed-v1-3.sqlite.data/db.sqlite",
 	} {
 		if m.has(p) || exists(filepath.Join(out, filepath.FromSlash(p))) {
 			t.Errorf("the copy holds %s", p)
 		}
 	}
-	for _, p := range []string{"data/logs", "data/cache", "data/run", "data/runtime", "data/backups", "data/flats.lock",
+	for _, p := range []string{"data/logs", "data/cache", "data/run", "data/runtime", "data/backups", "data/flats.lock", "data/cli.credential",
 		"data/flats/s/health-check", "data/flats/s/snapshots/failed-v1-3.sqlite", "data/flats/s/snapshots/failed-v1-3.sqlite.data"} {
 		if !slices.Contains(m.Excluded, p) {
 			t.Errorf("the manifest does not list %s as excluded; it lists %v", p, m.Excluded)

@@ -177,7 +177,7 @@ func TestMigrationRegistryIsOrdered(t *testing.T) {
 			t.Fatalf("step %d after %d", m.version, migrations[i-1].version)
 		}
 	}
-	if latestVersion() != 30 {
+	if latestVersion() != 31 {
 		t.Fatalf("latest %d", latestVersion())
 	}
 }

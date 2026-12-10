@@ -295,6 +295,7 @@ with its `user_version`, so a failed step leaves no trace:
 | 28 | origin and header of an injected secret ([Calling external APIs](external-api.md)) |
 | 29 | Portal sign-in of each flat, off for existing flats, and the use and binding of its client secret ([Portal sign-in](networking.md#portal-sign-in)) |
 | 30 | sheet revision imports and tab summaries ([Revision store](revision-store.md#schema)) |
+| 31 | console sign-in setting, client tokens and the tables of built-in authentication ([Built-in authentication](spec/built-in-auth.md)) |
 
 A database newer than the binary is refused untouched.
 
@@ -435,9 +436,9 @@ order:
 5. `config_overridden`, `config_changed`, `snapshot_failed`
 6. a deploy error: `runtime_start_failed` when it has a cause, else
    `health_check_failed`
-7. `edit_conflict`, `document_capacity`, `conflict`, `forbidden`,
-   `not_docs`, `no_revisions`, `not_design`, `document_not_found`,
-   `not_found`, `invalid`
+7. `edit_conflict`, `document_capacity`, `conflict`, `unauthenticated`,
+   `forbidden`, `not_docs`, `no_revisions`, `not_design`,
+   `document_not_found`, `not_found`, `invalid`
 
 Within each line the order shown is the precedence. Unknown execution
 failures remain `apply_failed` in persisted receipts. `core.ErrorCategories`
