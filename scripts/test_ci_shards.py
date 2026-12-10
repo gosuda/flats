@@ -32,18 +32,31 @@ def one_line(pattern, path):
     return match.group(1)
 
 
-def sheet_steps(workflow, condition, run):
-    """The sheet steps of a workflow's test job, as (index of its run step,
-    [(index, setup-node step)], [(index, NAME=VALUE written to $GITHUB_ENV)]).
-    A step belongs to the sheet when its if: is condition."""
+def job_steps(workflow):
+    """The steps of a workflow's test job, split at each "- " of its step
+    list. The job ends at its first blank line."""
     text = (ROOT / ".github/workflows" / workflow).read_text()
-    steps = text.split("\n  test:\n", 1)[1].split("\n\n", 1)[0].split("\n      - ")
-    tests = next(i for i, step in enumerate(steps) if step.startswith(f"name: {run}\n"))
-    sheet = [(i, step) for i, step in enumerate(steps) if re.search(rf"^ +if: {re.escape(condition)}$", step, re.M)]
-    node = [(i, step) for i, step in sheet if step.startswith("uses: actions/setup-node@")]
-    env = [(i, pair) for i, step in sheet
-           for pair in re.findall(r'^ +run: echo "([A-Z0-9_]+=[^\s"]+)" >> "\$GITHUB_ENV"$', step, re.M)]
-    return tests, node, env
+    if "\n  test:\n" not in text:
+        raise AssertionError(f"{workflow} has no test job")
+    return text.split("\n  test:\n", 1)[1].split("\n\n", 1)[0].split("\n      - ")
+
+
+def step_index(steps, name, workflow):
+    for i, step in enumerate(steps):
+        if step.startswith(f"name: {name}\n"):
+            return i
+    raise AssertionError(f"the test job of {workflow} has no step named {name}")
+
+
+def lane_steps(steps, condition):
+    """(index, text) of the steps whose if: contains condition, the text
+    without comment lines: a comment above a step ends the step before it."""
+    found = []
+    for i, step in enumerate(steps):
+        lines = step.splitlines()
+        if any(line.strip().startswith("if:") and condition in line for line in lines):
+            found.append((i, "\n".join(line for line in lines if not line.strip().startswith("#"))))
+    return found
 
 
 class ShardListTests(unittest.TestCase):
@@ -84,28 +97,28 @@ class ShardListTests(unittest.TestCase):
         self.assertEqual(stated(r"Release tests retain all (\w+) shards"), [len(release)])
         self.assertEqual(stated(r"the caches written by the (\w+) main CI lanes"), [len(lanes)])
 
-    def test_release_sheet_shard_runs_on_the_node_of_the_ci_sheet_lane(self):
-        # The release tests the tag's sheet client on the node that CI's sheet
-        # lane installs, with the variables that lane writes, before its test
-        # step. A pin added to CI alone fails here.
-        ci_tests, ci_node, ci_env = sheet_steps("ci.yml", "matrix.lane == 'sheet'", "Tests")
-        tests, node, env = sheet_steps("release.yml", "matrix.shard == 'sheet'", "Test")
-        self.assertEqual(len(ci_node), 1, "CI's sheet lane installs node in one step")
-        self.assertEqual(len(node), 1, "the release sheet shard installs node in one step")
-
-        def setup(step):
-            return [line.strip() for line in step.splitlines() if not line.strip().startswith("if: ")]
-
-        # The same action at the same commit with the same inputs.
-        self.assertEqual(setup(node[0][1]), setup(ci_node[0][1]))
-        # Release refs only restore caches; setup-node caches with an input.
-        self.assertNotRegex(node[0][1], r"(?m)^ +cache")
-        self.assertTrue(ci_env, "CI's sheet lane writes no variable")
-        self.assertEqual(sorted(pair for _, pair in env), sorted(pair for _, pair in ci_env))
-        for i, pair in env:
-            self.assertGreater(i, node[0][0], f"the release sheet shard sets {pair} before it installs node")
-            self.assertLess(i, tests, f"the release sheet shard sets {pair} after its Test step")
-        self.assertLess(node[0][0], tests, "the release sheet shard installs node after its Test step")
+    def test_release_sheet_shard_runs_the_steps_of_the_ci_sheet_lane(self):
+        # Every step that CI's test job runs only for its sheet lane, such as
+        # the node it installs and the variables it writes, the release test
+        # job runs for its sheet shard: the same text, in the same order,
+        # before its Test step. A sheet-lane step added to CI alone fails here.
+        ci_lane, shard = "matrix.lane == 'sheet'", "matrix.shard == 'sheet'"
+        release = job_steps("release.yml")
+        ci = lane_steps(job_steps("ci.yml"), ci_lane)
+        ours = lane_steps(release, shard)
+        self.assertTrue(ci, "CI's test job has no step for its sheet lane")
+        self.assertEqual([text for _, text in ours], [text.replace(ci_lane, shard) for _, text in ci])
+        tests = step_index(release, "Test", "release.yml")
+        for i, text in ours:
+            self.assertLess(i, tests, f"the release sheet shard runs {text.splitlines()[0]!r} after its Test step")
+        # No other step of the release test job sets up node, and none keeps a
+        # cache: setup-node saves one only with a cache input, and release
+        # refs only restore caches.
+        node = [step for step in release if step.startswith("uses: actions/setup-node@")]
+        self.assertEqual(len(node), len([text for _, text in ours if text.startswith("uses: actions/setup-node@")]),
+                         "the release test job sets up node outside its sheet shard")
+        for step in node:
+            self.assertNotRegex(step, r"(?m)^ +cache", "a release setup-node step has a cache input")
 
     def test_routine_and_scheduled_race_lanes_cover_every_lane_once(self):
         ci = ROOT / ".github/workflows/ci.yml"
@@ -559,8 +572,7 @@ class SheetVariableTests(unittest.TestCase):
         # A step of the test job that runs only in its sheet lane, before
         # the Tests step, writes a variable with a value that is not empty to
         # $GITHUB_ENV. A step of the same lane before it installs node 26.
-        test = ci.split("\n  test:\n", 1)[1].split("\n\n", 1)[0]
-        steps = test.split("\n      - ")
+        steps = job_steps("ci.yml")
         lane = "if: matrix.lane == 'sheet'"
         tests = next(i for i, step in enumerate(steps) if step.startswith("name: Tests\n"))
         node = [i for i, step in enumerate(steps) if step.startswith("uses: actions/setup-node@")
