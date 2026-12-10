@@ -110,6 +110,16 @@ jobs:
           restore-keys: |
             go-build-v2-${{ runner.os }}-${{ runner.arch }}-go${{ steps.go.outputs.go-version }}-test-${{ matrix.cache || matrix.shard }}-root--${{ hashFiles('go.mod', 'go.sum') }}--
             go-build-v2-${{ runner.os }}-${{ runner.arch }}-go${{ steps.go.outputs.go-version }}-test-${{ matrix.cache || matrix.shard }}-root--
+      # The sheet shard runs the sheet client tests on the node that CI's
+      # sheet lane pins, with the same variables, so a release tests what CI
+      # tested. No cache input: release refs only restore caches.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: matrix.shard == 'sheet'
+        with:
+          node-version: 26
+      - name: Mark node as pinned for the sheet client tests
+        if: matrix.shard == 'sheet'
+        run: echo "FLATS_NODE_UNICODE_PINNED=26" >> "$GITHUB_ENV"
       - name: Vet
         if: matrix.shard == 'other'
         run: go vet ./...

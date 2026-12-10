@@ -32,6 +32,20 @@ def one_line(pattern, path):
     return match.group(1)
 
 
+def sheet_steps(workflow, condition, run):
+    """The sheet steps of a workflow's test job, as (index of its run step,
+    [(index, setup-node step)], [(index, NAME=VALUE written to $GITHUB_ENV)]).
+    A step belongs to the sheet when its if: is condition."""
+    text = (ROOT / ".github/workflows" / workflow).read_text()
+    steps = text.split("\n  test:\n", 1)[1].split("\n\n", 1)[0].split("\n      - ")
+    tests = next(i for i, step in enumerate(steps) if step.startswith(f"name: {run}\n"))
+    sheet = [(i, step) for i, step in enumerate(steps) if re.search(rf"^ +if: {re.escape(condition)}$", step, re.M)]
+    node = [(i, step) for i, step in sheet if step.startswith("uses: actions/setup-node@")]
+    env = [(i, pair) for i, step in sheet
+           for pair in re.findall(r'^ +run: echo "([A-Z0-9_]+=[^\s"]+)" >> "\$GITHUB_ENV"$', step, re.M)]
+    return tests, node, env
+
+
 class ShardListTests(unittest.TestCase):
     def setUp(self):
         self.shards = case_labels(SCRIPTS / "ci-test.sh")
@@ -69,6 +83,29 @@ class ShardListTests(unittest.TestCase):
         self.assertEqual(stated(r"runs all (\w+) race lanes sequentially"), [len(races)])
         self.assertEqual(stated(r"Release tests retain all (\w+) shards"), [len(release)])
         self.assertEqual(stated(r"the caches written by the (\w+) main CI lanes"), [len(lanes)])
+
+    def test_release_sheet_shard_runs_on_the_node_of_the_ci_sheet_lane(self):
+        # The release tests the tag's sheet client on the node that CI's sheet
+        # lane installs, with the variables that lane writes, before its test
+        # step. A pin added to CI alone fails here.
+        ci_tests, ci_node, ci_env = sheet_steps("ci.yml", "matrix.lane == 'sheet'", "Tests")
+        tests, node, env = sheet_steps("release.yml", "matrix.shard == 'sheet'", "Test")
+        self.assertEqual(len(ci_node), 1, "CI's sheet lane installs node in one step")
+        self.assertEqual(len(node), 1, "the release sheet shard installs node in one step")
+
+        def setup(step):
+            return [line.strip() for line in step.splitlines() if not line.strip().startswith("if: ")]
+
+        # The same action at the same commit with the same inputs.
+        self.assertEqual(setup(node[0][1]), setup(ci_node[0][1]))
+        # Release refs only restore caches; setup-node caches with an input.
+        self.assertNotRegex(node[0][1], r"(?m)^ +cache")
+        self.assertTrue(ci_env, "CI's sheet lane writes no variable")
+        self.assertEqual(sorted(pair for _, pair in env), sorted(pair for _, pair in ci_env))
+        for i, pair in env:
+            self.assertGreater(i, node[0][0], f"the release sheet shard sets {pair} before it installs node")
+            self.assertLess(i, tests, f"the release sheet shard sets {pair} after its Test step")
+        self.assertLess(node[0][0], tests, "the release sheet shard installs node after its Test step")
 
     def test_routine_and_scheduled_race_lanes_cover_every_lane_once(self):
         ci = ROOT / ".github/workflows/ci.yml"

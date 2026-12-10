@@ -302,6 +302,9 @@ root, no capabilities and `no-new-privileges`.
 Release tests retain all eleven shards and restore the caches written by the
 nine main CI lanes. In particular, `runtime-codec` reads `test-runtime-soak`
 and `docs-soak` reads `test-docs-budget`. Release checkouts remain restore-only.
+The release `sheet` shard installs node 26 and sets `FLATS_NODE_UNICODE_PINNED`
+as the CI `sheet` lane does, so a release tests the sheet client on the same
+node.
 
 Tests use disposable hosts/data and local test-control infrastructure. Portal
 relay E2E remains opt-in (`FLATS_PORTAL_E2E=1`); ordinary CI never enables it.

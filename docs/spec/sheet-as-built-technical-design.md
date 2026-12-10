@@ -5000,9 +5000,10 @@ out of date. A client test checks the pattern match against every pair of
 code points in the file: equal within a class, different across classes.
 The file names the Unicode version of the server's fold table, and the Go
 test also fails when that version changes. On a node whose Unicode is
-older than the file's, the client test fails where CI pins node 26 and
-sets `FLATS_NODE_UNICODE_PINNED`, in the `sheet` lane of the `test` job.
-Elsewhere, other CI jobs included, it is skipped with both versions named.
+older than the file's, the client test fails where a workflow pins node 26
+and sets `FLATS_NODE_UNICODE_PINNED`: the `sheet` lane of CI's `test` job and
+the `sheet` shard of the release workflow's `test` job. Elsewhere, other CI
+jobs included, it is skipped with both versions named.
 
 The Public client is the same code
 with editing, presence, undo and History
