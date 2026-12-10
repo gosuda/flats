@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"reflect"
 	"runtime"
 	"sort"
 	"strings"
@@ -62,20 +63,21 @@ var ConfigUsage = "config <subcommand> [args]"
 // configPath and dataDir select the defaults.
 var EnsureConfig func(ctx context.Context, configPath, dataDir string, serveArgs []string, out io.Writer) (string, string, error)
 
-// hooks lists every hook above. A flats binary wires all of them in init
-// (internal/clihooks), and the tests of both entry points check Unwired.
+// hooks lists every hook above with a pointer to it. A flats binary wires
+// all of them in init (internal/clihooks), and the tests of both entry points
+// check Unwired.
 var hooks = []struct {
-	name  string
-	wired func() bool
+	name string
+	ptr  any
 }{
-	{"Serve", func() bool { return Serve != nil }},
-	{"Worker", func() bool { return Worker != nil }},
-	{"Config", func() bool { return Config != nil }},
-	{"Key", func() bool { return Key != nil }},
-	{"SecretKey", func() bool { return SecretKey != nil }},
-	{"Backup", func() bool { return Backup != nil }},
-	{"Audit", func() bool { return Audit != nil }},
-	{"EnsureConfig", func() bool { return EnsureConfig != nil }},
+	{"Serve", &Serve},
+	{"Worker", &Worker},
+	{"Config", &Config},
+	{"Key", &Key},
+	{"SecretKey", &SecretKey},
+	{"Backup", &Backup},
+	{"Audit", &Audit},
+	{"EnsureConfig", &EnsureConfig},
 }
 
 // Unwired names the hooks that are still nil. A command whose hook is nil
@@ -83,7 +85,7 @@ var hooks = []struct {
 func Unwired() []string {
 	var names []string
 	for _, h := range hooks {
-		if !h.wired() {
+		if reflect.ValueOf(h.ptr).Elem().IsZero() {
 			names = append(names, h.name)
 		}
 	}
