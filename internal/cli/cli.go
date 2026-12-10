@@ -62,6 +62,34 @@ var ConfigUsage = "config <subcommand> [args]"
 // configPath and dataDir select the defaults.
 var EnsureConfig func(ctx context.Context, configPath, dataDir string, serveArgs []string, out io.Writer) (string, string, error)
 
+// hooks lists every hook above. A flats binary wires all of them in init
+// (internal/clihooks), and the tests of both entry points check Unwired.
+var hooks = []struct {
+	name  string
+	wired func() bool
+}{
+	{"Serve", func() bool { return Serve != nil }},
+	{"Worker", func() bool { return Worker != nil }},
+	{"Config", func() bool { return Config != nil }},
+	{"Key", func() bool { return Key != nil }},
+	{"SecretKey", func() bool { return SecretKey != nil }},
+	{"Backup", func() bool { return Backup != nil }},
+	{"Audit", func() bool { return Audit != nil }},
+	{"EnsureConfig", func() bool { return EnsureConfig != nil }},
+}
+
+// Unwired names the hooks that are still nil. A command whose hook is nil
+// answers that it is not wired.
+func Unwired() []string {
+	var names []string
+	for _, h := range hooks {
+		if !h.wired() {
+			names = append(names, h.name)
+		}
+	}
+	return names
+}
+
 // exitCoder is an error that selects the exit code, such as 78 for a
 // configuration the operator must fix.
 type exitCoder interface{ ExitCode() int }
