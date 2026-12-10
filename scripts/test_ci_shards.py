@@ -48,15 +48,22 @@ def step_index(steps, name, workflow):
     raise AssertionError(f"the test job of {workflow} has no step named {name}")
 
 
-def lane_steps(steps, condition):
-    """(index, text) of the steps whose if: contains condition, the text
-    without comment lines: a comment above a step ends the step before it."""
-    found = []
-    for i, step in enumerate(steps):
-        lines = step.splitlines()
-        if any(line.strip().startswith("if:") and condition in line for line in lines):
-            found.append((i, "\n".join(line for line in lines if not line.strip().startswith("#"))))
-    return found
+def code(step):
+    """A step's text without its comment lines: a comment above a step ends
+    the step before it."""
+    return "\n".join(line for line in step.splitlines() if not line.strip().startswith("#"))
+
+
+# A step that reads the matrix or strategy context can differ from lane to lane.
+MATRIX = re.compile(r"\b(matrix|strategy)\b")
+
+
+def lane_of(text, key):
+    """The one lane (or shard) a step runs for, when it reads the matrix only
+    in the condition `if: matrix.<key> == '<name>'`, else None."""
+    reads = [line for line in text.splitlines() if MATRIX.search(line)]
+    match = len(reads) == 1 and re.fullmatch(rf"\s*if: matrix\.{key} == '([\w-]+)'", reads[0])
+    return match.group(1) if match else None
 
 
 class ShardListTests(unittest.TestCase):
@@ -98,27 +105,57 @@ class ShardListTests(unittest.TestCase):
         self.assertEqual(stated(r"the caches written by the (\w+) main CI lanes"), [len(lanes)])
 
     def test_release_sheet_shard_runs_the_steps_of_the_ci_sheet_lane(self):
-        # Every step that CI's test job runs only for its sheet lane, such as
-        # the node it installs and the variables it writes, the release test
-        # job runs for its sheet shard: the same text, in the same order,
-        # before its Test step. A sheet-lane step added to CI alone fails here.
+        # Every step of either test job that reads the matrix is one of two
+        # kinds. Either it runs for one lane (shard) and reads the matrix only
+        # in the condition that says so, or it is listed below as a step of
+        # every lane whose inputs follow the lane. A step that reads the matrix
+        # any other way fails here until it is classified, and so does a test
+        # job that sets env for all its steps. CI's sheet-lane steps must be
+        # the release sheet shard's steps: the same text apart from the key,
+        # in the same order, before Test.
+        every_lane = {
+            # CI: the shared Go setup takes the lane's cache keys, and Tests
+            # runs the lane's shards.
+            "ci.yml": ("lane", [r"uses: \./\.github/actions/setup-go", r"name: Tests"]),
+            # Release: the build cache restore takes the shard's key, and Test
+            # runs the shard.
+            "release.yml": ("shard", [r"uses: actions/cache/restore@\w+( #.*)?", r"name: Test"]),
+        }
+        sheet = {}
+        for workflow, (key, listed) in every_lane.items():
+            steps = job_steps(workflow)
+            self.assertNotRegex(steps[0], r"(?m)^    env:", f"the test job of {workflow} sets env for every step")
+            sheet[workflow], seen = [], set()
+            for i, step in enumerate(steps[1:], 1):
+                text = code(step)
+                if not MATRIX.search(text):
+                    continue
+                lane = lane_of(text, key)
+                if lane == "sheet":
+                    sheet[workflow].append((i, text))
+                elif lane is None:
+                    first = text.splitlines()[0]
+                    known = [p for p in listed if re.fullmatch(p, first)]
+                    self.assertTrue(known, f"the test job of {workflow} reads the matrix in {first!r}, "
+                                           "which this test does not classify")
+                    seen.update(known)
+            self.assertEqual(seen, set(listed), f"a step listed for {workflow} no longer reads the matrix")
         ci_lane, shard = "matrix.lane == 'sheet'", "matrix.shard == 'sheet'"
-        release = job_steps("release.yml")
-        ci = lane_steps(job_steps("ci.yml"), ci_lane)
-        ours = lane_steps(release, shard)
+        ci, ours = sheet["ci.yml"], sheet["release.yml"]
         self.assertTrue(ci, "CI's test job has no step for its sheet lane")
         self.assertEqual([text for _, text in ours], [text.replace(ci_lane, shard) for _, text in ci])
+        release = job_steps("release.yml")
         tests = step_index(release, "Test", "release.yml")
         for i, text in ours:
             self.assertLess(i, tests, f"the release sheet shard runs {text.splitlines()[0]!r} after its Test step")
-        # No other step of the release test job sets up node, and none keeps a
-        # cache: setup-node saves one only with a cache input, and release
-        # refs only restore caches.
-        node = [step for step in release if step.startswith("uses: actions/setup-node@")]
-        self.assertEqual(len(node), len([text for _, text in ours if text.startswith("uses: actions/setup-node@")]),
+        # Only those steps set up node in the release test job, and none
+        # keeps a cache: setup-node saves one only with a cache input, and
+        # release refs only restore caches.
+        node = [code(step) for step in release if "actions/setup-node@" in code(step)]
+        self.assertEqual(len(node), sum("actions/setup-node@" in text for _, text in ours),
                          "the release test job sets up node outside its sheet shard")
-        for step in node:
-            self.assertNotRegex(step, r"(?m)^ +cache", "a release setup-node step has a cache input")
+        for text in node:
+            self.assertNotRegex(text, r"\bcache(-dependency-path)?['\"]?\s*:", "a release setup-node step has a cache input")
 
     def test_routine_and_scheduled_race_lanes_cover_every_lane_once(self):
         ci = ROOT / ".github/workflows/ci.yml"
