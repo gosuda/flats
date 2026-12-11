@@ -107,12 +107,13 @@ class ShardListTests(unittest.TestCase):
     def test_release_sheet_shard_runs_the_steps_of_the_ci_sheet_lane(self):
         # Every step of either test job that reads the matrix is one of two
         # kinds. Either it runs for one lane (shard) and reads the matrix only
-        # in the condition that says so, or it is listed below as a step of
-        # every lane whose inputs follow the lane. A step that reads the matrix
-        # any other way fails here until it is classified, and so does a test
-        # job that sets env for all its steps. CI's sheet-lane steps must be
-        # the release sheet shard's steps: the same text apart from the key,
-        # in the same order, before Test.
+        # in the condition that says so, or its first line is that of a step
+        # listed below, a step of every lane whose inputs follow the lane. A
+        # step that reads the matrix any other way fails here until it is
+        # classified, and so does env: above the job's steps. CI's sheet-lane
+        # steps must be the release sheet shard's steps: the same text apart
+        # from the key, in the same order, before Test. Job keys other than
+        # env, such as runs-on, are not examined.
         every_lane = {
             # CI: the shared Go setup takes the lane's cache keys, and Tests
             # runs the lane's shards.
