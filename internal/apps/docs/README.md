@@ -27,21 +27,25 @@ produces one minified server ESM bundle, embedding the client JavaScript and
 CSS as strings, plus `mermaid-asset.js`, a module exporting the minified
 Mermaid browser bundle as a string plus its build-time gzip representation
 encoded as base64. No Node, network, WebAssembly, TextEncoder, or TextDecoder
-is needed at deployment time. Third-party license texts cover the 90 packages
+is needed at deployment time. Third-party license texts cover every package
 actually bundled, as determined by esbuild's input graph (a package whose
 license is only a README section, such as fastdom, contributes that section).
+`npm run build` prints the size of each bundle and the number of bundled
+packages.
 
 `dist/BUILD-INPUTS.sha256` covers sorted `_web/src/**` (including the unit
-tests), package metadata, the build script, `internal/design/web/wheel.js` and
-every other dist output (server and licenses). The expanded diagram view shares
-its wheel rule with the design app through that `wheel.js`, so a change to the
-design file also changes `Hash()`. The build fails when a bundle includes
+tests), `package.json` and `package-lock.json`, `build.mjs`, the two test
+bundles the build writes to `testdata/` (`spike.js` and `client-edits.js`),
+`internal/design/web/wheel.js` and the other dist files (`server.js`,
+`mermaid-asset.js` and `THIRD_PARTY_LICENSES.txt`). The expanded diagram view
+shares its wheel rule with the design app through that `wheel.js`, so a change
+to the design file also changes `Hash()`. The build fails when a bundle includes
 another file from outside `src/` and `node_modules/` that this list does not
 name. `TestBuildInputs` recomputes the hash without Node. Changing a source, a
-unit test or `wheel.js` requires rebuilding the committed output.
-`fixtures.mjs` creates real Yjs bytes for Go integration tests, which
-re-execute the test binary as the actual Flats worker and materialize a
-temporary app directory.
+unit test, a dependency or `wheel.js` requires rebuilding the committed output.
+`fixtures.mjs` creates real Yjs bytes for Go integration tests, which re-execute
+the test binary as the actual Flats worker and materialize a temporary app
+directory.
 
 ## Implementation
 
@@ -60,19 +64,18 @@ with local-origin undo. A custom provider keeps pending ids/bytes through
 reconnect, clears them only on ACK, relays awareness, and stops with a local
 download on divergent history or fatal rejection. Markdown-it disables raw
 HTML and validates links. A ```` ```mermaid ```` fence renders as a placeholder that
-Mermaid 11.17.2 (strict security level, light/dark theme from the color scheme)
-draws in the browser. Mermaid is fetched only for documents with diagrams,
-from `/_docs/assets/mermaid-<sha256[:16]>.js` with immutable caching. The server
+Mermaid (strict security level, light/dark theme from the color scheme) draws in
+the browser. Mermaid is fetched only for documents with diagrams, from
+`/_docs/assets/mermaid-<sha256[:16]>.js` with immutable caching. The server
 negotiates gzip or identity using `Accept-Encoding`, includes `Vary`, and
-returns 406 if neither representation is acceptable. The approximately
-3.45 MB module compresses to 0.96 MB with gzip. Compression happens at build
-time; the worker decodes base64 with the bounded host codec into a binary
-response. The build rejects gzip payloads above that codec's 1.5 MiB limit.
-The worker dynamically imports `mermaid-asset.js` only when that path is
-requested, so other workers never load it. Drawings are cached by theme and
-source, concurrent identical requests share rendering work, and stale work
-cannot overwrite a newer theme or source. Diagrams near the viewport render
-first, and work for removed placeholders is discarded.
+returns 406 if neither representation is acceptable. Compression happens at
+build time; the worker decodes base64 with the bounded host codec into a binary
+response. The build rejects gzip payloads above that codec's 1.5 MiB limit. The
+worker dynamically imports `mermaid-asset.js` only when that path is requested,
+so other workers never load it. Drawings are cached by theme and source,
+concurrent identical requests share rendering work, and stale work cannot
+overwrite a newer theme or source. Diagrams near the viewport render first, and
+work for removed placeholders is discarded.
 
 A pasted image (`_web/src/image-paste.js`) goes to a host route, which adds it to
 the bundle, and its Markdown is inserted at the place of the paste once the host
