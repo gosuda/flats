@@ -1203,7 +1203,7 @@ func (s *Service) createFlatLocked(ctx context.Context, slugName, name string, v
 		name = slugName
 	}
 	now := s.now()
-	policy, err := s.newFlatPolicy(now, via)
+	policy, err := s.newFlatPolicy(now, surface(ctx, via))
 	if err != nil {
 		return FlatView{}, err
 	}
@@ -1767,13 +1767,13 @@ func (s *Service) activate(ctx context.Context, f store.Flat, d *deployed, h Hea
 	if kind == "save" && shell {
 		// The shell goes live once, at creation; the content type logs it.
 	} else if kind == "save" {
-		message := fmt.Sprintf("document saved and running via %s", via)
+		message := fmt.Sprintf("document saved and running via %s", surface(ctx, via))
 		if preparationErr != nil {
-			message = fmt.Sprintf("document saved via %s; serving initialization will retry", via)
+			message = fmt.Sprintf("document saved via %s; serving initialization will retry", surface(ctx, via))
 		}
 		s.Event(ctx, slugName, "info", "deploy", message, map[string]int{"version": n, "previous": prev})
 	} else {
-		s.Event(ctx, slugName, "info", "deploy", fmt.Sprintf("%s: version %d is live (was %d) via %s", kind, n, prev, via), map[string]int{"version": n, "previous": prev})
+		s.Event(ctx, slugName, "info", "deploy", fmt.Sprintf("%s: version %d is live (was %d) via %s", kind, n, prev, surface(ctx, via)), map[string]int{"version": n, "previous": prev})
 	}
 	s.pruneVersions(ctx, slugName)
 	fv, _ := s.st.GetFlat(ctx, slugName)
@@ -2293,6 +2293,12 @@ func (s *Service) decide(ctx context.Context, id string, approve bool, agent *Ag
 		need, classifyErr = AutopilotNeeds(a.Action, a.Params)
 		if err := autopilotRefusal(row, need, classifyErr); err != nil {
 			return store.Approval{}, err
+		}
+		if t, ok := TokenOf(ctx); ok {
+			if t.ID == a.RequestedTokenID || a.RequestedBy == "token:"+t.Name {
+				return store.Approval{}, fmt.Errorf("%w: token %q requested approval %s, so another agent or the operator decides it", ErrAutopilotSelfDecision, t.Name, a.ID)
+			}
+			agent.Token = t.Name
 		}
 	}
 	// lost reports a decision that lost to another one (or why it failed).

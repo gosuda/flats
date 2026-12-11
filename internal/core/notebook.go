@@ -188,7 +188,7 @@ func (s *Service) finishNotebookLocked(ctx context.Context, slugName, title stri
 		return in, err
 	}
 	if len(res.revisions) > 0 {
-		s.Event(ctx, slugName, "info", "notebook", fmt.Sprintf("created notebook (revision %d) via %s", res.revisions[0], via), map[string]int{"revision": res.revisions[0]})
+		s.Event(ctx, slugName, "info", "notebook", fmt.Sprintf("created notebook (revision %d) via %s", res.revisions[0], surface(ctx, via)), map[string]int{"revision": res.revisions[0]})
 	}
 	return in, nil
 }

@@ -266,7 +266,7 @@ func (s *Service) SetSecretBinding(ctx context.Context, slugName, name, value st
 	if stored.Injected() {
 		how = fmt.Sprintf(" (sent as %s to %s, not in env)", stored.Header, stored.Origin)
 	}
-	s.Event(ctx, slugName, "info", "secret", fmt.Sprintf("secret %s set via %s%s; redeploy to apply", name, via, how), nil)
+	s.Event(ctx, slugName, "info", "secret", fmt.Sprintf("secret %s set via %s%s; redeploy to apply", name, surface(ctx, via), how), nil)
 	return secretInject(stored), nil
 }
 
@@ -316,7 +316,7 @@ func (s *Service) DeleteSecret(ctx context.Context, slugName, name string, via V
 		}
 		return err
 	}
-	s.Event(ctx, slugName, "info", "secret", fmt.Sprintf("secret %s deleted via %s; redeploy to apply", name, via), nil)
+	s.Event(ctx, slugName, "info", "secret", fmt.Sprintf("secret %s deleted via %s; redeploy to apply", name, surface(ctx, via)), nil)
 	return nil
 }
 

@@ -387,7 +387,7 @@ func TestMetricsLocalhostSelectionPreservesNonLoopbackBind(t *testing.T) {
 	m := metrics.New(metrics.Options{})
 	defer m.Close()
 	handler := loopbackGuard(&net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 7878},
-		metricsHandler(m.Handler(), config.MetricsConfig{Enabled: true, ExposeOn: []string{"localhost"}}))
+		metricsHandler(m.Handler(), config.MetricsConfig{Enabled: true, ExposeOn: []string{"localhost"}}, nil, ""))
 	for _, tc := range []struct {
 		host, origin string
 		want         int

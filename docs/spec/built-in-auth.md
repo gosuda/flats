@@ -5,8 +5,12 @@ sign-in setting and its client secret as stored data (rules 12 to 15, and rule 1
 forms of rule 16 except `loopback`, `sessions revoke` and `link`; client tokens as stored data with their commands
 (rules 34 to 38, and the columns of rule 44); the local credential (rules 48 to 53); the routes under `/api/auth` and
 `/api/tokens`, which answer only a loopback request (the test of rule 1) with the local credential (rules 49, 66 and
-67); and the audit kinds of rule 73 for them. Nothing checks a session or a client token yet, and every other request
-works as [Current state](#current-state) describes the host before this spec.
+67); and the audit kinds of rule 73 for them. The second is in too: the check of a credential that a request sends to
+`/api`, `/mcp` and `/metrics`, with the scopes and the refusals of a token (rules 6, 8, 9, 11, 39 to 42, 44 to 47, 49
+to 52, 54, 62, 66 and 67); the MCP read variant (rule 41); the requester of an approval and the token of an Autopilot
+decision (rule 59, and rule 61 without its need of a token); and the CLI and the MCP relay as clients (rules 68, 69, 71
+and 72). Nothing checks a session or requires a credential yet, and a request without one works as [Current
+state](#current-state) describes the host before this spec.
 
 ## Summary
 

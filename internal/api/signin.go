@@ -16,7 +16,7 @@ import (
 
 // hostCaller allows the console and a caller of /api on the loopback address, with the CLI header or without it.
 func hostCaller(r *http.Request, via core.Via, refusal string) error {
-	if via == core.ViaConsole || isLoopback(r) {
+	if via == core.ViaConsole || localCaller(r) {
 		return nil
 	}
 	return errors.New(refusal)
@@ -68,7 +68,7 @@ func (s *Server) requestSignIn(w http.ResponseWriter, r *http.Request, via core.
 // signInSecretVia allows only a caller with the CLI header on the loopback address to set or remove the client secret
 // of sign-in (rule 25). The console has no route for it.
 func signInSecretVia(r *http.Request, via core.Via) error {
-	if via == core.ViaCLI && isLoopback(r) {
+	if via == core.ViaCLI && localCaller(r) {
 		return nil
 	}
 	return errors.New("the sign-in client secret is set by the operator with `flats signin secret set` and removed with `flats signin secret rm` on the Flats host")

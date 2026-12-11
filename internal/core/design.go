@@ -619,7 +619,7 @@ func (s *Service) initDesignLocked(ctx context.Context, slugName, title string, 
 	if err := s.finishDesignLocked(ctx, slugName, title, via); err != nil {
 		return res, err
 	}
-	s.Event(ctx, slugName, "info", "design", fmt.Sprintf("created design (revision %d) via %s", res.Revision, via), map[string]int{"revision": res.Revision})
+	s.Event(ctx, slugName, "info", "design", fmt.Sprintf("created design (revision %d) via %s", res.Revision, surface(ctx, via)), map[string]int{"revision": res.Revision})
 	return res, nil
 }
 
@@ -1017,7 +1017,7 @@ func (s *Service) WriteDesign(ctx context.Context, slugName string, w DesignWrit
 	}
 	if len(changed) > 0 {
 		s.notifyDesign(slugName, res.Seq, res.Revision, changed)
-		s.Event(ctx, slugName, "info", "design", fmt.Sprintf("saved revision %d (%d files changed) via %s", res.Revision, len(changed), via), map[string]any{"revision": res.Revision, "changed": changed})
+		s.Event(ctx, slugName, "info", "design", fmt.Sprintf("saved revision %d (%d files changed) via %s", res.Revision, len(changed), surface(ctx, via)), map[string]any{"revision": res.Revision, "changed": changed})
 	}
 	if deleted > 0 {
 		go s.sweepDesignBlobs(context.WithoutCancel(ctx), slugName)
@@ -1617,7 +1617,7 @@ func (s *Service) RollbackRevision(ctx context.Context, slugName string, n int, 
 	}
 	sort.Strings(paths)
 	s.notifyDesign(slugName, seq, res, paths)
-	s.Event(ctx, slugName, "info", "design", fmt.Sprintf("restored revision %d as revision %d via %s", n, res, via), map[string]int{"revision": res, "rollback_of": n})
+	s.Event(ctx, slugName, "info", "design", fmt.Sprintf("restored revision %d as revision %d via %s", n, res, surface(ctx, via)), map[string]int{"revision": res, "rollback_of": n})
 	if deleted > 0 {
 		go s.sweepDesignBlobs(context.WithoutCancel(ctx), slugName)
 	}

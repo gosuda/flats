@@ -569,7 +569,7 @@ func TestHostOrigin(t *testing.T) {
 		r.Header.Set("X-Forwarded-For", "127.0.0.1")
 		r.Header.Set("Forwarded", "for=127.0.0.1")
 		r.Header.Set("X-Real-Ip", "127.0.0.1")
-		if got := hostOrigin(r); got != c.want {
+		if got := arrivalOf(r); got != c.want {
 			t.Errorf("%s: %+v, want %+v", c.remote, got, c.want)
 		}
 	}

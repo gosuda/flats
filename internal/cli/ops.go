@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -604,15 +607,23 @@ func (a *app) mcpConfig(args []string) error {
 	cursor, _ := json.MarshalIndent(map[string]any{"mcpServers": map[string]any{"flats": map[string]string{"url": endpoint}}}, "", "  ")
 	antigravityCmd := fmt.Sprintf("agy mcp add flats %s", endpoint)
 	antigravity, _ := json.MarshalIndent(map[string]any{"mcpServers": map[string]any{"flats": map[string]string{"serverUrl": endpoint}}}, "", "  ")
+	remote := !isLoopbackURL(a.url)
+	withToken := tokenForms(endpoint)
 
 	if a.jsonOut {
-		a.writeJSON(map[string]any{
+		out := map[string]any{
 			"url":         endpoint,
 			"claude":      map[string]string{"command": claude},
 			"codex":       map[string]string{"command": codexCmd, "file": "~/.codex/config.toml", "toml": codexTOML},
 			"cursor":      map[string]any{"file": ".cursor/mcp.json (project) or ~/.cursor/mcp.json (global)", "json": json.RawMessage(cursor)},
 			"antigravity": map[string]any{"command": antigravityCmd, "file": "~/.gemini/config/mcp_config.json (global) or .agents/mcp_config.json (workspace)", "json": json.RawMessage(antigravity)},
-		})
+		}
+		if remote {
+			out["with_token"] = map[string]any{"note": "A client can send a client token, which names it in the host's records and limits it to its scope. The host does not require one yet.",
+				"claude": withToken.claude, "codex_toml": withToken.codex,
+				"cursor_json": json.RawMessage(withToken.cursor), "vscode_json": json.RawMessage(withToken.vscode)}
+		}
+		a.writeJSON(out)
 		return nil
 	}
 	fmt.Fprintf(a.out, `Flats MCP endpoint: %s  (Streamable HTTP)
@@ -648,10 +659,47 @@ Antigravity (~/.gemini/config/mcp_config.json for all projects, or .agents/mcp_c
 		"  codex plugin marketplace add gosuda/flats && codex plugin add flats@flats\n"+
 		"  agy plugin install https://github.com/gosuda/flats\n"+
 		"For Cursor, see https://github.com/gosuda/flats/blob/main/docs/agents.md#plugin\n")
-	if !isLoopbackURL(a.url) {
+	if remote {
+		fmt.Fprintf(a.out, "\nA client of a host that is not at a loopback address can send a client token, which names it in the host's\n"+
+			"records and limits it to its scope. The host does not require one yet. Make one on the host with\n"+
+			"`flats token create NAME --scope agent`, and give it to the client in place of <token>:\n"+
+			"  Claude Code:\n    %s\n"+
+			"  Codex (~/.codex/config.toml; set FLATS_TOKEN to the token in the environment of codex):\n%s\n"+
+			"  Cursor (.cursor/mcp.json):\n%s\n"+
+			"  VS Code (.vscode/mcp.json):\n%s\n"+
+			"The plugin's `flats mcp` sends the token that `flats connect %s --token-stdin` saved, or FLATS_TOKEN.\n",
+			withToken.claude, indent(withToken.codex, "    "), indent(string(withToken.cursor)+"\n", "    "), indent(string(withToken.vscode)+"\n", "    "), strings.TrimRight(a.url, "/"))
 		fmt.Fprintln(a.out, "\nNote: save_draft_from_dir only works for agents on the Flats host (loopback URL).")
 	}
 	return nil
+}
+
+// clientTokenForms are the setups of rule 72 of docs/spec/built-in-auth.md: each client sends a client token in a
+// header, with a placeholder in place of the token.
+type clientTokenForms struct {
+	claude, codex  string
+	cursor, vscode []byte
+}
+
+func tokenForms(endpoint string) clientTokenForms {
+	const header = "Bearer <token>"
+	headers := map[string]string{"Authorization": header}
+	return clientTokenForms{
+		claude: fmt.Sprintf("claude mcp add --transport http flats %s --header %q", endpoint, "Authorization: "+header),
+		codex:  fmt.Sprintf("[mcp_servers.flats]\nurl = %q\nbearer_token_env_var = \"FLATS_TOKEN\"\n", endpoint),
+		cursor: indentedJSON(map[string]any{"mcpServers": map[string]any{"flats": map[string]any{"url": endpoint, "headers": headers}}}),
+		vscode: indentedJSON(map[string]any{"servers": map[string]any{"flats": map[string]any{"type": "http", "url": endpoint, "headers": headers}}}),
+	}
+}
+
+// indentedJSON is json.MarshalIndent without the escape of <, > and &, so that a person can copy the placeholder.
+func indentedJSON(v any) []byte {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(v)
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
 }
 
 func indent(s, prefix string) string {
@@ -662,11 +710,15 @@ func indent(s, prefix string) string {
 	return strings.Join(lines, "\n")
 }
 
-func isLoopbackURL(u string) bool {
-	for _, p := range []string{"http://127.0.0.1", "http://localhost", "http://[::1]"} {
-		if strings.HasPrefix(u, p) {
-			return true
-		}
+// isLoopbackURL reports whether rawURL is at a loopback address as rule 50 says, on any port: the scheme http and a
+// host that, compared as parsed, is a loopback address or the name localhost. mcp-config prints the token forms for
+// every other URL (rule 72).
+func isLoopbackURL(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "http" {
+		return false
 	}
-	return false
+	host := u.Hostname()
+	ip := net.ParseIP(host)
+	return (ip != nil && ip.IsLoopback()) || strings.EqualFold(host, "localhost")
 }

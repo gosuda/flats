@@ -26,7 +26,11 @@ Page views stay as they are. Usage adds to them; it does not replace them.
    request guards of the management server (the `Host` and `Origin` checks,
    and the refusal of cross-site browser requests that `/api` applies).
    Selecting where metrics are exposed does not add authentication. Whoever
-   can reach an enabled endpoint and pass those guards can read it. Host
+   can reach an enabled endpoint and pass those guards can read it. A
+   request that sends `Authorization` then meets the credential check of
+   [built-in authentication](built-in-auth.md) (rules 9 and 49): a client
+   token of either scope reads the metrics, and any other credential is
+   refused. Host
    figures include CPU, memory and response times. Per-flat metrics are on
    by default and expose the slugs of Private and unpublished flats unless
    `metrics.per_flat` is false. A system that scrapes them must be trusted

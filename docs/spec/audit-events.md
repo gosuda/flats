@@ -106,9 +106,10 @@ Out of scope:
    (`internal/api/experiments.go`) derives from the request: a tailnet user or node, a NetBird peer, the external
    origin, or the socket address of the caller. For `command` it is the name of the operating-system user that ran the
    command, or empty when the system gives none. Under `sudo` that user is `root`, and the docs say so. For `cli` with
-   the local credential it is `the host CLI` ([built-in authentication](built-in-auth.md), rule 52). For the other
-   `cli` events and for `api`, `mcp`, `start`, `migration` and `flat-delete` it is empty: the `cli` header is a
-   client's claim and not an identity
+   the local credential it is `the host CLI` ([built-in authentication](built-in-auth.md), rule 52). For a request
+   that a client token authenticated it is `token "<name>"` (the same spec, rule 45). For the other `cli` events
+   and for `api`, `mcp`, `start`, `migration` and `flat-delete` it is empty: the `cli` header is a client's claim
+   and not an identity
    ([design](../design.md), "Secrets"), and the others have no person. For `visibility.set` and `signin.revoke` with `via`
    `autopilot` it is the text that `core.DeciderText` gives for the approval ([event webhook](event-webhook.md), rule
    21). The log

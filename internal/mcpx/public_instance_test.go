@@ -223,9 +223,9 @@ func TestPublicInstanceServerCache(t *testing.T) {
 	old := map[serverModes]*mcp.Server{}
 	for _, ap := range []bool{false, true} {
 		for _, pi := range []bool{false, true} {
-			key := serverModes{ap, pi}
-			old[key] = c.get(ap, pi)
-			if c.get(ap, pi) != old[key] {
+			key := serverModes{autopilot: ap, public: pi}
+			old[key] = c.get(key)
+			if c.get(key) != old[key] {
 				t.Fatal("server was not cached")
 			}
 		}
@@ -237,7 +237,7 @@ func TestPublicInstanceServerCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	for key, before := range old {
-		if c.get(key.autopilot, key.public) == before {
+		if c.get(key) == before {
 			t.Fatalf("stale server: %+v", key)
 		}
 	}

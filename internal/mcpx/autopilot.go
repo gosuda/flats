@@ -3,9 +3,7 @@ package mcpx
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
-	"net/netip"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -38,6 +36,9 @@ func stateOf(ctx context.Context) requestState {
 
 func withState(r *http.Request, svc *core.Service) context.Context {
 	ap := svc.Autopilot()
+	if core.ReadToken(r.Context()) {
+		ap = core.Autopilot{} // a read token sees no Autopilot (readscope.go)
+	}
 	st := requestState{Autopilot: ap, Guide: ap.GuideState()}
 	if svc.PublicInstance().Enabled {
 		_, network := svc.DefaultProviders()
@@ -49,46 +50,8 @@ func withState(r *http.Request, svc *core.Service) context.Context {
 	return context.WithValue(r.Context(), stateKey{}, st)
 }
 
-// arrivalOf names the network a request arrived on.
-func arrivalOf(r *http.Request) core.Arrival {
-	ctx := r.Context()
-	if origin := api.ExternalOrigin(ctx); origin != "" {
-		return core.Arrival{Network: "external", Origin: origin}
-	}
-	if prov, _, ok := core.ConsoleDomainOf(ctx); ok {
-		switch prov {
-		case "tailscale":
-			login, node := core.TailnetPeerOf(ctx)
-			if login != "" {
-				node = ""
-			}
-			return core.Arrival{Network: "tailscale", Login: login, Node: node}
-		case "netbird":
-			return core.Arrival{Network: "netbird", Peer: core.NetbirdPeerOf(ctx)}
-		}
-	}
-	return hostOrigin(r)
-}
-
-// hostOrigin classifies a request to the console listener by the socket's
-// source address only: local for this host itself (loopback or one of its
-// own interface addresses), else listener with the caller's address.
-// Forwarding headers are client-sent and never read.
-func hostOrigin(r *http.Request) core.Arrival {
-	ap, err := netip.ParseAddrPort(r.RemoteAddr)
-	if err != nil {
-		host, _, serr := net.SplitHostPort(r.RemoteAddr)
-		if serr != nil {
-			host = r.RemoteAddr
-		}
-		return core.Arrival{Network: "listener", IP: host}
-	}
-	src := ap.Addr().Unmap()
-	if src.IsLoopback() || isHostAddr(src) {
-		return core.Arrival{Network: "local"}
-	}
-	return core.Arrival{Network: "listener", IP: src.String()}
-}
+// arrivalOf names the network a request arrived on (api.ArrivalOf).
+func arrivalOf(r *http.Request) core.Arrival { return api.ArrivalOf(r, isHostAddr) }
 
 // isHostAddr reports whether an address is one of this host's own. Tests
 // replace it.

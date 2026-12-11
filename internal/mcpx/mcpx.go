@@ -24,6 +24,9 @@ import (
 // Options configures the MCP handler.
 type Options struct {
 	Version string // reported as the server implementation version
+	// LocalCredential is the local credential that the host holds, which /mcp refuses with 403 (docs/spec/built-in-auth.md,
+	// rule 49). Without it the credential gets the 401 of an unknown one.
+	LocalCredential string
 }
 
 // Handler returns the MCP endpoint (mount at /mcp).
@@ -36,7 +39,7 @@ func Handler(svc *core.Service, opts Options) http.Handler {
 	newHandler := func(external bool) http.Handler {
 		return mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 			st := stateOf(r.Context())
-			return servers.get(st.Autopilot.Enabled, st.Public != nil)
+			return servers.get(serverModes{autopilot: st.Autopilot.Enabled, public: st.Public != nil, read: core.ReadToken(r.Context())})
 		},
 			&mcp.StreamableHTTPOptions{
 				Stateless:    true,
@@ -50,6 +53,10 @@ func Handler(svc *core.Service, opts Options) http.Handler {
 	}
 	local, external := newHandler(false), newHandler(true)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r, ok := api.Authenticate(w, r, svc, opts.LocalCredential)
+		if !ok {
+			return
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody(svc.UploadLimit()))
 		ctx := context.WithValue(withState(r, svc), loopbackKey{}, fromLoopback(r))
 		ctx = context.WithValue(ctx, clientOriginKey{}, origin(r))
@@ -68,9 +75,10 @@ func Handler(svc *core.Service, opts Options) http.Handler {
 // copy and before it is served.
 var stateTaken atomic.Pointer[func(*http.Request)]
 
-// serverCache holds the four mode combinations. Networks, allowed operations
-// and guides are request state, not server state.
-type serverModes struct{ autopilot, public bool }
+// serverCache holds the mode combinations. Networks, allowed operations
+// and guides are request state, not server state. read is the server of a
+// client token with the read scope, which has no Autopilot (readscope.go).
+type serverModes struct{ autopilot, public, read bool }
 
 type serverCache struct {
 	svc     *core.Service
@@ -80,27 +88,31 @@ type serverCache struct {
 	servers map[serverModes]*mcp.Server
 }
 
-func (c *serverCache) get(autopilot, public bool) *mcp.Server {
-	srv, _ := c.server(autopilot, public)
+func (c *serverCache) get(mode serverModes) *mcp.Server {
+	srv, _ := c.server(mode)
 	return srv
 }
 
 // current returns the fixed off server for llms.txt.
-func (c *serverCache) current() (*mcp.Server, int64) { return c.server(false, false) }
+func (c *serverCache) current() (*mcp.Server, int64) { return c.server(serverModes{}) }
 
-func (c *serverCache) server(autopilot, public bool) (*mcp.Server, int64) {
+func (c *serverCache) server(mode serverModes) (*mcp.Server, int64) {
 	limit := c.svc.UploadLimit()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.limit != limit || c.servers == nil {
 		c.servers, c.limit = make(map[serverModes]*mcp.Server), limit
 	}
-	mode := serverModes{autopilot: autopilot, public: public}
 	if srv := c.servers[mode]; srv != nil {
 		return srv, limit
 	}
+	autopilot := mode.autopilot
+	instructions := runtimeref.ServerInstructions(limit, autopilot, mode.public)
+	if mode.read {
+		instructions = runtimeref.ReadInstructions(instructions)
+	}
 	srv := mcp.NewServer(&mcp.Implementation{Name: "flats", Title: "Flats", Version: c.version},
-		&mcp.ServerOptions{Instructions: runtimeref.ServerInstructions(limit, autopilot, mode.public)})
+		&mcp.ServerOptions{Instructions: instructions})
 	t := &tools{svc: c.svc, autopilot: autopilot, publicInstance: mode.public}
 	register(srv, t)
 	registerGuide(srv, c.svc, autopilot)
@@ -109,6 +121,9 @@ func (c *serverCache) server(autopilot, public bool) (*mcp.Server, int64) {
 	registerContentTypes(srv, c.version, limit)
 	if autopilot {
 		registerAutopilot(srv, t)
+	}
+	if mode.read {
+		srv.AddReceivingMiddleware(readOnly)
 	}
 	c.servers[mode] = srv
 	return srv, limit
