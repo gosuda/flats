@@ -304,6 +304,9 @@ root, no capabilities and `no-new-privileges`.
 Release tests retain all eleven shards and restore the caches written by the
 nine main CI lanes. In particular, `runtime-codec` reads `test-runtime-soak`
 and `docs-soak` reads `test-docs-budget`. Release checkouts remain restore-only.
+The release `sheet` shard installs node 26 and sets `FLATS_NODE_UNICODE_PINNED`
+as the CI `sheet` lane does, so a release tests the sheet client on the same
+node.
 
 Tests use disposable hosts/data and local test-control infrastructure. Portal
 relay E2E remains opt-in (`FLATS_PORTAL_E2E=1`); ordinary CI never enables it.
@@ -341,7 +344,7 @@ there, and when a manual row has no command below.
 | `FLATS_SHEET_E2E` | With `1`, the browser suites `TestBrowser`, `TestBrowserScreenState`, `TestBrowserLargeFormatDelta` and `TestBrowserEscapedTextTab`: the real client in a headless Chrome against a real sheet. They are skipped without it, and when no browser is found. | CI: the `sheet-browser` job. |
 | `CHROME` | The browser the suites start, in place of the first one found at the usual paths. | CI: the `sheet-browser` job. |
 | `CI` | A sheet test that needs `node` or Python 3 fails instead of skipping when the program is missing. | CI: every job, set by the runner. |
-| `FLATS_NODE_UNICODE_PINNED` | Says that CI pinned node 26. The client test of tab names against `web/testdata/foldclasses.json` then fails on a node whose Unicode is older than the file's. Without it that test is skipped on such a node, naming both versions. | CI: the `sheet` lane of the `test` job. |
+| `FLATS_NODE_UNICODE_PINNED` | Says that node 26 is pinned, as in CI's `sheet` lane and the release workflow's `sheet` shard. The client test of tab names against `web/testdata/foldclasses.json` then fails on a node whose Unicode is older than the file's. Without it that test is skipped on such a node, naming both versions. | CI: the `sheet` lane of the `test` job. |
 | `FLATS_SHEET_E2E_SHOTS` | The directory where `TestBrowser` saves screenshots. | Manual: a look at the screens by eye. |
 | `FLATS_SHEET_SEEDS`, `FLATS_SHEET_STEPS`, `FLATS_SHEET_FROM` | How many random histories `TestStateMachine` plays against the reference model, their length and the first seed. Every lane plays the default: 6 histories of 90 steps, and 2 in short mode and under the race detector. | Manual: a longer model run. |
 | `FLATS_SHEET_SEED`, `FLATS_SHEET_PRINT`, `FLATS_SHEET_MINIMIZE`, `FLATS_SHEET_HISTORY` | One seed of `TestStateMachine` alone, its shortest failing history as JSON, the seconds spent shortening it, and a saved history to play again. | Manual: work on a failure of the model. |

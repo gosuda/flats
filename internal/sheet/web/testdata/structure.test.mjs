@@ -426,9 +426,9 @@ test('tab names follow rule 2', () => {
 // foldclasses.json holds every class of code points that the server's
 // FoldName makes equal (TestFoldClassesAreBuilt writes it), for the
 // Unicode version of its fold table. node checks them only with a Unicode
-// at least as new. The sheet lane of CI's test job pins node 26 and sets
-// FLATS_NODE_UNICODE_PINNED: only there does an older node fail the test,
-// and elsewhere it is skipped.
+// at least as new. The sheet lane of CI's test job and the sheet shard of
+// the release workflow pin node 26 and set FLATS_NODE_UNICODE_PINNED: only
+// there does an older node fail the test, and elsewhere it is skipped.
 test('sameName folds as FoldName: equal within each class of foldclasses.json, different across classes', (t) => {
   const folds = JSON.parse(readFileSync(new URL('./foldclasses.json', import.meta.url), 'utf8'));
   const version = (v) => (v || '0.0').split('.').slice(0, 2).map(Number);

@@ -32,6 +32,40 @@ def one_line(pattern, path):
     return match.group(1)
 
 
+def job_steps(workflow):
+    """The steps of a workflow's test job, split at each "- " of its step
+    list. The job ends at its first blank line."""
+    text = (ROOT / ".github/workflows" / workflow).read_text()
+    if "\n  test:\n" not in text:
+        raise AssertionError(f"{workflow} has no test job")
+    return text.split("\n  test:\n", 1)[1].split("\n\n", 1)[0].split("\n      - ")
+
+
+def step_index(steps, name, workflow):
+    for i, step in enumerate(steps):
+        if step.startswith(f"name: {name}\n"):
+            return i
+    raise AssertionError(f"the test job of {workflow} has no step named {name}")
+
+
+def code(step):
+    """A step's text without its comment lines: a comment above a step ends
+    the step before it."""
+    return "\n".join(line for line in step.splitlines() if not line.strip().startswith("#"))
+
+
+# A step that reads the matrix or strategy context can differ from lane to lane.
+MATRIX = re.compile(r"\b(matrix|strategy)\b")
+
+
+def lane_of(text, key):
+    """The one lane (or shard) a step runs for, when it reads the matrix only
+    in the condition `if: matrix.<key> == '<name>'`, else None."""
+    reads = [line for line in text.splitlines() if MATRIX.search(line)]
+    match = len(reads) == 1 and re.fullmatch(rf"\s*if: matrix\.{key} == '([\w-]+)'", reads[0])
+    return match.group(1) if match else None
+
+
 class ShardListTests(unittest.TestCase):
     def setUp(self):
         self.shards = case_labels(SCRIPTS / "ci-test.sh")
@@ -69,6 +103,60 @@ class ShardListTests(unittest.TestCase):
         self.assertEqual(stated(r"runs all (\w+) race lanes sequentially"), [len(races)])
         self.assertEqual(stated(r"Release tests retain all (\w+) shards"), [len(release)])
         self.assertEqual(stated(r"the caches written by the (\w+) main CI lanes"), [len(lanes)])
+
+    def test_release_sheet_shard_runs_the_steps_of_the_ci_sheet_lane(self):
+        # Every step of either test job that reads the matrix is one of two
+        # kinds. Either it runs for one lane (shard) and reads the matrix only
+        # in the condition that says so, or its first line is that of a step
+        # listed below, a step of every lane whose inputs follow the lane. A
+        # step that reads the matrix any other way fails here until it is
+        # classified, and so does env: above the job's steps. CI's sheet-lane
+        # steps must be the release sheet shard's steps: the same text apart
+        # from the key, in the same order, before Test. Job keys other than
+        # env, such as runs-on, are not examined.
+        every_lane = {
+            # CI: the shared Go setup takes the lane's cache keys, and Tests
+            # runs the lane's shards.
+            "ci.yml": ("lane", [r"uses: \./\.github/actions/setup-go", r"name: Tests"]),
+            # Release: the build cache restore takes the shard's key, and Test
+            # runs the shard.
+            "release.yml": ("shard", [r"uses: actions/cache/restore@\w+( #.*)?", r"name: Test"]),
+        }
+        sheet = {}
+        for workflow, (key, listed) in every_lane.items():
+            steps = job_steps(workflow)
+            self.assertNotRegex(steps[0], r"(?m)^    env:", f"the test job of {workflow} sets env for every step")
+            sheet[workflow], seen = [], set()
+            for i, step in enumerate(steps[1:], 1):
+                text = code(step)
+                if not MATRIX.search(text):
+                    continue
+                lane = lane_of(text, key)
+                if lane == "sheet":
+                    sheet[workflow].append((i, text))
+                elif lane is None:
+                    first = text.splitlines()[0]
+                    known = [p for p in listed if re.fullmatch(p, first)]
+                    self.assertTrue(known, f"the test job of {workflow} reads the matrix in {first!r}, "
+                                           "which this test does not classify")
+                    seen.update(known)
+            self.assertEqual(seen, set(listed), f"a step listed for {workflow} no longer reads the matrix")
+        ci_lane, shard = "matrix.lane == 'sheet'", "matrix.shard == 'sheet'"
+        ci, ours = sheet["ci.yml"], sheet["release.yml"]
+        self.assertTrue(ci, "CI's test job has no step for its sheet lane")
+        self.assertEqual([text for _, text in ours], [text.replace(ci_lane, shard) for _, text in ci])
+        release = job_steps("release.yml")
+        tests = step_index(release, "Test", "release.yml")
+        for i, text in ours:
+            self.assertLess(i, tests, f"the release sheet shard runs {text.splitlines()[0]!r} after its Test step")
+        # Only those steps set up node in the release test job, and none
+        # keeps a cache: setup-node saves one only with a cache input, and
+        # release refs only restore caches.
+        node = [code(step) for step in release if "actions/setup-node@" in code(step)]
+        self.assertEqual(len(node), sum("actions/setup-node@" in text for _, text in ours),
+                         "the release test job sets up node outside its sheet shard")
+        for text in node:
+            self.assertNotRegex(text, r"\bcache(-dependency-path)?['\"]?\s*:", "a release setup-node step has a cache input")
 
     def test_routine_and_scheduled_race_lanes_cover_every_lane_once(self):
         ci = ROOT / ".github/workflows/ci.yml"
@@ -522,8 +610,7 @@ class SheetVariableTests(unittest.TestCase):
         # A step of the test job that runs only in its sheet lane, before
         # the Tests step, writes a variable with a value that is not empty to
         # $GITHUB_ENV. A step of the same lane before it installs node 26.
-        test = ci.split("\n  test:\n", 1)[1].split("\n\n", 1)[0]
-        steps = test.split("\n      - ")
+        steps = job_steps("ci.yml")
         lane = "if: matrix.lane == 'sheet'"
         tests = next(i for i, step in enumerate(steps) if step.startswith("name: Tests\n"))
         node = [i for i, step in enumerate(steps) if step.startswith("uses: actions/setup-node@")
