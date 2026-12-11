@@ -258,7 +258,9 @@ does not reach: no go.mod/go.sum diff after `go mod tidy`, `go vet ./...`,
 `./cmd/flats`; the release script fails when that binary does not link
 NetBird. The job also fails when the root `cmd/flats` links any
 `github.com/netbirdio` package, or when the root `go.mod` has a `replace`
-directive, which `go install pkg@version` refuses.
+directive, which `go install pkg@version` refuses. Both entry points wire the
+commands of `internal/cli` through `internal/clihooks`, and the test of each
+fails when its binary leaves a command hook unwired.
 
 The service install smoke runs on Linux in the `container` job and on macOS
 in the `install-macos` job. The `container` job runs `shellcheck` on the
