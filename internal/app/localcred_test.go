@@ -5,6 +5,9 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -156,5 +159,54 @@ func TestHostCommandsThroughTheCLI(t *testing.T) {
 	}
 	if out, stderr, code := run("auth", "status"); code != 0 || !strings.Contains(out, "Console sign-in: off") || !strings.Contains(out, "Client tokens: 1") {
 		t.Fatalf("auth status: %d %s %s", code, out, stderr)
+	}
+}
+
+// A host command through a real reverse proxy on loopback (rule 1). Through a declared external origin the request is
+// remote, and so is one from an undeclared proxy that sends X-Forwarded-For. Each gets 403 before the credential check.
+// An undeclared proxy that sends a loopback Host and no forwarding header cannot be told from a local client, so its
+// request passes with the local credential; the spec states this limit (decision 7).
+func TestHostCommandsThroughAReverseProxy(t *testing.T) {
+	dir := t.TempDir()
+	h, client := consoleHostWith(t, dir, nil)
+	if _, err := h.Svc.UpdateSettings(context.Background(), map[string]string{core.SetExternalOrigins: "https://flats.example.org"}); err != nil {
+		t.Fatal(err)
+	}
+	cred, _, err := core.ReadLocalCredential(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, _ := url.Parse("http://" + h.Addr())
+	proxy := func(edit func(*httputil.ProxyRequest)) string {
+		srv := httptest.NewServer(&httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(target) // a Rewrite proxy sends no forwarding header of its own
+			edit(r)
+		}})
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	for _, c := range []struct {
+		what, base string
+		code       int
+	}{
+		{"the loopback listener", "http://" + h.Addr(), http.StatusOK},
+		{"a declared external origin through the proxy", proxy(func(r *httputil.ProxyRequest) { r.Out.Host = "flats.example.org" }),
+			http.StatusForbidden},
+		{"an undeclared proxy that sends X-Forwarded-For", proxy(func(r *httputil.ProxyRequest) {
+			r.Out.Header.Set("X-Forwarded-For", "127.0.0.1")
+		}), http.StatusForbidden},
+		{"an undeclared proxy with a loopback Host and no forwarding header", proxy(func(*httputil.ProxyRequest) {}), http.StatusOK},
+	} {
+		req, _ := http.NewRequest(http.MethodGet, c.base+"/api/auth", nil)
+		req.Header.Set("Authorization", "Bearer "+cred)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != c.code || (c.code == http.StatusForbidden && !strings.Contains(string(body), "only on the Flats host")) {
+			t.Errorf("%s: %d %s", c.what, resp.StatusCode, body)
+		}
 	}
 }

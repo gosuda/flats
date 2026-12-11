@@ -131,8 +131,9 @@ func TestLoopbackRequest(t *testing.T) {
 }
 
 // The credential check of a host command: 401 with the challenge without a credential and for every credential that
-// is not valid, each with the same body; 403 for a valid client token; the local credential passes; a remote request
-// gets 403 before any check; other routes check nothing yet (rules 7, 9, 38, 49 and 66 to 67).
+// is not valid, each with the same body, also for a value that differs from the local credential only at its end; 403
+// for a valid client token; the local credential passes; a remote request gets 403 before any check; other routes check
+// nothing yet (rules 7, 9, 38, 49 and 66 to 67).
 func TestHostCommandCredentials(t *testing.T) {
 	t.Parallel()
 	e := newAuthEnv(t, nil)
@@ -169,6 +170,10 @@ func TestHostCommandCredentials(t *testing.T) {
 		hdr  []string
 	}{
 		{"another local credential", []string{"Authorization", "Bearer " + core.LocalCredentialPrefix + "wrong"}},
+		{"the local credential without its last byte", []string{"Authorization", "Bearer " + e.cred[:len(e.cred)-1]}},
+		{"the local credential and one more byte", []string{"Authorization", "Bearer " + e.cred + "A"}},
+		{"the local credential with another last byte", []string{"Authorization", "Bearer " + e.cred[:len(e.cred)-1] + "B"}},
+		{"the bare prefix of a local credential", []string{"Authorization", "Bearer " + core.LocalCredentialPrefix}},
 		{"an unknown token", []string{"Authorization", "Bearer flats_tk_unknown"}},
 		{"a revoked token", []string{"Authorization", "Bearer " + revoked}},
 		{"an expired token", []string{"Authorization", "Bearer " + agent}},

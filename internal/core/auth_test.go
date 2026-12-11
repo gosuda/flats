@@ -289,6 +289,61 @@ func TestClientTokenCommands(t *testing.T) {
 	}
 }
 
+// The bounds of rules 14 and 35 on both sides: an allowlist of exactly 100 entries, by oidc set and by allow add, and
+// not 101; a token name of 64 characters and not 65; a name that starts with '.' or '_' refused, as rule 35 lets a
+// name start only with a letter or a digit, and those characters allowed after the first.
+func TestSignInAndTokenBounds(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, _ := newTestService(t)
+	entries := func(n int) []string {
+		var out []string
+		for i := range n {
+			out = append(out, fmt.Sprintf("u%03d@example.com", i))
+		}
+		return out
+	}
+	set := func(n int) (ActionResult, error) {
+		return s.SetOperatorSignIn(ctx, OIDCSetting{Issuer: "https://idp.example.com", ClientID: "flats", Allow: entries(n)}, ViaCLI)
+	}
+	add := func(entry string) (ActionResult, error) {
+		return s.ChangeOperatorAllow(ctx, AllowChange{Add: []string{entry}}, ViaCLI)
+	}
+	if res, err := set(100); err != nil || !strings.Contains(res.Message, " 100 allowlist entries") {
+		t.Errorf("oidc set with 100 entries = %+v, %v", res, err)
+	}
+	if _, err := set(101); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "101 entries") {
+		t.Errorf("oidc set with 101 entries = %v", err)
+	}
+	if _, err := set(99); err != nil {
+		t.Fatalf("oidc set with 99 entries = %v", err)
+	}
+	if res, err := add("u099@example.com"); err != nil || !strings.Contains(res.Message, "changed: 100 entries") {
+		t.Errorf("allow add of the entry that makes 100 = %+v, %v", res, err)
+	}
+	if _, err := add("u100@example.com"); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "101 entries") {
+		t.Errorf("allow add of the entry that makes 101 = %v", err)
+	}
+	for _, c := range []struct {
+		what, name string
+		ok         bool
+	}{
+		{"a name of 64 characters", strings.Repeat("a", 64), true},
+		{"a name of 65 characters", strings.Repeat("b", 65), false},
+		{"a name with '.', '_' and '-' after its first character", "0.c_i-1", true},
+	} {
+		_, err := s.CreateClientToken(ctx, TokenRequest{Name: c.name, Scope: "agent"}, ViaCLI)
+		if c.ok != (err == nil) || (err != nil && !errors.Is(err, ErrInvalid)) {
+			t.Errorf("%s = %v", c.what, err)
+		}
+	}
+	for _, name := range []string{".ci", "_ci"} {
+		if _, err := s.CreateClientToken(ctx, TokenRequest{Name: name, Scope: "agent"}, ViaCLI); !errors.Is(err, ErrInvalid) {
+			t.Errorf("the name %q = %v", name, err)
+		}
+	}
+}
+
 // The host stores the SHA-256 hash of the whole value of a token (rules 34 and 39); the test computes it apart from the
 // code that stores it.
 func TestClientTokenHash(t *testing.T) {
@@ -351,6 +406,33 @@ func TestLocalCredentialFile(t *testing.T) {
 	}
 	if _, err := WriteLocalCredential(filepath.Join(dir, "missing"), 1); err == nil || !strings.Contains(err.Error(), filepath.Join(dir, "missing", LocalCredentialFile)) {
 		t.Fatalf("an unwritable directory = %v", err)
+	}
+}
+
+// The local credential matches only whole: the held value without its last byte, with one byte more, with another last
+// byte, and the bare prefix each differ from it (rule 49).
+func TestSameCredentialTakesOnlyTheWholeValue(t *testing.T) {
+	t.Parallel()
+	held, err := WriteLocalCredential(t.TempDir(), 7878)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !SameCredential(held, held) {
+		t.Fatal("the held value does not match itself")
+	}
+	other := "A"
+	if strings.HasSuffix(held, other) {
+		other = "B"
+	}
+	for _, c := range []struct{ what, sent string }{
+		{"without its last byte", held[:len(held)-1]},
+		{"with one more byte", held + "A"},
+		{"with another last byte", held[:len(held)-1] + other},
+		{"as the bare prefix", LocalCredentialPrefix},
+	} {
+		if SameCredential(c.sent, held) {
+			t.Errorf("the held value %s matches", c.what)
+		}
 	}
 }
 
