@@ -126,3 +126,73 @@ func TestMetricsExposureBeforeTheCredential(t *testing.T) {
 		}
 	}
 }
+
+// /metrics on the open loopback, the plain listener with metrics.expose_on localhost: no credential and a token of
+// either scope get the metrics, a malformed, an unknown and a revoked credential get one 401 with the challenge, and
+// the local credential gets 403. A cross-site GET or HEAD with a credential that is not valid gets the guard's 403
+// (rules 6, 9, 40, 49, 66 and 67).
+func TestMetricsCredentialOnTheOpenLoopback(t *testing.T) {
+	h, client := metricsHost(t, map[string]string{"metrics.enabled": "true", "metrics.expose_on": "localhost"})
+	ctx := context.Background()
+	cred, _, err := core.ReadLocalCredential(h.credDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bearer := map[string]string{}
+	for name, scope := range map[string]string{"ci": "agent", "reader": "read", "gone": "agent"} {
+		tok, err := h.Svc.CreateClientToken(ctx, core.TokenRequest{Name: name, Scope: scope}, core.ViaCLI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bearer[name] = "Bearer " + tok.Value
+	}
+	if _, err := h.Svc.RevokeClientToken(ctx, "gone", core.ViaCLI); err != nil {
+		t.Fatal(err)
+	}
+	get := func(method, auth string, hdr ...string) (int, http.Header, string) {
+		t.Helper()
+		req, _ := http.NewRequest(method, "http://"+h.Addr()+"/metrics", nil)
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		for i := 0; i+1 < len(hdr); i += 2 {
+			req.Header.Set(hdr[i], hdr[i+1])
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, resp.Header, string(raw)
+	}
+	for _, c := range []struct{ name, auth string }{{"no credential", ""}, {"an agent token", bearer["ci"]}, {"a read token", bearer["reader"]}} {
+		if code, _, body := get("GET", c.auth); code != 200 || !strings.Contains(body, "flats_build_info") {
+			t.Errorf("%s: %d %.300s", c.name, code, body)
+		}
+	}
+	var bodies []string
+	for _, c := range []struct{ name, auth string }{
+		{"a malformed credential", "Basic YTpi"}, {"an unknown token", "Bearer flats_tk_unknown"}, {"a revoked token", bearer["gone"]},
+	} {
+		code, hdr, body := get("GET", c.auth)
+		if code != 401 || hdr.Get("WWW-Authenticate") != `Bearer realm="flats", error="invalid_token"` || !strings.Contains(body, `"unauthenticated"`) {
+			t.Errorf("%s: %d %v %.300s", c.name, code, hdr, body)
+		}
+		bodies = append(bodies, body)
+		for _, method := range []string{"GET", "HEAD"} {
+			code, hdr, body := get(method, c.auth, "Sec-Fetch-Site", "cross-site")
+			if code != 403 || hdr.Get("WWW-Authenticate") != "" || (method == "GET" && !strings.Contains(body, "cross-site")) {
+				t.Errorf("cross-site %s with %s: %d %v %.300s", method, c.name, code, hdr, body)
+			}
+		}
+	}
+	for _, b := range bodies[1:] {
+		if b != bodies[0] {
+			t.Errorf("the answers differ:\n%s\n%s", bodies[0], b)
+		}
+	}
+	if code, _, body := get("GET", "Bearer "+cred); code != 403 || !strings.Contains(body, `"forbidden"`) {
+		t.Errorf("the local credential: %d %.300s", code, body)
+	}
+}

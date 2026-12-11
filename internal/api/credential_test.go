@@ -129,6 +129,27 @@ func TestCredentialOnAPI(t *testing.T) {
 	}
 }
 
+// A store error in the token lookup answers 500, and the request does not go on as one without a credential. With the
+// database closed, /api/status still answers a request without one.
+func TestTokenLookupStoreError(t *testing.T) {
+	t.Parallel()
+	var st *store.Store
+	srv, svc := setupWith(t, t.TempDir(), func(c *core.Config) { st = c.Store })
+	tok, err := svc.CreateClientToken(t.Context(), core.TokenRequest{Name: "ci", Scope: "agent"}, core.ViaCLI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := req(t, "GET", srv.URL+"/api/status", nil, nil); code != 200 || body["ok"] != true {
+		t.Fatalf("no credential on a closed database: %d %v", code, body)
+	}
+	if code, body := req(t, "GET", srv.URL+"/api/status", nil, map[string]string{"Authorization": "Bearer " + tok.Value}); code != 500 || body["ok"] != nil {
+		t.Errorf("a token on a closed database: %d %v", code, body)
+	}
+}
+
 // The local credential acts as the CLI on the host, also without the CLI header, and only on a loopback request
 // (rules 49, 51, 52 and 59).
 func TestLocalCredentialOnAPI(t *testing.T) {

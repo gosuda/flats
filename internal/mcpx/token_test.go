@@ -264,6 +264,46 @@ func TestAutopilotSelfDecision(t *testing.T) {
 	}
 }
 
+// While Autopilot is on, a token decides an approval that no token requested: one that the local credential requested
+// (requested_by cli), one of the console and one of a request without a credential. Rule 61 refuses only the token that
+// requested the approval.
+func TestTokenDecidesRequestsWithoutAToken(t *testing.T) {
+	e := newEnv(t)
+	local, _, _ := credentialServers(t, e)
+	ctx := context.Background()
+	publishedFixture(t, e)
+	if _, err := e.svc.CreateFlat(ctx, "by-cli", "", core.ViaCLI); err != nil {
+		t.Fatal(err)
+	}
+	// /api gives the local credential the requester cli, and /console/api gives a console request on the loopback
+	// listener the requester console.
+	byCLI, err := e.svc.Delete(core.WithRequester(ctx, "cli"), "by-cli", core.ViaCLI, "")
+	if err != nil || byCLI.Approval == nil {
+		t.Fatalf("delete with the local credential: %+v %v", byCLI, err)
+	}
+	byConsole, err := e.svc.SetVisibility(core.WithRequester(ctx, "console"), "census", "public", core.ViaConsole, "")
+	if err != nil || byConsole.Approval == nil {
+		t.Fatalf("visibility from the console: %+v %v", byConsole, err)
+	}
+	byNone := pendingDelete(t, e, "by-none")
+	setAutopilot(t, e, "", core.OpDeleteFlat, core.OpMakePublic)
+	ci := connectWith(t, local, sends(bearing(clientToken(t, e, "ci", "agent"))))
+	for _, c := range []struct{ name, id, by string }{
+		{"the local credential", byCLI.Approval.ID, "cli"},
+		{"the console", byConsole.Approval.ID, "console"},
+		{"a request without a credential", byNone, ""},
+	} {
+		if a, err := e.svc.GetApproval(ctx, c.id); err != nil || a.RequestedBy != c.by || a.RequestedTokenID != "" {
+			t.Fatalf("requester of %s: %q %q %v", c.name, a.RequestedBy, a.RequestedTokenID, err)
+		}
+		var out ApprovalOut
+		text, failed := call(t, ci, "reject_request", map[string]any{"id": c.id, "agent": "pr-bot"}, &out)
+		if d, ok := core.ParseAgentDecider(out.DecidedBy); failed || out.Status != "rejected" || !ok || d.Token != "ci" {
+			t.Errorf("a token decides the request of %s: %s", c.name, text)
+		}
+	}
+}
+
 // save_draft_from_dir keeps needing a loopback request: a client token does not open it from another address, a read
 // token never calls it, and an agent token on the loopback has the reach of a loopback request without one (rule 54;
 // PR2 does not widen F4).
