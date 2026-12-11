@@ -29,9 +29,9 @@ Mermaid browser bundle as a string plus its build-time gzip representation
 encoded as base64. No Node, network, WebAssembly, TextEncoder, or TextDecoder
 is needed at deployment time. Third-party license texts cover every package
 actually bundled, as determined by esbuild's input graph (a package whose
-license is only a README section, such as fastdom, contributes that section).
-`npm run build` prints the size of each bundle and the number of bundled
-packages.
+license is only a README section contributes that section). `npm run build`
+prints the sizes of the client JavaScript, the Mermaid bundle (raw and with
+gzip), the CSS and the server bundle, and the number of bundled packages.
 
 `dist/BUILD-INPUTS.sha256` covers sorted `_web/src/**` (including the unit
 tests), `package.json` and `package-lock.json`, `build.mjs`, the two test
@@ -41,8 +41,8 @@ bundles the build writes to `testdata/` (`spike.js` and `client-edits.js`),
 shares its wheel rule with the design app through that `wheel.js`, so a change
 to the design file also changes `Hash()`. The build fails when a bundle includes
 another file from outside `src/` and `node_modules/` that this list does not
-name. `TestBuildInputs` recomputes the hash without Node. Changing a source, a
-unit test, a dependency or `wheel.js` requires rebuilding the committed output.
+name. `TestBuildInputs` recomputes the hash without Node. A change to any of
+these files requires rebuilding the committed output.
 `fixtures.mjs` creates real Yjs bytes for Go integration tests, which re-execute
 the test binary as the actual Flats worker and materialize a temporary app
 directory.
@@ -103,12 +103,16 @@ Public viewers construct no editor, cannot send presence and receive no
 private identities/cursors. On fatal failure the provider stops retries,
 retains pending edits, disables editing and offers a Markdown download. Light/dark,
 mobile gutters, a single live-preview surface (Markdown renders in place while
-editing; its syntax shows only on the cursor's lines), a private Edit/View toggle
-(private links open in Edit; public links are View only, with no controls), a
-History panel on private links, presence, save state, a random
-collaborator name (no join prompt) and a "Powered by Flats" footer at the end
-of the rendered document are included. The page shows document titles only,
-never file paths. UI decisions are recorded in `_web/DESIGN.md`.
+editing; its syntax shows only on the cursor's lines), an Edit/View toggle, a
+History panel on private links, presence, save state and a "Powered by Flats"
+footer at the end of the rendered document are included. Private links open in
+Edit under a random collaborator name, with no name prompt. A Public link is
+View only, with no controls, unless the flat is at level `edit`. Then a name
+popup lets a reader join as a guest, who edits with the same toggle but without
+History ([guest and viewer
+pages](../../../docs/internal/docs-app.md#guest-and-viewer-pages)). The page
+shows document titles only, never file paths. UI decisions are recorded in
+`_web/DESIGN.md`.
 
 ## Required host integration
 
