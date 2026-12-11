@@ -396,10 +396,10 @@ The author of this spec decided these points, and each can change in review:
     including logs, drafts and the values of env variables.
 41. MCP read tools are `check_client`, `get_client_skill`, `guide`, `list_flats`, `get_flat`, `list_versions`,
     `get_draft`, `get_logs`, `get_approval`, `get_network`, `list_env`, `list_secrets`, `get_document`, `get_design`,
-    `get_board`, `get_board_share`, `get_notebook`, `list_revisions`, `get_revision`, `get_runtime_reference` and
-    `get_content_types`, and the MCP resources. For a `read` token the server's `tools/list` holds only these, and a
-    call of another tool fails with the category `forbidden` and a message that names the scope. The server instructions
-    for a `read` token say that it can only read.
+    `get_board`, `get_board_share`, `get_notebook`, `get_sheet`, `list_revisions`, `get_revision`,
+    `get_runtime_reference` and `get_content_types`, and the MCP resources. For a `read` token the server's `tools/list`
+    holds only these, and a call of another tool fails with the category `forbidden` and a message that names the scope.
+    The server instructions for a `read` token say that it can only read.
 42. `/api` answers a `read` token's request with another method 403 `forbidden`, with the message
     `This token has the read scope.`
 43. A token works on every address where its path needs one, plain HTTP included (decision 8). A **plain-HTTP remote
