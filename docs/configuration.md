@@ -254,17 +254,17 @@ spec.
 
 The command does not stop the host. It copies each live database as a snapshot
 that holds every commit up to its moment, copies the revision contents, which
-the host writes once, in two passes, and checks its own copy. The snapshots of
-`flats.db` and of the boards, notebooks, sheets and documents start at one
-moment, because the command holds the write lock of `flats.db` while they start.
-The host's writes to `flats.db` wait the few milliseconds that this takes. A
-change during the copy that could make the copy inconsistent, such as a flat
-that was created, renamed or deleted, makes the command fail with "run the
-backup again". So does a board that kept changing while its database and
-`flats.db` were copied at different moments, which happens only on a host with
-more than 64 boards, notebooks, sheets and documents. Under constant writes it
-can fail again and again. Stop the host then, and run the command again: the
-copy of a stopped host is exact.
+the host writes once, in two passes, and checks its own copy. It starts the
+snapshots of `flats.db` and of the boards, notebooks, sheets and documents while
+it holds the write lock of `flats.db`, so that no import happens between them.
+It holds the lock for less than a second, and the host's writes to `flats.db`
+wait for it. A change during the copy that could make the copy inconsistent,
+such as a flat that was created, renamed or deleted, makes the command fail with
+"run the backup again". On a host with more than 64 boards, notebooks, sheets
+and documents, so does one that kept changing while its database and `flats.db`
+were copied at different moments. Under constant writes it can fail again and
+again. Stop the host then, and run the command again: the copy of a stopped host
+is exact.
 
 A copy of a running host does not come from one moment. Two flats' databases come
 from different moments, and so do a flat's `data/db.sqlite` and its `data/files/`.
