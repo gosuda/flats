@@ -70,6 +70,7 @@ type Instance struct {
 	ctx        context.Context
 	cancel     context.CancelFunc
 	queue      chan *writerWork
+	mdTurn     chan struct{} // held by a browser action with Markdown from its parse to the writer's answer
 	done       chan struct{}
 	admit      sync.RWMutex
 	stop       sync.Once
@@ -99,7 +100,7 @@ func Open(dir string, b Backend, opts Options) (*Instance, bool, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	in := &Instance{db: s, b: b, slug: opts.Slug, now: opts.Now, log: opts.Log, ctx: ctx, cancel: cancel,
-		queue: make(chan *writerWork, 128), done: make(chan struct{})}
+		queue: make(chan *writerWork, 128), mdTurn: make(chan struct{}, 1), done: make(chan struct{})}
 	fail := func(err error) (*Instance, bool, error) {
 		cancel()
 		if in.readers != nil {

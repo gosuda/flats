@@ -1385,10 +1385,16 @@ and warnings. Identity allocation is separate and produces fresh ids.
 replace existing items named by comments ([rule 44](notebook.md#agents)).
 
 Agent updates prepare the AST after the initial receipt replay check and
-before writer admission. Destination resolution, depth-dependent flattening,
-asset existence checks, identity allocation and application stay in the
-transaction. A prepared parse error is reported only when its operation is
-reached, so guards and receipt replay keep their existing precedence.
+before writer admission. Browser actions prepare it before writer admission
+too. Their receipt replay check runs in the writer, so a repeated action is
+parsed again before the writer answers it with its stored ack. A notebook
+prepares the AST of one browser action at a time: the next action with
+Markdown waits until the writer has answered the earlier one, so at most one
+prepared AST of a browser action exists. Destination resolution,
+depth-dependent flattening, asset existence checks, identity allocation and
+application stay in the transaction. A prepared parse error is reported only
+when its operation is reached, so guards and receipt replay keep their
+existing precedence.
 Warning locations use a precomputed line-start index and node source offsets
 from one postorder walk, rather than rescanning subtrees or source prefixes.
 
