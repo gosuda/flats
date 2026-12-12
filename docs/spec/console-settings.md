@@ -74,8 +74,21 @@ not keys, and stay where they are.
 7. **Enrollment keys.** For a key that creates an account link (the zrok
    token), a flag or environment value means "connect if not yet connected".
    It never replaces a connected account; the console's replace and disconnect
-   actions do. The NetBird setup key is stored like the Tailscale key
-   (rules 4–6; netbird-peers.md).
+   actions do. The enrollment at start and the console's connect, replace and
+   disconnect of the zrok account run one at a time. None of these console
+   actions runs between the enrollment's first read of the account and the
+   stored token and its last write of the zrok record and of the error that
+   the console shows for the key, and the enrollment does not begin while one
+   of them runs. A console action that arrives during the enrollment waits
+   until the enrollment has ended. While the enrollment calls the zrok
+   service, the wait lasts as long as the call, which nothing limits except
+   the host's stop, and not even the stop while a configuration reload waits
+   behind the enrollment, because the stop waits for that reload first
+   ([issue 302](https://github.com/gosuda/flats/issues/302)).
+   When a console connect, replace or disconnect succeeds at zrok, it clears
+   the error of a token given at start; one that fails at zrok leaves it. The
+   NetBird setup key is stored like the Tailscale key (rules 4–6;
+   netbird-peers.md).
 8. **Removing a key.** The console can remove the stored Tailscale key; new
    nodes then wait for an interactive login and show its link. It can remove
    the NetBird setup key; running peers keep working and new ones cannot

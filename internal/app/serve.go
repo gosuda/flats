@@ -88,6 +88,10 @@ type Options struct {
 	// must call serve, which runs Serve and logs its error. A test uses it to
 	// hold Serve back or to see it return.
 	testServeGate func(serve func())
+	// testEnrollStep, when set, runs at each step of the start enrollment
+	// ("start" before it; "begin" to "end" with h.pmu held). A test uses it
+	// to hold the enrollment at a step.
+	testEnrollStep func(h *Host, step string)
 }
 
 // DefaultDataDir returns $FLATS_DATA or Flats in config.UserDataRoot, as an
@@ -249,6 +253,7 @@ type Host struct {
 	Mux        http.Handler
 	srv        *http.Server
 	ln         net.Listener
+	credDir    string // the data directory that holds the local credential of this run, empty before it is written
 	localNet   *local.Net
 	pmu        sync.Mutex // guards tsNet, portalNet, zrokNet and quickNet, which the console can attach
 	tsNet      *tsnetx.Net
@@ -302,7 +307,8 @@ type Host struct {
 	nbKey         string            // the NetBird setup key in use
 	nbKeyExternal string            // the flag or environment NetBird key of this run
 	nbKeyDiffers  bool              // nbKeyExternal differs from the stored key
-	enrollErr     map[string]string // zrok/netbird enrollment errors from start inputs
+	enrollErr     map[string]string // the zrok enrollment error of a start input; h.pmu guards it
+	enrolled      chan struct{}     // closed when the start enrollment has returned
 	// Background work (enrollment, node logouts) stops with the host.
 	bgMu     sync.Mutex // guards bgClosed against new background work
 	bgClosed bool
@@ -401,7 +407,7 @@ func Start(ctx context.Context, o Options) (*Host, error) {
 	}
 	cfg := p.cfg
 	h := &Host{Opts: o, Config: cfg, ConfigPath: p.path, Store: p.st, dataLock: p.lock, logf: logf, legacy: s.legacy,
-		enrollErr: map[string]string{}, cd: newConsoleState()}
+		enrollErr: map[string]string{}, enrolled: make(chan struct{}), cd: newConsoleState()}
 	h.bgCtx, h.bgCancel = context.WithCancel(context.Background())
 	ok := false
 	defer func() {
@@ -604,6 +610,13 @@ func Start(ctx context.Context, o Options) (*Host, error) {
 		return nil, fmt.Errorf("listen %s: %w", cfg.Host.ConsoleAddr, err)
 	}
 	h.console = managementConsoleURL(h.ln.Addr())
+	// The local credential is new at each start, written before the host serves, with the port as bound
+	// (docs/spec/built-in-auth.md, rule 48). Close removes it.
+	localCred, err := core.WriteLocalCredential(dataDir, h.ln.Addr().(*net.TCPAddr).Port)
+	if err != nil {
+		return nil, err
+	}
+	h.credDir = dataDir
 	coreCfg := core.Config{DocsApp: core.DocsApp{FS: docsapp.FS(), Hash: docsapp.Hash(), Entry: docsapp.Entry, ContentModule: docsapp.ContentModule}, DataDir: dataDir, SecretKeyPath: cfg.Host.SecretKeyPath, Store: st, Private: h.Private, Lifecycle: mgr, Runtime: rt, Settings: settings,
 		ConsoleURL: h.ConsoleURL, ConsoleURLFor: h.ConsoleURLFor, PrivateBackend: cfg.Network.PrivateBackend,
 		// "flats" is the console's usual tailnet name: kept free for it, as before.
@@ -628,7 +641,7 @@ func Start(ctx context.Context, o Options) (*Host, error) {
 	h.metrics = metrics.New(metrics.Options{Source: svc, Endpoints: mgr, PerFlat: cfg.Metrics.PerFlat})
 	h.metrics.Start()
 
-	apiSrv := &api.Server{Svc: svc, System: h}
+	apiSrv := &api.Server{Svc: svc, System: h, LocalCredential: localCred}
 	mux := http.NewServeMux()
 	apiH := apiSrv.Handler()
 	mux.Handle("/api/", apiH)
@@ -666,7 +679,11 @@ func Start(ctx context.Context, o Options) (*Host, error) {
 	if err := h.startConsoleDomains(ctx); err != nil {
 		return nil, err
 	}
-	h.background(func(ctx context.Context) { h.enrollWaiting(ctx, keys) })
+	h.background(func(ctx context.Context) {
+		defer close(h.enrolled)
+		h.enrollStep("start")
+		h.enrollWaiting(ctx, keys)
+	})
 	ok = true
 	return h, nil
 }
@@ -899,6 +916,10 @@ func (h *Host) Close() error {
 			if err := h.ln.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 				collect("management listener", err)
 			}
+		}
+		// The local credential is valid only while this host serves (rule 48).
+		if h.credDir != "" {
+			collect("local credential", core.RemoveLocalCredential(h.credDir))
 		}
 		if h.metrics != nil {
 			h.metrics.Close()

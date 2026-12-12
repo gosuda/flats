@@ -286,30 +286,97 @@ class ChangeSelectionTests(unittest.TestCase):
                     self.assertEqual(output, "full=true\n")
 
 
-class WindowsPackageTests(unittest.TestCase):
-    def test_windows_keeps_native_regressions_and_running_host_backup(self) -> None:
+class JobSelectionTests(unittest.TestCase):
+    def test_every_full_suite_job_follows_the_documentation_selection(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        jobs = workflow.split("\njobs:\n", 1)[1]
+        names = re.findall(r"^  ([a-z][a-z0-9-]*):$", jobs, re.M)
+        # The selector itself, the documentation-only check, the legacy build
+        # of pull requests (whose condition the test below covers) and the
+        # image publication of main, which follows the test jobs.
+        own_condition = {"changes", "docs", "legacy-build", "commit-images"}
+        self.assertTrue(own_condition <= set(names))
+        full = ("if: ${{ !cancelled() && (github.event_name != 'pull_request' || "
+                "needs.changes.result != 'success' || needs.changes.outputs.full != 'false') }}")
+        # The race lanes and the large memory tests run on main and manual dispatch only.
+        main_only = {"race", "notebook-memory"}
+        main_only_condition = "if: ${{ !cancelled() && github.event_name != 'pull_request' }}"
+        for name, body in zip(names, re.split(r"^  [a-z][a-z0-9-]*:$", jobs, flags=re.M)[1:]):
+            if name in own_condition:
+                continue
+            with self.subTest(job=name):
+                header = body.split("\n    steps:\n", 1)[0]
+                self.assertIn("\n    needs: changes\n", header)
+                self.assertIn("\n    " + (main_only_condition if name in main_only else full) + "\n", header)
+
+
+class WindowsPackageTests(unittest.TestCase):
+    def _windows_run_commands(self, job: str) -> dict[str, str]:
+        matches = re.findall(
+            r"go test -v -count=1 \./internal/(\w+) -run '([^']+)'", job
+        )
+        commands = dict(matches)
+        self.assertEqual(len(matches), len(commands))
+        return commands
+
+    def test_windows_keeps_native_regressions_and_running_host_backup(self) -> None:
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         job = workflow.split("\n  windows:\n", 1)[1].split("\n  install-macos:\n", 1)[0]
         self.assertIn("go test -v -count=1 ./internal/site", job)
         self.assertIn("go test -v -count=1 ./internal/config", job)
-        commands = dict(re.findall(
-            r"go test -v -count=1 \./internal/(\w+) -run '([^']+)'", job
-        ))
+        commands = self._windows_run_commands(job)
         for package in ("core", "backup"):
             functions = {
                 name
                 for path in (ROOT / "internal" / package).glob("*_windows_test.go")
-                for name in re.findall(r"^func (Test\w+)\(", path.read_text(), re.M)
+                for name in re.findall(r"^func (Test\w+)\(", path.read_text(encoding="utf-8"), re.M)
             }
             self.assertTrue(functions, package)
             for name in functions:
                 with self.subTest(package=package, test=name):
                     self.assertIsNotNone(re.fullmatch(commands[package], name))
-        self.assertIsNotNone(re.fullmatch(
-            commands["app"], "TestBackupOfARunningHostRestoresToAWorkingHost"
-        ))
+        app_tests = {
+            name
+            for path in (ROOT / "internal/app").glob("*_test.go")
+            for name in re.findall(r"^func (Test\w+)\(", path.read_text(encoding="utf-8"), re.M)
+        }
+        required_app = {"TestBackupOfARunningHostRestoresToAWorkingHost"}
+        self.assertEqual(required_app - app_tests, set())
+        # go test -run searches each name unanchored, as re.search does.
+        selected_app = {n for n in app_tests if re.search(commands["app"], n)}
+        self.assertEqual(selected_app, required_app)
         self.assertNotIn("scripts/ci-test.sh", job)
         self.assertNotIn("go list ./...", job)
+
+    def test_windows_runs_the_websocket_close_regressions(self) -> None:
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        job = workflow.split("\n  windows:\n", 1)[1].split("\n  install-macos:\n", 1)[0]
+        self.assertIn("run: go test -v -count=1 ./internal/wsconn\n", job)
+        wsconn_tests = {
+            name
+            for path in (ROOT / "internal/wsconn").glob("*_test.go")
+            for name in re.findall(r"^func (Test\w+)\(", path.read_text(encoding="utf-8"), re.M)
+        }
+        self.assertTrue(wsconn_tests)
+        commands = self._windows_run_commands(job)
+        runtime_tests = {
+            name
+            for path in (ROOT / "internal/runtime").glob("*_test.go")
+            for name in re.findall(r"^func (Test\w+)\(", path.read_text(encoding="utf-8"), re.M)
+        }
+        required = {
+            "TestWsCloseDropsLaterMessagesAndKeepsItsCode",
+            "TestCloseFrameSurvivesTheWorkerProxy",
+            "TestJSMessagesAroundClose",
+            "TestHubShutdownEndsAtTheStopDeadline",
+            "TestWorkerStopWithSilentSocketsIsNotKilled",
+            "TestWorkerClosesItsSocketsAfterTheHTTPDrain",
+            "TestManagedDocsStopWithOpenWebSocket",
+        }
+        self.assertEqual(required - runtime_tests, set())
+        # go test -run searches each name unanchored, as re.search does.
+        selected = {n for n in runtime_tests if re.search(commands["runtime"], n)}
+        self.assertEqual(selected, required)
 
     def test_windows_builds_its_archive_in_the_same_attempt(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
@@ -327,7 +394,7 @@ class WindowsPackageTests(unittest.TestCase):
         self.assertIn("needs: changes", windows)
         self.assertNotIn("needs.container", windows)
         self.assertNotIn("needs.netbird", windows)
-        self.assertEqual(windows.count("!cancelled() && steps.setup.outcome == 'success'"), 5)
+        self.assertEqual(windows.count("!cancelled() && steps.setup.outcome == 'success'"), 7)
         self.assertIn("!cancelled() && steps.archive.outcome == 'success'", windows)
 
     def test_only_successful_explicit_prose_selection_skips_full_pr_ci(self) -> None:

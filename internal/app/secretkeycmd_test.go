@@ -87,6 +87,8 @@ func hostWithSecrets(t *testing.T, dir string) (string, []byte, *Host) {
 	if err := h.Svc.SetSecret(ctx, "app", "API_KEY", "hunter2-value", core.ViaCLI); err != nil {
 		t.Fatal(err)
 	}
+	// The start enrollment ends before the zrok value is stored, so this host never enrolls it.
+	waitEnrolled(t, h)
 	if err := core.PutHostKeyValue(ctx, core.NewKeyFile(dir, ""), h.Store, core.HostKeyZrok, "zrok-token", core.KeySourceCLI, time.Now(), store.Audit{}); err != nil {
 		t.Fatal(err)
 	}

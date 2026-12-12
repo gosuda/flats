@@ -164,11 +164,18 @@ func WorkerMain(args []string) error {
 	case err := <-served:
 		log.send(childMsg{T: "log", Level: "error", Msg: "worker: serve: " + err.Error()})
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	// One deadline ends both the HTTP requests in flight and the
+	// WebSockets' wait for their peers, so the stop fits the host's
+	// 3-second kill (instance.terminate) with the margin it had before.
+	stopBy := time.Now().Add(2 * time.Second)
+	ctx, cancel := context.WithDeadline(context.Background(), stopBy)
 	srv.Shutdown(ctx)
 	cancel()
 	if w.network != nil {
 		w.network.Close()
+	}
+	if w.js != nil {
+		w.js.closeSockets(stopBy)
 	}
 	w.eng.close()
 	w.data.Close()

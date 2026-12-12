@@ -89,8 +89,11 @@ type hub struct {
 	keys   map[string]int // joined sockets per editor key, members and guests
 	labels map[string]int // editor key -> N of its label p:N, while it has a socket
 	priv   int            // admitted Private sockets
-	pub    int            // admitted Public sockets, guests and viewers
-	guests int            // admitted guest sockets
+	// admitted counts the admitted sockets of every board (hostStats.conns);
+	// a test can give a hub its own counter.
+	admitted *atomic.Int64
+	pub      int // admitted Public sockets, guests and viewers
+	guests   int // admitted guest sockets
 	// viewers maps each registered viewer socket to its number; tokens
 	// keeps each viewer token's number while a socket uses it and for a
 	// minute after the last one closed.
@@ -119,8 +122,22 @@ var viewerHold = time.Minute
 // registerHook, when a test sets it, runs at the start of each register.
 var registerHook atomic.Pointer[func()]
 
+// pumpHook, when a test sets it, runs in the pump after it took a frame off
+// the queue, or encoded a snapshot part (m.snap set), and before it hands
+// the bytes to the socket.
+var pumpHook atomic.Pointer[func(c *conn, m outMsg)]
+
+// deliverHook, when a test sets it, runs in deliver after it encoded a
+// delta of size bytes and before it decides against the cap.
+var deliverHook atomic.Pointer[func(c *conn, size int64)]
+
+// roomHook, when a test sets it, runs each round a Private snapshot part
+// waits before it is encoded (reservePart): for room under the cap, or for
+// fewer than feedBelow bytes in flight.
+var roomHook atomic.Pointer[func(c *conn)]
+
 func newHub() *hub {
-	return &hub{all: map[*conn]struct{}{}, conns: map[*conn]struct{}{}, keys: map[string]int{}, labels: map[string]int{},
+	return &hub{admitted: &hostStats.conns, all: map[*conn]struct{}{}, conns: map[*conn]struct{}{}, keys: map[string]int{}, labels: map[string]int{},
 		viewers: map[*conn]int{}, tokens: map[string]*viewerToken{}, departing: map[int]bool{}}
 }
 
@@ -132,15 +149,28 @@ func (h *hub) admit(public bool, privMax, pubMax int) bool {
 			return false
 		}
 		h.pub++
-		hostStats.conns.Add(1)
+		h.admitted.Add(1)
 		return true
 	}
 	if h.priv >= privMax {
 		return false
 	}
 	h.priv++
-	hostStats.conns.Add(1)
+	h.admitted.Add(1)
 	return true
+}
+
+// release ends an admission: the socket's close has ended, or the upgrade
+// failed. A closing socket counts toward the limit until then.
+func (h *hub) release(public bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.admitted.Add(-1)
+	if public {
+		h.pub--
+	} else {
+		h.priv--
+	}
 }
 
 // admitGuest counts an admitted Public socket as a guest unless max guest
@@ -179,18 +209,13 @@ func (h *hub) join(c *conn) {
 	c.plabelN = h.labels[c.key]
 }
 
-// leave ends a socket's admission. lastOfKey reports that it was the last
+// leave takes a socket out of the board's presence, viewers and guests.
+// Its admission stays until release. lastOfKey reports that it was the last
 // socket of its editor key; its label stays reserved until relayGone has
 // queued the gone frame.
 func (h *hub) leave(c *conn) (lastOfKey bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	hostStats.conns.Add(-1)
-	if c.public {
-		h.pub--
-	} else {
-		h.priv--
-	}
 	if c.guestSlot {
 		h.guests--
 	}
@@ -390,9 +415,13 @@ type conn struct {
 	viewerToken string
 	viewerN     int
 
-	mu       sync.Mutex
-	q        []outMsg
-	qBytes   int64
+	mu     sync.Mutex
+	q      []outMsg
+	qBytes int64
+	// hand is the bytes the pump holds and has not handed to the socket:
+	// the frame it took off the queue, or the snapshot part it reserved (a
+	// whole frame) and then encoded. Only the pump writes it, under mu.
+	hand     int64
 	snaps    int // snapshot jobs queued
 	gen      int64
 	closing  bool
@@ -632,11 +661,12 @@ func (r *rate) allow() bool {
 }
 
 // enqueue queues frames within the send queue caps (6): a socket whose
-// queue would exceed its cap (Private 4 MiB with what is in flight, Public
-// 1 MiB), or Public queues beyond the host cap, is closed instead and the
-// frames are dropped. Every outgoing frame goes through it, so replies to a
-// client that sends faster than it reads cannot grow the queue. deliver
-// switches a Private socket to a snapshot before reaching the cap.
+// queue would exceed its cap (Private 4 MiB with what the pump holds and
+// what is in flight, Public 1 MiB), or Public queues beyond the host cap, is
+// closed instead and the frames are dropped. Every outgoing frame goes
+// through it, so replies to a client that sends faster than it reads cannot
+// grow the queue. deliver switches a Private socket to a snapshot before
+// reaching the cap.
 func (c *conn) enqueue(frames ...[]byte) bool { return c.enqueueAs(frameOther, frames...) }
 
 // enqueueAs is enqueue for frames of one kind.
@@ -648,14 +678,60 @@ func (c *conn) enqueueAs(kind frameKind, frames ...[]byte) bool {
 	return c.enqueueMsgs(msgs, false)
 }
 
-// enqueueDelta queues the frames of the delta at seq.
-func (c *conn) enqueueDelta(seq int64, frames [][]byte) bool {
+// deltaTurn is what enqueueDelta did with a delta.
+type deltaTurn uint8
+
+const (
+	deltaQueued      deltaTurn = iota
+	deltaRefused               // the socket queues nothing more, or was closed here
+	deltaOver                  // over the cap: nothing queued, the socket open
+	deltaOverPending           // over the cap with a snapshot job queued
+)
+
+// enqueueDelta queues the frames of the delta at seq, deciding against the
+// cap in the same step under mu. Over the cap it queues nothing and leaves
+// the socket open, and says whether a snapshot job is queued, so deliver
+// resyncs or closes on the view the cap was checked on.
+func (c *conn) enqueueDelta(seq int64, frames [][]byte) deltaTurn {
 	msgs := make([]outMsg, len(frames))
+	size := int64(0)
 	for i, f := range frames {
 		msgs[i] = outMsg{frame: f, kind: frameDelta}
+		size += int64(len(f))
 	}
 	msgs[len(msgs)-1].seq = seq
-	return c.enqueueMsgs(msgs, false)
+	c.mu.Lock()
+	if c.overflowed {
+		c.mu.Unlock()
+		return deltaRefused
+	}
+	if c.overCap(size) {
+		turn := deltaOver
+		if c.snaps > 0 {
+			turn = deltaOverPending
+		}
+		c.mu.Unlock()
+		return turn
+	}
+	if c.public && !c.reserveQueued(size) {
+		c.overflowed = true
+		c.mu.Unlock()
+		c.close(1008, "too far behind; reconnect")
+		return deltaRefused
+	}
+	c.appendLocked(msgs, size)
+	c.mu.Unlock()
+	c.poke()
+	return deltaQueued
+}
+
+// appendLocked queues msgs of size bytes. c.mu is held.
+func (c *conn) appendLocked(msgs []outMsg, size int64) {
+	for _, m := range msgs {
+		m.guest = c.chargeGuest
+		c.q = append(c.q, m)
+	}
+	c.qBytes += size
 }
 
 // enqueueMsgs is enqueue for frames with their kind and seq. final also
@@ -681,11 +757,7 @@ func (c *conn) enqueueMsgs(msgs []outMsg, final bool) bool {
 		c.close(1008, "too far behind; reconnect")
 		return false
 	}
-	for _, m := range msgs {
-		m.guest = c.chargeGuest
-		c.q = append(c.q, m)
-	}
-	c.qBytes += size
+	c.appendLocked(msgs, size)
 	c.mu.Unlock()
 	c.poke()
 	return true
@@ -697,7 +769,7 @@ func (c *conn) overCap(size int64) bool {
 	if c.public {
 		return c.qBytes+size > publicQueueMax
 	}
-	return c.qBytes+size+c.ws.Budget().Used() > c.in.privateQueue
+	return c.qBytes+c.hand+size+c.ws.Budget().Used() > c.in.privateQueue
 }
 
 // reserveQueued charges n bytes of a Public socket's frames to the host's
@@ -811,10 +883,7 @@ func (c *conn) close(code int, reason string) { c.ws.Close(code, reason) }
 // Public sockets over 256 MiB host-wide, or guests over their share, close.
 // Only the apply loop calls it.
 func (c *conn) deliver(rec deltaRec, publicBody, guestBody []byte) {
-	c.mu.Lock()
-	gen := c.gen
-	pendingSnap := c.snaps > 0
-	c.mu.Unlock()
+	gen := c.currentGen() // only the apply loop changes it
 	from := ""
 	if rec.session != "" && rec.session == c.session {
 		from = rec.session + ":" + strconv.FormatInt(rec.n, 10)
@@ -828,22 +897,19 @@ func (c *conn) deliver(rec deltaRec, publicBody, guestBody []byte) {
 	default:
 		frames = deltaFrames(gen, rec.seq, rec.body, from)
 	}
-	size := int64(0)
-	for _, f := range frames {
-		size += int64(len(f))
+	if f := deliverHook.Load(); f != nil {
+		size := int64(0)
+		for _, fr := range frames {
+			size += int64(len(fr))
+		}
+		(*f)(c, size)
 	}
-	c.mu.Lock()
-	over := c.overCap(size)
-	c.mu.Unlock()
-	if !over {
-		c.enqueueDelta(rec.seq, frames) // closes a Public socket over the host's budget
-		return
-	}
-	if pendingSnap {
+	switch c.enqueueDelta(rec.seq, frames) { // closes a Public socket over the host's budget
+	case deltaOver:
+		c.resync()
+	case deltaOverPending:
 		c.close(1008, "too far behind; reconnect")
-		return
 	}
-	c.resync()
 }
 
 // resync switches the client to a snapshot of the current seq with a new
@@ -939,6 +1005,7 @@ func (c *conn) pump() {
 				c.snaps--
 			} else {
 				c.qBytes -= int64(len(m.frame))
+				c.hand = int64(len(m.frame))
 				if c.public {
 					held = int64(len(m.frame))
 				}
@@ -973,6 +1040,9 @@ func (c *conn) pump() {
 				return
 			}
 			continue
+		}
+		if f := pumpHook.Load(); f != nil {
+			(*f)(c, m)
 		}
 		ok := c.feed(m.frame)
 		if held > 0 {
@@ -1066,7 +1136,7 @@ func (c *conn) dropQueue() {
 		}
 	}
 	dropped := c.q
-	c.q, c.qBytes, c.snaps = nil, 0, 0
+	c.q, c.qBytes, c.hand, c.snaps = nil, 0, 0, 0
 	c.mu.Unlock()
 	releaseJobs(dropped)
 }
@@ -1081,7 +1151,8 @@ func releaseJobs(q []outMsg) {
 
 // feed sends one frame once less than feedBelow bytes are in flight; a
 // guest's socket keeps less in flight, guestFeedBelow, so one stalled guest
-// holds little of the guests' share.
+// holds little of the guests' share. The frame leaves hand and enters the
+// socket's budget in one step under c.mu, so the Private cap counts it once.
 func (c *conn) feed(f []byte) bool {
 	below := int64(feedBelow)
 	if c.guest {
@@ -1095,14 +1166,118 @@ func (c *conn) feed(f []byte) bool {
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
-	return c.ws.Send(string(f)) == nil
+	s := string(f)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.hand = 0
+	return c.ws.Send(s) == nil
+}
+
+// partRoom decides a Private snapshot part's turn from the bytes queued
+// behind it and in flight: fits when a whole frame fits under the cap
+// beside them; never when the queued bytes alone leave no room for one,
+// since only the pump, which is waiting, drains them. Otherwise the part
+// waits for the bytes in flight to drain. A cap below one frame, which
+// only tests set, cannot hold a part: there a part goes when nothing is
+// queued behind it.
+func partRoom(queued, inFlight, limit int64) (fits, never bool) {
+	fits = queued+inFlight+maxServerFrame <= limit || queued == 0 && limit < maxServerFrame
+	never = !fits && queued > 0 && queued+maxServerFrame > limit
+	return fits, never
+}
+
+// partTurn is what reservePart decided for a Private snapshot part.
+type partTurn uint8
+
+const (
+	partReserved  partTurn = iota
+	partAbandoned          // a resync started a newer snapshot
+	partStopped            // the socket closed, or was closed here
+)
+
+// reservePart waits until a Private snapshot part may be encoded: fewer
+// than feedBelow bytes in flight (6, Snapshot transfer) and room under the
+// cap (partRoom). It then charges a whole frame to hand in the same step.
+// When the frames queued behind the part leave it no room, the socket has
+// fallen behind: with deltas among them it gets a resync, as for a delta
+// over the cap, and the part is abandoned; without, it closes with 1008.
+// A closing socket is neither switched nor closed for this: its part goes
+// past the cap, so the socket still ends with its queue. Only the pump
+// calls it.
+func (c *conn) reservePart(gen int64) partTurn {
+	for {
+		c.mu.Lock()
+		if c.gen != gen {
+			c.mu.Unlock()
+			return partAbandoned
+		}
+		used := c.ws.Budget().Used()
+		fits, never := partRoom(c.qBytes, used, c.in.privateQueue)
+		if never && c.closing {
+			// resync leaves a closing socket as it is, and its queue may end
+			// with a fatal frame that must still reach the client.
+			fits, never = true, false
+		}
+		if fits && used < feedBelow {
+			c.hand = maxServerFrame
+			c.mu.Unlock()
+			return partReserved
+		}
+		// resync changes nothing on an overflowed socket either, which is
+		// closed already.
+		deltas := never && !c.overflowed && slices.ContainsFunc(c.q, func(m outMsg) bool { return m.kind == frameDelta })
+		c.mu.Unlock()
+		if f := roomHook.Load(); f != nil {
+			(*f)(c)
+		}
+		if deltas {
+			// The pump holds no lock while the apply loop runs resync. A
+			// delta's resync may have moved the generation first; then this
+			// one is not needed. The next round sees the new generation, or
+			// a socket that started closing meanwhile.
+			err := c.in.do(context.Background(), func() error {
+				if c.currentGen() == gen {
+					c.resync()
+				}
+				return nil
+			})
+			if err != nil {
+				return partStopped
+			}
+			continue
+		}
+		if never {
+			c.close(1008, "too far behind; reconnect")
+			return partStopped
+		}
+		select {
+		case <-c.ws.Done():
+			return partStopped
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+}
+
+// holdPart replaces a Private part's reservation with its encoded size n.
+// A part larger than the frame it reserved must still fit, as the extra of
+// a Public part must (6); false means it does not.
+func (c *conn) holdPart(n int64) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.hand = n
+	if n <= maxServerFrame {
+		return true
+	}
+	limit := c.in.privateQueue
+	return c.qBytes+c.ws.Budget().Used()+n <= limit || c.qBytes == 0 && limit < maxServerFrame
 }
 
 // sendSnapshot sends a snapshot in parts of at most 512 KiB, encoding each
 // part only when it is its turn. A newer generation (a resync) abandons
 // it. A Public part waiting for room counts toward the host's Public
 // budget; a part that does not fit closes the connection (1008), as a
-// queue over its cap does.
+// queue over its cap does. A Private part waits for room under the
+// connection's queue cap before it is encoded (reservePart).
 func (c *conn) sendSnapshot(j *snapJob) bool {
 	d := j.data
 	ends := d.partEnds(j.aud)
@@ -1125,6 +1300,14 @@ func (c *conn) sendSnapshot(j *snapJob) bool {
 		if j.public() && !reserveShare(&publicQueued, maxServerFrame, guestN) {
 			c.close(1008, "too far behind; reconnect")
 			return false
+		}
+		if !j.public() {
+			switch c.reservePart(j.gen) {
+			case partAbandoned:
+				return true
+			case partStopped:
+				return false
+			}
 		}
 		var b bytes.Buffer
 		fmt.Fprintf(&b, `{"t":"snapshot","gen":%d,"seq":%d,"part":%d,"parts":%d`, j.gen, j.seq, i+1, len(ends))
@@ -1159,6 +1342,12 @@ func (c *conn) sendSnapshot(j *snapJob) bool {
 				c.close(1008, "too far behind; reconnect")
 				return false
 			}
+		} else if !c.holdPart(n) {
+			c.close(1008, "too far behind; reconnect")
+			return false
+		}
+		if f := pumpHook.Load(); f != nil {
+			(*f)(c, outMsg{frame: b.Bytes(), snap: j})
 		}
 		ok := c.feed(b.Bytes())
 		if j.public() {
@@ -1330,13 +1519,13 @@ func (in *Instance) serveWS(w http.ResponseWriter, r *http.Request) {
 	if !public {
 		in.meas.warm()
 	}
-	opts := wsconn.Options{QueuedBytes: wsQueuedBytes, WriteTimeout: in.writeTimeout}
+	opts := wsconn.Options{QueuedBytes: wsQueuedBytes, WriteTimeout: in.writeTimeout, ReadIdleTimeout: in.readIdleTimeout, CloseGrace: in.closeGrace}
 	if public {
 		opts.Shared = publicBudget
 	}
 	ws, err := wsconn.Upgrade(w, r, opts)
 	if err != nil {
-		in.hub.leave(&conn{public: public})
+		in.hub.release(public)
 		return
 	}
 	c := &conn{
@@ -1361,6 +1550,7 @@ func (in *Instance) serveWS(w http.ResponseWriter, r *http.Request) {
 		case <-time.After(2 * time.Second):
 		}
 		ws.Close(1000, "")
+		go func() { <-ws.Done(); in.hub.release(public) }()
 		c.dropAssembly()
 		if c.viewerN > 0 {
 			in.notifyViewers()

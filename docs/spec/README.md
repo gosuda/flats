@@ -10,6 +10,12 @@ change that needs to break one updates the page first.
   shipped yet. When the feature ships, its durable design moves into the
   architecture docs (see below) and the TECH page is removed. Principles that
   span several features, such as the content data models, have no TECH page.
+- The sheet has two pairs. `sheet-as-built.md` and
+  `sheet-as-built-technical-design.md` describe the code in `internal/sheet`
+  and are the reference for it. The Go comments cite their rule and section
+  numbers. `sheet.md` and `sheet-technical-design.md` are the S1 target
+  design and are not implemented. Where the pairs differ, the as-built pair
+  states what the code does.
 - Contracts and references elsewhere in `docs/` (`design.md`,
   `surfaces.md`, the generated references, `agent/`) describe how the
   implemented system behaves now.
@@ -26,13 +32,15 @@ list.
 | [Development workflow](dev-workflow.md) | implemented | Instruction-based design, implementation and testing stages with cross-model adversarial review, and a review evidence helper |
 | [Config reload on SIGHUP](config-reload.md) | implemented | SIGHUP reloads config.json on a running host: live-applied keys take effect, restart-required keys wait for the next start |
 | [Idle document workers](docs-worker-idle.md) | implemented | Automatic idle sleep and demand-driven recovery of built-in document workers |
-| [Content data models](content-models.md) | implemented | The Version model (websites, pages) and the Revision model (documents, designs, boards, notebooks) |
+| [Content data models](content-models.md) | implemented | The Version model (websites, pages) and the Revision model (documents, designs, boards, notebooks, sheets) |
 | [Design content type](design-type.md) | implemented | `type: "design"`: a canvas of HTML artboards people and agents edit live, with revisions |
 | [Board content type](board.md) | partly implemented | `type: "board"`: an infinite-canvas whiteboard of native elements people and agents edit together live, with revisions |
 | [Notebook content type](notebook.md) | partly implemented | `type: "notebook"`: a tree of pages with editable blocks and inline databases, live collaboration, structured agent operations, and revisions |
 | [Notebook technical design](notebook-technical-design.md) | partly implemented | N1 notebook architecture, item and concurrency model, storage, protocol, browser editor, agent interface, and validation plan |
 | [Sheet content type](sheet.md) | planned | `type: "sheet"`: a workbook of worksheets with a cell grid, formulas that follow Excel, xlsx and CSV import and export, live collaboration, structured agent operations, and revisions |
 | [Sheet technical design](sheet-technical-design.md) | planned | S1 sheet architecture: row and column identity, formulas that store ids, the deferred dirty mark and lazy calculation, storage, jobs, the xlsx reader and writer, protocol, agent interface, and validation plan |
+| [Sheet content type as built](sheet-as-built.md) | partly implemented | `type: "sheet"` as the code in `internal/sheet` implements it, a partial implementation of an earlier draft of the S1 design: a spreadsheet of tabs and cells with formulas that people and agents edit together live, with revisions |
+| [Sheet technical design as built](sheet-as-built-technical-design.md) | partly implemented | The architecture of that implementation, whose section numbers the Go comments cite: formula engine, identities and concurrency, storage, protocol, browser grid, agent interface, and validation plan |
 | [Anonymous public editing for boards](board-public-edit.md) | partly implemented | A Public board level where anyone with the link can edit after typing a name, viewers named automatically, and the Share and Permissions controls |
 | [Anonymous public editing for documents](docs-public-edit.md) | partly implemented | The board's "anyone can edit" Public level for documents: guest names, viewers, the guest projection, limits, guest revisions and the shared console controls |
 | [Pasting images into documents](docs-image-paste.md) | implemented | Members paste an image into the document editor; it becomes a bundle file and a Markdown image at the caret |
@@ -43,6 +51,7 @@ list.
 | [Agent self-update](agent-self-update.md) | implemented | Client compatibility checks and explicit updates of the CLI, connection skill and guidance |
 | [Fast worker cold start](worker-cold-start.md) | implemented | Pre-started worker process and saved document images so workers and sleeping documents answer within 50 ms |
 | [Guarded JavaScript engine](guarded-js-engine.md) | proposed | One engine type hides QuickJS from the runtime and enforces call, memory and failure rules: one call at a time, poison on fatal failure, mandatory deadlines and size limits |
+| [WebSocket closing handshake](websocket-close.md) | implemented | Every WebSocket Flats closes with a status code ends with the RFC 6455 closing handshake: the Close frame after the queued messages, a wait of at most 2 seconds for the peer's Close frame or end of stream, nothing read after the close delivered, and no half-close |
 | [Metrics](metrics.md) | implemented | Configurable Prometheus exposure, optional per-flat series, and independent Analytics usage (requests, errors, response time, worker CPU and memory, disk) |
 | [Delete from the flat list](console-row-delete.md) | implemented | A Delete item in each flat's "…" menu that turns into a slide control in place; dragging its handle to the end deletes the flat |
 | [Flats behind a reverse proxy](reverse-proxy-sites.md) | implemented | `proxy` and `proxy-public` providers that serve flats through an operator's reverse proxy, address selection by host default, and rename redirects on the arrival network |
@@ -59,6 +68,7 @@ list.
 | [Event webhook and audit export](event-webhook.md) | implemented | A signed webhook for approvals, visibility changes and grant changes of a flat, configured by two sealed operator keys, with a bounded in-memory retry, and `flats audit export`, which writes the audit log and the approval records as JSON lines |
 | [Host backup](host-backup.md) | implemented | `flats backup --out` copies a running or stopped host into a directory with a manifest, and `flats backup --verify` checks such a copy: databases as snapshots, write-once blobs in two passes, coherence of the outbox databases of documents, boards and notebooks with `flats.db`, and a self-check that fails to be run again |
 | [Portal sign-in](portal-sign-in.md) | implemented | Sign-in for each flat on its Portal route through the gate of the Portal SDK: `oidc` or `credential` with an allowlist that the operator approves, a sealed OIDC client secret, access links, the headers of the visitor for flat code, and no other public provider while sign-in is on |
+| [Built-in authentication](built-in-auth.md) | partly implemented | OpenID Connect sign-in for the console with a host allowlist and sessions in `flats.db`, named client tokens with the scopes `agent` and `read` for `/api`, MCP and metrics, a local credential for the host CLI, an open loopback by default with an opt-in strict loopback, and remote access that fails closed until sign-in is set up on the host |
 | [Portal require_auth](portal-require-auth.md) | implemented | The host setting `portal.require_auth`: while it is on, Portal serves a flat only when the flat has sign-in, a flat that Portal served without sign-in stops when the setting turns on, and the refusal shows as an `unavailable` endpoint in the flat view and the console, and as a note and a list of refused flats in `flats status` |
 | [Settings pending restart](settings-pending-restart.md) | implemented | Distinguish editable settings awaiting a host restart (`pending_restart`) from static restart-role tags in the settings API and console UI |
 
@@ -69,7 +79,7 @@ docs:
 
 | Feature | Architecture docs |
 | --- | --- |
-| Revision store shared by documents, designs, boards and notebooks: storage, import, quotas, pins, retention, rollback | [revision-store.md](../revision-store.md) |
+| Revision store shared by documents, designs, boards, notebooks and sheets: storage, import, quotas, pins, retention, rollback | [revision-store.md](../revision-store.md) |
 | Document revisions in the docs worker: capture, activation, intents, host operations, the History panel | [internal/docs-app.md](../internal/docs-app.md#document-revisions) |
 | Design and page types: type handling, bundles, serving, editing model | [design.md](../design.md) |
 | Routes, MCP tools, CLI commands and console screens of every type | [surfaces.md](../surfaces.md) |

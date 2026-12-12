@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
@@ -180,26 +182,43 @@ export default {
 };`
 
 // A real worker reports CPU (and on Linux memory) after ready and then at its
-// interval; the final CPU arrives exactly once, before Stop returns.
+// interval; the final CPU arrives exactly once, before Stop returns, and is the
+// CPU of the process's exit status, which no sample exceeds.
 func TestWorkerReportsUsage(t *testing.T) {
 	m := newManager(t)
 	m.UsageInterval = 50 * time.Millisecond
 	sink := &recSink{}
 	f := mustStart(t, m, "usage", map[string]string{"server.js": usageFlat}, "server.js", nil, withUsageSink(sink))
+	p := currentProc(t, f.inst.(*instance))
 	started, ok := sink.last("started")
-	if !ok {
-		t.Fatal("Started not called once the process started")
+	if !ok || started.id != p.id {
+		t.Fatalf("Started %+v (found %v) for process %d", started, ok, p.id)
 	}
-	first := sink.wait(t, "first sample", func(e usageEvent) bool { return e.kind == "sample" })
+	first := sink.wait(t, "first sample", isSample)
 	if first.memOK != (goruntime.GOOS == "linux") || (first.memOK && first.mem <= 0) {
 		t.Fatalf("memory sample %+v on %s", first, goruntime.GOOS)
 	}
-	if r := f.get(t, "/burn"); r.status != 200 {
-		t.Fatalf("burn %d", r.status)
+	// Each burn spins for 400 ms of wall-clock time; the CPU the worker gets
+	// meanwhile is the scheduler's choice. Burn until a sample shows 200 ms
+	// more CPU than the first.
+	want := first.cpu + int64(200*time.Millisecond)
+	burns := 0
+	var gain time.Duration
+	for deadline := time.Now().Add(20 * time.Second); ; {
+		if r := f.get(t, "/burn"); r.status != 200 {
+			t.Fatalf("burn %d", r.status)
+		}
+		burns++
+		sink.waitAfter(t, len(sink.all()), "sample after the burn", isSample)
+		last, _ := sink.last("sample")
+		gain = time.Duration(last.cpu - first.cpu)
+		if last.cpu >= want {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("CPU %v above the first sample after %d burns, want 200ms", gain, burns)
+		}
 	}
-	sink.wait(t, "CPU of the busy handler", func(e usageEvent) bool {
-		return e.kind == "sample" && e.cpu >= first.cpu+int64(200*time.Millisecond)
-	})
 	if goruntime.GOOS == "linux" {
 		// New wasm memory can reuse heap pages the Go runtime freed but has
 		// not returned to the system yet, which RssAnon already counts. Grow
@@ -244,16 +263,62 @@ func TestWorkerReportsUsage(t *testing.T) {
 			t.Fatalf("a logged line was parsed as a sample: %+v", e)
 		}
 	}
-	last, _ := sink.last("sample")
 	f.inst.Stop()
 	exit, ok := sink.last("exited")
-	if !ok || exit.id != started.id || exit.unexpected || exit.cpu < last.cpu || sink.count("exited", started.id) != 1 {
-		t.Fatalf("exit %+v after last sample %+v", exit, last)
+	if !ok || exit.id != started.id || exit.unexpected || sink.count("exited", started.id) != 1 {
+		t.Fatalf("exit %+v", exit)
+	}
+	// Stop returned after the process was waited for: its exit status is the
+	// kernel's account of its CPU, which no sample the worker took of itself
+	// can exceed, and which is the final CPU.
+	total, ps := exitStatusCPU(t, p)
+	last, top := sink.lastAndTop(p.id)
+	t.Logf("%d burns gained %v; exit status %v, %v above the last sample (user %v, system %v)",
+		burns, gain, time.Duration(total), time.Duration(total-last), ps.UserTime(), ps.SystemTime())
+	if top > total {
+		t.Fatalf("sample CPU %v above the %v of the exit status", time.Duration(top), time.Duration(total))
+	}
+	if exit.cpu != total {
+		t.Fatalf("exit CPU %v, want the %v of the exit status", time.Duration(exit.cpu), time.Duration(total))
 	}
 	if st := f.inst.(*instance).WorkerState(); st != core.WorkerStopped {
 		t.Fatalf("state %q", st)
 	}
 	sink.checkOrder(t)
+}
+
+func isSample(e usageEvent) bool { return e.kind == "sample" }
+
+// currentProc is the instance's worker process.
+func currentProc(t *testing.T, in *instance) *proc {
+	t.Helper()
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if in.p == nil {
+		t.Fatal("no worker process")
+	}
+	return in.p
+}
+
+// exitStatusCPU is the CPU of p's exit status since its spec. The caller has
+// seen p.done closed, which follows Wait and the last read of p's stderr.
+func exitStatusCPU(t *testing.T, p *proc) (int64, *os.ProcessState) {
+	t.Helper()
+	ps := p.cmd.ProcessState
+	if ps == nil {
+		t.Fatal("no exit status")
+	}
+	return (ps.UserTime() + ps.SystemTime()).Nanoseconds() - p.baseCPU, ps
+}
+
+// lastAndTop are the last and the highest CPU sampled for process id.
+func (s *recSink) lastAndTop(id uint64) (last, top int64) {
+	for _, e := range s.all() {
+		if e.kind == "sample" && e.id == id {
+			last, top = e.cpu, max(top, e.cpu)
+		}
+	}
+	return last, top
 }
 
 // An invalid sample is dropped; the next valid one still counts.
@@ -401,9 +466,108 @@ func (n *capturedNet) handler(host string) http.Handler {
 	return n.hosts[host]
 }
 
+// usageTee records what the runtime reports to each sink core gives it.
+// Every call is forwarded and recorded under one lock: a total read before a
+// core figure is at most that figure, and one read after it is at least it.
+type usageTee struct {
+	mu      sync.Mutex
+	cpu     map[core.UsageSink]map[uint64]int64 // latest CPU of each process, its final CPU once it exited
+	samples map[core.UsageSink]int
+}
+
+type teeSink struct {
+	t    *usageTee
+	next core.UsageSink
+}
+
+func (s teeSink) Started(id uint64) {
+	s.t.mu.Lock()
+	defer s.t.mu.Unlock()
+	s.next.Started(id)
+	s.t.cpu[s.next][id] = 0
+}
+
+func (s teeSink) Sample(id uint64, cpu, mem int64, memOK bool) {
+	s.t.mu.Lock()
+	defer s.t.mu.Unlock()
+	s.next.Sample(id, cpu, mem, memOK)
+	procs := s.t.cpu[s.next]
+	procs[id] = max(procs[id], cpu)
+	s.t.samples[s.next]++
+}
+
+func (s teeSink) Exited(id uint64, cpu int64, unexpected bool) {
+	s.t.mu.Lock()
+	defer s.t.mu.Unlock()
+	s.next.Exited(id, cpu, unexpected)
+	procs := s.t.cpu[s.next]
+	procs[id] = max(procs[id], cpu)
+}
+
+// total is the CPU the runtime reported to sink over all its processes, and
+// the number of samples it sent there.
+func (t *usageTee) total(sink core.UsageSink) (cpu int64, samples int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, c := range t.cpu[sink] {
+		cpu += c
+	}
+	return cpu, t.samples[sink]
+}
+
+// teeRuntime is the Manager with every usage sink core passes it wrapped in
+// the tee, and a record of the instances it started.
+type teeRuntime struct {
+	*Manager
+	tee    *usageTee
+	mu     sync.Mutex
+	starts []teeStart
+}
+
+type teeStart struct {
+	inst core.Instance
+	sink core.UsageSink
+}
+
+func (r *teeRuntime) Start(ctx context.Context, spec core.RuntimeSpec) (core.Instance, error) {
+	sink := spec.Usage
+	if sink != nil {
+		r.tee.mu.Lock()
+		if r.tee.cpu[sink] == nil {
+			r.tee.cpu[sink] = map[uint64]int64{}
+		}
+		r.tee.mu.Unlock()
+		spec.Usage = teeSink{r.tee, sink}
+	}
+	inst, err := r.Manager.Start(ctx, spec)
+	if err == nil {
+		r.mu.Lock()
+		r.starts = append(r.starts, teeStart{inst, sink})
+		r.mu.Unlock()
+	}
+	return inst, err
+}
+
+// liveSink is the sink of the one started instance still running.
+func (r *teeRuntime) liveSink(t *testing.T) core.UsageSink {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var live []core.UsageSink
+	for _, s := range r.starts {
+		if sr, ok := s.inst.(core.StateReporter); ok && sr.WorkerState() == core.WorkerRunning && s.sink != nil {
+			live = append(live, s.sink)
+		}
+	}
+	if len(live) != 1 {
+		t.Fatalf("%d running instances with a usage sink among %d starts, want 1", len(live), len(r.starts))
+	}
+	return live[0]
+}
+
 // End to end: a server flat's live route counts a WebSocket upgrade through
-// the runtime's reverse proxy as a 101 stream, and its real worker's CPU
-// reaches the flat's metrics.
+// the runtime's reverse proxy as a 101 stream, and the CPU its real worker
+// reports to the live sink is the CPU of the flat's metrics.
 func TestServerFlatUsageEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -415,7 +579,8 @@ func TestServerFlatUsageEndToEnd(t *testing.T) {
 	pn := &capturedNet{hosts: map[string]http.Handler{}}
 	m := newManager(t)
 	m.UsageInterval = 50 * time.Millisecond
-	svc, err := core.New(ctx, core.Config{DataDir: dir, Store: st, Private: pn, Runtime: m, Logf: t.Logf})
+	rt := &teeRuntime{Manager: m, tee: &usageTee{cpu: map[core.UsageSink]map[uint64]int64{}, samples: map[core.UsageSink]int{}}}
+	svc, err := core.New(ctx, core.Config{DataDir: dir, Store: st, Private: pn, Runtime: rt, Logf: t.Logf})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -453,10 +618,32 @@ func TestServerFlatUsageEndToEnd(t *testing.T) {
 		t.Fatal("no series")
 		return core.FlatMetrics{}
 	}
-	if r, err := http.Get(srv.URL + "/burn"); err != nil || r.StatusCode != 200 {
-		t.Fatal(r, err)
-	} else {
-		r.Body.Close()
+	live := rt.liveSink(t)
+	// The CPU a wall-clock burn gets is the scheduler's choice: burn until
+	// the runtime has reported 200 ms to the live sink.
+	burns := 0
+	for deadline := time.Now().Add(20 * time.Second); ; {
+		cpu, n := rt.tee.total(live)
+		if cpu >= int64(200*time.Millisecond) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%v reported to the live sink after %d burns, want 200ms", time.Duration(cpu), burns)
+		}
+		if r, err := http.Get(srv.URL + "/burn"); err != nil || r.StatusCode != 200 {
+			t.Fatal(r, err)
+		} else {
+			r.Body.Close()
+		}
+		burns++
+		for end := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			if _, k := rt.tee.total(live); k > n {
+				break
+			}
+			if time.Now().After(end) {
+				t.Fatal("no sample after the burn")
+			}
+		}
 	}
 	addr := strings.TrimPrefix(srv.URL, "http://")
 	ws, err := wsconn.Dial(ctx, func(ctx context.Context) (net.Conn, error) { return (&net.Dialer{}).DialContext(ctx, "tcp", addr) }, addr, "/ws")
@@ -468,8 +655,8 @@ func TestServerFlatUsageEndToEnd(t *testing.T) {
 		t.Fatalf("%q %v", msg, err)
 	}
 	during := metrics()
-	if during.OpenStreams != 1 || during.Requests[core.RoutePrivate][core.Class1xx] != 1 || during.Requests[core.RoutePrivate][core.Class2xx] != 1 || during.DurationCount != 1 {
-		t.Fatalf("during the WebSocket %+v", during)
+	if during.OpenStreams != 1 || during.Requests[core.RoutePrivate][core.Class1xx] != 1 || during.Requests[core.RoutePrivate][core.Class2xx] != uint64(burns) || during.DurationCount != uint64(burns) {
+		t.Fatalf("during the WebSocket %+v after %d burns", during, burns)
 	}
 	ws.Close(1006, "")
 	<-ws.Done()
@@ -477,11 +664,27 @@ func TestServerFlatUsageEndToEnd(t *testing.T) {
 	for metrics().OpenStreams != 0 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	for metrics().CPUSeconds < 0.2 && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
+	// The flat's CPU is what the runtime reported to its live sink. Read the
+	// tee before and after the metrics, again if a report arrived meanwhile.
+	var after core.FlatMetrics
+	var reported int64
+	for settle := time.Now().Add(10 * time.Second); ; {
+		before, _ := rt.tee.total(live)
+		after = metrics()
+		if again, _ := rt.tee.total(live); again == before {
+			reported = before
+			break
+		}
+		if time.Now().After(settle) {
+			t.Fatal("usage reports never paused")
+		}
 	}
-	after := metrics()
-	if after.OpenStreams != 0 || after.DurationCount != 1 || !after.HasWorker || after.State != core.WorkerRunning || after.CPUSeconds < 0.2 {
+	want := float64(reported) / 1e9
+	t.Logf("%d burns; %v reported to the live sink; CPUSeconds %v", burns, time.Duration(reported), after.CPUSeconds)
+	if math.Abs(after.CPUSeconds-want) > 1e-9 {
+		t.Fatalf("CPUSeconds %v, want the %v seconds reported to the live sink", after.CPUSeconds, want)
+	}
+	if after.OpenStreams != 0 || after.DurationCount != uint64(burns) || !after.HasWorker || after.State != core.WorkerRunning {
 		t.Fatalf("after %+v", after)
 	}
 	if after.MemoryOK != (goruntime.GOOS == "linux") {

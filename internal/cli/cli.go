@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"reflect"
 	"runtime"
 	"sort"
 	"strings"
@@ -61,6 +62,36 @@ var ConfigUsage = "config <subcommand> [args]"
 // and returns its path and the data directory, wired like Serve. Empty
 // configPath and dataDir select the defaults.
 var EnsureConfig func(ctx context.Context, configPath, dataDir string, serveArgs []string, out io.Writer) (string, string, error)
+
+// hooks lists every hook above, and DataDir of auth.go, with a pointer to it.
+// A flats binary wires all of them in init (internal/clihooks), and the tests
+// of both entry points check Unwired.
+var hooks = []struct {
+	name string
+	ptr  any
+}{
+	{"Serve", &Serve},
+	{"Worker", &Worker},
+	{"Config", &Config},
+	{"Key", &Key},
+	{"SecretKey", &SecretKey},
+	{"Backup", &Backup},
+	{"Audit", &Audit},
+	{"EnsureConfig", &EnsureConfig},
+	{"DataDir", &DataDir},
+}
+
+// Unwired names the hooks that are still nil. A command whose hook is nil
+// answers that it is not wired.
+func Unwired() []string {
+	var names []string
+	for _, h := range hooks {
+		if reflect.ValueOf(h.ptr).Elem().IsZero() {
+			names = append(names, h.name)
+		}
+	}
+	return names
+}
 
 // exitCoder is an error that selects the exit code, such as 78 for a
 // configuration the operator must fix.
@@ -141,10 +172,13 @@ func init() {
 		{"logs", "show a flat's events", "logs <slug> [--follow] [--kind k] [--limit n]", (*app).logs},
 		{"board", "read, write or import a board", "board get <slug> [--outline] [--revision n]\n       flats board apply <slug> <ops.json> [--message m]\n       flats board import <slug> <file.zip> [--replace] [--op-id id]", (*app).board},
 		{"notebook", "read or atomically update a notebook", "notebook get <slug> [--page id|--database id] [--view id|--sort json --filter json] [--format structured|markdown] [--limit n] [--revision n]\n       flats notebook get <slug> --cursor cursor [--op-id id]\n       flats notebook apply <slug> <ops.json> [--message m] [--op-id id] [--max-input-bytes n]\n       get follows every continuation; --json returns an array of unchanged response pages\n       apply bounds input before decoding: default 8 MiB + 4 * ceil(20 MiB / 3) bytes\n       for larger host upload limits, set --max-input-bytes to 8 MiB + 4 * ceil(upload_max_bytes / 3)\n       this local limit does not raise the host's upload or operation limits", (*app).notebook},
+		{"sheet", "read or atomically update a sheet", "sheet get <slug> [--tab name] [--range A1:D9] [--format json|csv] [--include shown,formats,widths] [--revision n] [--limit n] [--output file]\n       flats sheet apply <slug> <ops.json> [--state s] [--op-id id] [--message m]\n       get follows every continuation and prints one result; --format csv writes a CSV file\n       apply reads {state, guard, ops} from the file; after a timeout send it again with the same --op-id", (*app).sheet},
 		{"env", "manage ordinary server environment variables", "env set <slug> <NAME> <VALUE>\n       flats env rm <slug> <NAME>\n       flats env ls <slug>", (*app).envVars},
 		{"network", "manage server HTTP(S) origin permissions", "network ls <slug>\n       flats network set <slug> <origin>...\n       flats network clear <slug>", (*app).network},
 		{"secret", "manage server-flat secrets", "secret set <slug> <NAME> [--origin URL --header NAME]   (value from stdin; with --origin and --header the host sends the value as that header of each fetch to that https origin, and it is not in env)\n       flats secret rm <slug> <NAME>\n       flats secret ls <slug>\n       flats secret backup-key [--out path] [--password-file path] [--config path | --data dir]\n       flats secret restore-key [--from path] [--password-file path] [--config path | --data dir]\n       flats secret rotate-key [--out file] [--password-file path] [--yes] [--config path | --data dir]\n       flats secret reset [--yes] [--config path | --data dir]", (*app).secret},
 		{"signin", "manage the Portal sign-in of a flat (it protects the Portal URL only)", "signin show <slug> [--json]\n       flats signin set <slug> oidc --issuer URL --client-id ID --allow ENTRY [--allow ENTRY ...] [--reason TEXT]\n       flats signin set <slug> credential --allow SUBJECT [--allow SUBJECT ...] [--reason TEXT]\n       flats signin off <slug> [--reason TEXT]\n       flats signin secret set <slug> --issuer URL --client-id ID   (value from stdin)\n       flats signin secret rm <slug>\n       flats signin revoke <slug>", (*app).signin},
+		{"auth", "set up console sign-in on the host (stored; nothing checks it yet)", "auth status [--json]\n       flats auth oidc set --issuer URL --client-id ID --allow ENTRY [--allow ENTRY ...]\n       flats auth oidc allow add ENTRY [ENTRY ...]\n       flats auth oidc allow rm ENTRY [ENTRY ...]\n       flats auth oidc off\n       flats auth oidc secret set --issuer URL --client-id ID   (value from stdin)\n       flats auth oidc secret rm\n       each form also takes [--config path | --data dir] and works only on the host", (*app).auth},
+		{"token", "make, list and revoke client tokens on the host (stored; nothing checks them yet)", "token create NAME --scope agent|read [--expires DURATION|TIME] [--json]\n       flats token ls [--json]\n       flats token revoke NAME\n       each form also takes [--config path | --data dir] and works only on the host", (*app).token},
 		{"approvals", "list approval requests, or wait for one to be decided", "approvals [--status pending|approved|rejected|failed]\n       flats approvals wait <id> [--timeout seconds]", (*app).approvals},
 		{"status", "show server and service status", "status", (*app).status},
 		{"install", "run `flats serve` at login (launchd/systemd/scheduled task)", "install [--config path] [--data dir] [--executable path] [-- legacy serve flags...]", (*app).install},
@@ -201,6 +235,8 @@ var commandAbout = map[string]string{
 		"standalone skill file is current. The check changes nothing. `flats update` replaces a CLI that\n" +
 		"the check reports as incompatible.",
 	"signin": signInAbout,
+	"auth":   authAbout,
+	"token":  tokenAbout,
 }
 
 // printCommandHelp prints the usage line, then the synopsis and the longer
@@ -390,6 +426,9 @@ func printAPIError(w io.Writer, e *apiError) {
 	printProblems(w, e.Body.Problems)
 	if h := e.Body.Health; h != nil {
 		printHealth(w, *h)
+	}
+	if e.Hint != "" {
+		fmt.Fprintln(w, e.Hint)
 	}
 }
 
