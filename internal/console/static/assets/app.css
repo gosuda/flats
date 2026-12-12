@@ -836,7 +836,6 @@ input::placeholder { color: var(--muted); opacity: 1; }
   font-size: 12px; font-weight: 500; line-height: 18px; white-space: nowrap;
 }
 .tag-solid { border-style: solid; }
-.tag-restart { color: var(--warn); border-style: solid; border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
 
 /* A switch is a staged value, saved with the bar. */
 input.switch {

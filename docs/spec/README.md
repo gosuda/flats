@@ -70,6 +70,7 @@ list.
 | [Portal sign-in](portal-sign-in.md) | implemented | Sign-in for each flat on its Portal route through the gate of the Portal SDK: `oidc` or `credential` with an allowlist that the operator approves, a sealed OIDC client secret, access links, the headers of the visitor for flat code, and no other public provider while sign-in is on |
 | [Built-in authentication](built-in-auth.md) | partly implemented | OpenID Connect sign-in for the console with a host allowlist and sessions in `flats.db`, named client tokens with the scopes `agent` and `read` for `/api`, MCP and metrics, a local credential for the host CLI, an open loopback by default with an opt-in strict loopback, and remote access that fails closed until sign-in is set up on the host |
 | [Portal require_auth](portal-require-auth.md) | implemented | The host setting `portal.require_auth`: while it is on, Portal serves a flat only when the flat has sign-in, a flat that Portal served without sign-in stops when the setting turns on, and the refusal shows as an `unavailable` endpoint in the flat view and the console, and as a note and a list of refused flats in `flats status` |
+| [Settings pending restart](settings-pending-restart.md) | implemented | Distinguish editable settings awaiting a host restart (`pending_restart`) from static restart-role tags in the settings API and console UI |
 
 ## Where the technical designs live
 

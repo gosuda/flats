@@ -27,6 +27,16 @@ var restartKeys = []string{
 // the next sweep, the next pruning, new renames.
 var periodicSettings = []string{SetPreviewTTL, SetEventsKeep, SetRedirectDays}
 
+// restartSettingByConfigKey maps each editable restart-only config.json key
+// back to its setting name tracked in SettingsSource.running.
+var restartSettingByConfigKey = func() map[string]string {
+	m := make(map[string]string, len(restartSettings))
+	for _, k := range restartSettings {
+		m[settingKeys[k]] = k
+	}
+	return m
+}()
+
 // overrideBy names the service flag behind each per-run override key.
 var overrideBy = map[string]string{
 	"host.console_addr":   "the service's --listen flag",
@@ -49,6 +59,9 @@ type ConfigReload struct {
 	Applied []string
 	// Periodic lists the changed settings that govern their next occasion.
 	Periodic []string
+	// OnProviderStart lists changed config.json keys that apply when their
+	// provider turns on (or at the next start) because it has not started yet.
+	OnProviderStart []string
 	// AwaitRestart lists the changed config.json keys only the next start
 	// applies.
 	AwaitRestart []string
@@ -145,9 +158,18 @@ func (s *SettingsSource) reload() (*ConfigReload, error) {
 		if _, held := heldBy[key]; held {
 			continue
 		}
-		if lookupString(newPlain, key) != lookupString(oldPlain, key) {
-			rep.AwaitRestart = append(rep.AwaitRestart, key)
+		next := lookupString(newPlain, key)
+		if next == lookupString(oldPlain, key) {
+			continue
 		}
+		if s.portalDeferred && slices.Contains(portalRestartConfigKeys, key) {
+			rep.OnProviderStart = append(rep.OnProviderStart, key)
+			continue
+		}
+		if sk, ok := restartSettingByConfigKey[key]; ok && next == s.running[sk] {
+			continue
+		}
+		rep.AwaitRestart = append(rep.AwaitRestart, key)
 	}
 
 	prevDoc, prevValues, prevHash := s.doc, s.values, s.file.Hash
@@ -168,7 +190,7 @@ func (s *SettingsSource) reload() (*ConfigReload, error) {
 		case slices.Contains(periodicSettings, k):
 			rep.Periodic = append(rep.Periodic, k)
 		case slices.Contains(restartKeys, settingKeys[k]):
-			// Already in AwaitRestart.
+			// Handled in the restartKeys loop above (AwaitRestart, OnProviderStart, or matched s.running).
 		default:
 			rep.Applied = append(rep.Applied, k)
 		}

@@ -78,6 +78,9 @@ func (h *Host) logReload(rep *core.ConfigReload) {
 	if len(rep.Periodic) > 0 {
 		h.logf("config reload: applied at their next occasion: %s", strings.Join(rep.Periodic, ", "))
 	}
+	if len(rep.OnProviderStart) > 0 {
+		h.logf("config reload: applying when its provider turns on (or at the next start): %s", strings.Join(rep.OnProviderStart, ", "))
+	}
 	if len(rep.AwaitRestart) > 0 {
 		h.logf("config reload: applying at the next start: %s", strings.Join(rep.AwaitRestart, ", "))
 	}
