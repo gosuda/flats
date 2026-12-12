@@ -275,7 +275,11 @@ these steps and no other:
     compare. The host runs the upper half of this test when it opens a board, a
     notebook or a sheet (`checkImportCursor`) and no test for a document. The
     command applies the whole test to all four, except a refused `sheet.db`
-    (rule 4), which a host does not open.
+    (rule 4), which a host does not open. The host also refuses a board or a
+    notebook that has a cursor and a database that is missing or empty
+    ([boards](../revision-store.md#boards), opening). The command does not test
+    for that state: such a copy passes this rule, and the restored flat does not
+    start.
 
     Two snapshots that do not start at one moment can break the test in two ways:
 

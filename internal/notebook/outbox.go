@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -457,6 +459,34 @@ func recordOutbox(ctx context.Context, tx *sql.Tx, kind, message, opID string, a
 		return 0, err
 	}
 	return seq, clear()
+}
+
+// refuseMissingStore refuses to open a notebook for a flat that has an import
+// cursor when notebook.db does not exist. flats.db imported entries from a
+// store that is gone. A store created in its place would start empty under a
+// new id, checkImportCursor would not apply to it, and its created entry
+// would become a revision that removes every page. Open runs this before
+// SQLite opens anything, so the refusal creates no file and leaves a -wal
+// beside the missing file as it is.
+func refuseMissingStore(dir string, opts Options) error {
+	if opts.ImportStore == "" {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(dir, dbName)); !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return fmt.Errorf("notebook.db is missing: flats.db imported its entries through %d; restore both from one backup", opts.ImportSeq)
+}
+
+// refuseEmptyStore refuses to record the first page of a notebook.db that
+// exists and holds nothing (a file with no tables, or a store whose first
+// page was never committed) for a flat that has an import cursor, for the
+// reason refuseMissingStore gives.
+func refuseEmptyStore(opts Options) error {
+	if opts.ImportStore == "" {
+		return nil
+	}
+	return fmt.Errorf("notebook.db is empty: flats.db imported entries through %d from the notebook.db it replaces; restore both from one backup", opts.ImportSeq)
 }
 
 // checkImportCursor refuses a notebook.db that lacks entries flats.db imported.

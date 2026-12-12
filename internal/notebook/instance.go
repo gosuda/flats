@@ -37,7 +37,8 @@ type Options struct {
 	Spills *SpillManager
 	// ImportStore and ImportSeq are the import cursor flats.db holds for this
 	// flat, empty when it has none. Open refuses a notebook.db with that store
-	// id whose outbox never reached ImportSeq.
+	// id whose outbox never reached ImportSeq. With a cursor it also refuses
+	// a notebook.db that is missing or holds nothing.
 	ImportStore string
 	ImportSeq   int64
 }
@@ -94,6 +95,9 @@ func Open(dir string, b Backend, opts Options) (*Instance, bool, error) {
 	if opts.Log == nil {
 		opts.Log = slog.Default()
 	}
+	if err := refuseMissingStore(dir, opts); err != nil {
+		return nil, false, err
+	}
 	s, fresh, err := openStore(filepath.Join(dir, dbName))
 	if err != nil {
 		return nil, false, err
@@ -120,6 +124,9 @@ func Open(dir string, b Backend, opts Options) (*Instance, bool, error) {
 	// finish initialization rather than adopt an empty notebook.
 	created := fresh || state.Seq == 0
 	if created {
+		if err := refuseEmptyStore(opts); err != nil {
+			return fail(err)
+		}
 		err = s.transaction(ctx, func(tx *sql.Tx) error {
 			result, err := applyEdit(ctx, tx, editOptions{Seq: 1, Now: in.now()}, []Operation{
 				CreatePageOp{CreateFields: CreateFields{Ref: "first"}, Title: opts.Title},
