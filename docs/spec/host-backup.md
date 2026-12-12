@@ -124,19 +124,18 @@ Out of scope:
    partial directory. It makes the snapshot from that file and removes it. The
    temporary file holds the pages of its database as they are, free pages
    included, and the command writes it without a sync. The temporary files of
-   the group exist at the same time, so the folder of `PATH` needs room for
-   them besides the copy. A crash can leave them in the partial directory
-   (rule 23). The
-   snapshot holds every commit up to its moment, has no `-wal` or `-shm`, and is
-   consistent by itself. The command snapshots one database at a time, so that
-   the host's own checkpoints resume between two snapshots, with one exception:
-   the read transactions of the group of rule 15 start together, and each one
-   ends when its database is in its temporary file. A snapshot that cannot start
-   within the busy timeout is tried again, up to 3 times. After the third the
-   backup fails with "run the backup again" (rule 30). The command syncs each
-   snapshot file and computes its SHA-256 after the last snapshot, so that this
-   work does not lengthen the time between two snapshots. The manifest lists
-   each database in `databases`, with its path and kind (`flats`, `data`,
+   the group exist at the same time, so the folder of `PATH` needs room for them
+   besides the copy. A crash can leave them in the partial directory (rule 23).
+   The snapshot holds every commit up to its moment, has no `-wal` or `-shm`,
+   and is consistent by itself. The command snapshots one database at a time, so
+   that the host's own checkpoints resume between two snapshots, with one
+   exception: the read transactions of the group of rule 15 start together, and
+   each one ends when its database is in its temporary file. A snapshot that
+   cannot start within the busy timeout is tried again, up to 3 times. After the
+   third the backup fails with "run the backup again" (rule 30). The command
+   syncs each snapshot file and computes its SHA-256 after the last snapshot, so
+   that this work does not lengthen the time between two snapshots. The manifest
+   lists each database in `databases`, with its path and kind (`flats`, `data`,
    `preview`, `board`, `notebook` or `sheet`).
 
    The snapshot of a `sheet.db` then gets the check that a host runs before it
@@ -667,32 +666,33 @@ flats backup --verify PATH [--json]
   any database of the group. Each test checks this where a transaction that an
   ended try left open would still be open: before the next try, or after the
   backup returns. A write to `flats.db` commits at once. A write to each outbox
-  database in the WAL mode commits, and a TRUNCATE checkpoint after it
-  succeeds. An exclusive lock on a database in the rollback journal mode is
-  taken at once. The cases are an interrupt while the group starts, an
-  interrupt during the copy of step 5, a try that passes the second, a read
-  transaction that cannot start at once, and a failed attempt at coherence.
-  The two interrupts also leave neither `PATH` nor the partial directory.
+  database in the WAL mode commits, and a TRUNCATE checkpoint after it succeeds.
+  An exclusive lock on a database in the rollback journal mode is taken at once.
+  The cases are an interrupt while the group starts, an interrupt during the
+  copy of step 5 while a database still has pages to copy, a try that passes the
+  second, a read transaction that cannot start at once, and a failed attempt at
+  coherence. The two interrupts also leave neither `PATH` nor the partial
+  directory.
 - For each cause of rule 15, a test shows that three tries that end on it fail
-  the backup with its error and release everything: three that pass the
-  second, three that find a database busy, which the error names, and three
-  that cannot take the write lock of `flats.db`. The tests pass the second
-  with a clock that they control, not by waiting. A test fails when 3 tries of
-  one second do not stay one second below the busy timeout of the host's
-  `flats.db`.
-- A test shows that a group of `flats.db` alone takes no lock. A
-  test shows that a database of the group that is no database fails the backup
-  at step 1, before any lock, and that one whose table pages are damaged fails
-  it at its snapshot, for a board and for a sheet, with nothing at `PATH`. A
-  test shows that a host with more outbox databases than one group holds is
-  copied and verified, and that the snapshots of the group are in the rollback
-  journal mode and hold no deleted row, and that no temporary file is left. A
-  test shows that the command refuses with status 78 and writes nothing when it
-  has no write permission on `flats.db` (on Unix, as a user other than the
-  superuser). A test shows that the host's import transaction (`ContentTx`),
-  which reads and then writes, waits for a write lock of `flats.db` that
-  another connection holds and commits after its release, and that a read
-  transaction of the store (`AutopilotSync`) does not wait for it.
+  the backup with its error and release everything: three that pass the second,
+  three that find a database busy, which the error names, and three that cannot
+  take the write lock of `flats.db`. The tests pass the second with a clock that
+  they control, not by waiting. A test fails when 3 tries of one second do not
+  stay one second below the busy timeout of the host's `flats.db`.
+- A test shows that a group of `flats.db` alone takes no lock. A test shows that
+  a database of the group that is no database fails the backup at step 1, before
+  any lock, and that one whose table pages are damaged fails it at its snapshot,
+  for a board and for a sheet, with nothing at `PATH`. A test shows that a host
+  with more outbox databases than one group holds is copied and verified, and
+  that the snapshots of the group are in the rollback journal mode and hold no
+  deleted row, and that no temporary file is left. A test shows that the command
+  refuses with status 78 and writes nothing when it has no write permission on
+  `flats.db` (on Unix, as a user other than the superuser), and that it fails
+  with status 1, with nothing at `PATH` and without the lock, when that
+  permission goes after the preflight. A test shows that the host's import
+  transaction (`ContentTx`), which reads and then writes, waits for a write lock
+  of `flats.db` that another connection holds and commits after its release, and
+  that a read transaction of the store (`AutopilotSync`) does not wait for it.
 - Tests show that these fail the backup with nothing at `PATH`: a flat created,
   renamed and deleted during the copy, a restore journal that appears, a changed
   `secret.key`, a host file that stays unstable, and a database that stays
@@ -740,9 +740,8 @@ flats backup --verify PATH [--json]
   error for a folder that is not writable has no test, because a test owns its
   folder and may run as the superuser. A test shows that a snapshot that cannot
   start within the busy timeout is tried again and succeeds on a later try, and
-  fails the backup after the third with "run the backup again", and the same
-  for the write lock of
-  `flats.db` that the group of rule 15 takes.
+  fails the backup after the third with "run the backup again", and the same for
+  the write lock of `flats.db` that the group of rule 15 takes.
 - The Windows job runs the same tests, including the backup of a running host,
   which holds its databases open.
 - `docs/configuration.md` names this command as the supported way, no longer says
