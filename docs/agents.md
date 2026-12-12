@@ -119,10 +119,13 @@ that holds the block. The command refuses to add or replace a Codex block when
 the file would grow past 32768 bytes. The Cursor and Antigravity rule files
 belong to the command: a new Cursor file holds front matter that sets
 `alwaysApply: true`, and a new Antigravity file holds front matter that sets
-`trigger: always_on`, followed by the block. Antigravity truncates any single
-rule file larger than 24000 bytes (after `@[label](path)` includes), so the
-command refuses to add or replace an Antigravity block when the raw file would
-grow past 24000 bytes.
+`trigger: always_on`, followed by the block. An existing Cursor or Antigravity
+rule file that is empty or holds only whitespace is replaced by such a new file
+(the plan lists it as `add`), because the front matter is what makes each agent
+apply the rule to every request. Antigravity truncates any single rule file larger
+than 24000 bytes (after `@[label](path)` includes), so the command refuses to
+add or replace an Antigravity block when the raw file would grow past 24000
+bytes.
 
 For Claude Code at user scope the command also adds three entries to
 `settings.json`: `{"serverName": "claude.ai Claude Docs"}` to
@@ -167,7 +170,14 @@ The command cannot reach every route. The Claude desktop app does not read the
 connector entry, so disconnect Claude Docs at claude.ai/customize/connectors if
 it is listed there. Undo does not reconnect a connector you disconnected. The
 command does not edit Cursor User Rules: at user scope it prints the text and
-where to paste it, and undo does not remove what you pasted.
+where to paste it, and undo does not remove what you pasted. Antigravity's
+rules documentation ([Rules](https://antigravity.google/docs/rules)) also lists
+project `AGENTS.md`, so after a project-scope Codex setup that wrote its block
+to `AGENTS.md` (rather than `AGENTS.override.md`), Antigravity may read the
+block there as well. `--scope project --agent agy --undo` removes the block
+only from the Antigravity rule file and leaves the one in `AGENTS.md`;
+`--scope project --agent codex --undo` removes that one. This is not
+runtime-verified.
 
 ## Skills for Flats and skills for this repository
 

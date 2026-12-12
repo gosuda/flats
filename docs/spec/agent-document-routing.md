@@ -61,9 +61,17 @@ the file it changed, so `--undo` works from the files alone.
    scope and `<project>/.agents/rules/*.md` at project scope across Antigravity
    App, Antigravity CLI (`agy`) and Antigravity IDE/extensions
    (`https://antigravity.google/docs/rules`, checked 2026-12-01). Using modular
-   rule files also keeps Antigravity out of `<project>/AGENTS.md`, which Codex
-   edits during `--scope project --agent all`, and out of `~/.gemini/GEMINI.md`,
-   which Gemini CLI reads.
+   rule files keeps the command from writing Antigravity's block into
+   `<project>/AGENTS.md`, which Codex edits during `--scope project --agent all`,
+   or into `~/.gemini/GEMINI.md`, which Gemini CLI reads. The same rules
+   documentation lists `<project>/AGENTS.md` as a rule source too. So where a
+   project-scope Codex setup wrote its block into `<project>/AGENTS.md` (not
+   `AGENTS.override.md`), Antigravity may also read the block from there. After
+   `--scope project --agent all` it then sees the block both in its own rule
+   file and in `AGENTS.md`. After `--scope project --agent agy --undo`, which
+   removes the block only from the Antigravity rule file, it still sees the one
+   in `AGENTS.md`; `--scope project --agent codex --undo` removes that one. This
+   is not runtime-verified.
 
    Codex chooses between `AGENTS.override.md` and `AGENTS.md` differently in the
    two places. In the Codex home it reads the first of the two that has content,
@@ -114,10 +122,14 @@ the file it changed, so `--undo` works from the files alone.
    `description: Create documents in Flats` (Antigravity discards `.md` files
    inside `rules/` that omit `trigger`). Front matter is a first line
    `---` through the next line `---`, ignoring a carriage return at the end of
-   either line; a first `---` with no later one is not front matter. An existing rule file without the markers
-   that holds nothing but front matter and whitespace gets the block appended,
-   which is the state an undo can leave behind. An existing rule file without
-   the markers and with other content is refused instead of appended to, and the
+   either line; a first `---` with no later one is not front matter. An
+   existing rule file that is empty or holds only whitespace is replaced by the
+   content of a new file, front matter and block with LF line endings, because
+   the front matter is what makes each agent apply the rule to every request.
+   An existing rule file without the markers that holds a front matter and
+   otherwise only whitespace gets the block appended, which is the state an undo
+   can leave behind. An existing rule file without the markers and
+   with other content is refused instead of appended to, and the
    refusal tells the user to add the block by hand or move the file.
 
 5. **Claude settings.** The command adds `"deniedMcpServers":
@@ -373,8 +385,9 @@ temporary directories, except where noted.
   deleted when only their front matter, or nothing, is left; kept when they
   hold other content, after which a new setup is refused with the stated
   message; kept when their path is a symbolic link; a front-matter-only rule
-  file accepts a new setup; undo in both Codex scopes when the override file
-  appeared or got content after setup;
+  file accepts a new setup; an empty or whitespace-only rule file (Cursor's and
+  Antigravity's) is replaced by the whole new rule; undo in both Codex scopes
+  when the override file appeared or got content after setup;
   undo twice; setup, undo and setup again on a settings file that held none of
   the entries ends with each of the three present once and parses to the same
   value as after the first setup.
