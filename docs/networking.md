@@ -625,7 +625,9 @@ Private: the gate is in place when the flat becomes Public on Portal.
   the allowlist is a verified email address, `@domain` for the verified
   addresses of a domain, or `sub:<subject>`.
 - `credential`: a visitor opens an access link that the console issued for
-  one subject of the allowlist.
+  one subject of the allowlist. The host issues no access link in this
+  release (see **Access links** below), so `credential` lets no visitor in.
+  Use `oidc`.
 
 ```sh
 flats signin set blog oidc --issuer https://login.example.com --client-id flats-blog \
@@ -670,21 +672,37 @@ new issuer.
 **Callback URLs.** For `oidc`, register
 `https://<host>/_portal/auth/callback` at your provider for each Portal host
 name of the flat. `flats signin show` lists them once the flat has a Portal
-route. The host names change when discovery replaces a relay, when a pinned
-relay moves, when an alias is lost or comes back, and when the flat is
-renamed. Until you register the new callback URL, nobody can sign in on that
-host name. Explicit relays (`portal.relays`) keep the host names stable.
+route. A host name is the alias `<slug>.<relay>` that a relay grants the
+flat. The host names change when discovery replaces a relay, when a pinned
+relay moves, when a relay gives the name to another Portal user, and when the
+flat is renamed. Until you register the new callback URL, nobody can sign in
+on that host name. Explicit relays (`portal.relays`) keep the host names
+stable.
 
-**Access links.** For `credential`, choose **Issue a link…** on the Sign-in
-row of the flat in the console. Pick a subject of the allowlist and an expiry
-from 1 minute to 90 days; it is 7 days unless you change it. The flat must be
-Public on Portal with a ready relay. The console shows the link once, with a
-Copy button, and no log line, event, audit row or webhook holds it. The link
-works on the canonical host name of the first relay, never on an alias,
-because an alias can change hands. Whoever holds the link is that subject
-until the link expires, the subject leaves the allowlist, or you end every
-link. A subject that comes back on the allowlist makes its earlier links work
-again. A program can send the credential of a link in the header
+**Sessions.** A session lasts at most 24 hours. It ends earlier when the
+relay registers the flat again as a new holder of its alias, which a clean
+restart of the host causes: the visitor signs in again. A redeploy and a
+rollback keep the sessions.
+
+**Access links.** The host issues no access link in this release. A link
+must name a host name that only the flat can hold, because the link works on
+that host name for up to 90 days. A Portal route has only its alias
+`<slug>.<relay>`, which the relay can give to another Portal user while the
+flat is offline, and a page of that user could then read the link. **Issue a
+link…** on the Sign-in row of a `credential` flat answers with that reason.
+Links that an earlier release issued name a host name that Portal no longer
+serves, so they open nothing. `flats signin revoke` ends every link for
+good. A flat with `credential` sign-in stays closed on Portal until you
+request `oidc` or turn sign-in off.
+
+When the host can issue links again, the form works as follows. Pick a
+subject of the allowlist and an expiry from 1 minute to 90 days; it is 7 days
+unless you change it. The flat must be Public on Portal with a ready relay.
+The console shows the link once, with a Copy button, and no log line, event,
+audit row or webhook holds it. Whoever holds the link is that subject until
+the link expires, the subject leaves the allowlist, or you end every link. A
+subject that comes back on the allowlist makes its earlier links work again.
+A program can send the credential of a link in the header
 `X-Portal-Access-Credential` instead of a session. Only the console issues
 links: the CLI, the API and MCP cannot.
 

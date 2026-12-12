@@ -1016,7 +1016,8 @@ func TestHideSignInEntries(t *testing.T) {
 	}
 }
 
-// The results of appauth.Config.Normalize and appauth.Validate of portal-tunnel v2.7.4 that signin_rules.go mirrors.
+// The results of appauth.Config.Normalize and appauth.Validate that signin_rules.go mirrors. They were recorded with
+// portal-tunnel v2.7.4, and the v2.8 that go.mod pins gives the same.
 func TestSDKRulesOfV274(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {

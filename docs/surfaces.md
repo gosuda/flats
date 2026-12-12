@@ -164,7 +164,7 @@ mounted under both prefixes; **console** routes exist only under
 | GET | `/flats/{slug}/signin` | both | The [Portal sign-in](networking.md#portal-sign-in) of the flat with its allowlist: `{provider, issuer, client_id, allow, client_secret, hosts, callback_urls, seq}`. `client_secret` is `{name, issuer, client_id, updated_at}`, the binding of a stored OIDC client secret and never its value, or `null`; `hosts` are the Portal host names, and `callback_urls` their OIDC callback URLs for `oidc`. The console, or a caller on loopback; 403 for a remote caller |
 | POST | `/flats/{slug}/signin` | both | `{provider: "oidc", issuer, client_id, allow, reason?}`, `{provider: "credential", allow, reason?}` or `{provider: "", reason?}` (off): 202 `set_signin` request, which only the operator decides in the console; the stored setting answers 200 `status: "done"`, `sign-in unchanged`. A member that the provider does not take, a missing member and a value outside the rules are 400. The console, or a caller on loopback; 403 for a remote caller. Under `/api` the approval in the answer has its settings without their entries |
 | PUT, DELETE | `/flats/{slug}/signin/secret` | api | PUT `{value, issuer, client_id}` stores the OIDC client secret of sign-in, bound to that issuer and client ID; DELETE removes it, and answers 404 when there is none. Both apply at once without approval. The CLI on loopback only; 403 otherwise, and the console has no route |
-| POST | `/flats/{slug}/signin/links` | both | `{subject, expires?}`: 201 `{url, subject, host, expires_at}`, an access link of a `credential` sign-in for one subject of the allowlist, which only this answer holds. `expires` is an RFC 3339 time from 1 minute to 90 days away, 7 days when missing or empty. 409 for another provider and for a flat without a Portal route with a ready relay. Console only: `/api` callers get 403 |
+| POST | `/flats/{slug}/signin/links` | both | `{subject, expires?}`: 201 `{url, subject, host, expires_at}`, an access link of a `credential` sign-in for one subject of the allowlist, which only this answer holds. `expires` is an RFC 3339 time from 1 minute to 90 days away, 7 days when missing or empty. 409 for another provider, for a flat without a Portal route with a ready relay, and for a Portal route without a host name that only the flat can hold, which is every route today ([Portal sign-in](spec/portal-sign-in.md#current-state)). Console only: `/api` callers get 403 |
 | POST | `/flats/{slug}/signin/revoke` | both | Gives the Portal identity of the flat a new token secret, which ends every sign-in session and access link; `done` with `no Portal identity` when the flat has no identity file. No approval. The console, or a caller on loopback; 403 for a remote caller |
 | GET | `/approvals` | both | `?status=pending\|approved\|rejected\|failed`. Under `/api` a `set_signin` approval shows its settings with the number of entries, never an entry |
 | GET | `/approvals/{id}` | both | Poll one approval, with a `set_signin` approval as above |
@@ -785,7 +785,9 @@ publishing: they run once saved.
   `credential` the row has **Issue a link…**: a subject of the allowlist and
   an expiry as a number and a unit, 7 days unless changed. The dialog shows
   the link once as text, with Copy and the sentence of who can open the flat
-  until when, and empties itself when it closes. Every row has **End all
+  until when, and empties itself when it closes. The host issues no link
+  today, and the dialog shows the reason that the host gives
+  ([Portal sign-in](spec/portal-sign-in.md#current-state)). Every row has **End all
   sessions and links**, which asks for confirmation. A pending `set_signin`
   shows below as `Waiting for approval` with View request.
 - **Share.** Private or Public, with Visit and Copy link. Making a flat Public

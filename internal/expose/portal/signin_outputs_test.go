@@ -270,7 +270,7 @@ func TestSignInStopAfterTheCommitAtFullStack(t *testing.T) {
 func TestSignInDocumentAssetBehindTheGate(t *testing.T) {
 	ctx := context.Background()
 	h := startHost(t, t.TempDir())
-	const notesHost = "notes-0xabc.relay.test"
+	const notesHost = "notes.relay.test"
 	if _, err := h.svc.SaveVersion(ctx, "notes", []bundle.File{{Path: "flats.json", Data: []byte(`{"type":"docs","name":"Notes"}`)},
 		{Path: "index.md", Data: []byte("# Notes")}, {Path: "images/a.txt", Data: []byte("asset-body-3Kv")}}, core.SaveMeta{}, core.ViaAPI); err != nil {
 		t.Fatal(err)

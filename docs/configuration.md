@@ -75,8 +75,8 @@ the data directory is.
                               and console domain
   portal/                     Portal identities (<slug>.json, whose token secret
                               signs the sessions and links of Portal sign-in),
-                              the pinned relay
-                              (<slug>.relay) and remembered aliases (<slug>.alias);
+                              and the pinned relay (<slug>.relay); a <slug>.alias
+                              file is from an older release and is not used;
                               on Windows each identity file has the Portal SDK's own
                               access list (Windows support spec, rule 18)
   netbird/peers/<name>/       one NetBird peer per flat and console domain:

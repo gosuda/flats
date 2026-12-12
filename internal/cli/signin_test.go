@@ -74,12 +74,16 @@ func TestSignInCommandsSendTheirRequests(t *testing.T) {
 			t.Errorf("show lacks %q: %d\n%s", want, r.code, r.stdout)
 		}
 	}
+	if strings.Contains(r.stdout, "issues no access link") {
+		t.Errorf("show of oidc says that no link is issued:\n%s", r.stdout)
+	}
 	if r := run(t, srv.URL, "", "signin", "show", "blog", "--json"); r.code != ExitOK || r.stdout != view+"\n" {
 		t.Errorf("show --json: %d %s", r.code, r.stdout)
 	}
 	f.handle("GET /api/flats/blog/signin", 200, `{"provider":"credential","issuer":"","client_id":"","allow":["guest one"],"client_secret":null,"hosts":[],"callback_urls":[],"seq":3}`)
 	if r := run(t, srv.URL, "", "signin", "show", "blog"); r.code != ExitOK || !strings.Contains(r.stdout, "Sign-in of blog: access links (credential)\n  allowlist (1):\n    guest one\n") ||
-		strings.Contains(r.stdout, "callback") || strings.Contains(r.stdout, "client secret") || !strings.Contains(r.stdout, "The console issues the access links.") {
+		strings.Contains(r.stdout, "callback") || strings.Contains(r.stdout, "client secret") || !strings.Contains(r.stdout, "The console issues the access links.") ||
+		!strings.Contains(r.stdout, "The host issues no access link today, so credential sign-in lets no visitor in: use oidc.\n") {
 		t.Errorf("show of credential: %d %s", r.code, r.stdout)
 	}
 }
@@ -149,6 +153,8 @@ func TestSignInHelp(t *testing.T) {
 		"Sign-in protects the Portal URL of the flat only",
 		"The console issues the access links",
 		"This command cannot\nissue one.",
+		"The host issues no access link today",
+		"So credential sign-in lets no visitor in: use oidc.",
 	} {
 		if !strings.Contains(r.stdout, want) {
 			t.Errorf("help signin lacks %q:\n%s", want, r.stdout)
@@ -222,7 +228,8 @@ func TestSignInAgainstAHost(t *testing.T) {
 	}
 	const value = "cs-cli-host-distinct-62"
 
-	if r := run(t, srv.URL, "", "signin", "show", "app"); r.code != ExitOK || !strings.Contains(r.stdout, "Sign-in of app is off") {
+	if r := run(t, srv.URL, "", "signin", "show", "app"); r.code != ExitOK || !strings.Contains(r.stdout, "Sign-in of app is off") ||
+		strings.Contains(r.stdout, "issues no access link") {
 		t.Fatalf("show while off: %+v", r)
 	}
 	r := run(t, srv.URL, "", "signin", "set", "app", "oidc", "--issuer", "https://idp.example.com/", "--client-id", "flats-app", "--allow", "Ann@Example.com", "--allow", "sub:Zed")
