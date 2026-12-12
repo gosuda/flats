@@ -358,13 +358,16 @@ not the host. The databases and revision contents depend on each other and must
 come from the same moment, and a write between two copies can break that. For
 boards, notebooks and sheets:
 
-- With a board, notebook or sheet database that lacks revisions `flats.db`
-  already recorded, or with a board or notebook database that is missing or
-  empty, that flat does not start, and its log says why. It starts again once
-  both come from one moment. A database from a backup goes back with the
-  `-wal` file of that backup or with none, after the `-wal` and `-shm` files in
-  its place are removed. The same file that was removed by mistake goes back
-  beside the `-wal` that was left.
+- With a board, notebook or sheet database that lacks revisions `flats.db` already
+  recorded, that flat does not start, and its log says why. It starts again once
+  both come from one moment.
+- With a board or notebook database that is missing or empty, that flat does
+  not start either, and its log says why. It starts again once the matching
+  database is back. A database from a backup goes back with the `-wal` file of
+  that backup or with none, after the `-wal` and `-shm` files in its place are
+  removed. The same file that was removed by mistake goes back beside the
+  `-wal` that was left. The host does not refuse a sheet whose database is
+  missing or empty.
 - With `flats.db` older than a board, notebook or sheet database, the newest revisions
   are gone and later revisions reuse their numbers.
 - With `revisions/` older than the databases, the host stops importing. Writes

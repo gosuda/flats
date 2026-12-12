@@ -21,6 +21,23 @@ func removeStoreFiles(t *testing.T, path string) {
 	}
 }
 
+// missingStoreCases returns the cases of olderStoreCases whose packages
+// refuse a missing or empty store for a flat with an import cursor: the board
+// and the notebook. A sheet does not refuse one yet, so its case stays out.
+func missingStoreCases(t *testing.T) []olderStoreCase {
+	t.Helper()
+	var cases []olderStoreCase
+	for _, tc := range olderStoreCases() {
+		if tc.name == "board" || tc.name == "notebook" {
+			cases = append(cases, tc)
+		}
+	}
+	if len(cases) != 2 {
+		t.Fatalf("olderStoreCases holds %d of the board and notebook cases, want 2", len(cases))
+	}
+	return cases
+}
+
 // TestMissingStoreDoesNotStart restarts a host whose flats.db holds an import
 // cursor for a store that is gone or holds nothing. The flat stays down with
 // its reason in the log, a sibling starts, no store is created in its place,
@@ -30,7 +47,7 @@ func removeStoreFiles(t *testing.T, path string) {
 // alone when its own -wal was left in place.
 func TestMissingStoreDoesNotStart(t *testing.T) {
 	ctx := context.Background()
-	for _, tc := range olderStoreCases() {
+	for _, tc := range missingStoreCases(t) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, current, top := olderStoreImages(t, tc)
 			for _, v := range []struct {
