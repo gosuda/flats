@@ -132,10 +132,10 @@ their existing SIGHUP log reporting.
      `docs/spec/config-reload.md`):
      - Add `OnProviderStart []string` to `ConfigReload`.
      - Keep `portal.relays`, `portal.discovery` and `portal.max_active_relays`
-       in `restartKeys`, so the changed-settings switch in `reload.go:167-174`
-       continues to exclude them from `rep.Applied`, and the `heldBy`
-       run-override skip (`reload.go:145`) applies equally to
-       `OnProviderStart`.
+       in `restartKeys`, so the changed-settings switch in
+       `SettingsSource.reload` continues to exclude them from `rep.Applied`,
+       and the `heldBy` run-override skip in the same function applies
+       equally to `OnProviderStart`.
      - While `s.portalDeferred` is `true`, changed Portal keys in `restartKeys`
        (not skipped by `heldBy`) go into `rep.OnProviderStart` instead of
        `rep.AwaitRestart`, and `Host.logReload` logs
@@ -179,16 +179,18 @@ their existing SIGHUP log reporting.
      setting back to the running value, or saves it while Portal start is
      deferred (`u.ApplyOnProviderStart` includes it), the key enters `applied`
      instead of `restart_required`, and `note` is omitted when
-     `restart_required` is empty. Existing tests (`api_test.go:356`,
-     `settings_test.go:241`) construct services with `PortalDeferred: false`
-     (default), so their existing assertions remain valid; new tests cover the
-     deferred and revert cases, and `docs/surfaces.md` documents this behavior.
+     `restart_required` is empty. Existing tests
+     (`TestSettingsReportRestartRequired` in `api_test.go`,
+     `TestSettingsIfMatch` in `settings_test.go`) construct services with
+     `PortalDeferred: false` (default), so their existing assertions remain
+     valid; new tests cover the deferred and revert cases, and
+     `docs/surfaces.md` documents this behavior.
    - If a `PUT` changes only other settings (or re-submits an unchanged
      restart-only value), `restart_required` is `[]`, while `pending_restart`
      continues to list any earlier restart-only settings awaiting a restart.
 
 4. **Console UI grammar and notices (`settings.js`, `app.css`).**
-   - Follow the settings grammar (`settings.js:184`: `pill` reports live state;
+   - Follow the settings grammar (`settings.js`: `pill` reports live state;
      `tag` describes a setting's role. They never swap.):
      - Remove the warning-colored `.tag-restart` rule from `app.css`.
      - Static role tag (always stays in `.s-row-title` beside the label):
@@ -209,9 +211,9 @@ their existing SIGHUP log reporting.
        stale `data` from before Portal turned on cannot mislabel a subsequent
        save.
      - Moving a reverted or deferred key from `restart_required` into `applied`
-       keeps staged-key clearing (`settings.js:121`, iterating both `applied`
-       and `restart_required`) and `scopeSaved` filtering (`settings.js:1287-
-       1289`) working without changes.
+       keeps staged-key clearing (in the `done` callback of `load`, iterating
+       both `applied` and `restart_required`) and `scopeSaved` filtering (in
+       `stagedForm`) working without changes.
      - For each key `k` in `applied`:
        - If `k` is in the resolved `apply_on_provider_start` set:
          `${label}: saved, applies when Portal turns on.`
@@ -222,7 +224,7 @@ their existing SIGHUP log reporting.
      - For each key `k` in `restart_required`:
        - `${label}: saved, applies after Flats restarts.`
    - Turning Portal on or off on the Portal page already invokes
-     `after = () => reload()` (`settings.js:390`), which re-runs `loadAll` and
+     `after = () => reload()` (in `providerPage`), which re-runs `loadAll` and
      refetches `GET /console/api/settings`, so the static tags transition
      immediately from `Applies when Portal turns on` to `Changes apply after
      restart` without a manual reload.
@@ -232,7 +234,7 @@ their existing SIGHUP log reporting.
        alert boxes inside it so assistive tech receives one live region.
      - Extract `settingsNotices(data)` returning `[changedNotice(data.config),
        pendingRestartNotice(data)]`, and use it at both `loadAll`
-       (`settings.js:297`) and the 409/412 error refresh (`settings.js:1549`).
+       and the 409/412 error refresh in `stagedForm`.
        (`fill()` in `ui.js` flattens arrays and skips null entries.)
      - `pendingRestartNotice(data)` returns `null` when `data.pending_restart`
        is empty or omitted (including against older servers). Otherwise it
@@ -308,7 +310,7 @@ their existing SIGHUP log reporting.
       `pending_restart: []`.
     - Legacy `--relays` host never reports `portal_relays` in `pending_restart`.
 - **Console UI tests (`internal/console/testdata/ui_test.mjs`):**
-  - Update `settingsRoute` and existing assertions (`:1737`, `:1765`) for
+  - Update `settingsRoute` and existing assertions for
     `'Changes apply after restart'`.
   - Clean load (Portal started): neutral `tag('Changes apply after restart')`,
     no `Pending restart` pill, no `#pending-restart-notice`, and

@@ -161,7 +161,9 @@ table; a key's bucket follows the table's Applies column.
    to `portal.relays`, `portal.discovery` and `portal.max_active_relays` apply
    when Portal turns on (or at the next start) and are logged as applying when
    their provider turns on rather than awaiting a restart
-   ([Settings pending restart](settings-pending-restart.md)).
+   ([Settings pending restart](settings-pending-restart.md)). After Portal
+   has started, a change that returns one of these three keys to the value the
+   running host uses awaits nothing: the key is in none of the logged lists.
 
 9. **Run overrides and pins.** Values set for this run by service flags
    survive a reload. The config-mode run overrides `--listen`
@@ -192,8 +194,10 @@ table; a key's bucket follows the table's Applies column.
 
 11. **Observability.** Every reload attempt logs its outcome. A successful
     reload logs the applied keys, the keys applying when their provider turns
-    on, the keys awaiting restart, and the keys held by run overrides. A
-    refusal logs the reason. Keys are logged by name only, never by value.
+    on, the keys awaiting restart, and the keys held by run overrides. A Portal
+    key returned to its running value (requirement 8) is in none of these
+    lists. A refusal logs the reason. Keys are logged by name only, never by
+    value.
 
 ## Open questions
 
