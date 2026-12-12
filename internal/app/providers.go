@@ -497,8 +497,9 @@ func (h *Host) netbirdConfigurationLocked() string {
 // enables a zrok environment for the account of token in the data directory;
 // with one, it replaces that account. The token is stored only there, as zrok
 // stores it, and never logged or returned. Replacing is refused while a flat
-// is public through zrok. When zrok is granted, its backend runs on the new
-// account afterwards.
+// is public through zrok. When zrok is granted, its backend is started on the
+// new account afterwards. A start that fails is logged and not returned,
+// because the account is connected.
 func (h *Host) ConnectZrok(ctx context.Context, token string) error {
 	return h.connectZrok(ctx, token, core.KeySourceConsole, true)
 }
@@ -543,7 +544,8 @@ func (h *Host) connectZrokLocked(ctx context.Context, token, source string, repl
 		}
 		h.logf("zrok account connected (token from %s)", source)
 		h.recordConnection(ctx, core.HostKeyZrok, source)
-		return h.startZrokLocked(ctx)
+		h.startAfterAccountLocked(ctx, "connected")
+		return nil
 	}
 	if !replace {
 		return errAlreadyConnected
@@ -569,7 +571,8 @@ func (h *Host) connectZrokLocked(ctx context.Context, token, source string, repl
 	}
 	h.logf("zrok account replaced (token from %s)", source)
 	h.recordConnection(ctx, core.HostKeyZrok, source)
-	return h.startZrokLocked(ctx)
+	h.startAfterAccountLocked(ctx, "replaced")
+	return nil
 }
 
 // startZrokLocked moves name records made with an earlier token of the same
@@ -590,6 +593,16 @@ func (h *Host) startZrokLocked(ctx context.Context) error {
 	h.Providers.AttachZrok(z)
 	h.syncProviderConfigurationLocked()
 	return nil
+}
+
+// startAfterAccountLocked starts zrok on the account that was just connected
+// or replaced. A failure here is the backend's and not the token's: the
+// account is connected, so the caller reports success, and the log says why
+// zrok is not running. h.pmu is held.
+func (h *Host) startAfterAccountLocked(ctx context.Context, done string) {
+	if err := h.startZrokLocked(ctx); err != nil {
+		h.logf("warning: the zrok account is %s, but zrok did not start: %v", done, err)
+	}
 }
 
 func zrokAccountError(err error) error {
