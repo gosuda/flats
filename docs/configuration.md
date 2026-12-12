@@ -10,8 +10,8 @@ The question "who decides this value?" picks the place:
 | Decided by | Stored in | Examples |
 | --- | --- | --- |
 | The operator | `config.json` | addresses, system policies, permitted networks, console domains, provider settings |
-| Flats while running | `flats.db` | flats, drafts, versions, deployments, revision metadata of documents, designs, boards and notebooks, approvals, per-flat provider permission, events, the [audit log](#audit-log) of secret, key, visibility and grant changes, analytics (page views, and per-day usage in `usagedays`), ordinary app environment variables, encrypted secrets, encrypted operator keys, console node records, [Autopilot settings](#autopilot-settings), [public instance settings](#public-instance-settings) |
-| The flat | `flats/<slug>/` | uploaded code, revision contents, the flat's SQLite database and FILES, a board's or notebook's current content |
+| Flats while running | `flats.db` | flats, drafts, versions, deployments, revision metadata of documents, designs, boards, notebooks and sheets, approvals, per-flat provider permission, events, the [audit log](#audit-log) of secret, key, visibility and grant changes, analytics (page views, and per-day usage in `usagedays`), ordinary app environment variables, encrypted secrets, encrypted operator keys, console node records, [Autopilot settings](#autopilot-settings), [public instance settings](#public-instance-settings) |
+| The flat | `flats/<slug>/` | uploaded code, revision contents, the flat's SQLite database and FILES, a board's, notebook's or sheet's current content |
 | Nobody may read it in plain text | separate files | `secret.key`, or the file that [`host.secret_key_path`](#keeping-the-key-outside-the-data-directory) names |
 | A client machine's user | `flats-client/connection.json` | which Flats host the CLI and `flats mcp` use, saved by `flats connect` |
 
@@ -45,6 +45,9 @@ the data directory is.
                               (beside the key when host.secret_key_path names it)
   secret.key.recovery         that key encrypted under a recovery password (optional)
   secret.key.recovery.id      the ID of the key in that copy
+  cli.credential              the local credential of the running host and its port,
+                              mode 0600: new at each start, removed at stop, never
+                              copied by flats backup; keep it as private as secret.key
   backups/                    flats.db copies taken before a schema migration
                               (newest 3) and the archived network-provider.json
   runtime/docs/               generated read-only docs app modules (recreated as needed)
@@ -55,12 +58,14 @@ the data directory is.
                               live and before a data restore (not for documents)
     previews/                 preview data, paired with preview rows in flats.db
                               (each preview's db.sqlite + -wal, -shm)
-    revisions/                revision contents of a document, board or notebook
+    revisions/                revision contents of a document, board, notebook or sheet
                               (blobs/, by SHA-256)
     design/                   a design's revision contents (blobs/, by SHA-256)
     board/board.db            a board's current content and the revisions not yet
                               imported (+ -wal, -shm)
     notebook/notebook.db      a notebook's current content, receipts, undo and
+                              unimported revisions (+ -wal, -shm)
+    sheet/sheet.db            a sheet's current content, receipts and
                               unimported revisions (+ -wal, -shm)
     restore-journal.json      present only while a data restore is unfinished
     health-check/ restore-trial/  temporary copies
@@ -81,6 +86,10 @@ the data directory is.
   cloudflare-quick/<slug>.json  Cloudflare quick tunnel credentials (mode 0600)
   network-retirements/        unfinished tailnet node cleanup
   cache/ run/                 compiled code cache, worker sockets
+  cache/notebook-spills/ cache/sheet-undo/
+                              scratch files of running notebooks and sheets,
+                              one owner-<id>/ per running host; removed when
+                              the host stops and, after a crash, at the next start
   logs/ flats.lock            service logs, the host lock
 ```
 
@@ -88,8 +97,98 @@ Revision contents are content-addressed: a revision adds only the files that
 changed, and blobs no revision refers to any more are removed after
 retention deletes revisions.
 
+A running sheet keeps under `cache/sheet-undo/owner-<id>/` what undo needs
+and memory does not hold: the saved contents of large actions, a log of
+recent row, column and tab edits, and the stamps of cleared cells that
+someone can still undo. These bytes are in no flat's disk quota and in no
+backup. Each open sheet has its own bounds: 32 MiB for the cleared cells'
+stamps, and twice that while the store writes; for the rest see
+[the technical design](spec/sheet-as-built-technical-design.md#14-undo-and-redo). A
+sheet's files go when it has been unused for 10 minutes and when the host
+stops.
+
+When the disk of the data directory is full, an edit that needs this storage
+is refused as temporarily unavailable, and the browser shows a busy notice
+and sends the edit again. The flat's quota does not show the cause. The host
+logs `sheet undo scratch storage failed` with the flat's slug and the storage
+error, at most once in 10 seconds for a sheet. Free space on that disk, or
+move the data directory to a larger one; the edit then applies at its next
+attempt, and no content is lost. Removing files under `cache/sheet-undo/`
+while the host runs loses undo history only. The undo steps that needed them
+are skipped with a notice, and the host makes its directory again when a
+sheet next needs it.
+
+The same refusal follows when the host could not make its directory under
+`cache/sheet-undo/` at all, for example because `cache/` was not writable
+when it started. The host then logs `sheet scratch storage:` with the error
+at its start and each time a sheet opens, and sheets log the line above.
+Repair the directory: its permissions, the space of its disk, or a file that
+stands in its place. Nothing has to be restarted and no sheet has to be
+opened again. The next attempt of a refused edit makes the directory, and
+the edit applies once. What a host that was killed left under
+`cache/sheet-undo/` is removed at a start, and after such a repair when a
+sheet next opens.
+
+The host logs `sheet undo payload lost` with the flat's slug and the cause
+when it had to give up a person's undo step for a reason outside that
+person's own history. The cause is an error of this storage, or a bound of
+the sheet that everyone who edits it shares or that other people's edits
+fill: the memory for undo, the log of row, column and tab edits, or the
+edits one step waits for. The person gets a notice when they undo that
+step, the step is skipped, and no content is lost. For a storage error, do
+as above. A bound needs no action: it means that several people keep large
+undo history on one sheet while its rows, columns or tabs are edited
+heavily, or that others write into very many new rows while someone keeps
+an old step. Steps a person loses because their own undo history is full are
+not logged. This line and the storage line share one limit, at most one of
+the two in 10 seconds for a sheet, and the attribute `suppressed` counts
+the lines left out since the last one.
+
+Reads of sheets share one fixed allowance of 1 GiB of host memory. It
+counts the copies of a tab that reads take so that they come from one
+state while people edit: agent reads (`get_sheet` and `get_revision`)
+with the pages being built from them, CSV downloads, History tabs and the
+snapshot a browser receives when it opens a tab, with the snapshot frames
+kept for reuse. The allowance is the same for the whole host, however
+many sheets are open, and it is not a setting. A paged agent read keeps
+its copy until 60 seconds after its last page, and a sheet keeps at most
+four of them, so a copy of a large tab can stay counted for that long
+after its reader stopped.
+
+Public routes have a share of 256 MiB of that allowance, for the CSV
+downloads and tab snapshots of every Public viewer on the host, with the
+snapshot frames kept for them. Readers on Private routes and agents are
+not counted in it, so they always keep at least 768 MiB. A few Public
+viewers that read slowly can hold the whole share; other Public viewers
+then wait, and Private readers do not. One Public download holds its
+copy for at most about 95 minutes, because it must keep the pace below.
+A tab snapshot has no pace. The viewer has 10 seconds for each frame of
+at most 512 KiB, so a tab near the sheet limits can hold its copy for
+about 8.5 hours.
+
+When the allowance is used up, an agent read and a CSV download are
+refused as temporarily unavailable (`unavailable` with the reason
+`capture_budget` and `retry: true`), and the same request works once
+other reads have given memory back. A browser that opens a tab shows that
+the sheet is calculating until its snapshot fits. Nothing is lost, and no
+action is needed: it means that several large reads ran at once. A
+Public viewer gets the same answers when the Public share is used up,
+and a Public page says that the host is busy or the sheet is calculating.
+A read of the largest tab the sheet limits allow fits in the allowance on
+its own on a Private route. On a Public route, a tab whose copy needs
+more than 192 MiB, the share less the 64 MiB that snapshot frames kept
+for reuse may hold, does not open, and its download is refused with
+`sheet_capacity`, the limit `public_capture`, `max: 201326592` and
+`retry: false`. A Public download also ends unfinished when the browser
+reads it more slowly than 64 KiB a second on average after its first 30
+seconds.
+
+The allowance does not cover the sheets themselves: their content,
+calculation and undo memory, like the rest of the host's memory, are
+outside it, so the host can use more than 1 GiB in total.
+
 Operator keys (the Tailscale auth key, the NetBird setup key, a zrok token
-waiting to be used, and the URL and signing secret of the event webhook) are kept in `flats.db`, encrypted with `secret.key`; see
+waiting to be used, the URL and signing secret of the event webhook, and the client secret of console sign-in) are kept in `flats.db`, encrypted with `secret.key`; see
 [Operator keys](#operator-keys). `config.json` holds no key. It holds a path to
 the key file only when you set `host.secret_key_path`.
 
@@ -136,7 +235,7 @@ Required:
   setup key, and NetBird lists a new peer per name.
 
 `cloudflare-quick/` is optional: without it each public flat's quick tunnel
-gets a new random address. Logs, caches, sockets and the lock are rebuilt.
+gets a new random address. Logs, caches, sockets, the lock and `cli.credential` are rebuilt.
 
 To back up, run this on the machine of the data directory, with the host running
 or stopped:
@@ -209,8 +308,8 @@ directory by hand ([Copying by hand](#copying-by-hand)).
 
 To check a copy, run `flats backup --verify PATH`. It needs no host and no
 configuration, and it writes nothing. It compares every file with the manifest,
-checks each database, checks that the outbox databases of documents, boards and
-notebooks fit `flats.db`, checks that every blob that a flat needs is in the copy,
+checks each database, checks that the outbox databases of documents, boards,
+notebooks and sheets fit `flats.db`, checks that every blob that a flat needs is in the copy,
 and checks that `secret.key` opens every sealed value. For a copy with an
 external key it has no key to use: it says in a note that the key is outside the
 copy and that it did not check the sealed values. It prints `ok` or each
@@ -247,7 +346,8 @@ While the host runs, these are live SQLite databases, with recent commits in a
 - `flats/<slug>/data/db.sqlite`, a flat's own data;
 - `flats/<slug>/previews/<host>/db.sqlite`, while that preview is open;
 - `flats/<slug>/board/board.db`, a board;
-- `flats/<slug>/notebook/notebook.db`, a notebook.
+- `flats/<slug>/notebook/notebook.db`, a notebook;
+- `flats/<slug>/sheet/sheet.db`, a sheet.
 
 Never take a plain copy of a live database: it can lose recent commits or come
 out corrupt. A host that crashed or was killed also leaves commits in the
@@ -256,12 +356,12 @@ out corrupt. A host that crashed or was killed also leaves commits in the
 SQLite's backup API (`.backup` in the `sqlite3` shell) copies one live database,
 not the host. The databases and revision contents depend on each other and must
 come from the same moment, and a write between two copies can break that. For
-boards and notebooks:
+boards, notebooks and sheets:
 
-- With a board or notebook database that lacks revisions `flats.db` already
+- With a board, notebook or sheet database that lacks revisions `flats.db` already
   recorded, that flat does not start, and its log says why. It starts again once
   both come from one moment.
-- With `flats.db` older than a board or notebook database, the newest revisions
+- With `flats.db` older than a board, notebook or sheet database, the newest revisions
   are gone and later revisions reuse their numbers.
 - With `revisions/` older than the databases, the host stops importing. Writes
   still report success but no new revision appears, and a restart does not
@@ -377,9 +477,9 @@ written; `flats config unset KEY` removes it.
 | `tailscale.console_hosts` | `[]` (console on loopback only) | immediately from the console; a SIGHUP reload or restart from the file |
 | `system.upload_max_bytes` | `20971520` (20 MiB) | immediately |
 | `system.version_quota` | `20` per flat, `0` = unlimited | immediately; existing versions are kept |
-| `system.revision_quota` | `100` unpinned revisions per document, design, board or notebook, `0` = keep all | immediately; lowering it deletes the oldest unpinned revisions at once |
-| `system.pin_quota` | `20` pinned revisions per document, design, board or notebook, `0` = unlimited | immediately; existing pins are kept and new pins are refused while full |
-| `system.disk_quota_bytes` | `32212254720` (30 GiB) per flat, `0` = off | immediately; running boards and notebooks measure their flat again |
+| `system.revision_quota` | `100` unpinned revisions per document, design, board, notebook or sheet, `0` = keep all | immediately; lowering it deletes the oldest unpinned revisions at once |
+| `system.pin_quota` | `20` pinned revisions per document, design, board, notebook or sheet, `0` = unlimited | immediately; existing pins are kept and new pins are refused while full |
+| `system.disk_quota_bytes` | `32212254720` (30 GiB) per flat, `0` = off | immediately; running boards, notebooks and sheets measure their flat again |
 | `system.preview_ttl_seconds` | `86400` | next sweep |
 | `system.rate_limit_rps` | `50` per flat | immediately |
 | `system.redirect_days` | `7` | new renames |
@@ -727,8 +827,8 @@ authentication and do not change the endpoint path or port.
 
 `per_flat: false` omits every per-flat Prometheus series, including request,
 worker, preview/check CPU and storage series. Host process figures, aggregate
-flat and network counts, management requests and host-wide board and
-notebook metrics remain. By default, or with explicit `per_flat: true`,
+flat and network counts, management requests and host-wide board,
+notebook and sheet metrics remain. By default, or with explicit `per_flat: true`,
 metrics export the existing series with flat slugs, including Private and unpublished flats.
 Only allow trusted scrapers to reach the endpoint. Analytics, its stats API
 and usage collection continue with either setting, even when Prometheus
@@ -772,6 +872,7 @@ events or API responses:
 | zrok account token | connects the zrok account | until connected; the zrok environment in `zrok-environment/` then holds it |
 | Webhook URL (`webhook-url`) | the address that the [event webhook](#event-webhook) posts to | until removed |
 | Webhook signing secret (`webhook-secret`) | signs every event of the webhook | until removed |
+| Console sign-in client secret (`console-oidc`) | the OIDC client secret of console sign-in, bound to an issuer and a client ID ([Built-in authentication](spec/built-in-auth.md), rule 15); this release stores it and does not use it yet | until removed with `flats auth oidc secret rm` or `flats auth oidc off` |
 
 Each value is sealed with AES-256-GCM under `secret.key`, with
 `"host-key\x00"` followed by the key's name as additional data, so a stored
@@ -807,6 +908,9 @@ A key reaches Flats in one of these ways:
   - The two keys of the [event webhook](#event-webhook), `webhook-url` and
     `webhook-secret`, have no console page and no start input. `flats key` is
     the only way to set, list and remove them.
+  - `flats key ls` lists `console-oidc`, and `flats key set` and `rm` refuse it:
+    `flats auth oidc secret set --issuer URL --client-id ID` and
+    `flats auth oidc secret rm` change it on the running host, with its binding.
 - **At start**, in this order of priority:
   1. the flags `--tailscale-authkey-file` (`--authkey-file` for a legacy
      service), `--zrok-token-file` and `--netbird-setup-key-file`, each naming
@@ -897,6 +1001,7 @@ These versions are independent:
 | `user_version` | `flats.db` | any table, column or data-meaning change | automatic at start, after a backup |
 | a flat's database | `flats/<slug>/data/` | the flat decides | Flats never touches it |
 | a notebook's `user_version` | `flats/<slug>/notebook/notebook.db` | the notebook schema changes | by the notebook when it opens; a newer version is refused without writes |
+| a sheet's `user_version` | `flats/<slug>/sheet/sheet.db` | the sheet schema changes | by the sheet when it opens; a newer version is refused without writes |
 
 ### config.json schema rules
 
@@ -1568,8 +1673,9 @@ and the command refuse the file and say to move it away.
 
 Every change of a sealed value, every key backup, key restore, key rotation and reset, every change of the visibility
 of a flat that an approval applies, every change of the origin grants or of a provider permission of a flat that
-the console or `flats network set` makes, and every applied change of the Portal sign-in of a flat, access link of it
-and end of its sessions writes one event to the audit log in
+the console or `flats network set` makes, every applied change of the Portal sign-in of a flat, access link of it
+and end of its sessions, and every change of the console sign-in setting and every client token made or revoked with
+`flats auth` and `flats token` writes one event to the audit log in
 `flats.db` (the table `audit_events`, schema version 25). It is separate from the log of a flat, which Flats
 trims to `system.events_keep` events and removes with the flat. The audit log is append-only, is never trimmed,
 and the deletion or rename of a flat does not change it. The grants that a new flat starts with, and the Tailscale grant
@@ -1581,8 +1687,8 @@ its name.
 | --- | --- | --- |
 | `secret.set` | a flat secret is stored or replaced | `created`: true for a new name; `origin` and `header` for an injected secret; `use` (`signin`), `issuer` and `client_id` for the client secret of [Portal sign-in](networking.md#portal-sign-in) |
 | `secret.delete` | a secret is deleted, by `flats secret reset`, or with its flat | `approval`: the approval that deleted the flat, when there is one; `use` (`signin`) for the client secret of Portal sign-in |
-| `key.set` | an operator key value is stored or replaced | `replaced`; `from` (`flag`, `env` or `config`) for a start input or a migration |
-| `key.delete` | an operator key value is removed, or a waiting zrok token is used up | `reason`: `removed` or `connected` |
+| `key.set` | an operator key value is stored or replaced | `replaced`; `from` (`flag`, `env` or `config`) for a start input or a migration; `issuer` and `client_id`, the binding, for `console-oidc` |
+| `key.delete` | an operator key value is removed, or a waiting zrok token is used up | `reason`: `removed` or `connected`; `issuer` and `client_id` for `console-oidc` |
 | `key.backup` | `flats secret backup-key` wrote the recovery copy, or `flats secret rotate-key` wrote it again for the new key | `key_id`, and `out` when `--out` wrote a second copy |
 | `key.restore` | `flats secret restore-key` wrote the key | `key_id`, `out`, and how many sealed values the key `opened` of the `total` |
 | `key.reset` | `flats secret reset` deleted the stored values | how many `secrets` and `keys`; each value also has its own delete event |
@@ -1593,11 +1699,15 @@ its name.
 | `signin.set` | an approval applied a change of the Portal sign-in of a flat | `from` and `to`, each with `provider`, `issuer`, `client_id` and the `count` of entries; the `added` and the `removed` entries; the `approval`. Entries that do not fit into 4 KiB are cut, with `truncated` |
 | `signin.link` | the console issued an access link of Portal sign-in | `subject`, `host` and `expires_at`, never the link |
 | `signin.revoke` | the sessions and the access links of a flat ended: by `flats signin revoke` or the console, or because a rename or a deletion gave its Portal identity a new token secret | none for a revocation; `cause` (`rename` or `delete`) otherwise |
+| `auth.oidc.set` | `flats auth oidc set`, `allow add` or `allow rm` changed the console sign-in setting | `issuer`, `client_id`, the `count` of entries, the `added` and the `removed` entries, and the sequence `seq`. Entries that do not fit into 4 KiB are cut, with `truncated` |
+| `auth.oidc.off` | `flats auth oidc off` removed the setting | `seq` |
+| `token.create` | `flats token create` made a client token (the token is the name of the event) | `name`, `scope` and `expires_at` (`null` without an expiry), never the value |
+| `token.revoke` | `flats token revoke` removed a client token (the token is the name of the event) | `name` and `scope` |
 
 Each event has a time, the slug and the ID of the flat when it concerns one, the name of the secret or key, the
 channel (`via`) and the actor. The channel is `console`, `cli` (`flats secret set` or `rm`, `flats network set`,
 `flats signin secret set` or `rm`, `flats signin revoke` or `flats rename`, through the loopback
-API), `api` (a call of the loopback API without the CLI header, for `signin.revoke` only), `mcp` (for
+API, and `flats auth` and `flats token` with the local credential), `api` (a call of the loopback API without the CLI header, for `signin.revoke` only), `mcp` (for
 `signin.revoke` only, when the host removes a new board or notebook because the first write that created it failed),
 `command` (a command that you ran on the host), `start` (an input that the host read at start, or the zrok
 enrolment after it), `migration` (the import of a legacy key), `flat-delete`, or `autopilot` (an agent decided, under [Autopilot](#autopilot-settings),
@@ -1605,8 +1715,9 @@ the approval of a visibility change or of the deletion of a flat, which writes `
 of that agent is the actor). The actor is the identity that the
 channel knows. For the console it is the text that the console records for approvals: a tailnet user or node, a
 NetBird peer, the external origin, or the address of the caller. For a command it is the name of the operating-system
-user, which is `root` under `sudo`. For `cli`, `api`, `mcp`, `start`, `migration` and `flat-delete` it is empty: the
-CLI header is a claim of the client and not an identity. The log holds these names for as long as the host keeps `flats.db`, so
+user, which is `root` under `sudo`. For `flats auth` and `flats token` it is `the host CLI`, because only a reader of
+the data directory holds the local credential. For the other `cli` events and for `api`, `mcp`, `start`, `migration`
+and `flat-delete` it is empty: the CLI header is a claim of the client and not an identity. The log holds these names for as long as the host keeps `flats.db`, so
 treat it as you treat the approval records.
 
 ```sh
@@ -1646,8 +1757,11 @@ flat ID of an approval, and an older Flats refuses it too. Schema 27 added the k
 ([Rotating the key](#rotating-the-key)), and an older Flats refuses it too. Schema 28 added the origin and the header of an
 injected secret ([Calling external APIs](external-api.md)), and an older Flats refuses it too. Schema 29 added the
 [Portal sign-in](networking.md#portal-sign-in) of each flat and the use and the binding of its client secret, and an
-older Flats refuses it too. Every flat starts with sign-in off. Make a copy with
-[`flats backup`](#what-to-back-up) before an upgrade, also before the upgrade to schema 29. To go back to an older
+older Flats refuses it too. Every flat starts with sign-in off. Schema 30 added the revision tables of sheets
+([Revision store](revision-store.md#schema)), and an older Flats refuses it too. Schema 31 added the console sign-in
+setting, client tokens and the tables of [built-in authentication](spec/built-in-auth.md) that later releases fill,
+and an older Flats refuses it too. Make a copy with
+[`flats backup`](#what-to-back-up) before an upgrade, also before the upgrade to schema 31. To go back to an older
 release,
 restore a backup of the whole data directory that you took before the upgrade, as [flats.db](#flatsdb) says.
 

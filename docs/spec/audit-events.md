@@ -88,7 +88,8 @@ Out of scope:
    - `console`: a route of the console API (the web console);
    - `cli`: `flats secret set` or `rm` through the loopback API with the header `X-Flats-Client: cli`, and so also
      `flats signin secret set` and `rm`, `flats signin revoke` and `flats rename` of
-     [Portal sign-in](portal-sign-in.md) (its rules 66 and 67);
+     [Portal sign-in](portal-sign-in.md) (its rules 66 and 67), and `flats auth` and `flats token` with the local
+     credential of [built-in authentication](built-in-auth.md) (its rules 52 and 73);
    - `api`: a call of the loopback API without that header (the kind `signin.revoke` of a revocation or a rename
      only);
    - `mcp`: an MCP request (the kind `signin.revoke` only, when the host removes a new board or notebook because the
@@ -104,10 +105,11 @@ Out of scope:
 5. `actor` is the identity that the channel knows. For `console` it is the actor text that `consoleActor`
    (`internal/api/experiments.go`) derives from the request: a tailnet user or node, a NetBird peer, the external
    origin, or the socket address of the caller. For `command` it is the name of the operating-system user that ran the
-   command, or empty when the system gives none. Under `sudo` that user is `root`, and the docs say so. For `cli`,
-   `api`, `mcp`, `start`, `migration` and `flat-delete` it is empty: the `cli` header is a client's claim and not an
-   identity
-   ([design](../design.md), "Secrets"), and the others have no person. #139 may fill `actor` for `cli` later. For `visibility.set` and `signin.revoke` with `via`
+   command, or empty when the system gives none. Under `sudo` that user is `root`, and the docs say so. For `cli` with
+   the local credential it is `the host CLI` ([built-in authentication](built-in-auth.md), rule 52). For the other
+   `cli` events and for `api`, `mcp`, `start`, `migration` and `flat-delete` it is empty: the `cli` header is a
+   client's claim and not an identity
+   ([design](../design.md), "Secrets"), and the others have no person. For `visibility.set` and `signin.revoke` with `via`
    `autopilot` it is the text that `core.DeciderText` gives for the approval ([event webhook](event-webhook.md), rule
    21). The log
    holds these identities and is never trimmed. The docs say so, because #225 ships the log off the host.
@@ -123,8 +125,8 @@ Out of scope:
 | --- | --- | --- | --- | --- |
 | `secret.set` (8) | the flat | the secret | `{"created": true or false}`, and `"origin"` and `"header"` for an injected secret, and `"use": "signin"`, `"issuer"` and `"client_id"` for the client secret of [Portal sign-in](portal-sign-in.md) | `console`, `cli` (`cli` only for the client secret of sign-in) |
 | `secret.delete` (9) | the flat | the secret | `{"approval": ID}` for `flat-delete` when an approval deleted the flat, else none; `"use": "signin"` for the client secret of sign-in | `console`, `cli`, `command` (reset), `flat-delete` |
-| `key.set` (10) | none | `tailscale`, `netbird` or `zrok` | `{"replaced": true or false, "from": "flag", "env" or "config"}`, with `from` only for `start` and `migration` | `console`, `command`, `start`, `migration` |
-| `key.delete` (11) | none | the key | `{"reason": "removed" or "connected"}` | `console`, `command`, `start` |
+| `key.set` (10) | none | `tailscale`, `netbird` or `zrok` | `{"replaced": true or false, "from": "flag", "env" or "config"}`, with `from` only for `start` and `migration`; `"issuer"` and `"client_id"` for `console-oidc` | `console`, `command`, `start`, `migration`; `cli` for `console-oidc` |
+| `key.delete` (11) | none | the key | `{"reason": "removed" or "connected"}`; `"issuer"` and `"client_id"` for `console-oidc` | `console`, `command`, `start`; `cli` for `console-oidc` |
 | `key.backup` (12) | none | none | `{"key_id": ..., "out": true or false}` | `command` |
 | `key.restore` (13) | none | none | `{"key_id": ..., "out": true or false, "opened": N, "total": M}` | `command` |
 | `key.reset` (14) | none | none | `{"secrets": N, "keys": M}` | `command` |
@@ -133,6 +135,8 @@ Out of scope:
 | `signin.set` | the flat | none | [Portal sign-in](portal-sign-in.md), rule 65. A row whose issuers are cut keeps the first 512 bytes of each, so two issuers that differ only after byte 512 look equal in it | `console` |
 | `signin.link` | the flat | none | [Portal sign-in](portal-sign-in.md), rule 67: `{"subject": ..., "host": ..., "expires_at": ...}` | `console` |
 | `signin.revoke` | the flat | none | `{}` for a revocation, `{"cause": "rename"}` or `{"cause": "delete"}` for the new token secret of a rename or a deletion ([Portal sign-in](portal-sign-in.md), rule 67) | `cli`, `api` or `console` for a revocation or a rename; `console` or `autopilot` for a deletion; `mcp`, `cli` or `api` for the removal of a new board or notebook whose first write failed |
+| `auth.oidc.set`, `auth.oidc.off` | none | none | [built-in authentication](built-in-auth.md), rule 73, with `"truncated"` when the entries of `auth.oidc.set` are cut to fit | `cli` |
+| `token.create`, `token.revoke` | none | the token | [built-in authentication](built-in-auth.md), rule 73 | `cli` |
 
 8. `secret.set` is written for each successful set of a flat secret, whether the name is new (`created` true) or
    replaced. A set that fails validation or the name check changes nothing and writes nothing. `flat` and `flat_id`
