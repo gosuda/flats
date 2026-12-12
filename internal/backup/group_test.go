@@ -485,6 +485,32 @@ func TestTheHoldsOfOneAttemptStayBelowTheBusyTimeoutOfTheHost(t *testing.T) {
 	}
 }
 
+// The bound of rule 15 is one second, and a try does not end before it: a try
+// whose clock shows a nanosecond less than the bound at the start of every read
+// transaction pins the group without another try.
+func TestATryJustShortOfTheBoundDoesNotEnd(t *testing.T) {
+	t.Parallel()
+	if maxHold != time.Second {
+		t.Fatalf("maxHold = %v, want the one second of rule 15", maxHold)
+	}
+	f := twoBoards(t)
+	o := f.options("c1")
+	clock := &fakeClock{}
+	o.group.now = clock.now
+	locks := 0
+	o.group.afterLock = func() {
+		locks++
+		clock.advance(maxHold - time.Nanosecond)
+	}
+	res, err := f.run(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if locks != 1 || res.Retries != 0 {
+		t.Errorf("locks = %d, retries = %d; want 1 and 0", locks, res.Retries)
+	}
+}
+
 // With no outbox database in the group there is nothing to pair with flats.db,
 // and the command takes no lock (rule 15).
 func TestAGroupOfFlatsDBAloneTakesNoLock(t *testing.T) {
