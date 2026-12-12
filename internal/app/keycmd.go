@@ -56,7 +56,11 @@ func KeyCommand(ctx context.Context, args []string, in io.Reader, out io.Writer)
 	}
 	id := ""
 	if want == 1 {
-		if id = pos[0]; !slices.Contains(core.HostKeyIDs, id) {
+		if id = pos[0]; id == core.HostKeyConsoleOIDC {
+			return usagef("%s is the client secret of console sign-in, and it keeps its binding to an issuer and a client ID: "+
+				"set it with `flats auth oidc secret set --issuer URL --client-id ID` and remove it with `flats auth oidc secret rm`, on the running host", id)
+		}
+		if !slices.Contains(core.HostKeyIDs, id) {
 			return usagef("unknown key %q: use tailscale, zrok, netbird, webhook-url or webhook-secret", id)
 		}
 	}
@@ -172,12 +176,13 @@ func listKeys(ctx context.Context, st *store.Store, out io.Writer) error {
 	for _, r := range rows {
 		byID[r.ID] = r
 	}
-	for _, id := range core.HostKeyIDs {
+	// console-oidc is listed too; only `flats auth oidc secret` changes it.
+	for _, id := range append(slices.Clone(core.HostKeyIDs), core.HostKeyConsoleOIDC) {
 		r, ok := byID[id]
 		state := "none"
 		switch {
 		case !ok:
-		case r.HasValue() && (id == core.HostKeyWebhookURL || id == core.HostKeyWebhookSecret):
+		case r.HasValue() && (id == core.HostKeyWebhookURL || id == core.HostKeyWebhookSecret || id == core.HostKeyConsoleOIDC):
 			state = "set"
 		case r.HasValue() && (id == core.HostKeyTailscale || id == core.HostKeyNetbird):
 			state = "stored"

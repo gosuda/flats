@@ -216,7 +216,7 @@ func TestSheetMigrationFromSchema27(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if info, err := Inspect(path); err != nil || info.Version != 30 {
+	if info, err := Inspect(path); err != nil || info.Version != 31 {
 		t.Fatalf("migrated schema = %+v, %v", info, err)
 	}
 	if n, ok, err := s.NotebookImportRevision(ctx, "notes", "store", 1); err != nil || !ok || n != 1 {

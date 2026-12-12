@@ -22,4 +22,5 @@ func Wire() {
 	cli.KeyUsage = app.KeyUsage
 	cli.SecretKey = app.SecretKeyCommand
 	cli.EnsureConfig = app.EnsureConfig
+	cli.DataDir = app.DataDirOf
 }

@@ -357,8 +357,8 @@ for server flats); `flats config`, `flats key`, and
 
 `flats help` lists the commands, then names `status` and `mcp-config` before the
 exit codes. `flats help <command>` prints the usage line, the synopsis and, for
-`connect`, `mcp`, `mcp-config`, `client`, `agent-setup` and `signin`, a longer
-description. `flats <command> -h` prints the same for commands that take flags,
+`connect`, `mcp`, `mcp-config`, `client`, `agent-setup`, `signin`, `auth` and
+`token`, a longer description. `flats <command> -h` prints the same for commands that take flags,
 then lists the flags. Subcommand groups such as `board`, `notebook`, `sheet`, `config`,
 `env`, `key`, `network` and `secret`, and `serve`, handle `-h` themselves.
 

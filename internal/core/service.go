@@ -56,6 +56,9 @@ var (
 	ErrInvalid = errors.New("invalid request")
 	// ErrForbidden marks actions the caller's surface may not perform (HTTP 403).
 	ErrForbidden = errors.New("forbidden")
+	// ErrUnauthenticated marks a request without the credential that its path needs, or with one that is not valid
+	// (HTTP 401; docs/spec/built-in-auth.md, rule 66).
+	ErrUnauthenticated = errors.New("unauthenticated")
 	// ErrUnavailable marks features disabled on this host (HTTP 409).
 	ErrUnavailable = errors.New("unavailable on this host")
 	// ErrPending marks an action recorded for the operator and not applied.
