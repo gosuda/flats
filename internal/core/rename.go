@@ -247,9 +247,9 @@ func (s *Service) RenameSlug(ctx context.Context, from, to string, via Via) (_ F
 	}
 	if !till.IsZero() {
 		s.serveRedirect(ctx, from, to)
-		s.Event(ctx, to, "info", "rename", fmt.Sprintf("renamed %s -> %s via %s; old addresses redirect until %s", from, to, via, till.Format("2006-01-02 15:04 MST")), nil)
+		s.Event(ctx, to, "info", "rename", fmt.Sprintf("renamed %s -> %s via %s; old addresses redirect until %s", from, to, surface(ctx, via), till.Format("2006-01-02 15:04 MST")), nil)
 	} else {
-		s.Event(ctx, to, "info", "rename", fmt.Sprintf("renamed %s -> %s via %s", from, to, via), nil)
+		s.Event(ctx, to, "info", "rename", fmt.Sprintf("renamed %s -> %s via %s", from, to, surface(ctx, via)), nil)
 	}
 	return s.GetFlat(ctx, to)
 }

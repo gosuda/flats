@@ -487,11 +487,15 @@ type Arrival struct {
 type AgentDecision struct {
 	Agent   string // the name the agent gives for itself; not verified
 	Arrival Arrival
+	Token   string // the name of the client token that authenticated the decision, or empty
 }
 
 var (
 	ErrAutopilotOff        = errors.New("autopilot is off")
 	ErrAutopilotNotAllowed = errors.New("autopilot does not allow this operation")
+	// ErrAutopilotSelfDecision refuses an Autopilot decision by the client token that requested the approval
+	// (docs/spec/built-in-auth.md, rule 61).
+	ErrAutopilotSelfDecision = errors.New("a client token never decides an approval that it requested")
 )
 
 // AutopilotErrorCategories lists the ErrorCategory values that exist only
@@ -551,12 +555,13 @@ type agentRecord struct {
 	Node    string `json:"node,omitempty"`
 	Peer    string `json:"peer,omitempty"`
 	Origin  string `json:"origin,omitempty"`
+	Token   string `json:"token,omitempty"`
 }
 
 // EncodeAgentDecider returns the decided_by value of an agent decision.
 func EncodeAgentDecider(d AgentDecision) string {
 	raw, _ := json.Marshal(agentRecord{Agent: d.Agent, Network: d.Arrival.Network, IP: d.Arrival.IP,
-		Login: d.Arrival.Login, Node: d.Arrival.Node, Peer: d.Arrival.Peer, Origin: d.Arrival.Origin})
+		Login: d.Arrival.Login, Node: d.Arrival.Node, Peer: d.Arrival.Peer, Origin: d.Arrival.Origin, Token: d.Token})
 	return autopilotPrefix + string(raw)
 }
 
@@ -576,7 +581,7 @@ func ParseAgentDecider(decidedBy string) (AgentDecision, bool) {
 	default:
 		return AgentDecision{}, false
 	}
-	return AgentDecision{Agent: r.Agent, Arrival: Arrival{Network: r.Network, IP: r.IP, Login: r.Login, Node: r.Node, Peer: r.Peer, Origin: r.Origin}}, true
+	return AgentDecision{Agent: r.Agent, Arrival: Arrival{Network: r.Network, IP: r.IP, Login: r.Login, Node: r.Node, Peer: r.Peer, Origin: r.Origin}, Token: r.Token}, true
 }
 
 // DeciderText names who decided an approval in event texts: "the operator"
@@ -615,6 +620,9 @@ func DeciderText(decidedBy string) string {
 		if a.Origin != "" {
 			via = "external origin " + a.Origin
 		}
+	}
+	if d.Token != "" {
+		return fmt.Sprintf("Autopilot (agent %q with token %q via %s)", d.Agent, d.Token, via)
 	}
 	return fmt.Sprintf("Autopilot (agent %q via %s)", d.Agent, via)
 }

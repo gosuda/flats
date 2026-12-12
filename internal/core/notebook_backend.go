@@ -252,6 +252,6 @@ func (s *Service) rollbackNotebook(ctx context.Context, slugName string, n int, 
 	} else if out.Revision == 0 {
 		warning = "the rollback applied; its revision was already deleted by retention"
 	}
-	s.Event(ctx, slugName, "info", "revision", fmt.Sprintf("restored revision %d via %s", n, via), map[string]int{"rollback_of": n, "revision": out.Revision})
+	s.Event(ctx, slugName, "info", "revision", fmt.Sprintf("restored revision %d via %s", n, surface(ctx, via)), map[string]int{"rollback_of": n, "revision": out.Revision})
 	return RevisionRollback{Revision: out.Revision, Warning: warning}, nil
 }

@@ -54,7 +54,7 @@ func (s *Service) SetPortalListing(ctx context.Context, slugName, mode string, v
 		return FlatView{}, err
 	}
 	hidden := s.listingHidden(mode)
-	s.Event(ctx, slugName, "info", "listing", fmt.Sprintf("portal relay listing set to %s (hidden=%t) via %s", mode, hidden, via), nil)
+	s.Event(ctx, slugName, "info", "listing", fmt.Sprintf("portal relay listing set to %s (hidden=%t) via %s", mode, hidden, surface(ctx, via)), nil)
 	if err := s.applyListing(f, hidden); err != nil {
 		s.Event(ctx, slugName, "error", "listing", err.Error(), nil)
 		return FlatView{}, fmt.Errorf("%w: listing saved but not applied to the running Portal route: %w", ErrProviderNotReady, err)

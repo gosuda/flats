@@ -51,6 +51,15 @@ but agents generally do not pass your shell environment to MCP servers, so use
 `flats connect` for plugins. Restart or reconnect an agent after changing the
 host.
 
+A client token names an agent in the host's records and limits it to its scope:
+`agent`, or `read`, which only reads. Make one on the host with
+`flats token create NAME --scope agent`, then save it with the address:
+`printf %s "$TOKEN" | flats connect https://flats.example.ts.net --token-stdin`.
+The file is private to your user, and the CLI and `flats mcp` send the token
+only to that address. `FLATS_TOKEN` takes its place for one command. The host
+checks a token that a client sends and does not require one yet
+([Built-in authentication](spec/built-in-auth.md)).
+
 The thin skill connects the agent, calls `check_client`, and hands off to the
 server instructions and `guide`. Its visible bootstrap revision is separate
 from the server guide revision and the CLI compatibility contract.
@@ -247,6 +256,11 @@ Antigravity global `~/.gemini/config/mcp_config.json` or workspace
 ```json
 {"mcpServers":{"flats":{"serverUrl":"http://127.0.0.1:7878/mcp"}}}
 ```
+
+For a host that is not at a loopback address, `flats mcp-config` also prints
+how each client sends a client token: `--header` for Claude Code,
+`bearer_token_env_var` for Codex, and `headers` for Cursor and VS Code, with
+`<token>` in place of the token.
 
 Restart or reconnect your client and list tools. The agent's first call is
 `check_client`. In a terminal, `flats status` checks that the CLI reaches the

@@ -282,7 +282,7 @@ func (s *Service) finishBoardLocked(ctx context.Context, slugName, title string,
 		return in, err
 	}
 	if len(res.revisions) > 0 {
-		s.Event(ctx, slugName, "info", "board", fmt.Sprintf("created board (revision %d) via %s", res.revisions[0], via), map[string]int{"revision": res.revisions[0]})
+		s.Event(ctx, slugName, "info", "board", fmt.Sprintf("created board (revision %d) via %s", res.revisions[0], surface(ctx, via)), map[string]int{"revision": res.revisions[0]})
 	}
 	return in, nil
 }
@@ -453,7 +453,7 @@ func (s *Service) UpdateBoard(ctx context.Context, slugName string, u BoardUpdat
 	}
 	s.boardRevisionLocked(ctx, slugName, in, res.OutboxSeq, &out)
 	if !res.Replayed && res.OutboxSeq > 0 {
-		s.Event(ctx, slugName, "info", "board", fmt.Sprintf("board written via %s", via), map[string]any{"revision": out.Revision, "seq": out.Seq})
+		s.Event(ctx, slugName, "info", "board", fmt.Sprintf("board written via %s", surface(ctx, via)), map[string]any{"revision": out.Revision, "seq": out.Seq})
 	}
 	return out, nil
 }
@@ -558,7 +558,7 @@ func (s *Service) ImportBoard(ctx context.Context, slugName string, req BoardImp
 	out := BoardWriteResult{Seq: res.Seq, IDs: ids, Created: created, Replayed: res.Replayed}
 	s.boardRevisionLocked(ctx, slugName, in, res.OutboxSeq, &out)
 	if !res.Replayed && res.OutboxSeq > 0 {
-		s.Event(ctx, slugName, "info", "board", fmt.Sprintf("board data file imported (%s) via %s", req.Mode, via), map[string]any{"revision": out.Revision, "seq": out.Seq})
+		s.Event(ctx, slugName, "info", "board", fmt.Sprintf("board data file imported (%s) via %s", req.Mode, surface(ctx, via)), map[string]any{"revision": out.Revision, "seq": out.Seq})
 	}
 	return out, nil
 }
@@ -1236,10 +1236,10 @@ func (s *Service) rollbackBoard(ctx context.Context, slugName string, n int, lab
 	out := BoardWriteResult{}
 	s.boardRevisionLocked(context.WithoutCancel(ctx), slugName, in, res.OutboxSeq, &out)
 	if out.Revision == nil {
-		s.Event(ctx, slugName, "info", "revision", fmt.Sprintf("restored revision %d via %s; %s", n, via, out.Warning), map[string]int{"rollback_of": n})
+		s.Event(ctx, slugName, "info", "revision", fmt.Sprintf("restored revision %d via %s; %s", n, surface(ctx, via), out.Warning), map[string]int{"rollback_of": n})
 		return RevisionRollback{Warning: out.Warning}, nil
 	}
-	s.Event(ctx, slugName, "info", "revision", fmt.Sprintf("restored revision %d as revision %d via %s", n, *out.Revision, via), map[string]int{"revision": *out.Revision, "rollback_of": n})
+	s.Event(ctx, slugName, "info", "revision", fmt.Sprintf("restored revision %d as revision %d via %s", n, *out.Revision, surface(ctx, via)), map[string]int{"revision": *out.Revision, "rollback_of": n})
 	return RevisionRollback{Revision: *out.Revision}, nil
 }
 

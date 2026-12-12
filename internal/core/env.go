@@ -52,7 +52,7 @@ func (s *Service) SetEnv(ctx context.Context, slugName, name, value string, via 
 		}
 		return err
 	}
-	s.Event(ctx, slugName, "info", "env", fmt.Sprintf("environment variable %s set via %s; redeploy to apply", name, via), nil)
+	s.Event(ctx, slugName, "info", "env", fmt.Sprintf("environment variable %s set via %s; redeploy to apply", name, surface(ctx, via)), nil)
 	return nil
 }
 
@@ -63,7 +63,7 @@ func (s *Service) DeleteEnv(ctx context.Context, slugName, name string, via Via)
 	if err := s.st.DeleteEnv(ctx, slugName, name); err != nil {
 		return err
 	}
-	s.Event(ctx, slugName, "info", "env", fmt.Sprintf("environment variable %s deleted via %s; redeploy to apply", name, via), nil)
+	s.Event(ctx, slugName, "info", "env", fmt.Sprintf("environment variable %s deleted via %s; redeploy to apply", name, surface(ctx, via)), nil)
 	return nil
 }
 

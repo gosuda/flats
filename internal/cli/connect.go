@@ -13,7 +13,8 @@ import (
 )
 
 // The client connection is the one setting a client machine keeps: which
-// Flats host the CLI and `flats mcp` talk to. It lives outside the host's
+// Flats host the CLI and `flats mcp` talk to, and the client token for that
+// host (docs/spec/built-in-auth.md, rule 68). It lives outside the host's
 // data directory, so a machine that is both host and client never mixes it
 // into the operator's config.json.
 
@@ -33,7 +34,8 @@ func (f urlFlag) Set(v string) error {
 }
 
 type savedConnection struct {
-	URL string `json:"url"`
+	URL   string `json:"url"`
+	Token string `json:"token,omitempty"`
 }
 
 // connectionPath is <user config dir>/flats-client/connection.json.
@@ -49,28 +51,42 @@ func (a *app) connectionPath() (string, error) {
 	return filepath.Join(dir, "flats-client", "connection.json"), nil
 }
 
-// readConnection returns the saved URL, or "" when none is saved.
-func (a *app) readConnection() (string, error) {
+// readConnection returns the saved connection, with an empty URL when none is saved.
+func (a *app) readConnection() (savedConnection, error) {
 	p, err := a.connectionPath()
 	if err != nil {
-		return "", err
+		return savedConnection{}, err
 	}
 	b, err := os.ReadFile(p)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
+		return savedConnection{}, nil
 	}
 	if err != nil {
-		return "", err
+		return savedConnection{}, err
 	}
 	var c savedConnection
 	if err := json.Unmarshal(b, &c); err != nil {
-		return "", fmt.Errorf("%s: %w", p, err)
+		return savedConnection{}, fmt.Errorf("%s: %w", p, err)
 	}
-	u, err := normalizeHostURL(c.URL)
-	if err != nil {
-		return "", fmt.Errorf("%s: %w", p, err)
+	if c.URL, err = normalizeHostURL(c.URL); err != nil {
+		return savedConnection{}, fmt.Errorf("%s: %w", p, err)
 	}
-	return u, nil
+	return c, nil
+}
+
+// savedToken returns the token saved with the connection when a.url has the origin of the saved URL: the CLI never
+// sends a saved token to another origin (rule 71).
+func (a *app) savedToken() string {
+	c, err := a.readConnection()
+	if err != nil || c.Token == "" {
+		return ""
+	}
+	u, err := url.Parse(a.url)
+	saved, serr := url.Parse(c.URL)
+	if err != nil || serr != nil || origin(u) != origin(saved) {
+		return ""
+	}
+	return c.Token
 }
 
 // resolveURL sets the server URL unless --url chose it (defaultURL). It
@@ -89,7 +105,7 @@ func (a *app) defaultURL() (string, string) {
 	if u := a.env.Getenv("FLATS_URL"); u != "" {
 		return u, "env"
 	}
-	u, err := a.readConnection()
+	c, err := a.readConnection()
 	if err != nil {
 		if !a.warned {
 			a.warned = true
@@ -97,8 +113,8 @@ func (a *app) defaultURL() (string, string) {
 		}
 		return DefaultURL, "default"
 	}
-	if u != "" {
-		return u, "saved"
+	if c.URL != "" {
+		return c.URL, "saved"
 	}
 	return DefaultURL, "default"
 }
@@ -123,7 +139,8 @@ func normalizeHostURL(raw string) (string, error) {
 
 func (a *app) connect(args []string) error {
 	flags := a.flags("connect")
-	forget := flags.Bool("clear", false, "forget the saved host")
+	forget := flags.Bool("clear", false, "forget the saved host and its token")
+	tokenStdin := flags.Bool("token-stdin", false, "read a client token for the host from standard input")
 	pos, err := a.parse(flags, args, 0, 1)
 	if err != nil {
 		return err
@@ -133,8 +150,10 @@ func (a *app) connect(args []string) error {
 		return err
 	}
 	switch {
-	case *forget && len(pos) > 0:
+	case *forget && (len(pos) > 0 || *tokenStdin):
 		return usagef("give a URL or --clear, not both")
+	case *tokenStdin && len(pos) == 0:
+		return usagef("--token-stdin needs the URL of the host")
 	case *forget:
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
@@ -151,28 +170,29 @@ func (a *app) connect(args []string) error {
 	if err != nil {
 		return usageError{err.Error()}
 	}
-	// Save only an address that answers as a Flats host: a catch-all page or
-	// a login redirect can also answer 200.
-	c := &client{base: base, hc: a.env.HTTP}
-	var st struct {
-		OK             bool  `json:"ok"`
-		UploadMaxBytes int64 `json:"upload_max_bytes"`
-	}
-	if _, err := c.call(a.ctx, http.MethodGet, "/api/status", nil, nil, &st); err != nil {
-		var ae *apiError
-		var ue *unreachableError
-		switch {
-		case errors.As(err, &ae):
-			return fmt.Errorf("%s answered %d to /api/status; is it a Flats console address? (nothing saved)", base, ae.Status)
-		case errors.As(err, &ue), a.ctx.Err() != nil:
-			return fmt.Errorf("%w\n(nothing saved)", err)
+	example := "flats connect " + base + " --token-stdin"
+	token := ""
+	if *tokenStdin {
+		if token, err = a.readSecret("the client token", example); err != nil {
+			return err
 		}
-		return fmt.Errorf("%s did not answer /api/status as a Flats host; is it the console address? (nothing saved)", base)
 	}
-	if !st.OK || st.UploadMaxBytes <= 0 {
-		return fmt.Errorf("%s did not answer /api/status as a Flats host; is it the console address? (nothing saved)", base)
+	needToken, err := a.checkHost(base, token)
+	if needToken && token == "" {
+		// The host asks for a token (rule 68): from a terminal without echo, or with --token-stdin.
+		if !a.isTerminal() {
+			return fmt.Errorf("%s needs a client token: make one on the host with `flats token create NAME --scope agent`, then run `printf %%s \"$TOKEN\" | %s` (nothing saved)", base, example)
+		}
+		if token, err = a.readSecret("the client token", example); err != nil {
+			return err
+		}
+		_, err = a.checkHost(base, token)
 	}
-	b, _ := json.MarshalIndent(savedConnection{URL: base}, "", "  ")
+	if err != nil {
+		return err
+	}
+	// Saving a URL without a token drops a token saved before.
+	b, _ := json.MarshalIndent(savedConnection{URL: base, Token: token}, "", "  ")
 	if err := writeFileAtomic(p, append(b, '\n')); err != nil {
 		return err
 	}
@@ -182,10 +202,53 @@ func (a *app) connect(args []string) error {
 	return a.reportConnection(p, "Saved "+base+".")
 }
 
+// checkHost checks that base answers GET /api/status as a Flats host, with token when it is not empty. needToken says
+// that the host answered 401 with a Bearer challenge.
+func (a *app) checkHost(base, token string) (needToken bool, err error) {
+	// Save only an address that answers as a Flats host: a catch-all page or
+	// a login redirect can also answer 200.
+	c := a.clientWith(base, token)
+	var st struct {
+		OK             bool  `json:"ok"`
+		UploadMaxBytes int64 `json:"upload_max_bytes"`
+	}
+	resp, err := c.call(a.ctx, http.MethodGet, "/api/status", nil, nil, &st)
+	if err != nil {
+		var ae *apiError
+		var ue *unreachableError
+		switch {
+		case errors.As(err, &ae) && ae.Status == http.StatusUnauthorized && token != "":
+			return false, fmt.Errorf("%s refused the client token: it is malformed, unknown, expired or revoked (nothing saved)", base)
+		case errors.As(err, &ae) && ae.Status == http.StatusUnauthorized && bearerChallenge(resp.Header):
+			return true, fmt.Errorf("%s needs a client token (nothing saved)", base)
+		case errors.As(err, &ae):
+			return false, fmt.Errorf("%s answered %d to /api/status; is it a Flats console address? (nothing saved)", base, ae.Status)
+		case errors.As(err, &ue), a.ctx.Err() != nil:
+			return false, fmt.Errorf("%w\n(nothing saved)", err)
+		}
+		return false, fmt.Errorf("%s did not answer /api/status as a Flats host; is it the console address? (nothing saved)", base)
+	}
+	if !st.OK || st.UploadMaxBytes <= 0 {
+		return false, fmt.Errorf("%s did not answer /api/status as a Flats host; is it the console address? (nothing saved)", base)
+	}
+	return false, nil
+}
+
+// bearerChallenge reports whether h has a WWW-Authenticate challenge of the scheme Bearer.
+func bearerChallenge(h http.Header) bool {
+	for _, v := range h.Values("WWW-Authenticate") {
+		scheme, _, _ := strings.Cut(strings.TrimSpace(v), " ")
+		if strings.EqualFold(scheme, "Bearer") {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *app) reportConnection(path, note string) error {
 	saved, _ := a.readConnection()
 	if a.jsonOut {
-		a.writeJSON(map[string]string{"url": a.url, "source": a.urlSource, "saved": saved, "file": path})
+		a.writeJSON(map[string]any{"url": a.url, "source": a.urlSource, "saved": saved.URL, "token_saved": saved.Token != "", "file": path})
 		return nil
 	}
 	if note != "" {
@@ -194,8 +257,13 @@ func (a *app) reportConnection(path, note string) error {
 	fmt.Fprintf(a.out, "Flats host: %s (%s)\n", a.url, map[string]string{
 		"flag": "from --url", "env": "from FLATS_URL", "saved": "saved in " + path, "default": "loopback default",
 	}[a.urlSource])
-	if a.urlSource == "env" && saved != "" {
-		fmt.Fprintf(a.out, "FLATS_URL overrides the saved host %s.\n", saved)
+	if a.urlSource == "env" && saved.URL != "" {
+		fmt.Fprintf(a.out, "FLATS_URL overrides the saved host %s.\n", saved.URL)
+	}
+	if saved.Token != "" {
+		fmt.Fprintf(a.out, "Client token: saved for %s; the CLI and `flats mcp` send it only to that host.\n", saved.URL)
+	} else {
+		fmt.Fprintln(a.out, "Client token: none saved.")
 	}
 	if note != "" {
 		fmt.Fprintln(a.out, "The CLI and `flats mcp` use it from now on; restart or reconnect agent tools that already started `flats mcp`.")
@@ -205,6 +273,8 @@ func (a *app) reportConnection(path, note string) error {
 	return nil
 }
 
+// writeFileAtomic writes data to path through a temporary file, which os.CreateTemp makes with mode 0600, so a saved
+// token stays private to the user (rule 68).
 func writeFileAtomic(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err

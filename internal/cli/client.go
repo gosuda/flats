@@ -75,6 +75,7 @@ func (e *unreachableError) Unwrap() error { return e.err }
 // response is a raw API reply.
 type response struct {
 	Status int
+	Header http.Header
 	Body   []byte
 }
 
@@ -109,7 +110,7 @@ func (c *client) do(ctx context.Context, method, path string, q url.Values, body
 	if err != nil {
 		return response{}, fmt.Errorf("read response: %w", err)
 	}
-	return response{Status: resp.StatusCode, Body: raw}, nil
+	return response{Status: resp.StatusCode, Header: resp.Header, Body: raw}, nil
 }
 
 // sentAsWritten is a JSON body that call sends byte for byte. Marshalling

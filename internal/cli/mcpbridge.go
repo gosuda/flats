@@ -28,7 +28,9 @@ import (
 // stdout, so tools and resources come from the host. Initialization
 // instructions also identify this running local bridge for client compatibility
 // checks. The host comes from --url, FLATS_URL or `flats connect`, never from
-// the plugin.
+// the plugin. It sends FLATS_TOKEN, else the token that `flats connect` saved
+// for the host, and never the local credential, so the host's records name the
+// agent's token (docs/spec/built-in-auth.md, rule 69).
 
 func (a *app) mcpBridge(args []string) error {
 	flags := a.flags("mcp")
@@ -37,6 +39,10 @@ func (a *app) mcpBridge(args []string) error {
 	}
 	hc := *a.env.HTTP
 	hc.Timeout = 0 // a tool call may legitimately run long; stdin EOF or a signal ends it
+	token := a.env.Getenv("FLATS_TOKEN")
+	if token == "" {
+		token = a.savedToken()
+	}
 	executable, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("identify running MCP bridge: %w", err)
@@ -47,7 +53,8 @@ func (a *app) mcpBridge(args []string) error {
 	}
 	b := &mcpBridge{
 		endpoint: strings.TrimRight(a.url, "/") + "/mcp",
-		hc:       &hc,
+		hc:       sameOriginAuth(&hc),
+		token:    token,
 		out:      a.env.Stdout,
 		identity: &bridgeIdentity{CLIVersion: buildinfo.Get().Version,
 			ClientContract: clientstate.ContractRevision, Executable: executable, ServerURL: a.url},
@@ -67,6 +74,7 @@ type mcpBridge struct {
 	identity *bridgeIdentity
 	endpoint string
 	hc       *http.Client
+	token    string // the client token of each request, or empty
 
 	outMu sync.Mutex
 	out   io.Writer
@@ -208,7 +216,7 @@ func (b *mcpBridge) forward(ctx context.Context, msg []byte, sent func()) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	b.setSessionHeaders(req.Header)
+	b.setHeaders(req.Header)
 	resp, err := b.hc.Do(req)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -292,7 +300,11 @@ func isJSONRPC(data []byte) bool {
 	return json.Unmarshal(data, &m) == nil && m.Version == "2.0"
 }
 
-func (b *mcpBridge) setSessionHeaders(h http.Header) {
+// setHeaders sets the client token and the session headers of a request to the host.
+func (b *mcpBridge) setHeaders(h http.Header) {
+	if b.token != "" {
+		h.Set("Authorization", "Bearer "+b.token)
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.session != "" {
@@ -405,7 +417,7 @@ func (b *mcpBridge) endSession() {
 	if err != nil {
 		return
 	}
-	b.setSessionHeaders(req.Header)
+	b.setHeaders(req.Header)
 	if resp, err := b.hc.Do(req); err == nil {
 		resp.Body.Close()
 	}

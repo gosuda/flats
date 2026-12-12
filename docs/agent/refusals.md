@@ -242,10 +242,13 @@ once.
 
 The request did not send the credential that its route needs, or sent one that
 the host does not take: a malformed, unknown, expired or revoked one. The host
-commands under `/api/auth` and `/api/tokens` take only the local credential of
-the `flats` command on the host. Ask the operator to run the `flats auth` or
-`flats token` command on the host. Do not look for the credential or try
-another one.
+checks every client token that a request sends to `/api`, MCP or `/metrics`,
+and does not fall back to a request without one. The host commands under
+`/api/auth` and `/api/tokens` take only the local credential of the `flats`
+command on the host. Ask the operator for a new client token, which they make
+with `flats token create` on the host, or to run the `flats auth` or
+`flats token` command there. Do not look for the credential or try another
+one.
 
 ## forbidden
 
@@ -253,6 +256,20 @@ This surface may not perform the action, for example
 `save_draft_from_dir` from a non-loopback caller. Use `save_draft` with
 inline files, or the operator's console or host CLI where the action belongs.
 Do not try to imitate the console.
+
+A client token with the read scope only reads: every tool or route that
+changes something answers `forbidden`. A client token never calls a host
+command, an operation that only the host CLI or the console calls, such as
+setting a secret value, or the console API. Ask the operator for a token with
+the agent scope when the task needs changes.
+
+## autopilot_self_decision
+
+While Autopilot is on, the client token of this call requested the approval
+that `approve_request` or `reject_request` tried to decide. A token never
+decides its own request. Nothing changed. Another agent with its own token, or
+the operator in the console, decides it. Give the user `approval_url` and poll
+`get_approval`.
 
 ## health_check_failed
 

@@ -60,8 +60,8 @@ func TestConnectSavesAndIsUsedByLaterCommands(t *testing.T) {
 	}
 
 	r = runConn(t, dir, "", "--json", "connect")
-	var shown map[string]string
-	if err := json.Unmarshal([]byte(r.stdout), &shown); err != nil || shown["url"] != srv.URL || shown["source"] != "saved" || shown["saved"] != srv.URL {
+	var shown map[string]any
+	if err := json.Unmarshal([]byte(r.stdout), &shown); err != nil || shown["url"] != srv.URL || shown["source"] != "saved" || shown["saved"] != srv.URL || shown["token_saved"] != false {
 		t.Fatalf("show: %+v %v", r, err)
 	}
 

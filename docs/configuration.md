@@ -1715,9 +1715,10 @@ the approval of a visibility change or of the deletion of a flat, which writes `
 of that agent is the actor). The actor is the identity that the
 channel knows. For the console it is the text that the console records for approvals: a tailnet user or node, a
 NetBird peer, the external origin, or the address of the caller. For a command it is the name of the operating-system
-user, which is `root` under `sudo`. For `flats auth` and `flats token` it is `the host CLI`, because only a reader of
-the data directory holds the local credential. For the other `cli` events and for `api`, `mcp`, `start`, `migration`
-and `flat-delete` it is empty: the CLI header is a claim of the client and not an identity. The log holds these names for as long as the host keeps `flats.db`, so
+user, which is `root` under `sudo`. For a request with the local credential, which `flats` sends on the host, it is
+`the host CLI` with the channel `cli`, because only a reader of the data directory holds the local credential. For a
+request with a client token it is `token "<name>"`. For the other `cli` events and for `api`, `mcp`, `start`,
+`migration` and `flat-delete` it is empty: the CLI header is a claim of the client and not an identity. The log holds these names for as long as the host keeps `flats.db`, so
 treat it as you treat the approval records.
 
 ```sh

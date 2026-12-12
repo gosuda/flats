@@ -1010,7 +1010,7 @@ func (s *Service) rollbackDocs(ctx context.Context, slugName string, n int, labe
 		num = capture.recorded()
 	}
 	if num > 0 {
-		s.Event(ctx, slugName, "info", "revision", fmt.Sprintf("restored revision %d as revision %d via %s", n, num, via), map[string]int{"revision": num, "rollback_of": n})
+		s.Event(ctx, slugName, "info", "revision", fmt.Sprintf("restored revision %d as revision %d via %s", n, num, surface(ctx, via)), map[string]int{"revision": num, "rollback_of": n})
 		return num, nil
 	}
 	if err != nil {

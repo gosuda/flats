@@ -181,7 +181,7 @@ func TestHostCommandUsage(t *testing.T) {
 	for _, name := range []string{"auth", "token"} {
 		r := runHost(t, srv.URL, "", nil, "help", name)
 		if r.code != 0 || !strings.Contains(r.stdout, "usage: flats "+name) || !strings.Contains(r.stdout, "works only on the host") ||
-			!strings.Contains(r.stdout, core.NotUsedYet) {
+			!strings.Contains(r.stdout, core.NotRequiredYet) {
 			t.Errorf("help %s: %d %s", name, r.code, r.stdout)
 		}
 	}
@@ -438,7 +438,7 @@ func TestTokenCreatePrintsTheValueOnce(t *testing.T) {
 	if r.code != 0 || r.stdout != value+"\n" {
 		t.Fatalf("create: %d stdout %q stderr %s", r.code, r.stdout, r.stderr)
 	}
-	if strings.Contains(r.stderr, value) || !strings.Contains(r.stderr, "no command shows it again") || !strings.Contains(r.stderr, core.NotUsedYet) {
+	if strings.Contains(r.stderr, value) || !strings.Contains(r.stderr, "no command shows it again") || !strings.Contains(r.stderr, core.NotRequiredYet) {
 		t.Errorf("stderr: %s", r.stderr)
 	}
 	var body map[string]string
@@ -454,7 +454,7 @@ func TestHostCommandAnswers(t *testing.T) {
 	_, srv := newHostAPI(t, jsonReply(200, status))
 	hostDataDir(t, portOf(t, srv.URL))
 	r := runHost(t, srv.URL, "", nil, "auth", "status")
-	for _, want := range []string{"sequence 3", "allowlist (2)", "sub:42", "client secret: gone", "not yet checked", "Client tokens: 2", core.NotUsedYet} {
+	for _, want := range []string{"sequence 3", "allowlist (2)", "sub:42", "client secret: gone", "not yet checked", "Client tokens: 2", core.NotRequiredYet} {
 		if !strings.Contains(r.stdout, want) {
 			t.Errorf("status lacks %q:\n%s", want, r.stdout)
 		}

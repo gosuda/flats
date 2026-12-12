@@ -78,7 +78,7 @@ func TestOperatorSignInCommands(t *testing.T) {
 		}
 	}
 	res, err := set(good)
-	if err != nil || !strings.Contains(res.Message, "issuer https://idp.example.com, client ID flats, 2 allowlist entries (sequence 1)") || !strings.Contains(res.Message, NotUsedYet) {
+	if err != nil || !strings.Contains(res.Message, "issuer https://idp.example.com, client ID flats, 2 allowlist entries (sequence 1)") || !strings.Contains(res.Message, NotRequiredYet) {
 		t.Fatalf("set = %+v, %v", res, err)
 	}
 	if res, err := set(good); err != nil || res.Message != "console sign-in unchanged (sequence 1)" {
@@ -264,14 +264,14 @@ func TestClientTokenCommands(t *testing.T) {
 	}
 	valid := func(v string) bool {
 		t.Helper()
-		ok, err := s.ValidClientToken(ctx, v)
+		_, ok, err := s.AuthenticateToken(ctx, v)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return ok
 	}
 	if !valid(tok.Value) || valid(tok.Value+"x") || valid("flats_lc_"+raw) || valid(raw) {
-		t.Fatal("ValidClientToken takes the wrong values")
+		t.Fatal("AuthenticateToken takes the wrong values")
 	}
 	now = now.Add(time.Hour)
 	if valid(tok.Value) {
