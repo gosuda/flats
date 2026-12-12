@@ -257,14 +257,17 @@ that holds every commit up to its moment, copies the revision contents, which
 the host writes once, in two passes, and checks its own copy. It starts the
 snapshots of `flats.db` and of the boards, notebooks, sheets and documents while
 it holds the write lock of `flats.db`, so that no import happens between them.
-It holds the lock for less than a second, and the host's writes to `flats.db`
-wait for it. A change during the copy that could make the copy inconsistent,
-such as a flat that was created, renamed or deleted, makes the command fail with
-"run the backup again". On a host with more than 64 boards, notebooks, sheets
-and documents, so does one that kept changing while its database and `flats.db`
-were copied at different moments. Under constant writes it can fail again and
-again. Stop the host then, and run the command again: the copy of a stopped host
-is exact.
+It holds the lock for about a second at most, and the host's writes to
+`flats.db` wait for it. So the command needs write permission on `flats.db`, and
+it refuses without it. While it copies, the folder of `PATH` needs room for the
+copy and for a temporary second copy of `flats.db` and of up to 64 of those
+databases, as large as they are with their free pages. A change during the copy
+that could make the copy inconsistent, such as a flat that was created, renamed
+or deleted, makes the command fail with "run the backup again". On a host with
+more than 64 boards, notebooks, sheets and documents, so does one that kept
+changing while its database and `flats.db` were copied at different moments.
+Under constant writes it can fail again and again. Stop the host then, and run
+the command again: the copy of a stopped host is exact.
 
 A copy of a running host does not come from one moment. Two flats' databases come
 from different moments, and so do a flat's `data/db.sqlite` and its `data/files/`.
