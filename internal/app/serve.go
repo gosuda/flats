@@ -646,14 +646,14 @@ func Start(ctx context.Context, o Options) (*Host, error) {
 	apiH := apiSrv.Handler()
 	mux.Handle("/api/", apiH)
 	mux.Handle("/console/api/", apiH)
-	mux.Handle("/mcp", mcpx.Handler(svc, mcpx.Options{Version: buildinfo.Get().Version}))
+	mux.Handle("/mcp", mcpx.Handler(svc, mcpx.Options{Version: buildinfo.Get().Version, LocalCredential: localCred}))
 	llms := mcpx.LLMsHandler(svc, mcpx.Options{Version: buildinfo.Get().Version})
 	for _, p := range mcpx.LLMsPaths {
 		mux.Handle(p, llms)
 	}
 	// Match every method so a hidden endpoint returns 404, and an exposed
 	// endpoint rejects unsupported methods instead of reaching the console page.
-	mux.Handle("/metrics", metricsHandler(h.metrics.Handler(), cfg.Metrics))
+	mux.Handle("/metrics", metricsHandler(h.metrics.Handler(), cfg.Metrics, svc, localCred))
 	mux.Handle("/", console.Handler())
 	h.Mux = mux
 

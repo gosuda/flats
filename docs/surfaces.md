@@ -55,6 +55,22 @@ On top of that:
   header still needs a preflight from any other origin, including another flat
   on the same NetBird domain. The loopback listener and Tailscale console
   domains keep the strict rule.
+- **Credentials.** After those guards (on `/metrics` after
+  `metrics.expose_on`), `/api`, `/mcp` and `/metrics` check a credential that a
+  request sends as `Authorization: Bearer` ([Built-in
+  authentication](spec/built-in-auth.md)): a client token, or on `/api` the
+  local credential of the host CLI, which works only on a loopback request and
+  gets 403 elsewhere and on `/mcp` and `/metrics`. A malformed, unknown,
+  expired or revoked credential gets 401 `unauthenticated` with
+  `WWW-Authenticate: Bearer realm="flats", error="invalid_token"`, never the
+  answer of a request without one. A token with the read scope gets `GET` and
+  `HEAD` on `/api`, the read tools of MCP and `/metrics`, and 403 `This token
+  has the read scope.` for any other method. No token calls the host commands
+  under `/api/auth` and `/api/tokens`, setting secret values or network
+  origins, the Portal sign-in routes of the host, or `/console/api`, which
+  answers a request with `Authorization` 403 `A client token never opens the
+  console API.` The host reads no cookie on these paths. This release requires
+  no credential yet: a request without one is answered as before.
 
 These checks are CSRF protection, not authentication: a local process that
 sends the same headers to the loopback listener can act as the console,
@@ -69,8 +85,12 @@ non-loopback console bind remains reachable there.
 The approver recorded with a decision is the tailnet login on a Tailscale
 console domain, `netbird:<peer FQDN>` on a NetBird console domain, and none on
 the loopback listener (the audit actor is then `console`). An agent decision
-under Autopilot records an `autopilot:` value with the agent's name and the
-network it arrived on instead ([Autopilot](design.md#autopilot)).
+under Autopilot records an `autopilot:` value with the agent's name, the
+network it arrived on and the client token that authenticated it instead
+([Autopilot](design.md#autopilot)). An approval records its requester in
+`requested_by`: `token:<name>` for a client token, `cli` for the local
+credential, the console's decider for a console request, and nothing for a
+request without a credential.
 
 ## Errors and status codes
 
@@ -359,7 +379,7 @@ for server flats); `flats config`, `flats key`, and
 | `audit export [--since time] [--config path\|--data dir]` | Write the audit log and the approval records as JSON lines, oldest first, up to 30 seconds before now, and print that time on standard error for the next `--since` ([Audit export](configuration.md#audit-export)) |
 | `backup --out path [--exclude-secret-key] [--config path\|--data dir]`, `backup --verify path` | Copy the data directory of a running or stopped host into a new folder with a manifest, or check such a copy. With `host.secret_key_path` the key is outside the copy. Works on the data directory and never calls the host ([What to back up](configuration.md#what-to-back-up)) |
 | `approvals [--status s]` | List approvals (read-only) |
-| `status`, `install`, `uninstall`, `connect`, `mcp`, `mcp-config` | Host and client setup ([Connecting agents](agents.md)). `connect` chooses the host the CLI and `mcp` use; `mcp-config` prints the agent setup commands. While `portal.require_auth` is on, `status` adds a note line that names the flats that Portal does not serve (at most 10) |
+| `status`, `install`, `uninstall`, `connect`, `mcp`, `mcp-config` | Host and client setup ([Connecting agents](agents.md)). `connect` chooses the host the CLI and `mcp` use, and with `--token-stdin`, or at a prompt when the host asks for one, saves a client token with it; `mcp-config` prints the agent setup commands, and for a host that is not at a loopback address how each client sends a client token. A command that calls the API of the host sends `FLATS_TOKEN`, else the local credential when the URL is the loopback address and port of the host's `cli.credential`, else the token saved for the same origin. `mcp` sends `FLATS_TOKEN` or the saved token and never the local credential, and `connect` sends only the token that it saves. While `portal.require_auth` is on, `status` adds a note line that names the flats that Portal does not serve (at most 10) |
 | `agent-setup docs [--agent a] [--scope user\|project] [--dry-run] [--yes] [--undo]` | Make Flats the document tool of Claude Code, Codex, Cursor or Antigravity (`agy` alias). It prints a plan and changes files on this machine only after you confirm; `--undo` reverses it ([Use Flats for documents](agents.md#use-flats-for-documents)) |
 | `client check`, `update`, `skill sync`, `version` | Client freshness ([Updating a client](release.md#updating-a-client)) |
 
@@ -471,12 +491,13 @@ text names the `failure_code`. A failure that wraps a conflict is the
 exception: as in the console, the call is a tool error with its category (for
 example `stale_approval`, `public_edit_blocked` or `public_stop_unconfirmed`),
 and the approval is recorded `failed`. Other refusals are tool errors with category
-`invalid`, `not_found`, `conflict`, `autopilot_off` or
-`autopilot_not_allowed`. Every network that serves `/mcp` reaches the tools;
-there is no loopback check. MCP keeps no sessions: a client sees a changed
-tool list when it lists tools again. If a call reaches the on server after
-Autopilot was turned off, the host refuses it as `autopilot_off`. The off server
-answers `approve_request` as an unknown tool.
+`invalid`, `not_found`, `conflict`, `autopilot_off`,
+`autopilot_not_allowed` or `autopilot_self_decision`, which refuses a decision
+by the client token that requested the approval. Every network that serves
+`/mcp` reaches the tools; there is no loopback check. MCP keeps no sessions: a
+client sees a changed tool list when it lists tools again. If a call reaches the
+on server after Autopilot was turned off, the host refuses it as
+`autopilot_off`. The off server answers `approve_request` as an unknown tool.
 
 The other texts change only while Autopilot is on:
 

@@ -15,12 +15,13 @@ import (
 	"github.com/gosuda/flats/internal/store"
 )
 
-// The sign-in setting of the console and the client tokens of docs/spec/built-in-auth.md. This release stores them
-// and answers the host commands; no request checks a session or a token yet (delivery steps 2 to 4 of the spec).
+// The sign-in setting of the console and the client tokens of docs/spec/built-in-auth.md. This release stores them,
+// answers the host commands and checks a client token that a request sends (caller.go); it requires no credential
+// and checks no session yet (delivery steps 3 and 4 of the spec).
 
-// NotUsedYet says what the stored setting and tokens do in this release, so that no answer claims a protection that
-// the host does not give.
-const NotUsedYet = "This release stores console sign-in and client tokens and does not check them yet: every request works as before."
+// NotRequiredYet says what the stored setting and tokens do in this release, so that no answer claims a protection
+// that the host does not give.
+const NotRequiredYet = "This release checks a client token that a request sends and requires none yet, and it stores console sign-in without using it: a request without a credential works as before."
 
 const (
 	maxOperatorEntry = 256
@@ -194,7 +195,7 @@ func (s *Service) SetOperatorSignIn(ctx context.Context, in OIDCSetting, via Via
 		return doneResult(fmt.Sprintf("console sign-in unchanged (sequence %d)", ed.To.Seq)), nil
 	}
 	msg := fmt.Sprintf("console sign-in set: issuer %s, client ID %s, %d allowlist entries (sequence %d)", iss, cid, len(allow), ed.To.Seq)
-	return doneResult(msg + secretNote(ed.To) + ". " + NotUsedYet), nil
+	return doneResult(msg + secretNote(ed.To) + ". " + NotRequiredYet), nil
 }
 
 // ChangeOperatorAllow adds and removes allowlist entries of the stored setting (rule 16). Adding an entry that the
@@ -452,22 +453,6 @@ func (s *Service) RevokeClientToken(ctx context.Context, name string, via Via) (
 		return ActionResult{}, err
 	}
 	return doneResult(fmt.Sprintf("token %s revoked", name)), nil
-}
-
-// ValidClientToken reports whether value is a client token that exists and has not expired. It never says which of
-// those failed (rule 67).
-func (s *Service) ValidClientToken(ctx context.Context, value string) (bool, error) {
-	if !strings.HasPrefix(value, ClientTokenPrefix) {
-		return false, nil
-	}
-	t, err := s.st.ClientTokenByHash(ctx, tokenHash(value))
-	if errors.Is(err, store.ErrNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return t.ExpiresAt.IsZero() || s.now().Before(t.ExpiresAt), nil
 }
 
 func doneResult(msg string) ActionResult { return ActionResult{Status: "done", Message: msg} }

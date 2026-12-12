@@ -33,12 +33,12 @@ const authAbout = "Sets up who can sign in to the console of this host: an OpenI
 	"the API response. oidc set replaces the whole setting, allow add and allow rm change the list, and oidc off removes\n" +
 	"the setting and its client secret. oidc secret set reads the client secret from the terminal without echo, or from\n" +
 	"a pipe, and binds it to the issuer and the client ID; oidc secret rm removes it.\n\n" + hostOnly + "\n\n" +
-	core.NotUsedYet
+	core.NotRequiredYet
 
 const tokenAbout = "Makes, lists and revokes the client tokens of this host. A token has a name, the scope agent or read, and\n" +
 	"an optional expiry from 1 hour to 2 years away (--expires 720h, 90d or an RFC 3339 time). create prints the\n" +
 	"value once, on standard output; no other command shows it.\n\n" + hostOnly + "\n\n" +
-	core.NotUsedYet
+	core.NotRequiredYet
 
 // authView mirrors core.AuthView.
 type authView struct {
@@ -81,35 +81,53 @@ func hostFlags(fs *flag.FlagSet) (configFlag, dataFlag *string) {
 		fs.String("data", "", "the data `dir`ectory of the host")
 }
 
-// hostCred is the credential of a host command; fromEnv says that it is the value of FLATS_TOKEN.
+// hostCred is the credential of a request; fromEnv says that it is the value of FLATS_TOKEN.
 type hostCred struct {
 	value   string
 	fromEnv bool
 }
 
-// hostCredential picks the credential of a host command (rules 50 and 71): FLATS_TOKEN when it is set, else the local
-// credential of the data directory when the URL is at its loopback address and port, else none. A local credential
-// that cannot be read stops the command, which cannot work without it.
-func (a *app) hostCredential(configFlag, dataFlag string) (hostCred, error) {
+// errNoDataDir is the answer of a flats binary whose DataDir hook is not wired.
+var errNoDataDir = errors.New("this flats binary cannot find the data directory of the host")
+
+// credential picks the credential of a request to a.url (rules 50 and 71): FLATS_TOKEN when it is set, else the
+// local credential of the data directory when the URL is at its loopback address and port, else the token saved with
+// a URL of the same origin, else none. localErr says why the local credential could not be read: a host command stops
+// on it, and any other command goes on without the local credential.
+func (a *app) credential(configFlag, dataFlag string) (cred hostCred, localErr error) {
 	if t := a.env.Getenv("FLATS_TOKEN"); t != "" {
 		return hostCred{value: t, fromEnv: true}, nil
 	}
+	value, port, err := readLocalCredential(configFlag, dataFlag)
+	if err == nil && atLocalCredential(a.url, port) {
+		return hostCred{value: value}, nil
+	}
+	return hostCred{value: a.savedToken()}, err
+}
+
+func readLocalCredential(configFlag, dataFlag string) (string, int, error) {
 	if DataDir == nil {
-		return hostCred{}, errors.New("this flats binary cannot find the data directory of the host")
+		return "", 0, errNoDataDir
 	}
 	dir, err := DataDir(configFlag, dataFlag)
-	value, port := "", 0
-	if err == nil {
-		value, port, err = core.ReadLocalCredential(dir)
-	}
 	if err != nil {
+		return "", 0, err
+	}
+	return core.ReadLocalCredential(dir)
+}
+
+// hostCredential is the credential of a host command. A local credential that cannot be read stops the command, which
+// cannot work without it.
+func (a *app) hostCredential(configFlag, dataFlag string) (hostCred, error) {
+	cred, err := a.credential(configFlag, dataFlag)
+	switch {
+	case errors.Is(err, errNoDataDir):
+		return hostCred{}, err
+	case err != nil:
 		return hostCred{}, fmt.Errorf("cannot read the local credential of the host: %w. This command works only on the host, with a running host: run it as the user of the host, "+
 			"for example `sudo -u <user> flats ...` or `docker exec <container> flats ...`, and choose its data directory with --config or --data", err)
 	}
-	if !atLocalCredential(a.url, port) {
-		return hostCred{}, nil
-	}
-	return hostCred{value: value}, nil
+	return cred, nil
 }
 
 // atLocalCredential reports whether rawURL is at the loopback address of a local credential for port (rule 50): the
@@ -140,16 +158,21 @@ func origin(u *url.URL) string {
 	return u.Scheme + "://" + strings.ToLower(u.Hostname()) + ":" + port
 }
 
-// hostClient is the client of a host command with credential cred. A redirect to another origin carries no
-// Authorization (rule 71); the Go client by itself keeps it on another port or scheme of the same host.
-func (a *app) hostClient(cred string) *client {
-	c := a.client()
-	if cred == "" {
-		return c
+// clientWith is the client of base that sends cred, or no credential when cred is empty.
+func (a *app) clientWith(base, cred string) *client {
+	c := &client{base: strings.TrimRight(base, "/"), hc: a.env.HTTP}
+	if cred != "" {
+		c.hc, c.bearer = sameOriginAuth(c.hc), cred
 	}
-	hc := *c.hc
+	return c
+}
+
+// sameOriginAuth returns a copy of hc whose redirects to another origin carry no Authorization (rule 71); the Go
+// client by itself keeps it on another port or scheme of the same host.
+func sameOriginAuth(hc *http.Client) *http.Client {
+	out := *hc
 	next := hc.CheckRedirect
-	hc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+	out.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if origin(req.URL) != origin(via[0].URL) {
 			req.Header.Del("Authorization")
 		}
@@ -161,13 +184,12 @@ func (a *app) hostClient(cred string) *client {
 		}
 		return nil
 	}
-	c.hc, c.bearer = &hc, cred
-	return c
+	return &out
 }
 
 // hostCall calls a host command route with cred and decodes its answer into out.
 func (a *app) hostCall(cred hostCred, method, path string, in, out any) (response, error) {
-	resp, err := a.hostClient(cred.value).call(a.ctx, method, path, nil, in, out)
+	resp, err := a.clientWith(a.url, cred.value).call(a.ctx, method, path, nil, in, out)
 	var ae *apiError
 	if !errors.As(err, &ae) {
 		return resp, err
@@ -351,7 +373,7 @@ func (a *app) authStatus(configFlag, dataFlag string) error {
 			fmt.Fprintf(w, "  last check of the issuer: passed %s\n", c.At.Local().Format(timeFmt))
 		}
 	}
-	fmt.Fprintf(w, "Loopback: %s\nSessions: %d\nClient tokens: %d\n%s\n", v.Loopback, v.Sessions, v.Tokens, core.NotUsedYet)
+	fmt.Fprintf(w, "Loopback: %s\nSessions: %d\nClient tokens: %d\n%s\n", v.Loopback, v.Sessions, v.Tokens, core.NotRequiredYet)
 	return nil
 }
 
@@ -391,7 +413,7 @@ func (a *app) token(args []string) error {
 		if t.ExpiresAt != nil {
 			until = "it expires " + t.ExpiresAt.Local().Format(timeFmt)
 		}
-		fmt.Fprintf(a.errw, "made the token %s with the scope %s; %s. Its value is above, and no command shows it again.\n%s\n", t.Name, t.Scope, until, core.NotUsedYet)
+		fmt.Fprintf(a.errw, "made the token %s with the scope %s; %s. Its value is above, and no command shows it again.\n%s\n", t.Name, t.Scope, until, core.NotRequiredYet)
 		return nil
 	case "ls":
 		if _, err := a.parse(fs, args, 0, 0); err != nil {

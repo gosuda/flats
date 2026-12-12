@@ -32,11 +32,12 @@ func pendingApproval(t *testing.T, s *Store, id string) {
 	}
 }
 
-// approvalBefore26 reads an approval from a database of a schema before 26, which has no flat_id column.
+// approvalBefore26 reads an approval from a database of a schema before 26, which has no flat_id column and not the
+// requester columns of schema 31.
 func approvalBefore26(t *testing.T, s *Store, id string) Approval {
 	t.Helper()
-	cols := approvalCols[:len(approvalCols)-len(",flat_id")]
-	a, err := scanApproval(s.db.QueryRow(`SELECT `+cols+`, '' FROM approvals WHERE id=?`, id))
+	cols := approvalCols[:len(approvalCols)-len(",requested_token_id,requested_by,flat_id")]
+	a, err := scanApproval(s.db.QueryRow(`SELECT `+cols+`, NULL, '', '' FROM approvals WHERE id=?`, id))
 	if err != nil {
 		t.Fatal(err)
 	}

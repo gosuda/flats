@@ -574,7 +574,7 @@ func (s *Service) UpdateDocument(ctx context.Context, slugName, doc string, ops 
 		out.Revision = s.docsAfterWriteLocked(auditCtx, slugName).byOp[id]
 		auditCtx, cancelAudit := context.WithTimeout(auditCtx, 10*time.Second)
 		defer cancelAudit()
-		s.Event(auditCtx, slugName, "info", "document", editSummary(out, via), map[string]any{
+		s.Event(auditCtx, slugName, "info", "document", editSummary(out, surface(auditCtx, via)), map[string]any{
 			"doc": out.Doc, "id": out.ID, "seq_before": out.SeqBefore, "seq": out.Seq, "hash": out.Hash, "ops": out.Ops,
 		})
 	}
@@ -609,14 +609,14 @@ func (s *Service) uncertainEdit(auditCtx context.Context, live *deployed, slugNa
 	data := map[string]any{"doc": doc, "id": id, "cause": cause}
 	if committed {
 		data["seq"] = seq
-		s.Event(ctx, slugName, "warn", "document", fmt.Sprintf("live edit of %s via %s committed at seq %d, but its response was lost (%s)", name, via, seq, cause), data)
+		s.Event(ctx, slugName, "warn", "document", fmt.Sprintf("live edit of %s via %s committed at seq %d, but its response was lost (%s)", name, surface(ctx, via), seq, cause), data)
 		return &EditOutcomeError{Outcome: EditApplied, Seq: seq, msg: fmt.Sprintf("%v: %s, but the edit was applied at seq %d; read get_document and do not repeat it.%s", ErrUnavailable, cause, seq, notice)}
 	}
 	if known {
-		s.Event(ctx, slugName, "warn", "document", fmt.Sprintf("live edit of %s via %s did not apply (%s; no receipt after its commit deadline)", name, via, cause), data)
+		s.Event(ctx, slugName, "warn", "document", fmt.Sprintf("live edit of %s via %s did not apply (%s; no receipt after its commit deadline)", name, surface(ctx, via), cause), data)
 		return &EditOutcomeError{Outcome: EditNotApplied, msg: fmt.Sprintf("%v: %s; the edit did not apply and can no longer commit: retry", ErrUnavailable, cause)}
 	}
-	s.Event(ctx, slugName, "warn", "document", fmt.Sprintf("live edit of %s via %s: outcome unknown (%s)", name, via, cause), data)
+	s.Event(ctx, slugName, "warn", "document", fmt.Sprintf("live edit of %s via %s: outcome unknown (%s)", name, surface(ctx, via), cause), data)
 	return &EditOutcomeError{Outcome: EditUnknown, msg: fmt.Sprintf("%v: %s; the edit may or may not have applied: read get_document before retrying.%s", ErrUnavailable, cause, notice)}
 }
 
@@ -652,8 +652,8 @@ func (s *Service) editReceipt(ctx context.Context, live *deployed, slugName, doc
 	return *receipt.Committed, receipt.Seq, true
 }
 
-// editSummary describes a live edit for the event log without its text.
-func editSummary(e DocumentEdit, via Via) string {
+// editSummary describes a live edit through the surface via for the event log without its text.
+func editSummary(e DocumentEdit, via string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "live edit of %s via %s: %d op(s)", e.Doc, via, len(e.Ops))
 	for i, op := range e.Ops {

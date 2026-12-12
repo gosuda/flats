@@ -180,9 +180,11 @@ func (s *Service) requestFrozen(ctx context.Context, slugName, action string, pa
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return ActionResult{}, err
 	}
+	tokenID, by := requester(ctx)
 	a := store.Approval{
 		ID: "apr-" + slug.Random(12), Flat: slugName, Action: action, Params: raw,
 		Status: "pending", Via: string(via), Reason: reason, RequestedAt: s.now(), IdempotencyKey: key,
+		RequestedTokenID: tokenID, RequestedBy: by,
 	}
 	if err := s.st.InsertApproval(ctx, a); err != nil {
 		if existing, ferr := s.st.FindOpenApprovalByKey(ctx, key); ferr == nil {
@@ -199,7 +201,7 @@ func (s *Service) requestFrozen(ctx context.Context, slugName, action string, pa
 	if p, ok := params.(interface{ eventData() any }); ok {
 		data = p.eventData()
 	}
-	s.Event(ctx, slugName, "warn", "approval", fmt.Sprintf("%s requested via %s; waiting for the operator: %s", action, via, url), data)
+	s.Event(ctx, slugName, "warn", "approval", fmt.Sprintf("%s requested via %s; waiting for the operator: %s", action, surface(ctx, via), url), data)
 	if s.notifying() {
 		// The row carries the ID of the flat, which the insert looked up.
 		if row, err := s.st.GetApproval(ctx, a.ID); err == nil {
@@ -482,7 +484,7 @@ func (s *Service) SetProviderPermission(ctx context.Context, slugName, provider 
 	if changed {
 		s.notifyProvider(ctx, f, provider, permitted)
 	}
-	s.Event(ctx, slugName, "info", "provider", fmt.Sprintf("provider %s permitted=%t via %s", provider, permitted, via), nil)
+	s.Event(ctx, slugName, "info", "provider", fmt.Sprintf("provider %s permitted=%t via %s", provider, permitted, surface(ctx, via)), nil)
 	if !permitted {
 		return nil
 	}
@@ -917,7 +919,7 @@ func (s *Service) saveVersionFromDraft(ctx context.Context, f store.Flat, rev st
 		os.RemoveAll(dir)
 		return ActionResult{}, err
 	}
-	s.Event(ctx, f.Slug, "info", "version", fmt.Sprintf("saved version %d from draft revision %d via %s", n, rev.Revision, via), map[string]int{"version": n, "revision": rev.Revision})
+	s.Event(ctx, f.Slug, "info", "version", fmt.Sprintf("saved version %d from draft revision %d via %s", n, rev.Revision, surface(ctx, via)), map[string]int{"version": n, "revision": rev.Revision})
 	s.pruneVersions(ctx, f.Slug)
 	fv, _ := s.st.GetFlat(ctx, f.Slug)
 	view := s.view(ctx, fv)
@@ -1559,7 +1561,7 @@ func (s *Service) saveDraftLocked(ctx context.Context, slugName string, files []
 	}
 	_ = s.st.Touch(ctx, slugName, now)
 	if !meta.quiet {
-		s.Event(ctx, slugName, "info", "draft", fmt.Sprintf("saved draft revision %d (%d files, %d bytes) via %s", next, res.Files, res.Size, via), map[string]any{"revision": next, "hash": res.Hash, "git_sha": meta.GitSHA})
+		s.Event(ctx, slugName, "info", "draft", fmt.Sprintf("saved draft revision %d (%d files, %d bytes) via %s", next, res.Files, res.Size, surface(ctx, via)), map[string]any{"revision": next, "hash": res.Hash, "git_sha": meta.GitSHA})
 	}
 	s.pruneDraftRevisions(ctx, slugName, next)
 	return versionFromRevision(rev), nil
@@ -1840,7 +1842,7 @@ var ErrorCategories = []string{
 	"stale_approval", "public_stop_unconfirmed", "provider_not_permitted", "provider_unavailable",
 	"runtime_unavailable", "unavailable", "provider_in_use", "not_deployed", "unchanged_content",
 	"provider_not_ready", "config_overridden", "config_changed", "runtime_start_failed", "snapshot_failed",
-	"health_check_failed", "edit_conflict", "document_capacity", "board_capacity", "notebook_capacity", "sheet_capacity", "public_edit_blocked", "conflict", "unauthenticated", "forbidden", "not_docs", "not_design", "not_board", "not_notebook", "not_sheet", "no_revisions", "document_not_found", "not_found", "invalid",
+	"health_check_failed", "edit_conflict", "document_capacity", "board_capacity", "notebook_capacity", "sheet_capacity", "public_edit_blocked", "conflict", "unauthenticated", "forbidden", "autopilot_self_decision", "not_docs", "not_design", "not_board", "not_notebook", "not_sheet", "no_revisions", "document_not_found", "not_found", "invalid",
 }
 
 // ErrorCategory defines cause precedence for persisted failures and transports.
@@ -1906,6 +1908,8 @@ func ErrorCategory(err error) string {
 		return "unauthenticated"
 	case errors.Is(err, ErrForbidden):
 		return "forbidden"
+	case errors.Is(err, ErrAutopilotSelfDecision):
+		return "autopilot_self_decision"
 	case errors.Is(err, ErrNotDocs):
 		return "not_docs"
 	case errors.Is(err, ErrNoRevisions):

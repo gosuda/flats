@@ -323,7 +323,7 @@ func (s *Service) finishSheetLocked(ctx context.Context, slugName, title string,
 		return in, err
 	}
 	if len(res.revisions) > 0 {
-		s.Event(ctx, slugName, "info", "sheet", fmt.Sprintf("created sheet (revision %d) via %s", res.revisions[0], via), map[string]int{"revision": res.revisions[0]})
+		s.Event(ctx, slugName, "info", "sheet", fmt.Sprintf("created sheet (revision %d) via %s", res.revisions[0], surface(ctx, via)), map[string]int{"revision": res.revisions[0]})
 	}
 	return in, nil
 }

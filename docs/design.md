@@ -906,7 +906,10 @@ order:
 3. Under the approval's lock, a missing approval is `not_found`. Flats
    refuses an unclassified approval, or one that needs an operation that is
    not allowed, as `autopilot_not_allowed`, for approve and reject alike. The
-   message names the missing operations by label and ID, or the reason.
+   message names the missing operations by label and ID, or the reason. A
+   decision by the client token that requested the approval (its ID or its
+   name) is `autopilot_self_decision`, and a decision by another token records
+   the token's name in `decided_by`.
 4. The status rules are those of `Decide`: approving an approved approval or
    rejecting a rejected one returns it unchanged without a write, and any
    other decision of a decided or `applying` approval is `conflict`.
@@ -926,11 +929,15 @@ early, specific refusals; step 5 decides. `autopilot_off` and
 `autopilot_not_allowed` are listed in `AutopilotErrorCategories`, not in
 `ErrorCategories`, because their refusal pages exist only while Autopilot is
 on. They never reach a claimed approval, so they are never a `failure_code`.
-The HTTP API maps both to 403.
+The HTTP API maps both to 403. `autopilot_self_decision` never reaches a
+claimed approval either, and it is in `ErrorCategories`, with its page in
+`docs/agent/refusals.md`, as [Built-in authentication](spec/built-in-auth.md)
+rule 66 asks.
 
 **Records.** An agent decision stores `decided_by` as `autopilot:` followed by
 a JSON object: `agent`, `network` (`local`, `listener`, `tailscale`, `netbird`
-or `external`) and, when known, `ip`, `login`, `node`, `peer` or `origin`:
+or `external`) and, when known, `ip`, `login`, `node`, `peer` or `origin`,
+and `token`, the name of the client token that authenticated the decision:
 
 ```text
 autopilot:{"agent":"pr-bot","network":"tailscale","login":"bot@example.com"}
@@ -943,8 +950,10 @@ login, `netbird:<fqdn>`) never start with `autopilot:{`. Event texts name the
 decider as `the operator` for operator values and, for an agent, as for
 example `Autopilot (agent "pr-bot" via Tailscale, bot@example.com)`,
 `Autopilot (agent "pr-bot" via Local)` or `Autopilot (agent "pr-bot" via the
-console listener from 192.168.1.20)`. The agent name is quoted with Go `%q`, so
-it cannot add lines to the event log. With that decider text:
+console listener from 192.168.1.20)`, with `with token "<name>"` after the
+agent for a decision that a client token authenticated. The agent name is
+quoted with Go `%q`, so it cannot add lines to the event log. With that decider
+text:
 
 - the decision event reads `<action> approved by <decider>: <result>` when
   the operation applied, `<action> failed by <decider>: <error>` when an

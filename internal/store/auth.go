@@ -488,6 +488,14 @@ func (s *Store) ClientTokenByHash(ctx context.Context, hash []byte) (ClientToken
 	return t, err
 }
 
+// TouchClientToken records that the token id was used at now from the network arrival (rule 44), unless a use within
+// interval before now is recorded already. Of two concurrent calls only one writes.
+func (s *Store) TouchClientToken(ctx context.Context, id, arrival string, now time.Time, interval time.Duration) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE client_tokens SET last_used_at=?, last_used_from=? WHERE id=? AND last_used_at<=?`,
+		unix(now), arrival, id, unix(now.Add(-interval)))
+	return err
+}
+
 // RevokeClientToken removes the token name and writes token.revoke in one write transaction (rule 46). A name that no
 // token has returns ErrNotFound and changes nothing.
 func (s *Store) RevokeClientToken(ctx context.Context, name string, a Audit) (ClientToken, error) {

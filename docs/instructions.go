@@ -22,3 +22,13 @@ Always:
 - Never infer state from a URL. publication, live_version, visibility and connection state are separate fields. Report a version live only after get_flat shows it current with a ready endpoint and you fetched the page.
 - Upload complete build output, not sources: at most %d bytes total per upload (operator-configurable) and %d files.`, slug.MinLen, slug.MaxLen, URI, ContentTypesURI, uploadLimit, bundle.MaxFiles)
 }
+
+// readInstruction replaces the approval sentence of Instructions for a client token with the read scope, which
+// requests and decides nothing (docs/spec/built-in-auth.md, rule 41).
+var readInstruction = replacement{
+	"Give the user approval_url exactly as returned and poll get_approval. Never approve your own request or imitate the console; MCP has no approval tool.",
+	"This client token has the read scope: it can only read. tools/list holds only the read tools, and every other tool fails with the category forbidden.",
+}
+
+// ReadInstructions returns md, the instructions of a server without Autopilot, for a client token with the read scope.
+func ReadInstructions(md string) string { return replaceAll(md, []replacement{readInstruction}) }

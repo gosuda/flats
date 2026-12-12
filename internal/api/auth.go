@@ -9,16 +9,16 @@ import (
 )
 
 // The host commands of docs/spec/built-in-auth.md: the routes under /api/auth and /api/tokens, which only the `flats`
-// command on the host calls, with the local credential (rules 7, 16, 38 and 48 to 52). The other routes check no
-// credential yet.
+// command on the host calls, with the local credential (rules 7, 16, 38 and 48 to 52). The other routes check the
+// credential that a request sends (credential.go).
 
 // forwardingHeaders are the headers that make a request remote (rule 1).
 var forwardingHeaders = []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip", "Tailscale-User-Login"}
 
 // LoopbackRequest reports whether r is a loopback request (rule 1): a loopback source and destination address, none of
 // the forwarding headers, no declared external origin and no console domain. A request without a local address in its
-// context is remote. Only the host commands use it in this release; isLoopback, fromLoopback and requestOnLoopback
-// move to it with the enforcement of the access matrix (rule 79).
+// context is remote. In this release the host commands and agentRoute, for the local credential on /api, use it;
+// isLoopback, fromLoopback and requestOnLoopback move to it with the enforcement of the access matrix (rule 79).
 func LoopbackRequest(r *http.Request) bool {
 	if ExternalOrigin(r.Context()) != "" {
 		return false
@@ -67,16 +67,16 @@ const (
 	localCredentialFix  = "Run `flats auth` or `flats token` on the host as the user of the host, for example with `sudo -u` or `docker exec`: it reads the local credential from the data directory."
 )
 
-// unauthenticated writes 401 with the challenge of rule 66. sent says whether the request sent a credential; the body
-// is the same for every credential that is not valid (rule 67).
-func unauthenticated(w http.ResponseWriter, sent bool) {
+// unauthenticated writes 401 with the challenge of rule 66 and fix, the command that gives the credential. sent says
+// whether the request sent a credential; the body is the same for every credential that is not valid (rule 67).
+func unauthenticated(w http.ResponseWriter, sent bool, fix string) {
 	msg, challenge := needLocalCredential, `Bearer realm="flats"`
 	if sent {
 		msg, challenge = badCredential, `Bearer realm="flats", error="invalid_token"`
 	}
 	w.Header().Set("WWW-Authenticate", challenge)
 	writeJSON(w, http.StatusUnauthorized, ErrorBody{Error: msg, Category: core.ErrorCategory(core.ErrUnauthenticated),
-		Problems: []Problem{{Message: msg, Fix: localCredentialFix}}})
+		Problems: []Problem{{Message: msg, Fix: fix}}})
 }
 
 // bearer returns the credential of `Authorization: Bearer <value>`. sent is false without the header; ok is false for a
@@ -104,13 +104,13 @@ func (s *Server) hostCommand(fn func(w http.ResponseWriter, r *http.Request, via
 		value, sent, ok := bearer(r)
 		switch {
 		case !sent:
-			unauthenticated(w, false)
+			unauthenticated(w, false, localCredentialFix)
 			return
 		case ok && core.SameCredential(value, s.LocalCredential):
 			fn(w, r.WithContext(core.WithAuditActor(r.Context(), core.HostCLIActor)), core.ViaCLI)
 			return
 		case ok:
-			valid, err := s.Svc.ValidClientToken(r.Context(), value)
+			_, valid, err := s.Svc.AuthenticateToken(r.Context(), value)
 			if err != nil {
 				fail(w, err)
 				return
@@ -120,7 +120,7 @@ func (s *Server) hostCommand(fn func(w http.ResponseWriter, r *http.Request, via
 				return
 			}
 		}
-		unauthenticated(w, true)
+		unauthenticated(w, true, localCredentialFix)
 	}
 }
 

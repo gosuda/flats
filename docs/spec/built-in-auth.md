@@ -5,8 +5,12 @@ sign-in setting and its client secret as stored data (rules 12 to 15, and rule 1
 forms of rule 16 except `loopback`, `sessions revoke` and `link`; client tokens as stored data with their commands
 (rules 34 to 38, and the columns of rule 44); the local credential (rules 48 to 53); the routes under `/api/auth` and
 `/api/tokens`, which answer only a loopback request (the test of rule 1) with the local credential (rules 49, 66 and
-67); and the audit kinds of rule 73 for them. Nothing checks a session or a client token yet, and every other request
-works as [Current state](#current-state) describes the host before this spec.
+67); and the audit kinds of rule 73 for them. The second is in too: the check of a credential that a request sends to
+`/api`, `/mcp` and `/metrics`, with the scopes and the refusals of a token (rules 6, 8, 9, 11, 39 to 42, 44 to 47, 49
+to 52, 54, 62, 66 and 67); the MCP read variant (rule 41); the requester of an approval and the token of an Autopilot
+decision (rule 59, and rule 61 without its need of a token); and the CLI and the MCP relay as clients (rules 68, 69, 71
+and 72). Nothing checks a session or requires a credential yet, and a request without one works as [Current
+state](#current-state) describes the host before this spec.
 
 ## Summary
 
@@ -396,10 +400,10 @@ The author of this spec decided these points, and each can change in review:
     including logs, drafts and the values of env variables.
 41. MCP read tools are `check_client`, `get_client_skill`, `guide`, `list_flats`, `get_flat`, `list_versions`,
     `get_draft`, `get_logs`, `get_approval`, `get_network`, `list_env`, `list_secrets`, `get_document`, `get_design`,
-    `get_board`, `get_board_share`, `get_notebook`, `list_revisions`, `get_revision`, `get_runtime_reference` and
-    `get_content_types`, and the MCP resources. For a `read` token the server's `tools/list` holds only these, and a
-    call of another tool fails with the category `forbidden` and a message that names the scope. The server instructions
-    for a `read` token say that it can only read.
+    `get_board`, `get_board_share`, `get_notebook`, `get_sheet`, `list_revisions`, `get_revision`,
+    `get_runtime_reference` and `get_content_types`, and the MCP resources. For a `read` token the server's `tools/list`
+    holds only these, and a call of another tool fails with the category `forbidden` and a message that names the scope.
+    The server instructions for a `read` token say that it can only read.
 42. `/api` answers a `read` token's request with another method 403 `forbidden`, with the message
     `This token has the read scope.`
 43. A token works on every address where its path needs one, plain HTTP included (decision 8). A **plain-HTTP remote

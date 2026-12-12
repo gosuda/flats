@@ -21,6 +21,7 @@ import (
 // authEnv serves the API with a local credential on a clock that the test sets.
 type authEnv struct {
 	url, cred, dir string
+	svc            *core.Service
 	clock          atomic.Pointer[time.Time]
 }
 
@@ -29,8 +30,8 @@ func newAuthEnv(t *testing.T, wrap func(http.Handler) http.Handler) *authEnv {
 	e := &authEnv{dir: t.TempDir(), cred: core.LocalCredentialPrefix + strings.Repeat("A", 43)}
 	start := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 	e.clock.Store(&start)
-	_, svc := setupWith(t, e.dir, func(c *core.Config) { c.Now = func() time.Time { return *e.clock.Load() } })
-	var h http.Handler = (&api.Server{Svc: svc, LocalCredential: e.cred}).Handler()
+	_, e.svc = setupWith(t, e.dir, func(c *core.Config) { c.Now = func() time.Time { return *e.clock.Load() } })
+	var h http.Handler = (&api.Server{Svc: e.svc, LocalCredential: e.cred}).Handler()
 	if wrap != nil {
 		h = wrap(h)
 	}
@@ -132,8 +133,8 @@ func TestLoopbackRequest(t *testing.T) {
 
 // The credential check of a host command: 401 with the challenge without a credential and for every credential that
 // is not valid, each with the same body, also for a value that differs from the local credential only at its end; 403
-// for a valid client token; the local credential passes; a remote request gets 403 before any check; other routes check
-// nothing yet (rules 7, 9, 38, 49 and 66 to 67).
+// for a valid client token; the local credential passes; a remote request gets 403 before any check; another route
+// still serves a request without a credential (rules 7, 9, 38, 49 and 66 to 67).
 func TestHostCommandCredentials(t *testing.T) {
 	t.Parallel()
 	e := newAuthEnv(t, nil)

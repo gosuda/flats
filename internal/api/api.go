@@ -92,29 +92,35 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	for _, prefix := range []string{"/api", "/console/api"} {
 		console := prefix == "/console/api"
-		h := func(pattern string, fn func(w http.ResponseWriter, r *http.Request, via core.Via)) {
+		// route serves fn after the guard of the surface and, unless host is set, the credential check (rule 6). A host
+		// command checks its own credential (hostCommand).
+		route := func(pattern string, host bool, fn func(w http.ResponseWriter, r *http.Request, via core.Via)) {
 			method, path, _ := strings.Cut(pattern, " ")
 			mux.HandleFunc(method+" "+prefix+path, func(w http.ResponseWriter, r *http.Request) {
-				via := core.ViaAPI
 				if console {
-					if err := consoleRequest(r); err != nil {
-						writeErr(w, http.StatusForbidden, err)
-						return
-					}
-					via = core.ViaConsole
-					// A change of a sealed value that this request makes names who asked in its audit event.
-					r = r.WithContext(core.WithAuditActor(r.Context(), consoleActor(r)))
-				} else {
-					if code, err := agentRequest(r); err != nil {
-						writeErr(w, code, err)
-						return
-					}
-					if r.Header.Get("X-Flats-Client") == "cli" {
-						via = core.ViaCLI
-					}
+					s.consoleRoute(w, r, fn)
+					return
 				}
-				fn(w, r, via)
+				if code, err := agentRequest(r); err != nil {
+					writeErr(w, code, err)
+					return
+				}
+				via := core.ViaAPI
+				if r.Header.Get("X-Flats-Client") == "cli" {
+					via = core.ViaCLI
+				}
+				if host {
+					fn(w, r, via)
+					return
+				}
+				s.agentRoute(w, r, via, fn)
 			})
+		}
+		h := func(pattern string, fn func(w http.ResponseWriter, r *http.Request, via core.Via)) {
+			route(pattern, false, fn)
+		}
+		hostCmd := func(pattern string, fn func(w http.ResponseWriter, r *http.Request, via core.Via)) {
+			route(pattern, true, s.hostCommand(fn))
 		}
 		h("GET /status", s.status)
 		h("GET /client", s.clientManifest)
@@ -201,15 +207,15 @@ func (s *Server) Handler() http.Handler {
 			h("POST /flats/{slug}/sheet", s.updateSheet)
 			h("PUT /flats/{slug}/signin/secret", s.putSignInSecret)
 			h("DELETE /flats/{slug}/signin/secret", s.deleteSignInSecret)
-			h("GET /auth", s.hostCommand(s.authStatus))
-			h("PUT /auth/oidc", s.hostCommand(s.setOIDC))
-			h("PATCH /auth/oidc", s.hostCommand(s.changeOIDCAllow))
-			h("DELETE /auth/oidc", s.hostCommand(s.oidcOff))
-			h("PUT /auth/oidc/secret", s.hostCommand(s.setOIDCSecret))
-			h("DELETE /auth/oidc/secret", s.hostCommand(s.deleteOIDCSecret))
-			h("GET /tokens", s.hostCommand(s.listTokens))
-			h("POST /tokens", s.hostCommand(s.createToken))
-			h("DELETE /tokens/{name}", s.hostCommand(s.revokeToken))
+			hostCmd("GET /auth", s.authStatus)
+			hostCmd("PUT /auth/oidc", s.setOIDC)
+			hostCmd("PATCH /auth/oidc", s.changeOIDCAllow)
+			hostCmd("DELETE /auth/oidc", s.oidcOff)
+			hostCmd("PUT /auth/oidc/secret", s.setOIDCSecret)
+			hostCmd("DELETE /auth/oidc/secret", s.deleteOIDCSecret)
+			hostCmd("GET /tokens", s.listTokens)
+			hostCmd("POST /tokens", s.createToken)
+			hostCmd("DELETE /tokens/{name}", s.revokeToken)
 		}
 	}
 	return mux
@@ -867,7 +873,7 @@ func operatorVia(r *http.Request, via core.Via) (core.Via, error) {
 	if via == core.ViaConsole {
 		return via, nil
 	}
-	if via == core.ViaCLI && isLoopback(r) {
+	if via == core.ViaCLI && localCaller(r) {
 		return via, nil
 	}
 	return via, errors.New("secret values are set by the operator: use the web console or `flats secret set` on the Flats host")

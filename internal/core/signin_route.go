@@ -384,7 +384,7 @@ func (s *Service) RevokeSignIn(ctx context.Context, slugName string, via Via) (A
 	// The row follows the write of the file (rule 67); a failure does not undo the new token secret.
 	auditErr := s.st.AppendSignInRevoke(ctx, slugName, "", s.audit(ctx, via))
 	s.revokeRoute("public:" + slugName)
-	msg := fmt.Sprintf("every sign-in session and access link of %s ended via %s", slugName, via)
+	msg := fmt.Sprintf("every sign-in session and access link of %s ended via %s", slugName, surface(ctx, via))
 	if err := s.reopenPublic(ctx, slugName, false); err != nil {
 		msg += "; " + SignInRoutesNotReopened + ": " + routesText(slugName, err, true)
 	}
