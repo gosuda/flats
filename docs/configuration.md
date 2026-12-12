@@ -252,13 +252,18 @@ temporary folder and renames it to `PATH` at the end, so a failed or interrupted
 backup leaves nothing at `PATH`. Details are in the [Host backup](spec/host-backup.md)
 spec.
 
-The command does not pause the host. It copies each live database as a snapshot
-(`VACUUM INTO`, which holds every commit up to its moment), copies the revision
-contents, which the host writes once, in two passes, and checks its own copy. A change during the copy
-that could make the copy inconsistent, such as a flat that was created, renamed or
-deleted, or a board that kept changing while its database and `flats.db` were
-copied, makes the command fail with "run the backup again". Under constant writes
-it can fail again and again. Stop the host then, and run the command again: the
+The command does not stop the host. It copies each live database as a snapshot
+that holds every commit up to its moment, copies the revision contents, which
+the host writes once, in two passes, and checks its own copy. The snapshots of
+`flats.db` and of the boards, notebooks, sheets and documents start at one
+moment, because the command holds the write lock of `flats.db` while they start.
+The host's writes to `flats.db` wait the few milliseconds that this takes. A
+change during the copy that could make the copy inconsistent, such as a flat
+that was created, renamed or deleted, makes the command fail with "run the
+backup again". So does a board that kept changing while its database and
+`flats.db` were copied at different moments, which happens only on a host with
+more than 64 boards, notebooks, sheets and documents. Under constant writes it
+can fail again and again. Stop the host then, and run the command again: the
 copy of a stopped host is exact.
 
 A copy of a running host does not come from one moment. Two flats' databases come

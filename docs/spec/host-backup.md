@@ -20,6 +20,14 @@ The request is issue #223. The requester chose on 2026-11-14 that a running
 host is never paused. The copy checks itself, and it fails, to be run again,
 when a change during the copy could make it inconsistent.
 
+On 2026-12-12 the operator allowed one short hold. The outbox databases and
+`flats.db` used to start their snapshots together without a lock, and the check
+caught a change between two of them. A host under constant writes could fail
+that check on every attempt, and a CI run of the backup of a running host
+failed this way. Now the command holds the write lock of `flats.db` while
+these snapshots start, so they come from one moment (rule 15). Writes to
+`flats.db` wait for that time, which is milliseconds.
+
 ## Before this change
 
 - [Configuration](../configuration.md#what-to-back-up) says to stop the host and
@@ -56,7 +64,8 @@ Out of scope:
   `--verify` before it. A command that restores is a later change.
 - Scheduling, upload to a remote store, compression, encryption of the copy and
   incremental copies.
-- A pause of the running host. The requester chose a copy that checks itself.
+- A pause of the running host beyond the hold of rule 15. The requester chose
+  a copy that checks itself.
 - Key rotation (#224 item 2). [Secret key rotation](secret-key-rotation.md)
   adds it, and its rule 26 says what this command does around a rotation. The
   command never copies a pending key (rule 3). It refuses in its preflight while
@@ -105,11 +114,17 @@ Out of scope:
      out with and without `--exclude-secret-key`
      ([secret key rotation](secret-key-rotation.md), rule 26).
 4. Each SQLite database is copied as a snapshot made with `VACUUM INTO` from a
-   read-only connection with a busy timeout of 5 s. The snapshot holds every
-   commit up to its moment, has no `-wal` or `-shm`, and is consistent by itself.
-   The command snapshots one database at a time, so that the host's own
-   checkpoints resume between two snapshots, with one exception: the group of
-   rule 15 starts together. A snapshot that cannot start within the busy timeout
+   read-only connection with a busy timeout of 5 s. The command copies the group
+   of rule 15 with SQLite's backup API instead, from a read transaction that
+   started with the others of the group, because `VACUUM INTO` cannot run inside
+   a transaction. The command sets each copy that the backup API made to the
+   rollback journal, as a `VACUUM INTO` copy is. A copy that the backup API made
+   keeps the free pages of its database, which `VACUUM INTO` drops. The snapshot
+   holds every commit up to its moment, has no `-wal` or `-shm`, and is
+   consistent by itself. The command snapshots one database at a time, so that
+   the host's own checkpoints resume between two snapshots, with one exception:
+   the snapshots of the group of rule 15 start at one moment, and each one ends
+   when its copy is done. A snapshot that cannot start within the busy timeout
    is tried again, up to 3 times. The command syncs each snapshot file and
    computes its SHA-256 after the last snapshot, so that this work does not
    lengthen the time between two snapshots. The manifest lists each database in
@@ -117,17 +132,17 @@ Out of scope:
    `notebook` or `sheet`).
 
    The snapshot of a `sheet.db` then gets the check that a host runs before it
-   opens a sheet: the schema of this release, the size of each row and the
-   class of each number. `VACUUM INTO` moves the cells of each row as they are
-   and reads no value whole, so the snapshot of a damaged `sheet.db` costs no
-   more memory than another. A snapshot that the check refuses stays in the
-   copy as it is, and the backup goes on. A host keeps such a sheet closed;
-   keeping its rows lets the operator repair it or take its data out later,
-   and the rest of the host is still backed up. Failing the whole backup
-   would leave every other flat without a copy until the sheet is repaired.
-   The manifest lists the refused file in `refused`, with the reason, and the
-   output names it. No later step reads its rows: neither the coherence test
-   of rule 16 nor any check of rule 27.
+   opens a sheet: the schema of this release, the size of each row and the class
+   of each number. `VACUUM INTO` moves the cells of each row as they are, the
+   backup API copies pages, and neither reads a value whole, so the snapshot of
+   a damaged `sheet.db` costs no more memory than another. A snapshot that the
+   check refuses stays in the copy as it is, and the backup goes on. A host
+   keeps such a sheet closed; keeping its rows lets the operator repair it or
+   take its data out later, and the rest of the host is still backed up. Failing
+   the whole backup would leave every other flat without a copy until the sheet
+   is repaired. The manifest lists the refused file in `refused`, with the
+   reason, and the output names it. No later step reads its rows: neither the
+   coherence test of rule 16 nor any check of rule 27.
 5. A flat's `data/db.sqlite` is the database of a server flat, of a document
    (the docs worker's) or of a flat with no database yet. It is an outbox
    database when its flat is a document. A `board.db`, a `notebook.db` and a
@@ -180,9 +195,15 @@ Out of scope:
     can write. The command does not check who can write the folder.
 11. The command changes no content of a flat. It opens databases read-only and
     files for reading, and it takes no lock of the host. SQLite's read lock does
-    not block the host's writes in WAL mode. Opening a database that a stopped
-    host left with a `-wal` file and no `-shm` creates an empty `-shm`. That needs
-    a writable folder, and the command stops with that error when it has none. A
+    not block the host's writes in WAL mode. The one exception is `flats.db`,
+    which it also opens read-write to start the group of rule 15. Through that
+    connection it takes the write lock of `flats.db` and releases it without a
+    write. That needs write permission on `flats.db`, which the host's user has.
+    The command closes that connection while its read transaction of `flats.db`
+    is open, so the close does not checkpoint `flats.db` and leaves the files
+    that a read-only connection leaves. Opening a database that a stopped host
+    left with a `-wal` file and no `-shm` creates an empty `-shm`. That needs a
+    writable folder, and the command stops with that error when it has none. A
     copy of a stopped host is exact, because nothing changes during the copy.
 
 ## Order and checks
@@ -249,14 +270,31 @@ these steps and no other:
     is not in the group below: `data/db.sqlite`, each preview database,
     `board.db`, `notebook.db` and `sheet.db`. It then snapshots `flats.db` and the
     outbox databases (rule 5) of the flats that have a cursor in the live `flats.db`
-    (`content_state.import_store` is not empty) at the same time. Each snapshot of
-    this group opens its connection first, and all of them start together. A
-    member that fails before its start does not hold the others. The group holds
-    at most 64 outbox databases, in the order of the flat names, so that the
-    command holds a bounded number of files open on a host with many flats. The
-    other outbox databases are snapshotted one at a time before the group. A flat
-    that gets its cursor after the command read the live `flats.db` is found by
-    rule 16.
+    (`content_state.import_store` is not empty) at one moment, in these steps:
+
+    1. It opens a read-only connection to each database of the group and reads
+       its schema. A database that is gone is handled by rule 8, and one that
+       cannot be opened or read fails the backup, before the command takes any
+       lock.
+    2. It opens a read-write connection to `flats.db` and takes its write lock
+       (`BEGIN IMMEDIATE`). While the command holds the lock, no import moves a
+       cursor.
+    3. It starts a read transaction on each connection of step 1. In WAL mode a
+       read transaction does not wait for a writer, so this takes milliseconds.
+    4. It releases the lock without a write and closes the connection of
+       step 2 (rule 11).
+    5. It copies each database of the group from its read transaction with
+       SQLite's backup API, one at a time and `flats.db` first, and ends each
+       read transaction when its copy is done (rule 4).
+
+    The host's writes to `flats.db` wait from step 2 to step 4. When the lock or
+    a read transaction cannot start within the busy timeout of rule 4, the
+    command releases what it holds and runs steps 2 to 4 again, up to 3 tries in
+    all. The group holds at most 64 outbox databases, in the order of the flat
+    names, so that the command holds a bounded number of files open on a host
+    with many flats. The other outbox databases are snapshotted one at a time
+    before the group. A flat that gets its cursor after the command read the
+    live `flats.db` is found by rule 16.
 16. **Coherence.** An outbox database (rule 5) fits the cursor of its flat in the
     copy of `flats.db` when the cursor lies between what the outbox has
     acknowledged and what it has created: `acked <= import_seq <= last`. `last` is
@@ -281,6 +319,13 @@ these steps and no other:
     for that state: such a copy passes this rule, and the restored flat does not
     start.
 
+    The snapshots of the group of rule 15 keep this test true. They start while
+    no cursor in `flats.db` can move. The host acknowledges an entry only after
+    `flats.db` imported it, so an outbox snapshot taken then has acknowledged
+    nothing above the cursor (`acked <= import_seq`). It already holds every
+    entry that `flats.db` imported, because an entry exists before its import
+    (`import_seq <= last`).
+
     Two snapshots that do not start at one moment can break the test in two ways:
 
     - `import_seq > last`: an entry was created and imported after the snapshot of
@@ -298,13 +343,15 @@ these steps and no other:
     imported and the database snapshot still holds, keeps the test true. The second
     entry is at or before the cursor, and the host acknowledges it again.
 
-    The group of rule 15 starts together to make the gap short, and the test holds
-    for either order of two snapshots. When the test fails, the command snapshots
-    the group again as a whole. A database that the check found and that was not in
-    the group joins it. Then it checks every outbox database again, up to 3
-    attempts in all. After the third it fails the backup. Under constant writes to
-    several outbox databases the attempts can fail again and again, and the docs
-    advise a stopped host then.
+    Only an outbox database outside the group can fail it: that of a flat after
+    the first 64 with a cursor, or of a flat whose cursor appeared after the
+    command read the live `flats.db`. The command still checks every outbox
+    database. When the test fails, the command snapshots the group again as a
+    whole. A database that the check found and that was not in the group joins
+    it. Then it checks every outbox database again, up to 3 attempts in all.
+    After the third it fails the backup. Under constant writes to more outbox
+    databases than one group holds the attempts can fail again and again, and
+    the docs advise a stopped host then.
 17. **Write-once files, second pass.** It copies the write-once files that are new
     since the first pass. This pass starts after the last snapshot. A blob that a
     snapshot references is in the copy, unless the host created the blob after the
@@ -493,9 +540,9 @@ flats backup --verify PATH [--json]
     still exists at step 19 or differs. It does not detect a rename that returns the
     old name, a restore of a legacy snapshot that replaces only `db.sqlite` and
     whose journal appears and disappears between the two surveys, and an operation
-    that fails and leaves every surveyed entry as it was. The command has no host
-    pause, so the docs advise a stopped host when an exact copy of a host that
-    changes constantly matters.
+    that fails and leaves every surveyed entry as it was. The command does not
+    pause the host beyond the hold of rule 15, so the docs advise a stopped host
+    when an exact copy of a host that changes constantly matters.
 
 ## Restore
 
@@ -538,7 +585,10 @@ flats backup --verify PATH [--json]
   failed. The copy holds its `sheet.db` as a database with that entry and without
   a `-wal` or `-shm` file, and nothing of `cache/`. The restored sheet reads as
   before, the entry becomes its next revision, and it accepts a new write.
-  `flats backup --verify` passes on the copy before the restore. This test has no
+  `flats backup --verify` passes on the copy before the restore, and the backup
+  needs one attempt at coherence (rule 16): the board, the notebook and both
+  sheets have a cursor before the backup begins, so all four are in the group
+  of rule 15. This test has no
   document and no running server flat: they need the docs worker and a flat
   process, which the unit tests do not start. The package tests cover the outbox
   database of a document and the database of a server flat with fixture
@@ -548,14 +598,21 @@ flats backup --verify PATH [--json]
   for each order of the two snapshots, a test shows that a change between the
   snapshot of the database and the snapshot of `flats.db` that breaks the test of rule 16
   fails it on the first attempt, passes on the next, and fails the backup when it
-  happens on three attempts. The tests set the order, which production code
-  leaves to the group of rule 15. A test shows that an entry that is only created
+  happens on three attempts. To reach the check, these tests take the snapshots
+  one by one in a set order and without the write lock of `flats.db`, which
+  production code never does. For each kind of outbox database, a test shows
+  that `flats.db` is write-locked when each read transaction of the group of
+  rule 15 starts. In the same test, the host creates an entry while the group
+  starts, then imports and acknowledges it, and the first attempt is coherent.
+  A test shows that an interrupt while the group starts releases the lock and
+  leaves nothing at `PATH`. A test shows that an entry that is only created
   in the gap, and an entry that is imported but not yet acknowledged, do not fail
   the test. A test shows the three states of rule 16 on a copy directly: the
   cursor below `acked`, between `acked` and `last`, and above `last`. A test shows
-  that a group of snapshots does not wait for a member that failed, that a damaged
-  database fails the backup with nothing at `PATH`, and that a host with more
-  outbox databases than one group holds is copied and verified.
+  that a damaged database in the group fails the backup before the command takes
+  the lock, with nothing at `PATH`, and that a host with more outbox databases
+  than one group holds is copied and verified. A test shows that every database
+  of a copy is in the rollback journal mode.
 - Tests show that these fail the backup with nothing at `PATH`: a flat created,
   renamed and deleted during the copy, a restore journal that appears, a changed
   `secret.key`, a host file that stays unstable, and a database that stays
@@ -592,14 +649,16 @@ flats backup --verify PATH [--json]
   recovery copy, and that a restore of that copy plus `restore-key` starts the
   host. A test shows that the copy has the modes of rule 10 on Unix, and a test
   shows the output of rule 24 and rule 29.
-- A test shows a backup of a stopped host with a `-wal` file and no `-shm`, and
-  that the copy holds the commits of the `-wal` file. A test shows that a sheet
-  whose commits are in `sheet.db-wal` while a connection holds it open is copied
-  as a snapshot with those commits, and that the copy has no `-wal` or `-shm`
-  file of it. The error for a folder that
-  is not writable has no test, because a test owns its folder and may run as the
-  superuser. A test shows that a snapshot that cannot start within the busy timeout
-  is tried again and succeeds on a later try, and fails the backup after the third.
+- A test shows a backup of a stopped host with a `-wal` file and no `-shm`, that
+  the copy holds the commits of the `-wal` file, and that `flats.db` and its
+  `-wal` file keep their bytes. A test shows that a sheet whose commits are in
+  `sheet.db-wal` while a connection holds it open is copied as a snapshot with
+  those commits, and that the copy has no `-wal` or `-shm` file of it. The error
+  for a folder that is not writable has no test, because a test owns its folder
+  and may run as the superuser. A test shows that a snapshot that cannot start
+  within the busy timeout is tried again and succeeds on a later try, and fails
+  the backup after the third, and the same for the write lock of `flats.db` that
+  the group of rule 15 takes.
 - The Windows job runs the same tests, including the backup of a running host,
   which holds its databases open.
 - `docs/configuration.md` names this command as the supported way, no longer says
