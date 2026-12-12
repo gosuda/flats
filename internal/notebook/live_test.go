@@ -54,18 +54,42 @@ func liveSend(t *testing.T, ws *wsconn.Conn, v any) {
 		t.Fatal(err)
 	}
 }
+
+// liveReceive reads the next frame from ws, waiting until livePatience.
 func liveReceive(t *testing.T, ws *wsconn.Conn) map[string]json.RawMessage {
 	t.Helper()
-	_ = ws.NetConn().SetReadDeadline(time.Now().Add(4 * time.Second))
-	raw, err := ws.ReadMessage(liveServerFrame)
+	return liveFrame(t, ws, "frame")
+}
+
+// liveFrame is liveReceive with a name for the frame the caller waits for,
+// which the failure of a wait that ends without one gives.
+func liveFrame(t *testing.T, ws *wsconn.Conn, what string) map[string]json.RawMessage {
+	t.Helper()
+	raw, err := liveRead(t, ws, "no "+what)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("the connection ended with no %s: %v", what, err)
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(raw), &fields); err != nil {
 		t.Fatal(err)
 	}
 	return fields
+}
+
+// liveRead reads the next message from ws, waiting until livePatience. A
+// wait that runs out fails the test with what. A read that ends sooner
+// returns its error, which is how a test sees the server end the connection.
+func liveRead(t *testing.T, ws *wsconn.Conn, what string) (string, error) {
+	t.Helper()
+	end := livePatience(t)
+	if err := ws.NetConn().SetReadDeadline(end); err != nil {
+		return "", err
+	}
+	raw, err := ws.ReadMessage(liveServerFrame)
+	if err != nil && !time.Now().Before(end) {
+		ranOut(t, what+" ("+err.Error()+")")
+	}
+	return raw, err
 }
 func liveType(fields map[string]json.RawMessage) string {
 	var kind string
@@ -75,7 +99,7 @@ func liveType(fields map[string]json.RawMessage) string {
 func liveUntil(t *testing.T, ws *wsconn.Conn, kind string) map[string]json.RawMessage {
 	t.Helper()
 	for i := 0; i < 50; i++ {
-		f := liveReceive(t, ws)
+		f := liveFrame(t, ws, kind+" frame")
 		if liveType(f) == kind {
 			return f
 		}
@@ -246,7 +270,7 @@ func TestLiveRouteCancellationDeletesSpills(t *testing.T) {
 	f.in.live.resumes[s.Cursor()] = liveResume{spill: s, public: true}
 	f.in.live.mu.Unlock()
 	cancel()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := livePatience(t)
 	for time.Now().Before(deadline) {
 		if _, ok := f.in.spills.Lookup(s.Cursor()); !ok {
 			if _, err := os.Stat(s.dir); !os.IsNotExist(err) {
@@ -256,7 +280,7 @@ func TestLiveRouteCancellationDeletesSpills(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	t.Fatal("route cancellation retained spill")
+	ranOut(t, "route cancellation retained spill")
 }
 
 func publicDeltaClean(data []byte) bool {

@@ -380,32 +380,51 @@ func livePatience(t *testing.T) time.Time {
 	return end
 }
 
+// TestLivePublicStartTimeoutIsRetryable: a Public connection waits ten
+// seconds for a snapshot start, a newer watch replaces the waiting generation
+// without restarting that wait, and a start that timed out answers fatal
+// unavailable and nothing before it (TECH notebook 13). The test holds the
+// start limit and the deadline of the start wait. It reads the length the
+// wait asked for, sees that seven newer watches begin no second wait, and
+// then ends the wait itself, so no step depends on how fast the host is.
 func TestLivePublicStartTimeoutIsRetryable(t *testing.T) {
 	f := newWriterFixture(t)
+	var waits atomic.Int32
+	began, timeout := make(chan time.Duration, 1), make(chan time.Time)
+	f.in.live.startDeadline = func(d time.Duration) <-chan time.Time {
+		if waits.Add(1) == 1 {
+			began <- d
+		}
+		return timeout
+	}
 	f.in.live.mu.Lock()
 	f.in.live.starts = liveRate{last: time.Now().Add(time.Hour)}
 	f.in.live.mu.Unlock()
 	peer, _ := liveDial(t, f.in, "public", nil)
-	start := time.Now()
 	liveHelloSend(t, peer, "", f.page.ID)
 	liveUntil(t, peer, "welcome")
+	if d := await(t, began, "the first snapshot start did not begin its wait"); d != liveStartWait {
+		t.Fatalf("the start wait is %s, want %s", d, liveStartWait)
+	}
+	// The reader hands a watch to the pump before it reads the next frame, so
+	// the reject of a Public action shows that the pump took the watch before
+	// it.
 	for generation := 2; generation <= 8; generation++ {
-		time.Sleep(400 * time.Millisecond)
 		liveSend(t, peer, liveWatch{Type: "watch", Generation: generation, Page: f.page.ID, Databases: []ID{}, Pending: []liveScope{}})
+		n := strconv.Itoa(generation)
+		liveSend(t, peer, map[string]any{"type": "action", "n": n})
+		if r := liveReceive(t, peer); liveType(r) != "reject" || string(r["n"]) != strconv.Quote(n) {
+			t.Fatalf("after watch %d the visitor got %s while its start waited, want only the reject of action %s", generation, mustLiveEnvelope("frame", r), n)
+		}
 	}
-	if err := peer.NetConn().SetReadDeadline(start.Add(12 * time.Second)); err != nil {
-		t.Fatal(err)
+	// A second wait can begin only after the first ended, and the first has
+	// its deadline and the start limit held.
+	if n := waits.Load(); n != 1 {
+		t.Fatalf("%d start waits began before the first ended, want 1: a newer watch must not restart the wait", n)
 	}
-	raw, err := peer.ReadMessage(liveServerFrame)
-	if err != nil {
-		t.Fatalf("start timeout left visitor without a retryable refusal: %v", err)
-	}
-	var frame map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(raw), &frame); err != nil {
-		t.Fatal(err)
-	}
-	if liveType(frame) != "fatal" || string(frame["code"]) != `"unavailable"` {
-		t.Fatalf("start timeout was not retryable: %s", raw)
+	close(timeout)
+	if frame := liveReceive(t, peer); liveType(frame) != "fatal" || string(frame["code"]) != `"unavailable"` {
+		t.Fatalf("start timeout was not retryable: %s", mustLiveEnvelope("frame", frame))
 	}
 }
 

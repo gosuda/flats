@@ -163,9 +163,9 @@ func TestCaptureHeapCountsValuesBetweenWrites(t *testing.T) {
 			var stats runtime.MemStats
 			runtime.ReadMemStats(&stats)
 			want := stats.NumForcedGC + 2
-			for deadline := time.Now().Add(time.Minute); stats.NumForcedGC < want; runtime.ReadMemStats(&stats) {
+			for deadline := livePatience(t); stats.NumForcedGC < want; runtime.ReadMemStats(&stats) {
 				if time.Now().After(deadline) {
-					t.Errorf("no timer sample within a minute at GOMAXPROCS=%d", runtime.GOMAXPROCS(0))
+					t.Errorf("no timer sample at GOMAXPROCS=%d before the patient wait ran out, which ends before the test deadline and within 30 minutes", runtime.GOMAXPROCS(0))
 					break
 				}
 				time.Sleep(time.Millisecond)

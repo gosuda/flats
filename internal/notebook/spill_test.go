@@ -31,7 +31,7 @@ func spillManager(t *testing.T, budget int64, clock *spillClock) *SpillManager {
 }
 func spillPending(t *testing.T, m *SpillManager, n int) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := livePatience(t)
 	for time.Now().Before(deadline) {
 		m.mu.Lock()
 		got := len(m.queue)
@@ -41,7 +41,44 @@ func spillPending(t *testing.T, m *SpillManager, n int) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	t.Fatal("waiter did not enter queue")
+	ranOut(t, "waiter did not enter queue")
+}
+
+// spillWaiting is the number of readers that wait in m's queue for
+// admission. An agent's ticket has a place in the queue and no reader that
+// waits.
+func spillWaiting(m *SpillManager) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, w := range m.queue {
+		if w.agent == "" && !w.admitted && w.err == nil {
+			n++
+		}
+	}
+	return n
+}
+
+// spillAwait receives from ch like await, and fails at once when a reader
+// waits in m's queue. The manager admits a reader inside the call that frees
+// its slot, so the reader whose result ch carries is admitted before
+// spillAwait looks. Without the check, a reader that the call did not admit
+// would pass, because the manager's timer admits it up to a minute later.
+func spillAwait[T any](t *testing.T, m *SpillManager, ch <-chan T, what string) T {
+	t.Helper()
+	for end := livePatience(t); ; time.Sleep(time.Millisecond) {
+		select {
+		case v := <-ch:
+			return v
+		default:
+		}
+		if n := spillWaiting(m); n != 0 {
+			t.Fatalf("%s: %d readers wait for admission", what, n)
+		}
+		if time.Now().After(end) {
+			ranOut(t, what)
+		}
+	}
 }
 func spillLease(t *testing.T, m *SpillManager, size int64, parts int) *Spill {
 	t.Helper()
@@ -88,13 +125,10 @@ func TestSpillAdmissionFIFOAndFitting(t *testing.T) {
 	if _, ok := m.Lookup(active.Cursor()); ok {
 		t.Fatal("replaying reader retained contended slot")
 	}
-	var a result
-	select {
-	case a = <-first:
-	case <-time.After(3 * time.Second):
-		t.Fatal("first waiter stuck")
+	if n := spillWaiting(m); n != 1 {
+		t.Fatalf("%d readers wait after the contended slot was freed, want only the second", n)
 	}
-	if a.err != nil {
+	if a := await(t, first, "first waiter stuck"); a.err != nil {
 		t.Fatal(a.err)
 	}
 	select {
@@ -103,13 +137,8 @@ func TestSpillAdmissionFIFOAndFitting(t *testing.T) {
 	default:
 	}
 	m.CancelScope(func(s Scope) bool { return s.Page == vocabID(PageKind, 1) })
-	select {
-	case b := <-second:
-		if b.err != nil {
-			t.Fatal(b.err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("second waiter stuck")
+	if b := spillAwait(t, m, second, "second waiter stuck"); b.err != nil {
+		t.Fatal(b.err)
 	}
 	if _, ok := m.Lookup(extra.Cursor()); !ok {
 		t.Fatal("fitting spill reclaimed by contention")
@@ -243,13 +272,16 @@ func TestSpillQueuedReaderUsesFreedFittingBudget(t *testing.T) {
 	if err := released.Close(); err != nil {
 		t.Fatal(err)
 	}
+	if n := spillWaiting(m); n != 0 {
+		t.Fatalf("fitting waiter remained blocked by oversize slot: %d readers wait for admission", n)
+	}
 	var admitted *Spill
 	select {
 	case admitted = <-done:
 	case err := <-failed:
 		t.Fatal(err)
-	case <-time.After(3 * time.Second):
-		t.Fatal("fitting waiter remained blocked by oversize slot")
+	case <-time.After(time.Until(livePatience(t))):
+		ranOut(t, "fitting waiter remained blocked by oversize slot")
 	}
 	if admitted.over {
 		t.Fatal("fitting waiter consumed oversized slot")
@@ -315,13 +347,8 @@ func TestSpillContentionStartsAfterCapture(t *testing.T) {
 	if _, ok := m.Lookup(s.Cursor()); ok {
 		t.Fatal("non-advancing reader kept its slot")
 	}
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("waiter stuck")
+	if err := spillAwait(t, m, done, "waiter stuck"); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -332,12 +359,7 @@ func TestSpillCancelQueuedScope(t *testing.T) {
 	go func() { _, err := m.acquire(context.Background(), 2, Scope{Public: true, Tree: true}); done <- err }()
 	spillPending(t, m, 1)
 	m.CancelScope(func(s Scope) bool { return s.Public })
-	select {
-	case err := <-done:
-		if !errors.Is(err, errSpillExpired) {
-			t.Fatalf("queued cancellation: %v", err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("queued cancellation stuck")
+	if err := await(t, done, "queued cancellation stuck"); !errors.Is(err, errSpillExpired) {
+		t.Fatalf("queued cancellation: %v", err)
 	}
 }
