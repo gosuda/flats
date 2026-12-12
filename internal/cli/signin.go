@@ -249,5 +249,8 @@ func (a *app) signInShow(slug string) error {
 		}
 	}
 	fmt.Fprintln(w, "Sign-in protects the Portal URL of the flat only; its private routes, previews, the console and MCP are not behind sign-in. The console issues the access links.")
+	if v.Provider == "credential" {
+		fmt.Fprintln(w, "The host issues no access link today, so credential sign-in lets no visitor in: use oidc.")
+	}
 	return nil
 }

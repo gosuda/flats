@@ -163,9 +163,10 @@ The author of this spec decided these points, and each can change before the imp
   the open public connections of the flat (rule 20). A code path that opens a public route without the gate, a gate
   that an older setting built, and a connection that an older setting let in, then give no access.
 - `PublicHosts` comes from every relay that the exposure reports, whatever its state, with the `AliasEpoch` of the
-  relay for each alias, or the `AliasSince` of the SDK when the relay gives no epoch (rule 34), as the `portal-tunnel`
-  command does. A session of an earlier holder of an alias does not count, and a relay that reports `connecting` while
-  it still forwards does not give 421.
+  relay for each alias, or the `AliasSince` of the SDK when the relay gives no epoch (rule 34). Unlike the
+  `portal-tunnel` command of the SDK, it never lists the `PublicURL` that a failed relay keeps. A session of an
+  earlier holder of an alias does not count, and a relay that reports `connecting` while it still forwards does not
+  give 421.
 - The rename redirect of an old slug has no gate (rule 41). It sends no content, its target has the gate, and the old
   identity gets a new token secret at the rename.
 - The issuer is `https` only (rule 2). The host fetches the issuer itself, and an `http` issuer on the loopback address
@@ -372,19 +373,19 @@ no visitor in ([Current state](#current-state)).
 34. `PublicHosts` gives, on each call, the alias URL (`AliasURL`) of every relay that the exposure reports
     (`Exposure.Relays`) with one, whatever the state of the relay. The entry has the `AliasEpoch` of the relay, the
     generation of the hold of the alias, as its `Epoch`. For a relay that gives no epoch, it has the `AliasSince` of the
-    SDK (the time when this exposure came to hold the alias) as its `Since`. The `portal-tunnel` command of the SDK does
-    the same, and it does not take the relay state as a signal. A relay that reports `connecting` while it still
-    forwards keeps its alias, so its host name stays in the list. The SDK clears `AliasURL` when the relay fails, so a
-    lost alias leaves the list. A relay that gives the name to another identity fails with a hostname conflict. With
-    relay discovery on (`portal.discovery`, the default), the SDK keeps that relay out for 1 to 5 minutes, and after
-    that the relay can be chosen again. An explicit relay (`portal.relays`, or the pinned relay while Flats keeps the
-    pin) then registers again, so its alias comes back by itself after the name is free. A relay that discovery chose,
-    or a pin that Flats moved, registers again only when the selection picks it again, which does not occur while enough
-    other relays work. With discovery off, the alias comes back when the host opens the Portal route again. A rename
-    gives the flat another name. An alias that comes back is a new hold, with a new epoch or a new `Since`. The list
-    never has the `PublicURL` of a relay: a route has no canonical host name ([Current state](#current-state)), and
-    `PublicURL` is then the alias, which the SDK keeps there after a failure that cleared `AliasURL`. The gate answers a
-    request for another host name with 421.
+    SDK (the time when this exposure came to hold the alias) as its `Since`. Like the `portal-tunnel` command of the
+    SDK, it does not take the relay state as a signal. A relay that reports `connecting` while it still forwards keeps
+    its alias, so its host name stays in the list. The SDK clears `AliasURL` when the relay fails, so a lost alias
+    leaves the list. A relay that gives the name to another identity fails with a hostname conflict. With relay
+    discovery on (`portal.discovery`, the default), the SDK keeps that relay out for 1 to 5 minutes, and after that the
+    relay can be chosen again. An explicit relay (`portal.relays`, or the pinned relay while Flats keeps the pin) then
+    registers again, so its alias comes back by itself after the name is free. A relay that discovery chose, or a pin
+    that Flats moved, registers again only when the selection picks it again, which does not occur while enough other
+    relays work. With discovery off, the alias comes back when the host opens the Portal route again. A rename gives the
+    flat another name. An alias that comes back is a new hold, with a new epoch or a new `Since`. Unlike that command,
+    the list never has the `PublicURL` of a relay: a route has no canonical host name ([Current state](#current-state)),
+    and `PublicURL` is then the alias, which the SDK keeps there after a failure that cleared `AliasURL`. The gate
+    answers a request for another host name with 421.
 35. When the setting cannot be read, the client secret cannot be opened or has another binding (rule 27), rule 36
     cannot keep the token secret of the identity, or `appauth.New` fails, the Portal provider builds no gate and does
     not serve the flat on Portal. For a new entry it opens no route. For an entry that it serves, it stops the route and
@@ -430,9 +431,10 @@ no visitor in ([Current state](#current-state)).
     relay end at each registration that finds no such lease. A clean stop of the Portal route unregisters the lease, so
     a clean host restart, and a stop and a new open of the Portal route, end the sessions. They also end when the relay
     no longer holds the lease for another reason. The exception is a host that stopped without the unregistration, for
-    example after a crash: a lease lasts 2 minutes from its last renewal, and a registration within that time keeps the
-    epoch and the sessions. An `oidc` session lasts as the SDK gives it: at least 15 minutes and at most 24 hours, after
-    the life of the ID token.
+    example after a crash: on a relay that gives epochs, a lease lasts 2 minutes from its last renewal, and a
+    registration within that time keeps the epoch and the sessions. On a relay that gives no epoch, the restarted host
+    comes to hold the alias again with a new `Since` (rule 34), so the sessions end there even then. An `oidc` session
+    lasts as the SDK gives it: at least 15 minutes and at most 24 hours, after the life of the ID token.
 40. The gate answers its own endpoints, the exact paths that `sdk/appauth` serves under `/_portal/auth/` (login,
     challenge, verify, redeem, the OIDC callback, logout, the SAML endpoints and the email endpoints, as
     `types/paths.go` names them). While sign-in is on, a request for one of those paths on the Portal URL never reaches the flat. Another path
@@ -573,8 +575,8 @@ no visitor in ([Current state](#current-state)).
     the audit rows of rule 65, which `flats audit ls` and `flats audit export` read on the host. Those two commands are
     for the operator, who reads `flats.db` with them.
 59. `flats signin show <slug> [--json]` prints the setting, the binding of the client secret when one is stored, the
-    current Portal host names and the callback URLs to register at the provider. `--json` prints the response of rule
-    56.
+    current Portal host names and the callback URLs to register at the provider. For `credential` it also says that
+    the host issues no access link today ([Current state](#current-state)). `--json` prints the response of rule 56.
 60. No view holds the client secret or an access link.
 61. The public notice of a Public flat with sign-in on is: `This flat is public on its Portal address behind sign-in:
     only the visitors that its sign-in allows can open it there. Its private routes, the console and MCP are not behind
@@ -742,8 +744,9 @@ no visitor in ([Current state](#current-state)).
   gate still accepts a credential that the token secret of the identity signed for a host name of rule 34: one made
   outside Flats from the identity file (the limit above), or a link on an alias from a development build of the
   upgrade to the SDK v2.8 that issued such links. `flats signin revoke` ends them.
-- A session ends whenever the relay gives the alias a new epoch, which a clean host restart causes (rule 39 has the
-  exception). The visitor signs in again.
+- A session ends whenever the relay gives the alias a new epoch or, on a relay that gives no epoch, the flat comes to
+  hold the alias again with a new `Since`. A clean host restart causes either (rule 39 has the exception). The visitor
+  signs in again.
 - An access link cannot be revoked alone. Its subject is a label: whoever holds the link is that subject until the link
   expires, the subject leaves the allowlist, or the operator runs `flats signin revoke`. A subject that comes back on
   the allowlist makes its earlier links work again (rule 53).
@@ -913,6 +916,9 @@ The upgrade from the SDK v2.7.4 to v2.8 changes this for a host that used sign-i
 - The SDK v2.8 never asks a relay for the canonical host name as a fallback. When another identity holds the name of
   the flat on a relay, that relay fails with a hostname conflict, and the flat has no alias there until the name is
   free (rule 34 says how the alias comes back).
+- The OIDC callback URLs on the host names `<slug>-<address>.<relay>` are no longer used. The callback URL on the
+  alias host name, `https://<slug>.<relay>/_portal/auth/callback`, stays, and `flats signin show` lists the current
+  ones. A provider that has only the old callback URL registered signs nobody in until the new one is added.
 - An `<slug>.alias` file in the Portal folder, in which older releases remembered the alias that they showed, is no
   longer read or written.
 
