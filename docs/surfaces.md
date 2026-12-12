@@ -250,14 +250,22 @@ the revocation of Portal sign-in take effect immediately.
   persisted. When usage cannot be read, `stats` omits `usage` and still
   returns page views.
 - **Settings.** `GET settings` returns the settings, defaults,
-  `apply_on_restart` and `config` (mode, ETag, `changed_on_disk`, read-only
-  host, network, `proxy.addr` and credential values without paths, per-key
-  sources and flag pins). `proxy_url_template` is one of the settings, so only
-  the console can change it, and so are `portal_hide` and `portal_require_auth`,
-  which apply at once. `PUT settings` saves to `config.json` and returns `applied` and
-  `restart_required`. Changes send `If-Match`; 412 means `config.json` changed
-  or the page is stale, and 409 means a flag of a service started without
-  `--config` pins the key.
+  `apply_on_restart`, `pending_restart` (sorted editable restart-only settings
+  whose saved value currently differs from the running host, `[]` when none),
+  `apply_on_provider_start` (the Portal relay settings while Portal has not
+  started in this process yet, `[]` afterwards) and `config` (mode, ETag,
+  `changed_on_disk`, read-only host, network, `proxy.addr` and credential values
+  without paths, per-key sources and flag pins). `proxy_url_template` is one of
+  the settings, so only the console can change it, and so are `portal_hide` and
+  `portal_require_auth`, which apply at once. `PUT settings` saves to
+  `config.json` and returns `applied`, `restart_required`, `pending_restart`
+  and `apply_on_provider_start` (all JSON arrays). A changed restart-only
+  setting enters `restart_required` only when it is in `pending_restart` after
+  the save; reverting a restart-only setting to the running host's value, or
+  saving Portal relay settings before Portal first starts in this process, puts
+  the key in `applied` instead. Changes send `If-Match`; 412 means `config.json`
+  changed or the page is stale, and 409 means a flag of a service started
+  without `--config` pins the key.
 
 ### Experiments routes
 
@@ -352,7 +360,7 @@ for server flats); `flats config`, `flats key`, and
 | `backup --out path [--exclude-secret-key] [--config path\|--data dir]`, `backup --verify path` | Copy the data directory of a running or stopped host into a new folder with a manifest, or check such a copy. With `host.secret_key_path` the key is outside the copy. Works on the data directory and never calls the host ([What to back up](configuration.md#what-to-back-up)) |
 | `approvals [--status s]` | List approvals (read-only) |
 | `status`, `install`, `uninstall`, `connect`, `mcp`, `mcp-config` | Host and client setup ([Connecting agents](agents.md)). `connect` chooses the host the CLI and `mcp` use; `mcp-config` prints the agent setup commands. While `portal.require_auth` is on, `status` adds a note line that names the flats that Portal does not serve (at most 10) |
-| `agent-setup docs [--agent a] [--scope user\|project] [--dry-run] [--yes] [--undo]` | Make Flats the document tool of Claude Code, Codex or Cursor. It prints a plan and changes files on this machine only after you confirm; `--undo` reverses it ([Use Flats for documents](agents.md#use-flats-for-documents)) |
+| `agent-setup docs [--agent a] [--scope user\|project] [--dry-run] [--yes] [--undo]` | Make Flats the document tool of Claude Code, Codex, Cursor or Antigravity (`agy` alias). It prints a plan and changes files on this machine only after you confirm; `--undo` reverses it ([Use Flats for documents](agents.md#use-flats-for-documents)) |
 | `client check`, `update`, `skill sync`, `version` | Client freshness ([Updating a client](release.md#updating-a-client)) |
 
 `flats help` lists the commands, then names `status` and `mcp-config` before the

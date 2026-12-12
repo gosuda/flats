@@ -55,7 +55,7 @@ list.
 | [Metrics](metrics.md) | implemented | Configurable Prometheus exposure, optional per-flat series, and independent Analytics usage (requests, errors, response time, worker CPU and memory, disk) |
 | [Delete from the flat list](console-row-delete.md) | implemented | A Delete item in each flat's "…" menu that turns into a slide control in place; dragging its handle to the end deletes the flat |
 | [Flats behind a reverse proxy](reverse-proxy-sites.md) | implemented | `proxy` and `proxy-public` providers that serve flats through an operator's reverse proxy, address selection by host default, and rename redirects on the arrival network |
-| [Agent document routing](agent-document-routing.md) | implemented | `flats agent-setup docs`: an opt-in, previewable and undoable setup that makes Flats the document tool of Claude Code, Codex and Cursor, and blocks the competing Claude Docs route |
+| [Agent document routing](agent-document-routing.md) | implemented | `flats agent-setup docs`: an opt-in, previewable and undoable setup that makes Flats the document tool of Claude Code, Codex, Cursor and Antigravity, and blocks the competing Claude Docs route |
 | [Antigravity plugin](antigravity-plugin.md) | implemented | Native Antigravity plugin manifest and MCP config in `plugins/flats/`, plus CLI `mcp-config`, console Settings > Agents, `/llms.txt` and docs |
 | [Autopilot](autopilot.md) | implemented | An opt-in mode in the new Settings › Experiments tab where agents approve or reject pending approvals for the operations the operator allows, with an operation guide for agents |
 | [Windows support](windows-support.md) | partly implemented | Flats on Windows: a PowerShell installer, a per-user service, Windows file names and locks, and a release archive |
@@ -70,6 +70,7 @@ list.
 | [Portal sign-in](portal-sign-in.md) | partly implemented | Sign-in for each flat on its Portal route through the gate of the Portal SDK: `oidc` or `credential` with an allowlist that the operator approves, a sealed OIDC client secret, access links, the headers of the visitor for flat code, and no other public provider while sign-in is on |
 | [Built-in authentication](built-in-auth.md) | partly implemented | OpenID Connect sign-in for the console with a host allowlist and sessions in `flats.db`, named client tokens with the scopes `agent` and `read` for `/api`, MCP and metrics, a local credential for the host CLI, an open loopback by default with an opt-in strict loopback, and remote access that fails closed until sign-in is set up on the host |
 | [Portal require_auth](portal-require-auth.md) | implemented | The host setting `portal.require_auth`: while it is on, Portal serves a flat only when the flat has sign-in, a flat that Portal served without sign-in stops when the setting turns on, and the refusal shows as an `unavailable` endpoint in the flat view and the console, and as a note and a list of refused flats in `flats status` |
+| [Settings pending restart](settings-pending-restart.md) | implemented | Distinguish editable settings awaiting a host restart (`pending_restart`) from static restart-role tags in the settings API and console UI |
 
 ## Where the technical designs live
 

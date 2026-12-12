@@ -1308,26 +1308,31 @@ func (s *Server) setPreferredConsole(w http.ResponseWriter, r *http.Request, _ c
 	writeJSON(w, 200, map[string]any{"etag": etag})
 }
 
-// restartKeys are settings `flats serve` reads only at startup.
-var restartKeys = []string{core.SetPortalRelays, core.SetPortalDiscover, core.SetPortalMaxRelay}
-
-const restartNote = "portal relay settings are saved to config.json and apply after `flats serve` restarts"
+const (
+	restartNote        = "portal relay settings are saved to config.json and apply after `flats serve` restarts"
+	deferredPortalNote = "portal relay settings are saved to config.json and apply when Portal turns on, or after `flats serve` restarts once Portal has started"
+)
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request, _ core.Via) {
-	// The ETag is read first: a save in between leaves it older than the
-	// settings, so a change based on them is refused rather than accepted.
-	cfg, err := s.Svc.SettingsConfig()
+	snap, err := s.Svc.SettingsSnapshot()
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	st, err := s.Svc.Settings(r.Context())
-	if err != nil {
-		fail(w, err)
-		return
+	setETag(w, snap.Config)
+	note := restartNote
+	if len(snap.ApplyOnProviderStart) > 0 {
+		note = deferredPortalNote
 	}
-	setETag(w, cfg)
-	writeJSON(w, 200, map[string]any{"settings": st, "defaults": core.Defaults, "apply_on_restart": restartKeys, "note": restartNote, "config": cfg})
+	writeJSON(w, 200, map[string]any{
+		"settings":                snap.Settings,
+		"defaults":                core.Defaults,
+		"apply_on_restart":        core.RestartSettings(),
+		"pending_restart":         snap.PendingRestart,
+		"apply_on_provider_start": snap.ApplyOnProviderStart,
+		"note":                    note,
+		"config":                  snap.Config,
+	})
 }
 
 // setETag sends the settings ETag, the hash of config.json as the host last
@@ -1358,18 +1363,23 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, _ core.Via)
 		fail(w, err)
 		return
 	}
-	// applied lists the changed settings in effect now; restart_required
-	// those that take effect only after a restart, so the console can say
-	// which is which instead of "saved".
+	// applied lists the changed settings that do not await a restart;
+	// restart_required lists those changed by this save that await a restart.
 	applied, restart := []string{}, []string{}
 	for _, k := range u.Changed {
-		if slices.Contains(restartKeys, k) {
+		if slices.Contains(u.PendingRestart, k) {
 			restart = append(restart, k)
 		} else {
 			applied = append(applied, k)
 		}
 	}
-	out := map[string]any{"settings": u.Settings, "applied": applied, "restart_required": restart}
+	out := map[string]any{
+		"settings":                u.Settings,
+		"applied":                 applied,
+		"restart_required":        restart,
+		"pending_restart":         u.PendingRestart,
+		"apply_on_provider_start": u.ApplyOnProviderStart,
+	}
 	if u.ETag != "" {
 		out["etag"] = u.ETag
 		w.Header().Set("ETag", strconv.Quote(u.ETag))
