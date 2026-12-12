@@ -81,10 +81,15 @@ not keys, and stay where they are.
    the console shows for the key, and the enrollment does not begin while one
    of them runs. A console action that arrives during the enrollment waits
    until the enrollment has ended. While the enrollment calls the zrok
-   service, the wait lasts as long as the call, which nothing limits except
-   the host's stop, and not even the stop while a configuration reload waits
-   behind the enrollment, because the stop waits for that reload first
-   ([issue 302](https://github.com/gosuda/flats/issues/302)).
+   service, the wait lasts as long as its requests to the service. Flats
+   fails each request whose answer has not arrived in full after 30 seconds,
+   so the wait ends when the enrollment has made its requests, without the
+   host's stop. A stop of the host ends the enrollment's requests sooner,
+   with two exceptions. The request that unregisters an environment the host
+   could not save runs to its own limit of 30 seconds. While a configuration
+   reload waits behind the enrollment, the stop waits for that reload first,
+   so the stop and the reload go on only when the enrollment's requests have
+   ended.
    When a console connect, replace or disconnect succeeds at zrok, it clears
    the error of a token given at start; one that fails at zrok leaves it. The
    NetBird setup key is stored like the Tailscale key (rules 4–6;
