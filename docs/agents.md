@@ -66,19 +66,19 @@ configuration, and may follow either of two instructions that disagree.
 
 `flats agent-setup docs` is an opt-in command that makes Flats the document tool
 of the agents you select. For Claude Code it removes the competing route first
-and then adds an instruction that breaks the tie. Codex and Cursor have no known
-competing route, so for them it adds the instruction only. Run it on the machine
-where the agent runs, and connect the agent to Flats first (`flats mcp-config`,
-or the [plugin](#plugin)). Until then the agent tells you that it cannot reach
-Flats instead of using another document tool.
+and then adds an instruction that breaks the tie. Codex, Cursor and Antigravity
+have no known competing route, so for them it adds the instruction only. Run it
+on the machine where the agent runs, and connect the agent to Flats first
+(`flats mcp-config`, or the [plugin](#plugin)). Until then the agent tells you
+that it cannot reach Flats instead of using another document tool.
 
 ```sh
-flats agent-setup docs [--agent claude|codex|cursor|all] [--scope user|project] [--dry-run] [--yes] [--undo]
+flats agent-setup docs [--agent claude|codex|cursor|antigravity|all] [--scope user|project] [--dry-run] [--yes] [--undo]
 ```
 
 | Flag | Effect |
 | --- | --- |
-| `--agent` | The agents to set up. At user scope the default is every agent whose user directory exists. At project scope the flag is required, so a repository gets files only for the agents its owners name. With `--undo` the default is `all`. |
+| `--agent` | The agents to set up (`agy` is accepted as an alias for `antigravity`). At user scope the default is every agent whose user directory exists. At project scope the flag is required, so a repository gets files only for the agents its owners name. With `--undo` the default is `all`. |
 | `--scope` | `user` (the default) targets the agent's own configuration directory. `project` targets files in the current repository. |
 | `--dry-run` | Prints the plan and writes nothing, even with `--yes`. |
 | `--yes` | Applies the plan without asking. |
@@ -89,10 +89,13 @@ flats agent-setup docs [--agent claude|codex|cursor|all] [--scope user|project] 
 | Claude Code | A block in `<claude dir>/CLAUDE.md` and three entries in `<claude dir>/settings.json` | A block in `<project>/CLAUDE.md` |
 | Codex | A block in `<codex dir>/AGENTS.override.md` if that file has content, else in `<codex dir>/AGENTS.md` | A block in `<project>/AGENTS.override.md` if that file exists, even empty, else in `<project>/AGENTS.md` |
 | Cursor | Prints the text to paste into Cursor Settings, Rules, User Rules; writes nothing | The file `<project>/.cursor/rules/flats-documents.mdc` |
+| Antigravity | The file `~/.gemini/config/rules/flats-documents.md` | The file `<project>/.agents/rules/flats-documents.md` |
 
 `<claude dir>` is `$CLAUDE_CONFIG_DIR` or `~/.claude`, `<codex dir>` is
-`$CODEX_HOME` or `~/.codex`, and Cursor's user directory is `~/.cursor`. The
-project is the nearest directory, starting at the current one and going up, that
+`$CODEX_HOME` or `~/.codex`, Cursor's user directory is `~/.cursor`, and
+Antigravity's user directory is `~/.gemini/config` (checking `~/.gemini/config`
+rather than `~/.gemini` keeps standalone Gemini CLI directories from matching).
+The project is the nearest directory, starting at the current one and going up, that
 holds a `.git` entry. Without one, the project is the current directory and the
 plan says so. The command refuses a project that is your home directory, also
 when it is reached through a link.
@@ -113,8 +116,16 @@ only when it has content. In a project an empty override still hides
 Codex reads at most 32 KiB of all the project files together by default
 (`project_doc_max_bytes`, which you can change), starting with the root file
 that holds the block. The command refuses to add or replace a Codex block when
-the file would grow past 32768 bytes. The Cursor rule file belongs to the command: a new file holds a short
-front matter that sets `alwaysApply: true`, then the block.
+the file would grow past 32768 bytes. The Cursor and Antigravity rule files
+belong to the command: a new Cursor file holds front matter that sets
+`alwaysApply: true`, and a new Antigravity file holds front matter that sets
+`trigger: always_on`, followed by the block. An existing Cursor or Antigravity
+rule file that is empty or holds only whitespace is replaced by such a new file
+(the plan lists it as `add`), because the front matter is what makes each agent
+apply the rule to every request. Antigravity truncates any single rule file larger
+than 24000 bytes (after `@[label](path)` includes), so the command refuses to
+add or replace an Antigravity block when the raw file would grow past 24000
+bytes.
 
 For Claude Code at user scope the command also adds three entries to
 `settings.json`: `{"serverName": "claude.ai Claude Docs"}` to
@@ -152,19 +163,21 @@ that setup added from an identical one that was already there, and it removes
 both. The plan names each entry before anything is removed. Undo never deletes
 `CLAUDE.md`, `AGENTS.md`, `AGENTS.override.md` or `settings.json`, and it keeps
 emptied arrays. Those files belong to you or to the repository, and a tracked file
-would show as deleted. The one file undo deletes is the Cursor rule file, once
-only its front matter is left.
+would show as deleted. The files undo deletes are the Cursor and Antigravity
+rule files, once only their front matter is left.
 
 The command cannot reach every route. The Claude desktop app does not read the
 connector entry, so disconnect Claude Docs at claude.ai/customize/connectors if
 it is listed there. Undo does not reconnect a connector you disconnected. The
 command does not edit Cursor User Rules: at user scope it prints the text and
-where to paste it, and undo does not remove what you pasted. Antigravity has no
-`agent-setup docs` target yet; because Antigravity's rules documentation
-([Rules](https://antigravity.google/docs/rules)) lists project `AGENTS.md`, a
-project-scope Codex setup that writes to `AGENTS.md` (rather than
-`AGENTS.override.md`) may also apply to Antigravity in that project (not
-runtime-verified).
+where to paste it, and undo does not remove what you pasted. Antigravity's
+rules documentation ([Rules](https://antigravity.google/docs/rules)) also lists
+project `AGENTS.md`, so after a project-scope Codex setup that wrote its block
+to `AGENTS.md` (rather than `AGENTS.override.md`), Antigravity may read the
+block there as well. `--scope project --agent agy --undo` removes the block
+only from the Antigravity rule file and leaves the one in `AGENTS.md`;
+`--scope project --agent codex --undo` removes that one. This is not
+runtime-verified.
 
 ## Skills for Flats and skills for this repository
 
