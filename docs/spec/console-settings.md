@@ -91,7 +91,10 @@ not keys, and stay where they are.
    so the stop and the reload go on only when the enrollment's requests have
    ended.
    When a console connect, replace or disconnect succeeds at zrok, it clears
-   the error of a token given at start; one that fails at zrok leaves it. The
+   the error of a token given at start; one that fails at zrok leaves it. A
+   connect or a replace that succeeded at zrok stays a success when the zrok
+   backend then fails to start on this host. The account is connected, the
+   token gets no error, and the host's log has the error of the start. The
    NetBird setup key is stored like the Tailscale key (rules 4–6;
    netbird-peers.md).
 8. **Removing a key.** The console can remove the stored Tailscale key; new
