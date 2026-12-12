@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -860,6 +861,25 @@ func TestBackupCommandUsageRefusalsAndFailures(t *testing.T) {
 		_, err := runBackup(t, tc.args...)
 		if got := exitCode(err); got != tc.want {
 			t.Errorf("%s: exit %d (%v), want %d", name, got, err, tc.want)
+		}
+	}
+	// A flats.db that the command cannot open for writing is refused (rules 12 and 30). The superuser ignores the
+	// mode bits, and Windows has none to deny the write.
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		db := filepath.Join(dir, "flats.db")
+		st, err := os.Stat(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(db, 0o400); err != nil {
+			t.Fatal(err)
+		}
+		_, err = runBackup(t, "--out", out, "--config", path)
+		if err := os.Chmod(db, st.Mode().Perm()); err != nil {
+			t.Fatal(err)
+		}
+		if got := exitCode(err); got != 78 || !strings.Contains(err.Error(), "write permission on flats.db") {
+			t.Errorf("a flats.db without write permission: exit %d (%v), want 78", got, err)
 		}
 	}
 	if _, err := os.Stat(out); !os.IsNotExist(err) {
