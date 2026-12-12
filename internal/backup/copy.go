@@ -20,7 +20,7 @@ import (
 )
 
 // maxTries bounds every retry of the spec: an unstable file, a busy snapshot, a
-// file that is gone and an attempt at coherence.
+// file that is gone, a try of the group of rule 15 and an attempt at coherence.
 const maxTries = 3
 
 // vanishPause is how long the command waits before it looks again for a file
@@ -49,13 +49,12 @@ type copier struct {
 	unstable map[string]bool
 	retries  int
 
-	// Test hooks. They are nil in production. order makes the snapshots of one
-	// attempt run one by one, in the order that it returns, instead of together.
+	// Test hooks. They are nil in production.
 	afterSnap func(rel string)
 	midCopy   func(src string)
-	order     func(all []dbEntry) []dbEntry
-	maxGroup  int
-	busy      time.Duration
+	groupHooks
+	maxGroup int
+	busy     time.Duration
 }
 
 func newCopier(ctx context.Context, data, root string, excludeKey bool) *copier {

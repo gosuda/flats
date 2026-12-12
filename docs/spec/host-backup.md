@@ -202,9 +202,12 @@ Out of scope:
     can write. The command does not check who can write the folder.
 11. The command changes no content of a flat. It opens files for reading and
     databases read-only, with one exception: `flats.db`. It opens `flats.db`
-    for writing to check that it may (rule 12), and it takes the write lock of
-    `flats.db` through a read-write connection to start the group of rule 15
-    and releases it without a write. The command takes no host lock
+    for writing to check that it may (rule 12 and step 1 of rule 15), and it
+    takes the write lock of `flats.db` through a read-write connection to start
+    the group of rule 15 and releases it without a write. On Unix, closing a
+    file drops every lock that the process holds on it. So the command opens
+    and closes no database file itself, outside SQLite, while it has a
+    connection to that database open. The command takes no host lock
     (`flats.lock`). SQLite's read lock does not block the host's writes in WAL
     mode. The command closes the read-write connection while its read-only
     connection to `flats.db` is open, so the close does not checkpoint
@@ -285,15 +288,17 @@ these steps and no other:
     `flats.db` (`content_state.import_store` is not empty) so that no import
     happens between their snapshots, in these steps:
 
-    1. It opens a read-only connection to each database of the group and reads
-       its schema, with the busy timeout and the tries of rule 4. A database
-       that is gone is handled by rule 8. One that cannot be opened or read
-       fails the backup, and the command takes no lock.
+    1. It opens `flats.db` for writing and closes it, as rule 12 does, and
+       fails the backup when it cannot. SQLite opens a file that the process
+       cannot write read-only, and step 2 would then hold no lock. The command
+       makes this check once in each attempt of rule 16, while it has no
+       connection to `flats.db` open (rule 11). It then opens a read-only
+       connection to each database of the group and reads its schema, with the
+       busy timeout and the tries of rule 4. A database that is gone, `flats.db`
+       at this check included, is handled by rule 8. One that cannot be opened
+       or read fails the backup, and the command takes no lock.
     2. It opens a read-write connection to `flats.db` and takes its write lock
-       (`BEGIN IMMEDIATE`) with the busy timeout of rule 4. SQLite opens a file
-       that the process cannot write read-only and then holds no lock, so the
-       command first opens `flats.db` for writing itself, as rule 12 does, and
-       fails the backup when it cannot.
+       (`BEGIN IMMEDIATE`) with the busy timeout of rule 4.
     3. It starts a read transaction on each connection of step 1, `flats.db`
        first, without a busy timeout. A read transaction that cannot start at
        once ends the try. In WAL mode it does not wait for a writer, and every
@@ -689,8 +694,14 @@ flats backup --verify PATH [--json]
   refuses with status 78 and writes nothing when it has no write permission on
   `flats.db` (on Unix, as a user other than the superuser), and that it fails
   with status 1, with nothing at `PATH` and without the lock, when that
-  permission goes after the preflight. A test shows that the host's import
-  transaction (`ContentTx`), which reads and then writes, waits for a write lock
+  permission goes after the preflight. On darwin and on Linux, a test shows
+  from a process of its own that the read-only connection of step 1 to
+  `flats.db` keeps its read lock while the group starts and after the lock is
+  released, and that the command holds none after the backup (rule 11). A test
+  shows that a `flats.db` that is gone at the check of step 1 fails the backup
+  after the looks of rule 8, with the rerun advice and nothing at `PATH`. A test
+  shows that the host's import transaction (`ContentTx`), which reads and then
+  writes, waits for a write lock
   of `flats.db` that another connection holds and commits after its release, and
   that a read transaction of the store (`AutopilotSync`) does not wait for it.
 - Tests show that these fail the backup with nothing at `PATH`: a flat created,

@@ -36,9 +36,9 @@ type Options struct {
 	afterStep     func(step int) error
 	afterSnapshot func(rel string)
 	midCopy       func(src string)
-	order         func(all []dbEntry) []dbEntry // see copier.order
-	maxGroup      int                           // overrides maxTogether
-	busyTimeout   time.Duration                 // overrides busyTimeout
+	group         groupHooks
+	maxGroup      int           // overrides maxTogether
+	busyTimeout   time.Duration // overrides busyTimeout
 }
 
 // Result reports a finished backup.
@@ -140,6 +140,11 @@ func Run(ctx context.Context, o Options) (res *Result, err error) {
 	if err := checkSchema(flatsDB); err != nil {
 		return nil, err
 	}
+	// After the database check, and before the partial directory exists: the group of rule 15 takes the write
+	// lock of flats.db.
+	if err := checkWritable(flatsDB); err != nil {
+		return nil, &RefusedError{fmt.Sprintf("%v: the backup needs write permission on %s, because it holds its write lock while the snapshots of %s and the outbox databases start", err, nameFlatsDB, nameFlatsDB)}
+	}
 	// After the database check, because it reads the key IDs from flats.db, and before the partial directory exists.
 	if err := checkRotation(ctx, keyFile, flatsDB, o.ExcludeSecretKey); err != nil {
 		return nil, err
@@ -167,7 +172,7 @@ func Run(ctx context.Context, o Options) (res *Result, err error) {
 	}()
 	// With a configured key the walk leaves out <data>/secret.key as well (rule 16): the key is not part of the data.
 	c := newCopier(ctx, data, partial, o.ExcludeSecretKey || keyFile.Configured())
-	c.afterSnap, c.midCopy, c.order = o.afterSnapshot, o.midCopy, o.order
+	c.afterSnap, c.midCopy, c.groupHooks = o.afterSnapshot, o.midCopy, o.group
 	if o.maxGroup > 0 {
 		c.maxGroup = o.maxGroup
 	}
@@ -425,7 +430,7 @@ func (c *copier) databasesAndCoherence(hook func(int) error) (int, error) {
 	}
 	for _, d := range dbs {
 		if !grouped[d.rel] {
-			if err := c.snapshotDB(d.rel, d.kind, nil); err != nil {
+			if err := c.snapshotDB(d.rel, d.kind); err != nil {
 				return 0, err
 			}
 		}
@@ -435,7 +440,7 @@ func (c *copier) databasesAndCoherence(hook func(int) error) (int, error) {
 	}
 	dataRoot := filepath.Join(c.root, "data")
 	for attempt := 1; ; attempt++ {
-		if err := c.snapshotTogether(group); err != nil {
+		if err := c.snapshotGroup(group); err != nil {
 			return 0, err
 		}
 		cursors, err := readCursors(c.ctx, filepath.Join(dataRoot, nameFlatsDB))
