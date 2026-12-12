@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -304,75 +305,83 @@ func TestWSPublicFloodKeepsPrivateFirst(t *testing.T) {
 
 // One Public connection's frames are paced by its own buckets: a burst of
 // 40, then 20 a second; large frames by 256 KiB a second after 512 KiB.
+// The buckets run on a clock that stands still unless the test moves it, so
+// the wait the reader finds for each frame is exact. The reader also waits
+// that long: no frame is handled sooner than its wait after it was found.
 func TestWSPublicIngressPacesReaders(t *testing.T) {
 	t.Parallel()
+	clock := new(docsTestClock)
 	var mu sync.Mutex
-	var times []time.Time
-	var sizes []int
-	hooks := &wsHooks{dispatched: func(ev wsEvent) {
-		if ev.Type == "message" {
+	var waits []time.Duration // of each frame, in the order of the frames
+	var found, handled []time.Time
+	hooks := &wsHooks{
+		connClock: clock.now,
+		paced: func(wait time.Duration) {
 			mu.Lock()
-			times = append(times, time.Now())
-			sizes = append(sizes, len(*ev.Data))
+			waits, found = append(waits, wait), append(found, time.Now())
 			mu.Unlock()
-		}
-	}}
+		},
+		dispatched: func(ev wsEvent) {
+			if ev.Type == "message" {
+				mu.Lock()
+				handled = append(handled, time.Now())
+				mu.Unlock()
+			}
+		},
+	}
 	_, dial := publicHub(t, hooks)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithDeadline(t.Context(), patience(t))
 	defer cancel()
 	c, err := dial(ctx, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.Close(1006, "")
-	start := time.Now()
-	for i := 0; i < 80; i++ {
-		if err := c.WriteFrame(wsconn.OpText, []byte("f")); err != nil {
-			t.Fatal(err)
+	// send writes n frames of size bytes, waits until the hub has handled
+	// them and returns the waits their reader found.
+	sent := 0
+	send := func(n, size int) []time.Duration {
+		t.Helper()
+		frame := []byte(strings.Repeat("f", size))
+		for range n {
+			if err := c.WriteFrame(wsconn.OpText, frame); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	time.Sleep(time.Second)
-	mu.Lock()
-	n := 0
-	for _, at := range times {
-		if at.Sub(start) <= time.Second {
-			n++
-		}
-	}
-	mu.Unlock()
-	if n < 40 || n > 62 {
-		t.Fatalf("%d frames in the first second, want a burst of 40 then 20 a second", n)
-	}
-	// Bytes: three 400 KiB frames after the frame bucket refilled.
-	time.Sleep(2 * time.Second)
-	mu.Lock()
-	times, sizes = nil, nil
-	mu.Unlock()
-	big := []byte(strings.Repeat("y", 400<<10))
-	for i := 0; i < 3; i++ {
-		if err := c.WriteFrame(wsconn.OpText, big); err != nil {
-			t.Fatal(err)
-		}
-	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+		sent += n
+		all := waitPatiently(t, func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return len(handled) == sent
+		})
 		mu.Lock()
-		done := len(times) == 3
-		mu.Unlock()
-		if done {
-			break
+		defer mu.Unlock()
+		if !all || len(waits) != sent {
+			t.Fatalf("%d frames sent: %d handled, %d paced", sent, len(handled), len(waits))
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("large frames not delivered")
+		for i := sent - n; i < sent; i++ {
+			if after := handled[i].Sub(found[i]); after < waits[i] {
+				t.Fatalf("frame %d was handled %v after its reader found a wait of %v", i+1, after, waits[i])
+			}
 		}
-		time.Sleep(10 * time.Millisecond)
+		return slices.Clone(waits[sent-n:])
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	// 512 KiB burst, then 256 KiB a second: the third frame's 1200 KiB
-	// arrive no sooner than about 2.7 s after the first.
-	if gap := times[2].Sub(times[0]); gap < 2*time.Second {
-		t.Fatalf("1200 KiB in %v", gap)
+	// Nothing refills while the clock stands still: 40 frames pass at once,
+	// and each later frame waits for one more token at 20 a second.
+	want := make([]time.Duration, 42)
+	want[40], want[41] = 50*time.Millisecond, 100*time.Millisecond
+	if got := send(42, 1); !slices.Equal(got, want) {
+		t.Fatalf("waits of 42 frames: %v, want a burst of 40, then 50ms more for each frame", got)
+	}
+	// A minute refills both buckets. 448 KiB fit the burst of 512 KiB; 128
+	// KiB more overdraw it by 64 KiB, a quarter of a second at 256 KiB a
+	// second.
+	clock.add(time.Minute)
+	if got := send(1, 448<<10); got[0] != 0 {
+		t.Fatalf("a 448 KiB frame waited %v within the burst of 512 KiB", got[0])
+	}
+	if got := send(1, 128<<10); got[0] != 250*time.Millisecond {
+		t.Fatalf("a 128 KiB frame after 448 KiB waited %v, want 250ms", got[0])
 	}
 }
 

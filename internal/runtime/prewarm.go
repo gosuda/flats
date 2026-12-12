@@ -43,7 +43,7 @@ func startPrewarm(p prewarmSpec) {
 	go func() {
 		defer close(done)
 		executableIdentity() // read once, at worker start (see imageBinding)
-		s, err := jsengine.NewShell(prewarmSpecToSpec(p))
+		s, err := newPrewarmShell(prewarmSpecToSpec(p))
 		if err != nil {
 			prewarmLog.Log("error", "prewarm: "+err.Error())
 		} else {
@@ -61,6 +61,10 @@ func startPrewarm(p prewarmSpec) {
 		prewarmLog.send(childMsg{T: "warm"})
 	}()
 }
+
+// newPrewarmShell makes the shell of a warm-up, its slow part; a variable
+// for tests.
+var newPrewarmShell = jsengine.NewShell
 
 // warmDatabaseHook runs in warmDatabase after the statement, before the
 // directory is removed; for tests.

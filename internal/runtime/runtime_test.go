@@ -35,10 +35,18 @@ const testWorkerEnv = "FLATS_TEST_WORKER"
 // until a file <dir>.release exists (at most testSlowWarmUp); a pre-started
 // worker given a flat named
 // testDieAdoptedFlat exits when its spec arrives, before it acknowledges
-// it; any worker given testDieAckedFlat exits right after acknowledging it.
+// it; any worker given testDieAckedFlat exits right after acknowledging it;
+// testBodyBudgetEnv makes the worker log "test-body-budget: N" when a
+// request body has reserved memory, N being the bytes the worker then
+// holds, and keep a stalled body for an hour instead of the 30 s bodyGrace;
+// testHandlerLimitEnv makes the worker log "test-handler-limit: METHOD PATH
+// LEFT" when it has set the deadline of a request's handler, LEFT being the
+// time then left to that deadline, or "none".
 const (
 	testUnassignedLogEnv = "FLATS_TEST_UNASSIGNED_LOG"
 	testSlowWarmUpEnv    = "FLATS_TEST_SLOW_WARMUP"
+	testBodyBudgetEnv    = "FLATS_TEST_BODY_BUDGET"
+	testHandlerLimitEnv  = "FLATS_TEST_HANDLER_LIMIT"
 	testSlowWarmUp       = 30 * time.Second
 	testDieAdoptedFlat   = "die-when-adopted"
 	testDieAckedFlat     = "die-after-spec-ack"
@@ -56,13 +64,13 @@ func testImageEnv() []string {
 	return env
 }
 
-// Tests call t.Parallel unless their result depends on elapsed time or the
-// process environment: t.Setenv, wall-clock latency or activation budgets,
-// rate limits that refill over time, and requests that take a large share of
-// the request timeout. Go runs those serial tests first and starts the
-// parallel tests after them, so no other test of this package competes with
-// them. A parallel test may bound a server-side timeout only with seconds of
-// slack.
+// Tests call t.Parallel unless their result depends on elapsed time or on
+// state of the whole process: t.Setenv, package variables and hooks that a
+// test replaces, wall-clock latency or activation budgets, rate limits that
+// refill over time, and requests that take a large share of the request
+// timeout. Go runs those serial tests first and starts the parallel tests
+// after them, so no other test of this package competes with them. A
+// parallel test may bound a server-side timeout only with seconds of slack.
 //
 // TestMain doubles as the worker binary: Manager re-executes this test
 // binary with FLATS_TEST_WORKER=1 (the only variable in its environment).
@@ -79,6 +87,21 @@ func TestMain(m *testing.M) {
 						break
 					}
 				}
+			}
+		}
+		if os.Getenv(testBodyBudgetEnv) == "1" {
+			bodyGrace = time.Hour
+			bodyTakenHook = func(used int64) {
+				stderrLog.send(childMsg{T: "log", Level: "info", Msg: fmt.Sprintf("test-body-budget: %d", used)})
+			}
+		}
+		if os.Getenv(testHandlerLimitEnv) == "1" {
+			handlerLimitHook = func(ctx context.Context, r *http.Request) {
+				left := "none"
+				if at, ok := ctx.Deadline(); ok {
+					left = time.Until(at).String()
+				}
+				stderrLog.send(childMsg{T: "log", Level: "info", Msg: fmt.Sprintf("test-handler-limit: %s %s %s", r.Method, r.URL.Path, left)})
 			}
 		}
 		keys := []string{}
@@ -213,6 +236,18 @@ func (l *logs) find(sub string) bool {
 	return false
 }
 
+// after returns what follows sub in the first line that holds it.
+func (l *logs) after(sub string) (rest string, ok bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, s := range l.lines {
+		if _, rest, ok = strings.Cut(s, sub); ok {
+			return rest, true
+		}
+	}
+	return "", false
+}
+
 func (l *logs) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -228,6 +263,43 @@ func (l *logs) waitFor(t *testing.T, sub string) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// patience is when a wait that must not depend on how fast the host is
+// gives up: before the test binary's deadline by 30 seconds, or by a quarter
+// of the time left when that is shorter, so that the test still reports its
+// failure, and at most 30 minutes from now.
+func patience(t *testing.T) time.Time {
+	end := time.Now().Add(30 * time.Minute)
+	if d, ok := t.Deadline(); ok {
+		if d = d.Add(-min(30*time.Second, time.Until(d)/4)); d.Before(end) {
+			end = d
+		}
+	}
+	return end
+}
+
+// waited words, for a failure message, the time since start of a wait that
+// had until end, the test's patience. When the wait ran until then it says
+// so: the test gave up, and no timeout of the product ended the wait.
+func waited(start, end time.Time) string {
+	took := time.Since(start).Round(time.Millisecond).String()
+	if time.Now().Before(end) {
+		return took
+	}
+	return took + ", when the test's patience ran out"
+}
+
+// waitPatiently waits for cond until patience and reports whether it held.
+func waitPatiently(t *testing.T, cond func() bool) bool {
+	t.Helper()
+	for start, end := time.Now(), patience(t); !cond(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Logf("gave up after %s", waited(start, end))
+			return false
+		}
+	}
+	return true
 }
 
 type flat struct {
@@ -302,16 +374,28 @@ type result struct {
 
 func (f *flat) do(t *testing.T, method, path, body string, hdr ...string) result {
 	t.Helper()
+	return f.doContext(t, context.Background(), method, path, body, hdr...)
+}
+
+// doContext is do for a request that a broken flat may never answer: the
+// request ends with ctx, whose deadline is the test's patience, and the
+// test fails then.
+func (f *flat) doContext(t *testing.T, ctx context.Context, method, path, body string, hdr ...string) result {
+	t.Helper()
 	var rd io.Reader
 	if body != "" {
 		rd = strings.NewReader(body)
 	}
-	req, _ := http.NewRequest(method, f.srv.URL+path, rd)
+	req, _ := http.NewRequestWithContext(ctx, method, f.srv.URL+path, rd)
 	for i := 0; i+1 < len(hdr); i += 2 {
 		req.Header.Set(hdr[i], hdr[i+1])
 	}
 	client := cmp.Or(f.client, http.DefaultClient)
+	start := time.Now()
 	resp, err := client.Do(req)
+	if end, ok := ctx.Deadline(); err != nil && ok {
+		err = fmt.Errorf("%w after %s", err, waited(start, end))
+	}
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, path, err)
 	}
@@ -321,6 +405,32 @@ func (f *flat) do(t *testing.T, method, path, body string, hdr ...string) result
 }
 
 func (f *flat) get(t *testing.T, path string) result { return f.do(t, "GET", path, "") }
+
+// wantHandlerLimit checks the deadline that the worker of f set for the
+// handler of request, a method and a path: it is no later than timeout after
+// the worker set it. The worker logged the time that was left to the deadline
+// then (testHandlerLimitEnv), and a late host only makes that reading
+// smaller. A test passes the documented timeout and not the product's
+// constant, so that a changed default fails. This does not show that the
+// handler is stopped at its deadline.
+func (f *flat) wantHandlerLimit(t *testing.T, request string, timeout time.Duration) {
+	t.Helper()
+	var logged string
+	if !waitPatiently(t, func() (ok bool) {
+		logged, ok = f.logs.after("test-handler-limit: " + request + " ")
+		return ok
+	}) {
+		t.Fatalf("the worker logged no handler deadline for %s; logs:\n%s", request, f.logs)
+	}
+	left, err := time.ParseDuration(logged)
+	if err != nil {
+		t.Fatalf("the handler of %s has no deadline: %q", request, logged)
+	}
+	t.Logf("the handler of %s had %v to its deadline when the worker set it", request, left)
+	if left > timeout {
+		t.Fatalf("the worker would stop the handler of %s only %v after its start, want at the %v timeout", request, left, timeout)
+	}
+}
 
 func (f *flat) json(t *testing.T, path string, v any) {
 	t.Helper()
@@ -684,19 +794,28 @@ func TestInfiniteLoopTimesOut(t *testing.T) {
 	t.Parallel()
 	m := newManager(t)
 	m.Timeout = DefaultTimeout
+	m.Env = append(m.Env, testHandlerLimitEnv+"=1")
 	f := mustStart(t, m, "loop", map[string]string{"index.js": limitsApp}, "index.js", nil)
 	if r := f.get(t, "/"); r.status != 200 {
 		t.Fatalf("warmup = %d", r.status)
 	}
 	pid := f.inst.(*instance).pid()
+	// The worker's timeout must end each loop with a 504. The guard only ends
+	// a request that the worker never answers, so that this test fails
+	// before the test binary's own deadline. How long after the timeout the
+	// 504 may come has no bound here, because a late host stops a handler
+	// late: the bound is on the deadline that the worker set.
+	guard, cancel := context.WithDeadline(t.Context(), patience(t))
+	defer cancel()
 	for _, path := range []string{"/loop", "/spin-async"} {
 		start := time.Now()
-		r := f.get(t, path)
+		r := f.doContext(t, guard, "GET", path, "")
 		took := time.Since(start)
 		t.Logf("%s -> %d after %v", path, r.status, took.Round(time.Millisecond))
-		if r.status != http.StatusGatewayTimeout || took < 9*time.Second || took > 15*time.Second {
-			t.Fatalf("%s = %d %q after %v; want 504 after ~10s", path, r.status, r.body, took)
+		if r.status != http.StatusGatewayTimeout || took < 9*time.Second {
+			t.Fatalf("%s = %d %q after %v; want 504, and not before the 10s timeout", path, r.status, r.body, took)
 		}
+		f.wantHandlerLimit(t, "GET "+path, 10*time.Second)
 		if r := f.get(t, "/"); r.status != 200 {
 			t.Fatalf("after %s = %d %q", path, r.status, r.body)
 		}
@@ -705,6 +824,12 @@ func TestInfiniteLoopTimesOut(t *testing.T) {
 		t.Fatalf("the worker process was replaced (%d -> %d); only the JS runtime should be", pid, p)
 	}
 	f.logs.waitFor(t, "-> 504")
+	// A JavaScript runtime also limits each of its calls by itself, which
+	// stops a handler when the request's deadline does not. That limit is the
+	// worker's timeout too.
+	if ms := (&jsVM{w: &worker{spec: workerSpec{TimeoutMS: 1234}}}).engineSpec().TimeoutMS; ms != 1234 {
+		t.Fatalf("a runtime of a worker with a timeout of 1234 ms limits its calls to %d ms", ms)
+	}
 }
 
 func TestMemoryBombAndRecursion(t *testing.T) {
@@ -1066,6 +1191,7 @@ func main() {
 	wasm, _ := os.ReadFile(out)
 	m := newManager(t)
 	m.Timeout = DefaultTimeout
+	m.Env = append(m.Env, testHandlerLimitEnv+"=1")
 	probeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
 	defer probeServer.Close()
 	probeAddr := strings.TrimPrefix(probeServer.URL, "http://")
@@ -1105,21 +1231,32 @@ func main() {
 	f.logs.waitFor(t, "guest log line")
 	lat := measure(t, f, "/x", 50)
 	t.Logf("WASI request latency p50 %v", lat)
+	// The worker's timeout must end the looping guest with a 504. The guard
+	// only ends a request that the worker never answers, so that this test
+	// fails before the test binary's own deadline. How long after the timeout
+	// the 504 may come has no bound here, because a late host stops a guest
+	// late: the bound is on the deadline that the worker set.
+	guard, cancel := context.WithDeadline(t.Context(), patience(t))
+	defer cancel()
 	start := time.Now()
-	r = f.do(t, "PUT", "/", "x")
-	if r.status != 504 || time.Since(start) > 15*time.Second {
+	r = f.doContext(t, guard, "PUT", "/", "x")
+	t.Logf("wasi loop -> %d after %v", r.status, time.Since(start).Round(time.Millisecond))
+	if r.status != 504 {
 		t.Fatalf("wasi loop = %d after %v", r.status, time.Since(start))
 	}
+	f.wantHandlerLimit(t, "PUT /", 10*time.Second)
 	if r := f.get(t, "/"); r.status != 200 {
 		t.Fatalf("after loop = %d", r.status)
 	}
 	// A sleeping guest is stopped by the timeout too (wazero's host sleep
 	// ignores the context).
 	start = time.Now()
-	r = f.do(t, "DELETE", "/", "")
-	if r.status != 504 || time.Since(start) > 15*time.Second {
+	r = f.doContext(t, guard, "DELETE", "/", "")
+	t.Logf("wasi sleep -> %d after %v", r.status, time.Since(start).Round(time.Millisecond))
+	if r.status != 504 {
 		t.Fatalf("wasi sleep = %d after %v", r.status, time.Since(start))
 	}
+	f.wantHandlerLimit(t, "DELETE /", 10*time.Second)
 	if r := f.get(t, "/"); r.status != 200 {
 		t.Fatalf("after sleep = %d", r.status)
 	}
@@ -1147,7 +1284,7 @@ export default {
   async fetch(request, env) {
     n++;
     if (request.url.endsWith("/db")) { env.DB.exec("CREATE TABLE IF NOT EXISTS t (x)"); env.DB.exec("INSERT INTO t VALUES (?)", n); return Response.json(env.DB.query("SELECT count(*) AS c FROM t")[0]); }
-    if (request.url.endsWith("/slow")) { const end = Date.now() + 300; while (Date.now() < end) {} }
+    if (request.url.includes("/hold/")) { console.log("hold " + request.url.split("/hold/")[1] + " began"); while (env.FILES.get("go") === null) {} return new Response("held"); }
     return new Response("ok");
   }
 }`}
@@ -1160,31 +1297,60 @@ export default {
 	t.Logf("JS request latency p50 via parent proxy: %v", measure(t, f, "/", 200))
 	t.Logf("JS request latency p50 with DB insert+query: %v", measure(t, f, "/db", 100))
 
-	// Four slow requests run in parallel on the runtime pool.
-	var wg sync.WaitGroup
-	start := time.Now()
-	errs := make(chan string, 8)
-	for i := 0; i < 4; i++ {
-		wg.Add(1)
+	// The runtime pool runs as many requests at the same time as it has
+	// runtimes. Each request logs that its handler began and stays in it
+	// until the file "go" exists. The test writes that file only when it
+	// has seen every handler begin, so it sees them all only if they are in
+	// their handlers together. A pool that runs fewer at once leaves the
+	// others waiting for a runtime until the request timeout, a 504.
+	release := func() {
+		if err := os.MkdirAll(filepath.Join(f.dataDir, "files"), 0o755); err != nil {
+			t.Error(err)
+		}
+		if err := os.WriteFile(filepath.Join(f.dataDir, "files", "go"), []byte("1"), 0o644); err != nil {
+			t.Error(err)
+		}
+	}
+	defer release()
+	end := patience(t)
+	ctx, cancel := context.WithDeadline(t.Context(), end)
+	defer cancel()
+	ended := make(chan string, DefaultPoolSize)
+	for i := range DefaultPoolSize {
 		go func() {
-			defer wg.Done()
-			resp, err := http.Get(f.srv.URL + "/slow")
-			if err != nil || resp.StatusCode != 200 {
-				errs <- fmt.Sprint(resp, err)
+			req, _ := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("%s/hold/%d", f.srv.URL, i), nil)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				ended <- err.Error()
 				return
 			}
+			b, _ := io.ReadAll(resp.Body)
 			resp.Body.Close()
+			ended <- fmt.Sprintf("%d %s", resp.StatusCode, b)
 		}()
 	}
-	wg.Wait()
-	close(errs)
-	for e := range errs {
-		t.Fatal(e)
+	began := func() (n int) {
+		for i := range DefaultPoolSize {
+			if f.logs.find(fmt.Sprintf("hold %d began", i)) {
+				n++
+			}
+		}
+		return n
 	}
-	took := time.Since(start)
-	t.Logf("4 concurrent 300ms requests took %v", took.Round(time.Millisecond))
-	if took > 1100*time.Millisecond {
-		t.Errorf("requests did not run in parallel (%v)", took)
+	start := time.Now()
+	for began() < DefaultPoolSize {
+		select {
+		case e := <-ended:
+			t.Fatalf("a request ended with %d of %d in their handlers, before the test let them go: %s (after %s)", began(), DefaultPoolSize, e, waited(start, end))
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	t.Logf("%d requests were in their handlers together after %v", DefaultPoolSize, time.Since(start).Round(time.Millisecond))
+	release()
+	for range DefaultPoolSize {
+		if e := <-ended; e != "200 held" {
+			t.Errorf("held request: %s", e)
+		}
 	}
 	// Many concurrent DB writers.
 	var wg2 sync.WaitGroup
