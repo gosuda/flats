@@ -242,9 +242,14 @@ func TestGuestIdentityEveryFrame(t *testing.T) {
 	b.setLevel(AccessView)
 	expectFatal(t, g1, FatalEditingEnded)
 	expectFatal(t, g2, FatalEditingEnded)
-	for _, c := range []*client{g1, g2, v} {
-		c.closed(5 * time.Second)
+	for _, c := range []*client{g1, g2} {
+		if !c.closed() {
+			t.Fatal("a guest socket stayed open after editing ended")
+		}
 	}
+	// The viewer's socket stays open. Its frames are collected for 5
+	// seconds, and a frame that arrives later is not scanned.
+	v.quiet(5*time.Second, func(map[string]any) bool { return false })
 
 	seen := map[string]int{}
 	snapParts := 0
@@ -388,12 +393,12 @@ func TestGuestAdmissionCaps(t *testing.T) {
 		}
 		// A guest is counted when its socket registers, which happens just
 		// after its welcome is queued, so the last welcome can arrive first.
-		waitFor(t, func() bool { g, _ := b.in.PublicPresence(); return g == 50 })
+		waitFor(t, "not all 50 guests were counted", func() bool { g, _ := b.in.PublicPresence(); return g == 50 })
 		if _, w := joinViewer(t, b, "", nil); w["access"] != "public" {
 			t.Fatalf("a viewer with 50 guests: %v", w)
 		}
 		admitted[0].ws.Close(1000, "")
-		waitFor(t, func() bool { g, _ := b.in.PublicPresence(); return g == 49 })
+		waitFor(t, "the guest that left was still counted", func() bool { g, _ := b.in.PublicPresence(); return g == 49 })
 		if again := joinUntilFull(t, b, 2); len(again) != 1 {
 			t.Fatalf("after one guest left, %d joined, want 1", len(again))
 		}

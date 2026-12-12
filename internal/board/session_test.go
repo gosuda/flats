@@ -34,10 +34,7 @@ func TestOpenSocketKeepsSession(t *testing.T) {
 		}
 	}
 	c.ws.Close(1000, "")
-	deadline := time.Now().Add(5 * time.Second)
-	for b.in.hub.privateCount() > 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitFor(t, "the closed socket kept its Private slot", func() bool { return b.in.hub.privateCount() == 0 })
 	b.clock.Add(23 * time.Hour)
 	b.tick()
 	if !b.hasSession(c.session) {

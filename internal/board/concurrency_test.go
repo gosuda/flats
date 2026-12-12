@@ -316,9 +316,7 @@ func TestLargeFrameMoveDeltaArrivesInParts(t *testing.T) {
 	}
 	olga := newBoardView(false, oseq, oels)
 	before := viewOf(oels)
-	// A 6,001-change batch can take longer than the usual 5 seconds on a
-	// loaded host or under the race detector.
-	m := batchWithin(a, time.Minute, 1, map[string]any{"op": "set", "id": frame, "inc": inc, "g": "geom", "carry": "members",
+	m := a.batch(1, map[string]any{"op": "set", "id": frame, "inc": inc, "g": "geom", "carry": "members",
 		"val": map[string]any{"x": 500, "y": 0, "w": 100000, "h": 100000, "rot": 0}})
 	if m["t"] != "ack" {
 		t.Fatal(m)
