@@ -235,10 +235,7 @@ func TestZrokTokenConsumptionWritesEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { h.Close() })
-	deadline := time.Now().Add(20 * time.Second)
-	for len(auditIn(t, dir)) < 2 && time.Now().Before(deadline) {
-		time.Sleep(50 * time.Millisecond)
-	}
+	waitEnrolled(t, h)
 	me := operatorUser()
 	want := []string{
 		"key.set zrok command" + actorTag(me) + ` {"replaced":false}`,
@@ -327,6 +324,10 @@ func TestZrokDisconnectEvents(t *testing.T) {
 	useFakeZrok(t, true)
 	dir := t.TempDir()
 	h, _ := consoleHostWith(t, dir, nil)
+	// Stop the host's background work before inserting the test records.
+	// Startup enrollment consumes waiting tokens.
+	h.bgCancel()
+	h.bg.Wait()
 	// A record that only notes the connection.
 	if err := h.Store.PutHostKey(ctx, store.HostKey{ID: core.HostKeyZrok, Source: core.KeySourceConsole, UpdatedAt: time.Now()}, store.Audit{}); err != nil {
 		t.Fatal(err)

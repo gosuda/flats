@@ -254,8 +254,10 @@ func (h *Host) hostKeys(ctx context.Context) ([]KeyInfo, error) {
 	}
 	h.keyMu.Lock()
 	differs, given := h.tsKeyDiffers, h.tsKeyExternal != ""
-	enrollErr := maps.Clone(h.enrollErr)
 	h.keyMu.Unlock()
+	h.pmu.Lock()
+	enrollErr := maps.Clone(h.enrollErr)
+	h.pmu.Unlock()
 	h.nbMu.Lock()
 	nbDiffers, nbGiven := h.nbKeyDiffers, h.nbKeyExternal != ""
 	h.nbMu.Unlock()
@@ -414,7 +416,9 @@ func (h *Host) currentTailscaleKey(ctx context.Context) (string, error) {
 // recordConnection notes in flats.db how a zrok account was connected, without the key: an enrollment's value is never kept after it.
 // It runs after the connection succeeded and must not fail it; a waiting
 // value it could not clear is cleared at the next start (clearConnected).
+// The connection also ends the error of a start input. h.pmu is held.
 func (h *Host) recordConnection(ctx context.Context, id, source string) {
+	delete(h.enrollErr, id)
 	audit := store.Audit{Via: store.AuditViaStart}
 	if source == core.KeySourceConsole {
 		audit = consoleAudit(ctx)
@@ -426,20 +430,23 @@ func (h *Host) recordConnection(ctx context.Context, id, source string) {
 }
 
 // clearConnected removes the value of a waiting enrollment whose account or
-// peer is connected, keeping where it came from.
+// peer is connected, keeping where it came from. h.pmu is held.
 func (h *Host) clearConnected(ctx context.Context, id string) {
 	r, err := h.Store.GetHostKey(ctx, id)
 	if err != nil || !r.HasValue() {
 		return
 	}
+	h.enrollStep("clear-read")
 	r.Nonce, r.Ciphertext, r.LastError = nil, nil, ""
 	if err := h.Store.PutHostKey(ctx, r, store.Audit{Via: store.AuditViaStart, Reason: "connected"}); err != nil {
 		h.logf("remove the used %s key: %v", id, err)
 	}
 }
 
-// forgetConnection removes the connection record of a disconnected account.
+// forgetConnection removes the connection record of a disconnected account,
+// and the error of a start input with it. h.pmu is held.
 func (h *Host) forgetConnection(ctx context.Context, id string) {
+	delete(h.enrollErr, id)
 	if err := h.Store.DeleteHostKey(ctx, id, consoleAudit(ctx)); err != nil {
 		h.logf("forget the %s connection: %v", id, err)
 	}
@@ -447,70 +454,102 @@ func (h *Host) forgetConnection(ctx context.Context, id string) {
 
 // enrollWaiting connects zrok with a token given at start, or a waiting one
 // from `flats key set`, when no account is connected.
-// It runs after the host started, so a slow or refused enrollment never
-// keeps the console down.
+// It runs after the host started, so the start never waits for it. It holds
+// h.pmu, so a console action that takes h.pmu meanwhile (the provider and key
+// routes) waits for it, as it waits for a console connect.
 func (h *Host) enrollWaiting(ctx context.Context, in keyInputs) {
-	for _, e := range []struct {
-		id      string
-		input   keyInput
-		connect func(context.Context, string, string, bool) error
-		usable  func() (connected bool, why string)
-	}{
-		{core.HostKeyZrok, in.zrok, h.connectZrok, h.zrokEnrollable},
+	for _, e := range []enrollment{
+		{core.HostKeyZrok, in.zrok, h.connectZrokLocked, h.zrokEnrollable},
 	} {
-		connected, why := e.usable()
-		stored, row, err := core.StoredHostKey(ctx, h.keyFile(), h.Store, e.id)
-		if err != nil {
-			h.logf("read the waiting %s key: %v", e.id, err)
-			stored = ""
-		}
-		if connected && stored != "" {
-			// Enrolled already: a waiting value is never kept after it.
-			h.logf("a waiting %s key is not needed: %s is already connected", e.id, e.id)
-			h.clearConnected(ctx, e.id)
-		}
-		value, source := e.input.value, e.input.source
-		waiting := false
-		if !e.input.given() {
-			value, source, waiting = stored, row.Source, stored != ""
-		}
-		if value == "" {
-			continue
-		}
-		switch {
-		case connected:
-			if e.input.given() {
-				h.logf("%s is ignored: %s is already connected; replace or disconnect it in the console", e.input.from, e.id)
-			}
-			continue
-		case why != "":
-			h.logf("warning: the %s key is ignored: %s", e.id, why)
-			continue
-		}
-		// A start input never replaces an account or peer connected meanwhile.
-		err = e.connect(ctx, value, source, false)
-		switch {
-		case errors.Is(err, errAlreadyConnected):
-			h.logf("%s connected meanwhile; the key from %s is not used", e.id, source)
-			if waiting {
-				h.clearConnected(ctx, e.id)
-			}
-		case err == nil:
-			h.logf("%s connected with the key from %s", e.id, source)
-		case waiting:
-			h.logf("connect %s with the waiting key: %v", e.id, err)
-			if serr := h.Store.SetHostKeyError(ctx, e.id, err.Error()); serr != nil {
-				h.logf("record the %s error: %v", e.id, serr)
-			}
-		default:
-			h.logf("connect %s with the key from %s: %v", e.id, e.input.from, err)
-			h.keyMu.Lock()
-			h.enrollErr[e.id] = err.Error()
-			h.keyMu.Unlock()
-		}
+		h.enrollEntry(ctx, e)
 	}
 }
 
+// enrollment is a key that the host connects after its start.
+type enrollment struct {
+	id      string
+	input   keyInput
+	connect func(context.Context, string, string, bool) error
+	usable  func() (connected bool, why string)
+}
+
+// enrollEntry enrolls e under h.pmu. The console's connect, replace and
+// disconnect hold it too, so none of them lands between the reads of the
+// enrollment and its writes.
+func (h *Host) enrollEntry(ctx context.Context, e enrollment) {
+	h.pmu.Lock()
+	defer h.pmu.Unlock()
+	h.enrollStep("begin")
+	h.enrollLocked(ctx, e)
+	h.enrollStep("end")
+}
+
+// enrollStep runs the test hook of the options at a step of the enrollment.
+func (h *Host) enrollStep(step string) {
+	if f := h.Opts.testEnrollStep; f != nil {
+		f(h, step)
+	}
+}
+
+// enrollLocked is the enrollment of e. h.pmu is held.
+func (h *Host) enrollLocked(ctx context.Context, e enrollment) {
+	connected, why := e.usable()
+	h.enrollStep("described")
+	stored, row, err := core.StoredHostKey(ctx, h.keyFile(), h.Store, e.id)
+	if err != nil {
+		h.logf("read the waiting %s key: %v", e.id, err)
+		stored = ""
+	}
+	h.enrollStep("stored")
+	if connected && stored != "" {
+		// Enrolled already: a waiting value is never kept after it.
+		h.logf("a waiting %s key is not needed: %s is already connected", e.id, e.id)
+		h.clearConnected(ctx, e.id)
+	}
+	value, source := e.input.value, e.input.source
+	waiting := false
+	if !e.input.given() {
+		value, source, waiting = stored, row.Source, stored != ""
+	}
+	if value == "" {
+		return
+	}
+	switch {
+	case connected:
+		if e.input.given() {
+			h.logf("%s is ignored: %s is already connected; replace or disconnect it in the console", e.input.from, e.id)
+		}
+		return
+	case why != "":
+		h.logf("warning: the %s key is ignored: %s", e.id, why)
+		return
+	}
+	h.enrollStep("connect")
+	// A start input never replaces an account or peer connected meanwhile.
+	err = e.connect(ctx, value, source, false)
+	switch {
+	case errors.Is(err, errAlreadyConnected):
+		h.logf("%s connected meanwhile; the key from %s is not used", e.id, source)
+		if waiting {
+			h.clearConnected(ctx, e.id)
+		}
+	case err == nil:
+		h.logf("%s connected with the key from %s", e.id, source)
+	case waiting:
+		h.logf("connect %s with the waiting key: %v", e.id, err)
+		h.enrollStep("set-error")
+		if serr := h.Store.SetHostKeyError(ctx, e.id, err.Error()); serr != nil {
+			h.logf("record the %s error: %v", e.id, serr)
+		}
+	default:
+		h.logf("connect %s with the key from %s: %v", e.id, e.input.from, err)
+		h.enrollStep("start-error")
+		h.enrollErr[e.id] = err.Error()
+	}
+}
+
+// zrokEnrollable reports whether the zrok account is connected, or why a token
+// cannot be used. h.pmu is held.
 func (h *Host) zrokEnrollable() (bool, string) {
 	if h.Config.Zrok.Environment != "" {
 		return false, "zrok.environment names an environment managed with the zrok CLI"

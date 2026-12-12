@@ -25,13 +25,19 @@ type Growth struct {
 // allocating during the collection, and CPU contention lengthens it, so the
 // plain reading counts that allocation as growth. The net reading is a lower
 // bound: a structure counts from the first sample that starts while it exists,
-// and one that lives and dies within a single sample is not counted.
+// and one that lives and dies within a single sample is not counted. Garbage
+// allocated inside a sample's window and freed by its collection is subtracted
+// all the same, so the reading falls below what was held by that much.
 type Sampler struct {
 	mu       sync.Mutex
 	baseline uint64
 	net, raw uint64
 	skipped  int
 	written  atomic.Uint64
+	// readStats, when a test of this package sets it, takes each sample's two
+	// snapshots in place of runtime.ReadMemStats; end is false for the first,
+	// which opens the sample's window, and true for the second, which closes it.
+	readStats func(end bool) runtime.MemStats
 }
 
 // NewSampler returns a sampler that measures growth over baseline, usually
@@ -46,11 +52,20 @@ func NewSampler(baseline uint64) *Sampler {
 func (s *Sampler) Sample() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var start, end runtime.MemStats
-	runtime.ReadMemStats(&start)
+	start := s.snapshot(false)
 	runtime.GC()
-	runtime.ReadMemStats(&end)
+	end := s.snapshot(true)
 	return s.record(start, end)
+}
+
+// snapshot reads the memory statistics at one end of a sample's window.
+func (s *Sampler) snapshot(end bool) runtime.MemStats {
+	if s.readStats != nil {
+		return s.readStats(end)
+	}
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return m
 }
 
 // record takes the snapshots before and after one forced collection; Sample

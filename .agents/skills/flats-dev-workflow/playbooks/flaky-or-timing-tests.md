@@ -1,9 +1,10 @@
 # Playbook: flaky or timing-sensitive tests
 
 Use with the normal stages, for a flaky test and for a new or changed test whose
-assertion depends on elapsed time, a heap reading or byte budget, the state or
-number of a port, a host capacity, or values derived from random ids. A flaky
-test is a defect report: find the cause before changing the test.
+assertion depends on elapsed time, the CPU time of a process, a heap reading
+or byte budget, the state or number of a port, a host capacity, or values
+derived from random ids. A flaky test is a defect report: find the cause
+before changing the test.
 
 ## Prevent
 
@@ -31,6 +32,22 @@ test is a defect report: find the cause before changing the test.
   [test-parallelism](test-parallelism.md)). When two limits race, for example a
   queue cap and a write deadline, make the one the test exercises win with
   margin: lower it, or raise or make configurable the other one.
+- [ ] CPU time. A busy loop that runs for a fixed wall-clock time gets whatever
+  share of a CPU the scheduler gives it, so it does not use a known amount of
+  CPU time. Do not expect CPU time from a wall-clock burn. Repeat the work until
+  the reported figure shows it, with a deadline. The deadline sets the lowest
+  CPU share the test survives: 200 ms of CPU in 20 seconds is about 1% of a CPU.
+  Check the figure against an account the test reads itself: from above against
+  the process's exit status (`ProcessState.UserTime() + SystemTime()`), and from
+  below against an account read at the moment of the figure, such as the process
+  CPU clock read right after the sample. The exit status also counts the
+  shutdown and the kernel's teardown of the process, so it cannot bound a figure
+  from below. Linux estimates the split between user and system time from clock
+  ticks, so a process can read 0 system time there: compare the sum of user and
+  system time, never one part alone. In `internal/runtime`,
+  `TestWorkerReportsUsage` and `TestWorkerUsageMatchesProcessClock` check a
+  worker's samples this way, and `TestServerFlatUsageEndToEnd` compares the
+  flat's metrics with what the runtime reported to core.
 - [ ] Heap. A `HeapAlloc` reading taken without a collection counts garbage
   up to the collector's heap goal, and the goal grows with everything else the
   process holds, so a bound on it depends on the tests that ran before.
@@ -49,9 +66,10 @@ test is a defect report: find the cause before changing the test.
   that holds for every assignment, or pin the ids.
 - [ ] Closing a review finding. The evidence depends on the kind. For random
   values, give the bound and why it holds for every assignment. For ports and
-  host capacities, show that the assertion no longer depends on them. For time
-  and heap, give a contention run and its measured margin. A local run does not
-  close an effect seen only on CI; CI's own values do (see Diagnose).
+  host capacities, show that the assertion no longer depends on them. For time,
+  CPU time and heap, give a contention run and its measured margin. A local
+  run does not close an effect seen only on CI; CI's own values do (see
+  Diagnose).
 - [ ] Contention run. Run the affected test or subtest at least 20 times at
   `GOMAXPROCS=2` beside busy loops, twice the CPU count, and record the result
   and the margin from the verbose output; check that it shows the test ran 20
