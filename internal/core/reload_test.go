@@ -473,6 +473,33 @@ func TestReloadSerializesWithConsoleSave(t *testing.T) {
 	}
 }
 
+// docs/spec/portal-name-suffix.md, rules 5 and 22 (C15): a reload adopts a changed portal.name_suffix as a saved
+// value and lists it as awaiting a restart, because only the start of the Portal backend applies it.
+func TestReloadListsTheNameSuffixAsAwaitingARestart(t *testing.T) {
+	s, path := newReloadService(t)
+	view, err := s.SettingsConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Keys[SetNameSuffix] != "portal.name_suffix" {
+		t.Fatalf("the config key of %s is %q", SetNameSuffix, view.Keys[SetNameSuffix])
+	}
+	if st, err := s.Settings(context.Background()); err != nil || st[SetNameSuffix] != "false" {
+		t.Fatalf("the setting is %q before the edit: %v", st[SetNameSuffix], err)
+	}
+	editConfig(t, path, func(d *config.Document) error { return d.Set("portal.name_suffix", "true") })
+	rep, err := s.ReloadConfig(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(rep.AwaitRestart, []string{"portal.name_suffix"}) || len(rep.Applied) != 0 {
+		t.Fatalf("await restart %v, applied %v", rep.AwaitRestart, rep.Applied)
+	}
+	if st, err := s.Settings(context.Background()); err != nil || st[SetNameSuffix] != "true" {
+		t.Fatalf("the setting is %q after the reload: %v", st[SetNameSuffix], err)
+	}
+}
+
 // A reload adopts a changed host.secret_key_path and lists it as awaiting a restart. The running host keeps the
 // key that it read at start (docs/spec/secret-key-path.md, rule 8).
 func TestReloadListsTheSecretKeyPathAsAwaitingARestart(t *testing.T) {

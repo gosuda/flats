@@ -577,7 +577,13 @@ Implementation notes that the provider docs do not repeat:
   in `portal/<slug>.alias`. When a ready relay no longer grants it, the status
   detail and log warn that links to the alias can reach another service, until
   the alias returns or the file is deleted. A renamed flat starts without
-  alias memory.
+  alias memory. With `portal.name_suffix` on, the flat registers as
+  `<slug>-<suffix>` instead of `<slug>`. The alias is then
+  `<slug>-<suffix>.<relay>`, and the hash replaces the name in the canonical
+  host name for slugs of 14 characters or more, because the name is then over
+  22 characters. The suffix has 8 random characters, which Flats draws one
+  time for each slug and keeps in `portal/<slug>.suffix`. The key applies when the Portal
+  backend starts ([Portal name suffix](spec/portal-name-suffix.md)).
 * **Portal sign-in.** [Portal sign-in](networking.md#portal-sign-in) puts the
   Portal URL of a flat behind the gate of the Portal SDK (`sdk/appauth`) and
   protects nothing else: not the private routes, previews, the console, MCP

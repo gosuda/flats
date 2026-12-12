@@ -133,6 +133,10 @@ func TestValidation(t *testing.T) {
 		{"portal", `"require_auth": false`, ""},
 		{"portal", `"require_auth": "true"`, "portal.require_auth"},
 		{"portal", `"require_auth": 1`, "portal.require_auth"},
+		{"portal", `"name_suffix": true`, ""},
+		{"portal", `"name_suffix": false`, ""},
+		{"portal", `"name_suffix": "true"`, "portal.name_suffix"},
+		{"portal", `"name_suffix": 8`, "portal.name_suffix"},
 		{"portal", `"max_active_relays": 1`, ""},
 		{"portal", `"max_active_relays": 2147483647`, ""},
 		{"portal", `"max_active_relays": 0`, "portal.max_active_relays"},
@@ -397,6 +401,47 @@ func TestPortalRequireAuth(t *testing.T) {
 	}
 	if err := doc.Unset("portal.require_auth"); err != nil || enabled() {
 		t.Fatalf("Unset = %v, effective %t", err, enabled())
+	}
+}
+
+// docs/spec/portal-name-suffix.md, rule 1 (C13): portal.name_suffix is a boolean that is off by default. Set stores
+// it, Unset removes it, and a value that is not a boolean is refused.
+func TestPortalNameSuffix(t *testing.T) {
+	doc, err := New(testID, "/var/lib/flats")
+	if err != nil {
+		t.Fatal(err)
+	}
+	enabled := func() bool {
+		t.Helper()
+		c, err := doc.Effective(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Portal.NameSuffix
+	}
+	stored := func() bool {
+		_, ok := doc.Stored("portal.name_suffix")
+		return ok
+	}
+	if v, ok := Default("portal.name_suffix"); !ok || v != false || enabled() || stored() {
+		t.Fatalf("the default is %v %t, effective %t, stored %t, want off and not stored", v, ok, enabled(), stored())
+	}
+	if err := doc.Set("portal.name_suffix", "true"); err != nil || !enabled() || !stored() {
+		t.Fatalf("Set true = %v, effective %t, stored %t", err, enabled(), stored())
+	}
+	for _, bad := range []string{"maybe", "8", ""} {
+		if err := doc.Set("portal.name_suffix", bad); err == nil || !strings.Contains(err.Error(), "use true or false") || !enabled() {
+			t.Fatalf("Set %q = %v, effective %t: a value that is not a boolean must be refused and change nothing", bad, err, enabled())
+		}
+	}
+	if err := doc.Set("portal.name_suffix", "false"); err != nil || enabled() {
+		t.Fatalf("Set false = %v, effective %t", err, enabled())
+	}
+	if err := doc.Set("portal.name_suffix", "true"); err != nil || !enabled() {
+		t.Fatalf("Set true = %v, effective %t", err, enabled())
+	}
+	if err := doc.Unset("portal.name_suffix"); err != nil || enabled() || stored() {
+		t.Fatalf("Unset = %v, effective %t, stored %t", err, enabled(), stored())
 	}
 }
 

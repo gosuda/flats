@@ -285,9 +285,14 @@ type Host struct {
 	proxyTemplate func() config.Template
 	workers       *runtime.Manager // nil without server flats
 	// For providers the console turns on while the host runs.
-	logf           func(string, ...any)
-	legacy         bool
-	portalOptions  portal.Config
+	logf          func(string, ...any)
+	legacy        bool
+	portalOptions portal.Config
+	// zrokPolicy and netbirdPolicy are the zrok and NetBird parts of the
+	// approval policy token as last set, so a Portal change keeps them.
+	// h.pmu guards them after Start.
+	zrokPolicy     string
+	netbirdPolicy  string
 	zrokOptions    zrok.Config
 	netbirdOptions provider.NetbirdConfig
 	networkPins    map[provider.ID]string // provider -> service flag that fixes it
@@ -474,7 +479,8 @@ func Start(ctx context.Context, o Options) (*Host, error) {
 		h.tsNet = n
 	}
 	portalOptions := portal.Config{Dir: filepath.Join(dataDir, "portal"), Relays: cfg.Portal.Relays,
-		Discovery: cfg.Portal.Discovery, MaxActiveRelays: relayLimit(cfg.Portal.MaxActiveRelays), Logf: logf}
+		Discovery: cfg.Portal.Discovery, MaxActiveRelays: relayLimit(cfg.Portal.MaxActiveRelays),
+		NameSuffix: cfg.Portal.NameSuffix, Logf: logf}
 	h.portalOptions = portalOptions
 	if permits(provider.Portal) {
 		pn, err := portal.New(portalOptions)
@@ -549,7 +555,8 @@ func Start(ctx context.Context, o Options) (*Host, error) {
 	for _, id := range cfg.Network.Permitted {
 		grants.Permitted = append(grants.Permitted, provider.ID(id))
 	}
-	backends := provider.Options{Local: loop, Tailscale: tail, TailscaleStateDir: filepath.Join(dataDir, "tsnet"), Configuration: providerConfiguration(portalOptions, zrokConfiguration(cfg, h.zrokNet), netbirdConfiguration(cfg, h.currentNetbirdKey())), Grants: grants, Permission: func(ctx context.Context, slug string, id provider.ID) (bool, error) {
+	h.zrokPolicy, h.netbirdPolicy = zrokConfiguration(cfg, h.zrokNet), netbirdConfiguration(cfg, h.currentNetbirdKey())
+	backends := provider.Options{Local: loop, Tailscale: tail, TailscaleStateDir: filepath.Join(dataDir, "tsnet"), Configuration: providerConfiguration(portalOptions, h.zrokPolicy, h.netbirdPolicy), Grants: grants, Permission: func(ctx context.Context, slug string, id provider.ID) (bool, error) {
 		return st.ProviderPermitted(ctx, slug, string(id))
 	}, Proxy: h.proxyNet, ProxyTemplate: func() string { return h.proxyTemplate().String() }}
 	if h.portalNet != nil {
@@ -772,9 +779,13 @@ func providerConfiguration(cfg portal.Config, zrokConfig, netbirdConfig string) 
 		Relays          []string
 		Discovery       bool
 		MaxActiveRelays int
-		Zrok            string `json:",omitempty"`
-		Netbird         string `json:",omitempty"`
-	}{origins, cfg.Discovery, cfg.MaxActiveRelays, zrokConfig, netbirdConfig})
+		// NameSuffix moves every Portal address, so an approval from a run
+		// with the other value is stale. A host with it off keeps its
+		// earlier token (docs/spec/portal-name-suffix.md, rule 4).
+		NameSuffix bool   `json:",omitempty"`
+		Zrok       string `json:",omitempty"`
+		Netbird    string `json:",omitempty"`
+	}{origins, cfg.Discovery, cfg.MaxActiveRelays, cfg.NameSuffix, zrokConfig, netbirdConfig})
 	return string(raw)
 }
 

@@ -36,7 +36,7 @@ const LIMIT_GROUPS = [
 // LABELS names every setting in messages.
 const LABELS = Object.fromEntries([...FIELDS.map((f) => [f.key, f.label]),
   ['portal_relays', 'Relay list'], ['portal_discovery', 'Discover more relays'], ['portal_hide', 'Hide public flats from relay listings'],
-  ['portal_require_auth', 'Serve flats on Portal only with sign-in'],
+  ['portal_require_auth', 'Serve flats on Portal only with sign-in'], ['portal_name_suffix', 'Add a random suffix to Portal names'],
   ['default_private_provider', 'Private network for new flats'], ['default_public_provider', 'Public network for new flats'],
   ['external_origins', 'External origins'], ['preferred', 'Address for links'], ['proxy_url_template', 'Address template']]);
 
@@ -779,6 +779,8 @@ function portalForm(data, saved, reload, notice, page) {
       { key: 'portal_discovery', kind: 'toggle', label: 'Discover more relays', restart: true, initial: String((data.settings || {}).portal_discovery ?? 'true') !== 'false',
         help: 'Find further relays automatically, beyond the list above.' },
       FIELDS.find((f) => f.key === 'portal_max_relays'),
+      { key: 'portal_name_suffix', kind: 'toggle', label: 'Add a random suffix to Portal names', restart: true, initial: String((data.settings || {}).portal_name_suffix ?? 'false') === 'true',
+        help: 'Registers each flat on Portal as its name plus 8 random characters, so the address is hard to guess and rarely taken. It is not access control. A change moves the Portal address of every flat.' },
       { key: 'portal_hide', kind: 'toggle', label: 'Hide public flats from relay listings', initial: String((data.settings || {}).portal_hide ?? 'false') === 'true',
         help: 'Keeps addresses out of the relays’ public lists. It is not access control: anyone with a URL can still open a flat.',
         meta: ['Applies within about 90 seconds', 'Each flat can override it'] },

@@ -68,6 +68,9 @@ type TestExposure struct{ f *fakeExposure }
 // Addr is the loopback address that serves the exposure.
 func (x *TestExposure) Addr() string { return x.f.Addr().String() }
 
+// Name is the name of the identity that the Net registered the exposure with.
+func (x *TestExposure) Name() string { return x.f.id.Name }
+
 // SetRelays replaces what the exposure reports.
 func (x *TestExposure) SetRelays(sts ...sdk.RelayStatus) { x.f.set(sts...) }
 

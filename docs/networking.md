@@ -671,9 +671,10 @@ new issuer.
 `https://<host>/_portal/auth/callback` at your provider for each Portal host
 name of the flat. `flats signin show` lists them once the flat has a Portal
 route. The host names change when discovery replaces a relay, when a pinned
-relay moves, when an alias is lost or comes back, and when the flat is
-renamed. Until you register the new callback URL, nobody can sign in on that
-host name. Explicit relays (`portal.relays`) keep the host names stable.
+relay moves, when an alias is lost or comes back, when the flat is
+renamed, and when `portal.name_suffix` changes
+([configuration](configuration.md#configjson)). Until you register the new
+callback URL, nobody can sign in on that host name. Explicit relays (`portal.relays`) keep the host names stable.
 
 **Access links.** For `credential`, choose **Issue a link…** on the Sign-in
 row of the flat in the console. Pick a subject of the allowlist and an expiry

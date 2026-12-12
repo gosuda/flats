@@ -7,7 +7,11 @@
 // Relays also grant the friendly <slug>.<relay host> alias while no other
 // identity holds it; Flats shows that URL when granted, else the canonical
 // one, and warns when an alias it showed is no longer granted (see the
-// alias memory comment above aliasPath).
+// alias memory comment above aliasPath). With Config.NameSuffix the exposure
+// registers as <slug>-<suffix> instead, with 8 random characters kept in
+// <Dir>/<slug>.suffix. The alias is then <slug>-<suffix>.<relay host>, and
+// the hash replaces the name in the canonical hostname for slugs of 14
+// characters or more (see suffix.go and docs/spec/portal-name-suffix.md).
 package portal
 
 import (
@@ -40,7 +44,8 @@ import (
 // DefaultMaxActiveRelays matches the Portal CLI's --max-active-relays default.
 const DefaultMaxActiveRelays = 3
 
-// ConflictHint is shown when a relay rejects the flat's hostname.
+// ConflictHint is shown when a relay rejects the flat's hostname. While the
+// name suffix is off, conflictHint adds it as a second fix.
 const ConflictHint = "another Portal user owns this name on that relay; rename the flat"
 
 // Config configures a Net.
@@ -59,6 +64,9 @@ type Config struct {
 	Discovery bool
 	// MaxActiveRelays caps the relays discovery adds (default 3).
 	MaxActiveRelays int
+	// NameSuffix registers each slug as <name>-<suffix>, with a random suffix
+	// kept in <Dir>/<slug>.suffix (docs/spec/portal-name-suffix.md).
+	NameSuffix bool
 	// Logf receives SDK warnings and relay state changes. Nil discards them.
 	Logf func(string, ...any)
 }
@@ -145,7 +153,11 @@ type entry struct {
 	// id is the Portal identity of the slug, which the sign-in gate and its
 	// credentials are built from (docs/spec/portal-sign-in.md, rule 33). The
 	// slug lock guards it and gate; front is what RunHTTP serves through.
-	id    types.Identity
+	id types.Identity
+	// base is the name of the identity as the SDK loaded it, which the
+	// identity file keeps. id.Name adds the name suffix to it when
+	// Config.NameSuffix is on (docs/spec/portal-name-suffix.md, rule 17).
+	base  string
 	gate  gateState
 	front atomic.Pointer[frontHandler]
 
@@ -278,23 +290,29 @@ func identityFile(dir, slug string) (string, error) {
 }
 
 // loadIdentity loads <Dir>/<slug>.json or creates it. An existing file wins,
-// which keeps the public hostname stable.
-func (n *Net) loadIdentity(slug string) (types.Identity, error) {
+// which keeps the public hostname stable. It returns the identity under the
+// name it registers with, and the base name the identity file holds: the two
+// differ by the name suffix when Config.NameSuffix is on.
+func (n *Net) loadIdentity(slug string) (types.Identity, string, error) {
 	path, err := n.identityPath(slug)
 	if err != nil {
-		return types.Identity{}, err
+		return types.Identity{}, "", err
 	}
 	id, err := identity.LoadOrCreate(slug, path, "")
 	if err != nil {
-		return types.Identity{}, fmt.Errorf("portal: identity for %s: %w", slug, err)
+		return types.Identity{}, "", fmt.Errorf("portal: identity for %s: %w", slug, err)
 	}
 	// LoadOrCreate writes new files 0600 but does not change the mode of an
 	// existing file. On Windows it sets the access list of the file instead
 	// (Windows support spec, rule 18), and Chmod changes only its read-only bit.
 	if err := os.Chmod(path, 0o600); err != nil {
-		return types.Identity{}, fmt.Errorf("portal: identity for %s: %w", slug, err)
+		return types.Identity{}, "", fmt.Errorf("portal: identity for %s: %w", slug, err)
 	}
-	return id, nil
+	base := id.Name
+	if id.Name, err = n.portalName(slug, base); err != nil {
+		return types.Identity{}, "", err
+	}
+	return id, base, nil
 }
 
 func metadata(slug string, hidden bool) types.LeaseMetadata {
@@ -384,13 +402,14 @@ func (n *Net) serve(ctx context.Context, slug string, h http.Handler, hidden boo
 		return n.URL(slug), nil
 	}
 
-	id, err := n.loadIdentity(slug)
+	id, base, err := n.loadIdentity(slug)
 	if err != nil {
 		return "", err
 	}
 	e = &entry{
 		slug:    slug,
 		id:      id,
+		base:    base,
 		handler: &handlerBox{h: h},
 		done:    make(chan struct{}),
 		hidden:  hidden,
@@ -925,7 +944,7 @@ func (n *Net) record(e *entry, sts []sdk.RelayStatus) (aliasesChanged bool) {
 				n.logf("portal: %s: %s is no longer granted to this flat; %s", e.slug, lost, aliasLostHint)
 			}
 		case s.State == sdk.RelayFailed:
-			n.logf("portal: %s: %s", e.slug, describeFailure(s))
+			n.logf("portal: %s: %s", e.slug, n.describeFailure(s))
 		}
 	}
 	return aliasesChanged
@@ -1126,7 +1145,7 @@ func relayHost(relayURL string) string {
 	return relayURL
 }
 
-func describeFailure(s sdk.RelayStatus) string {
+func (n *Net) describeFailure(s sdk.RelayStatus) string {
 	host := relayHost(s.RelayURL)
 	msg := "failed"
 	if s.Err != nil {
@@ -1134,7 +1153,7 @@ func describeFailure(s sdk.RelayStatus) string {
 	}
 	switch {
 	case isHostnameConflict(s.Err):
-		return host + ": hostname conflict: " + ConflictHint
+		return host + ": hostname conflict: " + n.conflictHint()
 	case s.Failure == sdk.RelayFailureMITM:
 		return host + ": TLS interception detected, relay blocked: " + msg
 	case s.Failure == sdk.RelayFailureTerminal:
@@ -1189,7 +1208,7 @@ func (n *Net) Status() core.NetStatus {
 	}
 	slices.SortFunc(ns.Hosts, func(a, b core.HostInfo) int { return strings.Compare(a.Host, b.Host) })
 	if len(conflicts) > 0 {
-		ns.Detail += fmt.Sprintf("; hostname conflict for %s: %s", strings.Join(conflicts, ", "), ConflictHint)
+		ns.Detail += fmt.Sprintf("; hostname conflict for %s: %s", strings.Join(conflicts, ", "), n.conflictHint())
 	}
 	return ns
 }
@@ -1228,7 +1247,7 @@ func (n *Net) hostInfo(e *entry) (core.HostInfo, bool) {
 		case sdk.RelayConnecting:
 			connecting = append(connecting, relayHost(s.RelayURL))
 		case sdk.RelayFailed:
-			failed = append(failed, describeFailure(s))
+			failed = append(failed, n.describeFailure(s))
 			if s.Failure == sdk.RelayFailureTerminal || s.Failure == sdk.RelayFailureMITM {
 				permanent++
 			}
