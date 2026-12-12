@@ -103,21 +103,26 @@ func TestUserDirsAndDetect(t *testing.T) {
 	if got := Detect(f.home, f.project, getenv(f.env)); len(got) != 0 {
 		t.Errorf("Detect with no directories = %v", got)
 	}
-	for _, d := range []string{".claude", ".cursor"} {
+	// ~/.gemini alone (as in standalone Gemini CLI) does not match Antigravity.
+	os.MkdirAll(filepath.Join(f.home, ".gemini"), 0o755)
+	if got := Detect(f.home, f.project, getenv(f.env)); len(got) != 0 {
+		t.Errorf("Detect with only ~/.gemini = %v, want empty", got)
+	}
+	for _, d := range []string{".claude", ".cursor", filepath.Join(".gemini", "config")} {
 		os.MkdirAll(filepath.Join(f.home, d), 0o755)
 	}
-	if got := Detect(f.home, f.project, getenv(f.env)); len(got) != 2 || got[0] != Claude || got[1] != Cursor {
-		t.Errorf("Detect = %v, want claude and cursor", got)
+	if got := Detect(f.home, f.project, getenv(f.env)); len(got) != 3 || got[0] != Claude || got[1] != Cursor || got[2] != Antigravity {
+		t.Errorf("Detect = %v, want claude, cursor and antigravity", got)
 	}
 	// An environment override moves the directory Detect looks at.
 	f.env["CLAUDE_CONFIG_DIR"] = filepath.Join(f.home, "elsewhere")
 	f.env["CODEX_HOME"] = filepath.Join(f.home, "codex-home")
 	os.MkdirAll(f.env["CODEX_HOME"], 0o755)
-	if got := Detect(f.home, f.project, getenv(f.env)); len(got) != 2 || got[0] != Codex || got[1] != Cursor {
-		t.Errorf("Detect with overrides = %v, want codex and cursor", got)
+	if got := Detect(f.home, f.project, getenv(f.env)); len(got) != 3 || got[0] != Codex || got[1] != Cursor || got[2] != Antigravity {
+		t.Errorf("Detect with overrides = %v, want codex, cursor and antigravity", got)
 	}
 	d := UserDirs(f.home, f.project, getenv(f.env))
-	if d.Claude != f.env["CLAUDE_CONFIG_DIR"] || d.Codex != f.env["CODEX_HOME"] || d.Cursor != filepath.Join(f.home, ".cursor") {
+	if d.Claude != f.env["CLAUDE_CONFIG_DIR"] || d.Codex != f.env["CODEX_HOME"] || d.Cursor != filepath.Join(f.home, ".cursor") || d.Antigravity != filepath.Join(f.home, ".gemini", "config") {
 		t.Errorf("UserDirs = %+v", d)
 	}
 }
@@ -144,23 +149,28 @@ func TestProjectDir(t *testing.T) {
 
 func TestPlanUserScopeTargets(t *testing.T) {
 	f := newFixture(t)
-	p := f.plan(t, User, false, Claude, Codex, Cursor)
+	p := f.plan(t, User, false, Claude, Codex, Cursor, Antigravity)
 	want := []string{
 		filepath.Join(f.home, ".claude", "CLAUDE.md"),
 		filepath.Join(f.home, ".claude", "settings.json"),
 		filepath.Join(f.home, ".codex", "AGENTS.md"),
 		"Cursor Settings > Rules > User Rules",
+		filepath.Join(f.home, ".gemini", "config", "rules", "flats-documents.md"),
 	}
 	if got := paths(p); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("targets = %v, want %v", got, want)
 	}
-	for _, it := range p.Items[:3] {
+	for _, idx := range []int{0, 1, 2, 4} {
+		it := p.Items[idx]
 		if it.Action != Create || it.Err != nil || len(it.After) == 0 {
 			t.Errorf("%s: action %v err %v", it.Path, it.Action, it.Err)
 		}
 	}
 	if cur := p.Items[3]; cur.Kind != KindPrint || cur.Text != RoutingText {
 		t.Errorf("cursor item = %+v", cur)
+	}
+	if agy := p.Items[4]; agy.Kind != KindRule || string(agy.After) != string(AntigravityRule()) {
+		t.Errorf("antigravity item = %+v", agy)
 	}
 	if !p.Changes() || len(p.Refused()) != 0 {
 		t.Errorf("Changes %v, Refused %v", p.Changes(), p.Refused())
@@ -191,6 +201,7 @@ func TestPlanProjectScope(t *testing.T) {
 		filepath.Join(f.project, "CLAUDE.md"),
 		filepath.Join(f.project, "AGENTS.md"),
 		filepath.Join(f.project, ".cursor", "rules", "flats-documents.mdc"),
+		filepath.Join(f.project, ".agents", "rules", "flats-documents.md"),
 	}
 	if got := paths(p); strings.Join(got, "\n") != strings.Join(want, "\n") || p.Project != f.project || p.NoRepo {
 		t.Errorf("targets = %v project %q norepo %v", got, p.Project, p.NoRepo)
@@ -500,8 +511,14 @@ func TestSetupThenUndoRestoresTheFiles(t *testing.T) {
 			t.Errorf("%s was not changed:\n%s", p, got)
 		}
 	}
-	if !exists(filepath.Join(f.project, ".cursor", "rules", "flats-documents.mdc")) {
-		t.Error("the Cursor rule was not created")
+	for _, rule := range []string{
+		filepath.Join(f.project, ".cursor", "rules", "flats-documents.mdc"),
+		filepath.Join(f.home, ".gemini", "config", "rules", "flats-documents.md"),
+		filepath.Join(f.project, ".agents", "rules", "flats-documents.md"),
+	} {
+		if !exists(rule) {
+			t.Errorf("the rule was not created: %s", rule)
+		}
 	}
 	for _, scope := range []Scope{User, Project} {
 		f.apply(t, f.plan(t, scope, true, AllAgents...))
@@ -511,11 +528,17 @@ func TestSetupThenUndoRestoresTheFiles(t *testing.T) {
 			t.Errorf("%s after undo:\n got %q\nwant %q", p, got, c)
 		}
 	}
-	if exists(filepath.Join(f.project, ".cursor", "rules", "flats-documents.mdc")) {
-		t.Error("the Cursor rule is still there")
-	}
-	if !exists(filepath.Join(f.project, ".cursor", "rules")) {
-		t.Error("undo removed the directory around the rule file")
+	for _, rule := range []string{
+		filepath.Join(f.project, ".cursor", "rules", "flats-documents.mdc"),
+		filepath.Join(f.home, ".gemini", "config", "rules", "flats-documents.md"),
+		filepath.Join(f.project, ".agents", "rules", "flats-documents.md"),
+	} {
+		if exists(rule) {
+			t.Errorf("the rule is still there: %s", rule)
+		}
+		if !exists(filepath.Dir(rule)) {
+			t.Errorf("undo removed the directory around the rule file: %s", filepath.Dir(rule))
+		}
 	}
 	// Nothing is left to do, and a second undo changes nothing.
 	for _, scope := range []Scope{User, Project} {
@@ -586,6 +609,18 @@ func TestCursorRule(t *testing.T) {
 	if it := f.plan(t, Project, false, Cursor).Items[0]; it.Err == nil || !strings.Contains(it.Err.Error(), "by hand") {
 		t.Errorf("setup of a markerless rule with other content: %v", it.Err)
 	}
+	// Empty or whitespace-only existing rule file gets full front matter + block.
+	for _, blank := range []string{"", " \n\t\n"} {
+		write(t, rule, blank)
+		p := f.plan(t, Project, false, Cursor)
+		if it := p.Items[0]; it.Err != nil || it.Action != Add {
+			t.Fatalf("blank rule %q: %v %v", blank, it.Err, it.Action)
+		}
+		f.apply(t, p)
+		if got := read(t, rule); got != string(CursorRule()) {
+			t.Errorf("blank rule %q -> %q, want CursorRule", blank, got)
+		}
+	}
 	// Front matter only: setup accepts it and appends the block.
 	write(t, rule, cursorFrontMatter)
 	p := f.plan(t, Project, false, Cursor)
@@ -634,6 +669,167 @@ func TestCursorRuleThroughALinkKeepsTheLink(t *testing.T) {
 	// The front-matter-only file accepts a new setup.
 	if it := f.plan(t, Project, false, Cursor).Items[0]; it.Err != nil || it.Action != Add {
 		t.Errorf("setup after that: %v %v", it.Err, it.Action)
+	}
+}
+
+func (f *fixture) antigravityRulePath(scope Scope) string {
+	if scope == User {
+		return filepath.Join(f.home, ".gemini", "config", "rules", "flats-documents.md")
+	}
+	return filepath.Join(f.project, ".agents", "rules", "flats-documents.md")
+}
+
+func TestAntigravityRule(t *testing.T) {
+	for _, tc := range []struct {
+		scope   Scope
+		dirMode os.FileMode
+	}{
+		{User, 0o700},
+		{Project, 0o755},
+	} {
+		t.Run(string(tc.scope), func(t *testing.T) {
+			f := newFixture(t)
+			rule := f.antigravityRulePath(tc.scope)
+			plan := f.plan(t, tc.scope, false, Antigravity)
+			if got := plan.Items[0].dirMode; got != tc.dirMode {
+				t.Errorf("plan dirMode = %04o, want %04o", got, tc.dirMode)
+			}
+			f.apply(t, plan)
+			got := read(t, rule)
+			if got != string(AntigravityRule()) {
+				t.Fatalf("new rule = %q", got)
+			}
+			for _, want := range []string{"trigger: always_on\n", "description: Create documents in Flats\n", BeginMarker, EndMarker} {
+				if !strings.Contains(got, want) {
+					t.Errorf("rule lacks %q:\n%s", want, got)
+				}
+			}
+			if fi, err := os.Stat(rule); err != nil || ostest.WrongMode(fi, 0o644) {
+				t.Errorf("rule mode = %v (%v), want 0644", fi, err)
+			}
+			if tc.scope == User {
+				if fi, err := os.Stat(filepath.Dir(rule)); err != nil || ostest.Exposed(fi) {
+					t.Errorf("user rules dir mode = %v (%v), want private", fi, err)
+				}
+			}
+			if p := f.plan(t, tc.scope, false, Antigravity); p.Changes() {
+				t.Error("a second setup would change the rule")
+			}
+			// Other content: undo keeps the file with that content, and setup refuses it.
+			write(t, rule, read(t, rule)+"\nMy own note.\n")
+			f.apply(t, f.plan(t, tc.scope, true, Antigravity))
+			left := read(t, rule)
+			if strings.Contains(left, BeginMarker) || !strings.Contains(left, "My own note.") {
+				t.Errorf("after undo with other content: %q", left)
+			}
+			if it := f.plan(t, tc.scope, false, Antigravity).Items[0]; it.Err == nil || !strings.Contains(it.Err.Error(), "by hand") {
+				t.Errorf("setup of a markerless rule with other content: %v", it.Err)
+			}
+			// Empty or whitespace-only existing rule file gets full front matter + block
+			// so Antigravity does not discard a rule lacking trigger: always_on.
+			for _, blank := range []string{"", " \n\t\n"} {
+				write(t, rule, blank)
+				p := f.plan(t, tc.scope, false, Antigravity)
+				if it := p.Items[0]; it.Err != nil || it.Action != Add {
+					t.Fatalf("blank rule %q: %v %v", blank, it.Err, it.Action)
+				}
+				f.apply(t, p)
+				if got := read(t, rule); got != string(AntigravityRule()) {
+					t.Errorf("blank rule %q -> %q, want AntigravityRule", blank, got)
+				}
+			}
+			// Front matter only: setup accepts it and appends the block.
+			write(t, rule, antigravityFrontMatter)
+			p := f.plan(t, tc.scope, false, Antigravity)
+			if it := p.Items[0]; it.Err != nil || it.Action != Add {
+				t.Fatalf("front matter only: %v %v", it.Err, it.Action)
+			}
+			f.apply(t, p)
+			if got := read(t, rule); got != string(AntigravityRule()) {
+				t.Errorf("rule = %q", got)
+			}
+			// A stale block is replaced.
+			write(t, rule, antigravityFrontMatter+"\n"+BeginMarker+"\nold\n"+EndMarker+"\n")
+			if it := f.plan(t, tc.scope, false, Antigravity).Items[0]; it.Action != Replace {
+				t.Errorf("stale rule action = %v", it.Action)
+			}
+			// Undo deletes the file when only front matter is left, whatever it says.
+			write(t, rule, "---\ntrigger: manual\ndescription: Custom\n---\n\n"+BeginMarker+"\nold\n"+EndMarker+"\n")
+			p = f.plan(t, tc.scope, true, Antigravity)
+			if p.Items[0].Action != Delete {
+				t.Fatalf("undo action = %v", p.Items[0].Action)
+			}
+			f.apply(t, p)
+			if exists(rule) {
+				t.Error("the rule file is still there")
+			}
+			if !exists(filepath.Dir(rule)) {
+				t.Error("undo removed the directory around the rule file")
+			}
+		})
+	}
+}
+
+func TestAntigravityRuleThroughALinkKeepsTheLink(t *testing.T) {
+	for _, scope := range []Scope{User, Project} {
+		t.Run(string(scope), func(t *testing.T) {
+			f := newFixture(t)
+			target := filepath.Join(f.home, "shared", "flats-documents.md")
+			write(t, target, string(AntigravityRule()))
+			rule := f.antigravityRulePath(scope)
+			if err := os.MkdirAll(filepath.Dir(rule), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := ostest.Symlink(t, target, rule); err != nil {
+				t.Fatal(err)
+			}
+			p := f.plan(t, scope, true, Antigravity)
+			it := p.Items[0]
+			if it.Action != Remove || len(it.Notes) == 0 {
+				t.Fatalf("action %v notes %v", it.Action, it.Notes)
+			}
+			f.apply(t, p)
+			if !exists(rule) || !exists(target) || strings.Contains(read(t, target), BeginMarker) {
+				t.Error("the link or its target was removed, or the block stayed")
+			}
+			// The front-matter-only file accepts a new setup.
+			if it := f.plan(t, scope, false, Antigravity).Items[0]; it.Err != nil || it.Action != Add {
+				t.Errorf("setup after that: %v %v", it.Err, it.Action)
+			}
+		})
+	}
+}
+
+func TestPlanAntigravitySizeLimit(t *testing.T) {
+	for _, scope := range []Scope{User, Project} {
+		t.Run(string(scope), func(t *testing.T) {
+			f := newFixture(t)
+			path := f.antigravityRulePath(scope)
+			blockBytes := len(joinLines(blockLines(), "\n"))
+			// Front matter, stale block and trailing filler that replaces to exactly antigravityLimit bytes.
+			prefix := antigravityFrontMatter + "\n"
+			stale := prefix + BeginMarker + "\nold\n" + EndMarker + "\n"
+			fillerLen := antigravityLimit - len(prefix) - blockBytes
+			write(t, path, stale+strings.Repeat("a", fillerLen))
+			if it := f.plan(t, scope, false, Antigravity).Items[0]; it.Err != nil || it.Action != Replace || len(it.After) != antigravityLimit {
+				t.Fatalf("a file that just fits: err %v action %v, %d bytes", it.Err, it.Action, len(it.After))
+			}
+			write(t, path, stale+strings.Repeat("a", fillerLen+1))
+			if it := f.plan(t, scope, false, Antigravity).Items[0]; it.Err == nil || !strings.Contains(it.Err.Error(), "24000") || !strings.Contains(it.Err.Error(), "Antigravity") || !strings.Contains(it.Err.Error(), "truncated") {
+				t.Errorf("a file one byte over: err = %v", it.Err)
+			}
+
+			// A file that is over the limit but already current stays unchanged, and an
+			// undo that shrinks it is never refused.
+			current := string(AntigravityRule()) + strings.Repeat("a", antigravityLimit)
+			write(t, path, current)
+			if it := f.plan(t, scope, false, Antigravity).Items[0]; it.Err != nil || it.Action != Unchanged {
+				t.Errorf("over the limit but current: err %v action %v", it.Err, it.Action)
+			}
+			if it := f.plan(t, scope, true, Antigravity).Items[0]; it.Err != nil || it.Action != Remove {
+				t.Errorf("undo of a large file: err %v action %v", it.Err, it.Action)
+			}
+		})
 	}
 }
 
