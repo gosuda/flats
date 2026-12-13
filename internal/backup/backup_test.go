@@ -400,7 +400,8 @@ func outsideTheGroup(t *testing.T, tc outboxCase) (*fixture, Options) {
 }
 
 // An outbox database outside the group that changes after its snapshot fails the first attempt,
-// joins the group, and fits on the second.
+// joins the group, where its read transaction starts under the write lock of flats.db, and fits on
+// the second.
 func TestCoherenceRetriesAndSucceeds(t *testing.T) {
 	t.Parallel()
 	for _, tc := range outboxCases {
@@ -414,12 +415,25 @@ func TestCoherenceRetriesAndSucceeds(t *testing.T) {
 					tc.bump(f, 5)
 				}
 			}
+			flats, pinned := f.path(nameFlatsDB), 0
+			o.group.afterPin = func(rel string) {
+				if rel != tc.rel {
+					return
+				}
+				pinned++
+				if err := tryWriteLock(flats); err == nil || !isBusy(err) {
+					t.Errorf("a write lock of flats.db when the read of %s started: %v, want busy", rel, err)
+				}
+			}
 			res, err := f.run(o)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if res.Attempts != 2 || res.Retries != 1 {
 				t.Errorf("attempts = %d, retries = %d, want 2 and 1", res.Attempts, res.Retries)
+			}
+			if pinned != 1 {
+				t.Errorf("the read transaction of %s started %d times in the group, want once, in the second attempt", tc.rel, pinned)
 			}
 			if got, err := Verify(context.Background(), res.Out); err != nil || len(got.Failures) > 0 {
 				t.Errorf("Verify = %+v, %v", got, err)
@@ -429,7 +443,7 @@ func TestCoherenceRetriesAndSucceeds(t *testing.T) {
 }
 
 // Two outbox databases that change after every snapshot of theirs take turns in a group of one, and
-// the backup fails after the third attempt.
+// the backup fails after the third attempt, with no fourth.
 func TestCoherenceFailsAfterThreeAttempts(t *testing.T) {
 	t.Parallel()
 	for _, tc := range outboxCases {
@@ -446,10 +460,15 @@ func TestCoherenceFailsAfterThreeAttempts(t *testing.T) {
 					}
 				}
 			}
+			attempts := 0
+			o.group.afterRelease = func() { attempts++ } // once in each attempt, after its group started
 			_, err := f.run(o)
 			var rerun *RerunError
-			if !errors.As(err, &rerun) || !strings.Contains(err.Error(), "does not fit its import cursor") || !strings.Contains(err.Error(), "run the backup again") {
-				t.Fatalf("err = %v, want an incoherent copy to run again", err)
+			if !errors.As(err, &rerun) || !strings.Contains(err.Error(), "does not fit its import cursor in flats.db on 3 attempts") || !strings.Contains(err.Error(), "run the backup again") {
+				t.Fatalf("err = %v, want an incoherent copy on 3 attempts to run again", err)
+			}
+			if attempts != 3 {
+				t.Errorf("the group started in %d attempts, want 3", attempts)
 			}
 			f.nothingLeft()
 		})

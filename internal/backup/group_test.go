@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -134,6 +135,57 @@ func tryWriteLock(path string) error {
 	return err
 }
 
+// inOwnProcess runs the test run of this binary in a process of its own, with
+// the environment variable env set to path, and returns what it printed.
+func inOwnProcess(t *testing.T, run, env, path string) string {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^"+run+"$", "-test.count=1", "-test.v")
+	cmd.Env = append(os.Environ(), env+"="+path)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s in a process of its own: %v\n%s", run, err, out)
+	}
+	return string(out)
+}
+
+// writeProbePath is the environment of TestWriteLockInAProcessOfItsOwn: the
+// database whose write lock it tries.
+const writeProbePath = "FLATS_BACKUP_WRITE_PROBE"
+
+// TestWriteLockInAProcessOfItsOwn prints whether it can take the write lock of
+// the database at writeProbePath at once. The connections of one process share
+// its locks in SQLite, and the host is a process of its own, so the backup's
+// test runs this in another process.
+func TestWriteLockInAProcessOfItsOwn(t *testing.T) {
+	path := os.Getenv(writeProbePath)
+	if path == "" {
+		t.Skip("runs only in a process of its own, for TestAnotherProcessCannotWriteFlatsDBWhileTheGroupStarts")
+	}
+	switch err := tryWriteLock(path); {
+	case err == nil:
+		t.Log("write probe: free")
+	case isBusy(err):
+		t.Log("write probe: busy")
+	default:
+		t.Fatal(err)
+	}
+}
+
+// writeLockBusy reports whether another process than this test's finds the
+// write lock of the database at path taken.
+func writeLockBusy(t *testing.T, path string) bool {
+	t.Helper()
+	out := inOwnProcess(t, "TestWriteLockInAProcessOfItsOwn", writeProbePath, path)
+	switch {
+	case strings.Contains(out, "write probe: busy"):
+		return true
+	case strings.Contains(out, "write probe: free"):
+		return false
+	}
+	t.Fatalf("the write probe printed no answer:\n%s", out)
+	return false
+}
+
 // released fails the test when the backup still holds a lock or a read
 // transaction on one of the databases at paths. On a database in the WAL mode a
 // write commits at once, and a TRUNCATE checkpoint after it is not busy, which it
@@ -230,6 +282,34 @@ func TestTheGroupStartsItsSnapshotsUnderTheWriteLockOfFlatsDB(t *testing.T) {
 				t.Errorf("the outbox of the copy reaches %d, %v; want 4, the state of the hold", st.last, err)
 			}
 		})
+	}
+}
+
+// Another process, as the host is, finds the write lock of flats.db taken while
+// the read transactions of the group start, and free once they have started
+// (rule 15).
+func TestAnotherProcessCannotWriteFlatsDBWhileTheGroupStarts(t *testing.T) {
+	t.Parallel()
+	f := twoBoards(t)
+	f.toWAL(nameFlatsDB)
+	flats := f.path(nameFlatsDB)
+	o := f.options("c1")
+	busy := map[string]bool{}
+	o.group.afterLock = func() { busy["after the lock"] = writeLockBusy(t, flats) }
+	o.group.afterPin = func(rel string) { busy["after the read of "+rel] = writeLockBusy(t, flats) }
+	o.group.afterRelease = func() { busy["after the release"] = writeLockBusy(t, flats) }
+	if _, err := f.run(o); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{
+		"after the lock":                   true,
+		"after the read of " + nameFlatsDB: true,
+		"after the read of " + boardRel:    true,
+		"after the read of " + boardRelY:   true,
+		"after the release":                false,
+	}
+	if !maps.Equal(busy, want) {
+		t.Errorf("another process found the write lock of flats.db taken %v, want %v", busy, want)
 	}
 }
 
@@ -511,6 +591,30 @@ func TestATryJustShortOfTheBoundDoesNotEnd(t *testing.T) {
 	}
 }
 
+// The hold is timed from the moment the write lock of flats.db is taken, so a
+// wait for the lock does not count toward the bound: the command reads the clock
+// of the hold only while it holds the lock (rule 15).
+func TestTheHoldIsTimedFromTheWriteLock(t *testing.T) {
+	t.Parallel()
+	f := twoBoards(t)
+	flats := f.path(nameFlatsDB)
+	o := f.options("c1")
+	reads := 0
+	o.group.now = func() time.Time {
+		reads++
+		if err := tryWriteLock(flats); err == nil || !isBusy(err) {
+			t.Errorf("a write lock of flats.db when the clock of the hold was read: %v, want busy", err)
+		}
+		return time.Time{}
+	}
+	if _, err := f.run(o); err != nil {
+		t.Fatal(err)
+	}
+	if reads == 0 {
+		t.Error("the clock of the hold was not read")
+	}
+}
+
 // With no outbox database in the group there is nothing to pair with flats.db,
 // and the command takes no lock (rule 15).
 func TestAGroupOfFlatsDBAloneTakesNoLock(t *testing.T) {
@@ -598,6 +702,85 @@ func TestTheSnapshotsOfTheGroupAreCompactedAndLeaveNoTemporaryFile(t *testing.T)
 			}
 		})
 	}
+}
+
+// A member is copied in steps of pages from its read transaction, and an entry
+// that the host adds to its outbox between two steps is not in the copy, which
+// holds the state of the read transaction and passes the checks of --verify
+// (rule 15, step 5).
+func TestAWriteBetweenTwoStepsOfTheCopyIsNotInTheCopy(t *testing.T) {
+	t.Parallel()
+	for _, tc := range outboxCases {
+		t.Run(tc.typ, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			tc.add(f, "x", 4, 4)
+			f.fill(tc.rel)
+			f.toWAL(tc.rel)
+			o := f.options("c1")
+			o.group.pagesPerStep = 1
+			var mu sync.Mutex
+			steps, wrote := 0, false
+			var writeErr error
+			o.group.inCopy = func(rel string, remaining int) {
+				mu.Lock()
+				defer mu.Unlock()
+				if rel != tc.rel {
+					return
+				}
+				if steps++; remaining > 0 && !wrote {
+					wrote = true
+					writeErr = execOn(f.path(tc.rel), tc.entry) // not f.sql: the hook runs in the goroutine of the copy, where t.Fatal must not
+				}
+			}
+			res, err := f.run(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !wrote || writeErr != nil || steps < 2 {
+				t.Fatalf("the copy of %s took %d steps, and the write between two of them: %v, %v; want a write between two steps", tc.rel, steps, wrote, writeErr)
+			}
+			ctx := context.Background()
+			if last, err := liveSequence(f.path(tc.rel), tc.table); err != nil || last != 5 {
+				t.Fatalf("the live outbox reaches %d, %v; want 5", last, err)
+			}
+			if copied, err := readOutbox(ctx, filepath.Join(res.Out, "data", filepath.FromSlash(tc.rel)), tc.typ); err != nil || copied.last != 4 {
+				t.Errorf("the outbox of the copy reaches %d, %v; want 4, the state of the read transaction", copied.last, err)
+			}
+			if got, err := Verify(ctx, res.Out); err != nil || len(got.Failures) > 0 {
+				t.Errorf("Verify = %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+// liveSequence reads the last sequence number of table in the database at path,
+// with its -wal file, which readOutbox leaves out.
+func liveSequence(path, table string) (int64, error) {
+	db, err := sql.Open("sqlite", sqliteuri.File(path))
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	var last int64
+	err = db.QueryRow(`SELECT seq FROM sqlite_sequence WHERE name = ?`, table).Scan(&last)
+	return last, err
+}
+
+// execOn runs statements against the database at path on a connection of its
+// own and returns the first error.
+func execOn(path string, stmts ...string) error {
+	db, err := sql.Open("sqlite", sqliteuri.File(path))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	for _, s := range stmts {
+		if _, err := db.Exec(s); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // The command needs write permission on flats.db for the lock of rule 15. The

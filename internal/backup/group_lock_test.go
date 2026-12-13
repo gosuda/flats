@@ -5,7 +5,6 @@ package backup
 import (
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 	"syscall"
 	"testing"
@@ -50,15 +49,11 @@ func TestReadLockInAProcessOfItsOwn(t *testing.T) {
 // test's, holds the shared lock of the database at path.
 func readLockHeld(t *testing.T, path string) bool {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestReadLockInAProcessOfItsOwn$", "-test.count=1", "-test.v")
-	cmd.Env = append(os.Environ(), lockProbePath+"="+path)
-	out, err := cmd.CombinedOutput()
+	out := inOwnProcess(t, "TestReadLockInAProcessOfItsOwn", lockProbePath, path)
 	switch {
-	case err != nil:
-		t.Fatalf("the lock probe's process: %v\n%s", err, out)
-	case strings.Contains(string(out), "lock probe: locked"):
+	case strings.Contains(out, "lock probe: locked"):
 		return true
-	case strings.Contains(string(out), "lock probe: unlocked"):
+	case strings.Contains(out, "lock probe: unlocked"):
 		return false
 	}
 	t.Fatalf("the lock probe printed no answer:\n%s", out)
