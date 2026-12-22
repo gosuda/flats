@@ -591,6 +591,31 @@ func TestATryJustShortOfTheBoundDoesNotEnd(t *testing.T) {
 	}
 }
 
+// The time between taking the lock and the first read transaction counts toward
+// the bound: a try that reaches the bound in it ends before it starts a read,
+// and the next try pins the group (rule 15).
+func TestATryThatReachesTheBoundBeforeItsFirstReadEnds(t *testing.T) {
+	t.Parallel()
+	f := twoBoards(t)
+	o := f.options("c1")
+	clock := &fakeClock{}
+	o.group.now = clock.now
+	locks, pins := 0, map[int]int{} // pins counts the reads started in each try
+	o.group.afterLock = func() {
+		if locks++; locks == 1 {
+			clock.advance(maxHold)
+		}
+	}
+	o.group.afterPin = func(string) { pins[locks]++ }
+	res, err := f.run(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[int]int{2: 3}; locks != 2 || res.Retries != 1 || !maps.Equal(pins, want) {
+		t.Errorf("locks = %d, retries = %d, reads started in each try %v; want 2, 1 and %v", locks, res.Retries, pins, want)
+	}
+}
+
 // The hold is timed from the moment the write lock of flats.db is taken, so a
 // wait for the lock does not count toward the bound: the command reads the clock
 // of the hold only while it holds the lock (rule 15).
