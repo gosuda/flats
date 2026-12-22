@@ -10,6 +10,8 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -579,7 +581,35 @@ type personSession struct {
 	n      int64
 }
 
+// fatalFrameError is a fatal frame the sheet sent before the connection ended.
+type fatalFrameError struct{ code string }
+
+func (e *fatalFrameError) Error() string { return "fatal " + e.code }
+
 func openPersonSession(t *testing.T, h *Host, slug, name string) *personSession {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	retries := 0
+	for {
+		p, err := tryOpenPersonSession(t, h, slug, name)
+		if err == nil {
+			return p
+		}
+		var fatal *fatalFrameError
+		if !errors.As(err, &fatal) || fatal.code != "unavailable" || time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+		// A missing quota measurement is retryable unavailable by contract; a
+		// new sheet's first measurement can still be in progress here.
+		retries++
+		if retries == 1 {
+			t.Logf("the first session admission was retryably unavailable; sending it again")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func tryOpenPersonSession(t *testing.T, h *Host, slug, name string) (*personSession, error) {
 	t.Helper()
 	origin := h.Private.URL(slug)
 	host := strings.TrimPrefix(origin, "http://")
@@ -597,7 +627,7 @@ func openPersonSession(t *testing.T, h *Host, slug, name string) *personSession 
 		return &originConn{Conn: c, origin: origin}, nil
 	}, host, "/_sheet/ws")
 	if err != nil {
-		t.Fatalf("the person's connection to %s: %v", slug, err)
+		return nil, fmt.Errorf("the person's connection to %s: %w", slug, err)
 	}
 	p := &personSession{ws: ws, frames: make(chan map[string]any, 1<<16)}
 	go func() {
@@ -613,31 +643,36 @@ func openPersonSession(t *testing.T, h *Host, slug, name string) *personSession 
 			}
 		}
 	}()
-	t.Cleanup(p.close)
 	if err := ws.Send(fmt.Sprintf(`{"type":"hello","version":1,"name":%q,"pending":0}`, name)); err != nil {
-		t.Fatal(err)
+		p.close()
+		return nil, err
 	}
 	welcome, err := p.next("welcome")
 	if err != nil {
-		t.Fatal(err)
+		p.close()
+		return nil, err
 	}
 	tabs, _ := welcome["tabs"].([]any)
 	if welcome["access"] != "private" || len(tabs) != 1 {
+		p.close()
 		t.Fatalf("welcome = %v", welcome)
 	}
 	p.seq, _ = welcome["seq"].(string)
 	id, _ := tabs[0].(map[string]any)["id"].(float64)
 	p.tab = uint64(id)
 	if err := ws.Send(fmt.Sprintf(`{"type":"watch","generation":1,"tab":%d}`, p.tab)); err != nil {
-		t.Fatal(err)
+		p.close()
+		return nil, err
 	}
 	head, err := p.next("tab_head")
 	if err != nil {
-		t.Fatal(err)
+		p.close()
+		return nil, err
 	}
 	first := func(axis string) uint64 {
 		runs, _ := head[axis].([]any)
 		if len(runs) != 1 {
+			p.close()
 			t.Fatalf("the %s of the new tab are %v, want one run", axis, head[axis])
 		}
 		run, _ := runs[0].([]any)
@@ -646,9 +681,61 @@ func openPersonSession(t *testing.T, h *Host, slug, name string) *personSession 
 	}
 	p.rows, p.cols = first("rows"), first("cols")
 	if _, err := p.next("tab_done"); err != nil {
-		t.Fatal(err)
+		p.close()
+		return nil, err
 	}
-	return p
+	t.Cleanup(p.close)
+	return p, nil
+}
+
+type staticPrivateNet string
+
+func (n staticPrivateNet) Serve(context.Context, string, http.Handler, bool) (string, error) {
+	return "", errors.New("staticPrivateNet cannot serve")
+}
+func (n staticPrivateNet) Stop(string) error      { return nil }
+func (n staticPrivateNet) URL(string) string      { return string(n) }
+func (n staticPrivateNet) Status() core.NetStatus { return core.NetStatus{} }
+func (n staticPrivateNet) Close() error           { return nil }
+
+// TestOpenPersonSessionRetriesUnavailable exercises the retry against a real
+// WebSocket transport: the first admission ends in retryable unavailable and
+// the second admits the person.
+func TestOpenPersonSessionRetriesUnavailable(t *testing.T) {
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := wsconn.Upgrade(w, r, wsconn.Options{})
+		if err != nil {
+			return
+		}
+		attempt := attempts.Add(1)
+		if _, err := ws.ReadMessage(64 << 20); err != nil {
+			ws.Close(1006, "")
+			return
+		}
+		if attempt == 1 {
+			_ = ws.Send(`{"type":"fatal","code":"unavailable"}`)
+			ws.Close(1008, "unavailable")
+			return
+		}
+		_ = ws.Send(`{"type":"welcome","access":"private","seq":"1","tabs":[{"id":1}]}`)
+		if _, err := ws.ReadMessage(64 << 20); err != nil {
+			ws.Close(1006, "")
+			return
+		}
+		_ = ws.Send(`{"type":"tab_head","rows":[[1,1]],"cols":[[1,1]]}`)
+		_ = ws.Send(`{"type":"tab_done"}`)
+		<-ws.Done()
+	}))
+	defer srv.Close()
+	h := &Host{Private: staticPrivateNet(srv.URL)}
+	p := openPersonSession(t, h, "fake", "Ann")
+	if p.rows != 1 || p.cols != 1 {
+		t.Fatalf("rows/cols = %d/%d, want 1/1", p.rows, p.cols)
+	}
+	if got := attempts.Load(); got != 2 {
+		t.Fatalf("admission attempts = %d, want 2", got)
+	}
 }
 
 // next returns the next frame of one of the types and passes over the others.
@@ -660,6 +747,9 @@ func (p *personSession) next(types ...string) (map[string]any, error) {
 			if !ok {
 				code, reason := p.ws.CloseStatus()
 				return nil, fmt.Errorf("the connection ended (%d %s) before a %v frame", code, reason, types)
+			}
+			if fmt.Sprint(f["type"]) == "fatal" {
+				return nil, fmt.Errorf("the connection reported %w before a %v frame", &fatalFrameError{code: fmt.Sprint(f["code"])}, types)
 			}
 			if slices.Contains(types, fmt.Sprint(f["type"])) {
 				return f, nil
