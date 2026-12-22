@@ -312,41 +312,60 @@ class JobSelectionTests(unittest.TestCase):
 
 class WindowsPackageTests(unittest.TestCase):
     def _windows_run_commands(self, job: str) -> dict[str, str]:
-        matches = re.findall(
-            r"go test -v -count=1 \./internal/(\w+) -run '([^']+)'", job
-        )
+        matches = [
+            (package, pattern)
+            for packages, pattern in re.findall(
+                r"go test -v -count=1 ((?:\./internal/\w+ )+)-run '([^']+)'", job
+            )
+            for package in re.findall(r"\./internal/(\w+)", packages)
+        ]
         commands = dict(matches)
         self.assertEqual(len(matches), len(commands))
         return commands
 
-    def test_windows_keeps_native_regressions_and_running_host_backup(self) -> None:
+    def _test_functions(self, pattern: str) -> set[str]:
+        return {
+            name
+            for path in (ROOT / "internal").glob(pattern)
+            for name in re.findall(r"^func (Test\w+)\(", path.read_text(encoding="utf-8"), re.M)
+        }
+
+    def test_windows_keeps_native_regressions(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         job = workflow.split("\n  windows:\n", 1)[1].split("\n  install-macos:\n", 1)[0]
         self.assertIn("go test -v -count=1 ./internal/site", job)
         self.assertIn("go test -v -count=1 ./internal/config", job)
         commands = self._windows_run_commands(job)
-        for package in ("core", "backup"):
-            functions = {
-                name
-                for path in (ROOT / "internal" / package).glob("*_windows_test.go")
-                for name in re.findall(r"^func (Test\w+)\(", path.read_text(encoding="utf-8"), re.M)
-            }
-            self.assertTrue(functions, package)
-            for name in functions:
-                with self.subTest(package=package, test=name):
-                    self.assertIsNotNone(re.fullmatch(commands[package], name))
-        app_tests = {
-            name
-            for path in (ROOT / "internal/app").glob("*_test.go")
-            for name in re.findall(r"^func (Test\w+)\(", path.read_text(encoding="utf-8"), re.M)
-        }
-        required_app = {"TestBackupOfARunningHostRestoresToAWorkingHost"}
-        self.assertEqual(required_app - app_tests, set())
-        # go test -run searches each name unanchored, as re.search does.
-        selected_app = {n for n in app_tests if re.search(commands["app"], n)}
-        self.assertEqual(selected_app, required_app)
+        functions = self._test_functions("core/*_windows_test.go")
+        self.assertTrue(functions)
+        for name in functions:
+            with self.subTest(test=name):
+                self.assertIsNotNone(re.fullmatch(commands["core"], name))
         self.assertNotIn("scripts/ci-test.sh", job)
         self.assertNotIn("go list ./...", job)
+
+    def test_windows_runs_the_host_backup_tests(self) -> None:
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        job = workflow.split("\n  windows:\n", 1)[1].split("\n  install-macos:\n", 1)[0]
+        # docs/spec/host-backup.md requires the whole package on Windows.
+        self.assertIn("run: go test -v -count=1 ./internal/backup\n", job)
+        commands = self._windows_run_commands(job)
+        required = {
+            "app": self._test_functions("app/backupcmd_test.go"),
+            "cli": self._test_functions("cli/backup_test.go"),
+            "store": self._test_functions("store/txlock_test.go"),
+        }
+        self.assertIn("TestBackupOfARunningHostRestoresToAWorkingHost", required["app"])
+        for package, names in required.items():
+            self.assertTrue(names, package)
+            for name in names:
+                with self.subTest(package=package, test=name):
+                    # go test -run searches each name unanchored, as re.search does.
+                    self.assertIsNotNone(re.search(commands[package], name))
+        # The job selects tests by name in the large app package.
+        for name in self._test_functions("app/*_test.go"):
+            if re.search(commands["app"], name):
+                self.assertTrue(name.startswith("TestBackup"), name)
 
     def test_windows_runs_the_websocket_close_regressions(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
@@ -394,7 +413,7 @@ class WindowsPackageTests(unittest.TestCase):
         self.assertIn("needs: changes", windows)
         self.assertNotIn("needs.container", windows)
         self.assertNotIn("needs.netbird", windows)
-        self.assertEqual(windows.count("!cancelled() && steps.setup.outcome == 'success'"), 7)
+        self.assertEqual(windows.count("!cancelled() && steps.setup.outcome == 'success'"), 8)
         self.assertIn("!cancelled() && steps.archive.outcome == 'success'", windows)
 
     def test_only_successful_explicit_prose_selection_skips_full_pr_ci(self) -> None:
