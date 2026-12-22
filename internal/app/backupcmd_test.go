@@ -698,10 +698,10 @@ func (n staticPrivateNet) URL(string) string      { return string(n) }
 func (n staticPrivateNet) Status() core.NetStatus { return core.NetStatus{} }
 func (n staticPrivateNet) Close() error           { return nil }
 
-// TestOpenPersonSessionRetriesUnavailable exercises the retry against a real
+// TestBackupOpenPersonSessionRetriesUnavailable exercises the retry against a real
 // WebSocket transport: the first admission ends in retryable unavailable and
 // the second admits the person.
-func TestOpenPersonSessionRetriesUnavailable(t *testing.T) {
+func TestBackupOpenPersonSessionRetriesUnavailable(t *testing.T) {
 	var attempts atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ws, err := wsconn.Upgrade(w, r, wsconn.Options{})
