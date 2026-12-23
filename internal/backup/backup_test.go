@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -369,11 +368,18 @@ var outboxCases = []outboxCase{
 	{typeSheet, func(f *fixture, s string, l, c int64) { f.sheet(s, "st", l, c) }, "flats/x/sheet/sheet.db", "outbox", "st", sheetEntry("'[]'")},
 }
 
-// bump makes the live outbox database reach one more entry, acknowledged, and moves the cursor
-// of flats.db to it: an entry that was created, imported and acknowledged.
-func (c outboxCase) bump(f *fixture, last int64) {
-	f.sql(c.rel, c.entry, `DELETE FROM `+c.table)
-	f.setCursor("x", last)
+// relOf is the outbox database of the flat slug of this content type.
+func (c outboxCase) relOf(slug string) string {
+	return strings.Replace(c.rel, "flats/x/", "flats/"+slug+"/", 1)
+}
+
+// bump makes the live outbox database of x reach one more entry, acknowledged, and moves the
+// cursor of flats.db to it: an entry that was created, imported and acknowledged.
+func (c outboxCase) bump(f *fixture, last int64) { c.bumpOf(f, "x", last) }
+
+func (c outboxCase) bumpOf(f *fixture, slug string, last int64) {
+	f.sql(c.relOf(slug), c.entry, `DELETE FROM `+c.table)
+	f.setCursor(slug, last)
 }
 
 // pend adds an entry to the live outbox database that flats.db has not imported.
@@ -381,115 +387,143 @@ func (c outboxCase) pend(f *fixture) {
 	f.sql(c.rel, c.entry)
 }
 
-// The snapshots of an attempt run together in production. A test that must change the host between
-// two of them runs them one by one: the outbox databases before flats.db, or after it.
-var snapshotOrders = map[string]struct {
-	order func(all []dbEntry) []dbEntry // all ends with flats.db
-	first func(c outboxCase) string     // the snapshot after which the host changes
-}{
-	"outbox first": {func(all []dbEntry) []dbEntry { return all }, func(c outboxCase) string { return c.rel }},
-	"flats.db first": {func(all []dbEntry) []dbEntry {
-		return append([]dbEntry{all[len(all)-1]}, all[:len(all)-1]...)
-	}, func(outboxCase) string { return nameFlatsDB }},
+// outsideTheGroup is a host whose group holds one outbox database, that of the flat a, so that the
+// outbox database of x is snapshotted on its own before the group, by the code that production runs.
+func outsideTheGroup(t *testing.T, tc outboxCase) (*fixture, Options) {
+	t.Helper()
+	f := newFixture(t)
+	tc.add(f, "a", 3, 3)
+	tc.add(f, "x", 4, 4)
+	o := f.options("c1")
+	o.maxGroup = 1
+	return f, o
 }
 
+// An outbox database outside the group that changes after its snapshot fails the first attempt,
+// joins the group, where its read transaction starts under the write lock of flats.db, and fits on
+// the second.
 func TestCoherenceRetriesAndSucceeds(t *testing.T) {
 	t.Parallel()
-	for name, so := range snapshotOrders {
-		for _, tc := range outboxCases {
-			t.Run(name+"/"+tc.typ, func(t *testing.T) {
-				t.Parallel()
-				f := newFixture(t)
-				tc.add(f, "x", 4, 4)
-				o := f.options("c1")
-				o.order = so.order
-				bumped := false
-				o.afterSnapshot = func(rel string) {
-					if rel == so.first(tc) && !bumped { // an entry is created, imported and acknowledged between the two snapshots
-						bumped = true
-						tc.bump(f, 5)
-					}
+	for _, tc := range outboxCases {
+		t.Run(tc.typ, func(t *testing.T) {
+			t.Parallel()
+			f, o := outsideTheGroup(t, tc)
+			bumped := false
+			o.afterSnapshot = func(rel string) {
+				if rel == tc.rel && !bumped { // created, imported and acknowledged before the snapshot of flats.db
+					bumped = true
+					tc.bump(f, 5)
 				}
-				res, err := f.run(o)
-				if err != nil {
-					t.Fatal(err)
+			}
+			flats, pinned := f.path(nameFlatsDB), 0
+			o.group.afterPin = func(rel string) {
+				if rel != tc.rel {
+					return
 				}
-				if res.Attempts != 2 || res.Retries != 1 {
-					t.Errorf("attempts = %d, retries = %d, want 2 and 1", res.Attempts, res.Retries)
+				pinned++
+				if err := tryWriteLock(flats); err == nil || !isBusy(err) {
+					t.Errorf("a write lock of flats.db when the read of %s started: %v, want busy", rel, err)
 				}
-				if got, err := Verify(context.Background(), res.Out); err != nil || len(got.Failures) > 0 {
-					t.Errorf("Verify = %+v, %v", got, err)
-				}
-			})
-		}
+			}
+			res, err := f.run(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Attempts != 2 || res.Retries != 1 {
+				t.Errorf("attempts = %d, retries = %d, want 2 and 1", res.Attempts, res.Retries)
+			}
+			if pinned != 1 {
+				t.Errorf("the read transaction of %s started %d times in the group, want once, in the second attempt", tc.rel, pinned)
+			}
+			if got, err := Verify(context.Background(), res.Out); err != nil || len(got.Failures) > 0 {
+				t.Errorf("Verify = %+v, %v", got, err)
+			}
+		})
 	}
 }
 
+// Two outbox databases that change after every snapshot of theirs take turns in a group of one, and
+// the backup fails after the third attempt, with no fourth.
 func TestCoherenceFailsAfterThreeAttempts(t *testing.T) {
 	t.Parallel()
-	for name, so := range snapshotOrders {
-		for _, tc := range outboxCases {
-			t.Run(name+"/"+tc.typ, func(t *testing.T) {
-				t.Parallel()
-				f := newFixture(t)
-				tc.add(f, "x", 4, 4)
-				o := f.options("c1")
-				o.order = so.order
-				n := int64(4)
-				o.afterSnapshot = func(rel string) {
-					if rel == so.first(tc) { // the flat is written again between the two snapshots of every attempt
-						n++
-						tc.bump(f, n)
+	for _, tc := range outboxCases {
+		t.Run(tc.typ, func(t *testing.T) {
+			t.Parallel()
+			f, o := outsideTheGroup(t, tc)
+			tc.add(f, "y", 4, 4)
+			last := map[string]int64{"x": 4, "y": 4}
+			o.afterSnapshot = func(rel string) {
+				for _, s := range []string{"x", "y"} {
+					if rel == tc.relOf(s) {
+						last[s]++
+						tc.bumpOf(f, s, last[s])
 					}
 				}
-				_, err := f.run(o)
-				var rerun *RerunError
-				if !errors.As(err, &rerun) || !strings.Contains(err.Error(), "run the backup again") {
-					t.Fatalf("err = %v, want a failure to run again", err)
-				}
-				f.nothingLeft()
-			})
-		}
+			}
+			attempts := 0
+			o.group.afterRelease = func() { attempts++ } // once in each attempt, after its group started
+			_, err := f.run(o)
+			var rerun *RerunError
+			if !errors.As(err, &rerun) || !strings.Contains(err.Error(), "does not fit its import cursor in flats.db on 3 attempts") || !strings.Contains(err.Error(), "run the backup again") {
+				t.Fatalf("err = %v, want an incoherent copy on 3 attempts to run again", err)
+			}
+			if attempts != 3 {
+				t.Errorf("the group started in %d attempts, want 3", attempts)
+			}
+			f.nothingLeft()
+		})
 	}
 }
 
-// An entry that the host creates or imports in a way that keeps the invariant of rule 16 does not
-// make a copy incoherent.
+// An entry that the host only creates, or imports and does not acknowledge, after the snapshot of
+// its outbox database keeps the invariant of rule 16 and takes one attempt. The created entry 6 is
+// in neither copy; the imported entry 5 is in the copy of the outbox and at the cursor of the copy
+// of flats.db. Entry 5 is created and not imported when the outbox database is snapshotted.
 func TestCoherenceAcceptsWhatARunningHostCanProduce(t *testing.T) {
 	t.Parallel()
 	for _, tc := range outboxCases {
-		t.Run("an entry is imported after the snapshot of the database/"+tc.typ, func(t *testing.T) {
-			t.Parallel()
-			f := newFixture(t)
-			tc.add(f, "x", 5, 4) // entry 5 is pending
-			o := f.options("c1")
-			o.order = snapshotOrders["outbox first"].order
-			o.afterSnapshot = func(rel string) {
-				if rel == tc.rel {
-					f.setCursor("x", 5) // flats.db imports entry 5 before its snapshot: the entry is still in the outbox copy
+		for name, c := range map[string]struct {
+			change               func(f *fixture)
+			liveLast, copyCursor int64
+		}{
+			"an entry is only created":                  {func(f *fixture) { tc.pend(f) }, 6, 4},
+			"an entry is imported and not acknowledged": {func(f *fixture) { f.setCursor("x", 5) }, 5, 5},
+		} {
+			t.Run(name+"/"+tc.typ, func(t *testing.T) {
+				t.Parallel()
+				f := newFixture(t)
+				tc.add(f, "a", 3, 3)
+				tc.add(f, "x", 5, 4)
+				o := f.options("c1")
+				o.maxGroup = 1
+				o.afterSnapshot = func(rel string) {
+					if rel == tc.rel { // after the snapshot of the outbox database and before that of flats.db
+						c.change(f)
+					}
 				}
-			}
-			res, err := f.run(o)
-			if err != nil || res.Attempts != 1 {
-				t.Fatalf("Run = %+v, %v; want one attempt", res, err)
-			}
-		})
-		t.Run("an entry is created after the snapshot of flats.db/"+tc.typ, func(t *testing.T) {
-			t.Parallel()
-			f := newFixture(t)
-			tc.add(f, "x", 5, 4)
-			o := f.options("c1")
-			o.order = snapshotOrders["flats.db first"].order
-			o.afterSnapshot = func(rel string) {
-				if rel == nameFlatsDB {
-					tc.pend(f) // entry 6 is not imported: the outbox copy keeps it, and the cursor stays below it
+				res, err := f.run(o)
+				if err != nil || res.Attempts != 1 {
+					t.Fatalf("Run = %+v, %v; want one attempt", res, err)
 				}
-			}
-			res, err := f.run(o)
-			if err != nil || res.Attempts != 1 {
-				t.Fatalf("Run = %+v, %v; want one attempt", res, err)
-			}
-		})
+				ctx := context.Background()
+				live, err := readOutbox(ctx, f.path(tc.rel), tc.typ)
+				if err != nil || live.last != c.liveLast {
+					t.Errorf("the live outbox reaches %d, %v; want %d", live.last, err, c.liveLast)
+				}
+				copied, err := readOutbox(ctx, filepath.Join(res.Out, "data", filepath.FromSlash(tc.rel)), tc.typ)
+				if err != nil || copied.last != 5 {
+					t.Errorf("the outbox of the copy reaches %d, %v; want 5", copied.last, err)
+				}
+				cursors, err := readCursors(ctx, filepath.Join(res.Out, "data", nameFlatsDB))
+				if err != nil {
+					t.Fatal(err)
+				}
+				i := slices.IndexFunc(cursors, func(cur cursor) bool { return cur.flat == "x" })
+				if i < 0 || cursors[i].seq != c.copyCursor {
+					t.Errorf("the cursors of the copy are %+v; want x at %d", cursors, c.copyCursor)
+				}
+			})
+		}
 	}
 }
 
@@ -526,47 +560,68 @@ func TestIncoherentCursors(t *testing.T) {
 	}
 }
 
-// A group of snapshots starts together, however many members leave before they start.
-func TestBarrierOpensWhenAMemberLeavesEarly(t *testing.T) {
-	t.Parallel()
-	b := newBarrier(3)
-	var wg sync.WaitGroup
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			_, gate := b.member()
-			gate()
-		}()
-	}
-	arrive, _ := b.member()
-	arrive()
-	arrive() // a member counts once
-	done := make(chan struct{})
-	go func() { wg.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the members still wait for a member that left")
-	}
-}
-
-// One damaged database stops the whole group of snapshots and leaves nothing behind.
+// One damaged database stops the whole group of snapshots and leaves nothing behind. A file that is no
+// database fails when the group opens it, before the lock; a damaged table page fails the snapshot, which
+// reads every row (rule 15).
 func TestRunFailsOnADamagedOutboxDatabase(t *testing.T) {
 	t.Parallel()
 	for _, rel := range []string{"flats/b/board/" + nameBoardDB, "flats/h/sheet/" + nameSheetDB} {
-		t.Run(rel, func(t *testing.T) {
+		t.Run("not a database/"+rel, func(t *testing.T) {
 			t.Parallel()
 			f := populated(t)
 			if err := os.WriteFile(filepath.Join(f.data, filepath.FromSlash(rel)), []byte(strings.Repeat("not a database ", 100)), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			_, err := f.run(f.options("c1"))
+			o := f.options("c1")
+			locked := false
+			o.group.afterLock = func() { locked = true }
+			_, err := f.run(o)
 			if err == nil || !strings.Contains(err.Error(), "snapshot "+rel) {
 				t.Fatalf("err = %v, want a failure that names the database", err)
 			}
+			if locked {
+				t.Errorf("the group took the write lock of flats.db before it failed: %v", err)
+			}
 			f.nothingLeft()
 		})
+		t.Run("a damaged table page/"+rel, func(t *testing.T) {
+			t.Parallel()
+			f := populated(t)
+			path := filepath.Join(f.data, filepath.FromSlash(rel))
+			f.sql(rel, `CREATE TABLE filler(b BLOB)`, `INSERT INTO filler SELECT randomblob(1000) FROM (WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 40) SELECT i FROM n)`)
+			damageLastPage(t, path)
+			o := f.options("c1")
+			locked := false
+			o.group.afterLock = func() { locked = true }
+			_, err := f.run(o)
+			if err == nil || !strings.Contains(err.Error(), "snapshot "+rel) {
+				t.Fatalf("err = %v, want a failure that names the database", err)
+			}
+			if !locked {
+				t.Error("the backup failed before the group took the lock; the damage must show at the snapshot")
+			}
+			f.nothingLeft()
+		})
+	}
+}
+
+// damageLastPage overwrites the last page of the database at path, a leaf of the table that was
+// filled last, with bytes that are no page.
+func damageLastPage(t *testing.T, path string) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const pageSize = 4096
+	if len(b) < 4*pageSize || len(b)%pageSize != 0 {
+		t.Fatalf("%s has %d bytes, want several pages of %d", path, len(b), pageSize)
+	}
+	for i := len(b) - pageSize; i < len(b); i++ {
+		b[i] = 0xa5
+	}
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -948,8 +1003,9 @@ func TestASnapshotThatIsBusy(t *testing.T) {
 				<-done
 			}
 			if !tc.retries {
-				if err == nil || !strings.Contains(err.Error(), "snapshot flats/s/data/db.sqlite") {
-					t.Fatalf("err = %v, want a failure that names the database", err)
+				var rerun *RerunError
+				if !errors.As(err, &rerun) || !strings.Contains(err.Error(), "snapshot flats/s/data/db.sqlite") || !strings.HasSuffix(err.Error(), "run the backup again") {
+					t.Fatalf("err = %v, want a failure to run again that names the database", err)
 				}
 				f.nothingLeft()
 				return

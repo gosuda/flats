@@ -8,11 +8,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	_ "modernc.org/sqlite" // pure-Go SQLite driver
@@ -21,16 +19,25 @@ import (
 )
 
 // snapshotDB copies the database rel as a snapshot made with VACUUM INTO from a
-// read-only connection (rule 4). It tries again, up to maxTries, when the
-// snapshot cannot start within the busy timeout. A database that is gone is
-// treated by rule 8. It does no more than the snapshot: the moment of a snapshot
-// is when its read transaction starts, and the coherence of rule 16 depends on
-// snapshots that start close together, so the sync and the hash of a snapshot
-// wait for sealDatabases. gate is nil, or a function that snapshotDB calls when
-// it is ready to start and that returns when every snapshot of the group is.
-func (c *copier) snapshotDB(rel, kind string, gate func()) error {
+// read-only connection (rule 4), under the tries of rules 4 and 8. It does no
+// more than the snapshot: the sync and the hash of a snapshot wait for
+// sealDatabases.
+func (c *copier) snapshotDB(rel, kind string) error {
 	src, dst := c.src(rel), c.dst(rel)
-	mp := manifestPath(rel)
+	return c.tries(rel, kind, func() error {
+		if err := vacuumInto(c.ctx, src, readOnly(c.busy), dst); err != nil {
+			return err
+		}
+		return c.recordSnapshot(rel, kind, dst)
+	})
+}
+
+// tries runs op on the database rel until it succeeds. When the file is gone it
+// waits and looks again, and when op finds the database busy it runs op again,
+// up to maxTries times each (rules 4 and 8). A preview that is gone is skipped
+// instead, and op is not run again.
+func (c *copier) tries(rel, kind string, op func() error) error {
+	src := c.src(rel)
 	gone, busy := 0, 0
 	for {
 		if err := c.ctx.Err(); err != nil {
@@ -47,38 +54,62 @@ func (c *copier) snapshotDB(rel, kind string, gate func()) error {
 			time.Sleep(vanishPause)
 			continue
 		}
-		err := vacuumInto(c.ctx, src, dst, kind, c.busy, gate)
-		var refusal string
-		if err == nil && kind == KindSheet {
-			refusal, err = sheetRefusal(c.ctx, dst)
-		}
+		err := op()
 		switch {
 		case err == nil:
-			c.mu.Lock()
-			c.dbs[mp] = kind
-			if refusal != "" {
-				c.refused[mp] = refusal
-			} else {
-				delete(c.refused, mp)
-			}
-			delete(c.files, mp) // sealDatabases hashes the snapshot once the last one is made
-			if c.afterSnap != nil {
-				c.afterSnap(rel)
-			}
-			c.mu.Unlock()
 			return nil
 		case isBusy(err) && busy+1 < maxTries:
 			busy++
-			c.mu.Lock()
-			c.retries++
-			c.mu.Unlock()
+			c.addRetry()
 		case kind == KindPreview && !fileExists(src):
 			c.skipLocked(rel, "gone while it was copied")
 			return nil
 		default:
-			return fmt.Errorf("snapshot %s: %w", rel, err)
+			return snapshotError(rel, err)
 		}
 	}
+}
+
+// snapshotError is the failure of the snapshot of rel. A database that stays
+// busy is a failure that a second run can clear (rule 30).
+func snapshotError(rel string, err error) error {
+	err = fmt.Errorf("snapshot %s: %w", rel, err)
+	if isBusy(err) {
+		return &RerunError{err}
+	}
+	return err
+}
+
+// recordSnapshot runs the sheet check on the snapshot dst of a sheet.db, then
+// records the snapshot of rel for the manifest.
+func (c *copier) recordSnapshot(rel, kind, dst string) error {
+	var refusal string
+	if kind == KindSheet {
+		var err error
+		if refusal, err = sheetRefusal(c.ctx, dst); err != nil {
+			return err
+		}
+	}
+	mp := manifestPath(rel)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.dbs[mp] = kind
+	if refusal != "" {
+		c.refused[mp] = refusal
+	} else {
+		delete(c.refused, mp)
+	}
+	delete(c.files, mp) // sealDatabases hashes the snapshot once the last one is made
+	if c.afterSnap != nil {
+		c.afterSnap(rel)
+	}
+	return nil
+}
+
+func (c *copier) addRetry() {
+	c.mu.Lock()
+	c.retries++
+	c.mu.Unlock()
 }
 
 func fileExists(p string) bool {
@@ -113,41 +144,49 @@ func sheetRefusal(ctx context.Context, path string) (string, error) {
 }
 
 // vacuumInto writes a snapshot of the database src to the new file dst, which it
-// creates with mode 0600 first: VACUUM INTO accepts an empty file. It opens the
-// connection first, with the busy timeout, and calls gate, when there is one, just before the statement.
-func vacuumInto(ctx context.Context, src, dst, kind string, busy time.Duration, gate func()) error {
+// creates with mode 0600 first: VACUUM INTO accepts an empty file. query holds
+// the parameters of the connection to src (readOnly, or immutable for the copy
+// of a member of the group of rule 15).
+func vacuumInto(ctx context.Context, src, query, dst string) error {
 	// It does not register the collation of a notebook database: Run does that before it starts a goroutine,
 	// because the driver's table of collations is not safe against a registration that overlaps an open.
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+	if err := createEmpty(dst); err != nil {
 		return err
 	}
-	if err := os.Remove(dst); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	f.Close()
-	db, err := sql.Open("sqlite", sqliteuri.File(src)+"?mode=ro&_pragma=busy_timeout("+strconv.FormatInt(busy.Milliseconds(), 10)+")")
+	db, err := sql.Open("sqlite", sqliteuri.File(src)+query)
 	if err != nil {
 		os.Remove(dst)
 		return err
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
-	if gate != nil {
-		if err := db.PingContext(ctx); err != nil {
-			os.Remove(dst)
-			return err
-		}
-		gate()
-	}
 	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, dst); err != nil {
 		os.Remove(dst)
 		return err
 	}
 	return nil
+}
+
+// readOnly is the query of a read-only connection that waits up to busy for a
+// lock.
+func readOnly(busy time.Duration) string {
+	return "?mode=ro&_pragma=busy_timeout(" + strconv.FormatInt(busy.Milliseconds(), 10) + ")"
+}
+
+// createEmpty replaces the file at p by an empty one of mode 0600, creating its
+// folder.
+func createEmpty(p string) error {
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 // sealDatabases makes every snapshot durable and records its size and hash. It
@@ -178,71 +217,6 @@ func (c *copier) sealDatabases() error {
 		}
 		f.Path = mp
 		c.files[mp] = f
-	}
-	return nil
-}
-
-// barrier lets a group of goroutines start together: each member arrives, and
-// all of them go on when the last has arrived.
-type barrier struct {
-	mu   sync.Mutex
-	left int
-	open chan struct{}
-}
-
-func newBarrier(n int) *barrier { return &barrier{left: n, open: make(chan struct{})} }
-
-// member returns the arrive function of one member, which counts once however
-// often it runs, and the gate that the member passes when it is ready.
-func (b *barrier) member() (arrive func(), gate func()) {
-	var once sync.Once
-	arrive = func() {
-		once.Do(func() {
-			b.mu.Lock()
-			defer b.mu.Unlock()
-			if b.left--; b.left == 0 {
-				close(b.open)
-			}
-		})
-	}
-	return arrive, func() {
-		arrive()
-		<-b.open
-	}
-}
-
-// snapshotTogether snapshots flats.db and the databases in items at the same
-// time (rule 15): each one opens its connection first, then all of them start
-// their snapshot together. A member that fails before its start still counts, so
-// the others do not wait for it. It returns the first error in the order of the
-// snapshots. A test can set c.order to take them one by one in a chosen order.
-func (c *copier) snapshotTogether(items []dbEntry) error {
-	all := append(slices.Clone(items), dbEntry{nameFlatsDB, KindFlats})
-	if c.order != nil {
-		for _, d := range c.order(all) {
-			if err := c.snapshotDB(d.rel, d.kind, nil); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	b := newBarrier(len(all))
-	errs := make([]error, len(all))
-	var wg sync.WaitGroup
-	for i, d := range all {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			arrive, gate := b.member()
-			defer arrive()
-			errs[i] = c.snapshotDB(d.rel, d.kind, gate)
-		}()
-	}
-	wg.Wait()
-	for _, err := range errs {
-		if err != nil {
-			return err
-		}
 	}
 	return nil
 }

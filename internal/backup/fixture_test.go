@@ -275,10 +275,15 @@ func (f *fixture) head(slug, hash string) {
 	f.sql(nameFlatsDB, `INSERT INTO content_head(flat, path, hash, size, gen) VALUES('`+slug+`', 'a', '`+hash+`', 1, 0)`)
 }
 
+// options are the options of a backup of the fixture into f.out/name. The clock
+// of the hold of rule 15 stands still, so no try ends on the bound because a
+// loaded machine or the work of a hook inside the hold took a second. A test of
+// the bound moves a clock of its own.
 func (f *fixture) options(name string) Options {
 	return Options{
 		DataDir: f.data, ConfigPath: filepath.Join(f.data, nameConfig),
 		Out: filepath.Join(f.out, name), FlatsVersion: "vtest",
+		group: groupHooks{now: (&fakeClock{}).now},
 	}
 }
 
