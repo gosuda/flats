@@ -725,7 +725,7 @@ func TestBackupOpenPersonSessionRetriesUnavailable(t *testing.T) {
 		}
 		_ = ws.Send(`{"type":"tab_head","rows":[[1,1]],"cols":[[1,1]]}`)
 		_ = ws.Send(`{"type":"tab_done"}`)
-		<-ws.Done()
+		_, _ = ws.ReadMessage(64 << 20) // ends when the person closes the connection
 	}))
 	defer srv.Close()
 	h := &Host{Private: staticPrivateNet(srv.URL)}
@@ -774,12 +774,12 @@ func (p *personSession) set(n int64) error {
 		p.n, p.seq, p.tab, p.rows+uint64(row-1), p.cols+uint64(col-1), text, row-1, col-1)); err != nil {
 		return err
 	}
-	ack, err := p.next("ack", "fatal")
+	ack, err := p.next("ack")
 	if err != nil {
 		return err
 	}
 	results, _ := ack["results"].([]any)
-	if ack["type"] != "ack" || ack["n"] != fmt.Sprint(p.n) || len(results) != 1 || results[0].(map[string]any)["status"] != "applied" {
+	if ack["n"] != fmt.Sprint(p.n) || len(results) != 1 || results[0].(map[string]any)["status"] != "applied" {
 		return fmt.Errorf("the action %d was answered with %v", n, ack)
 	}
 	p.seq, _ = ack["seq"].(string)

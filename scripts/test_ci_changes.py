@@ -350,8 +350,14 @@ class WindowsPackageTests(unittest.TestCase):
         # docs/spec/host-backup.md requires the whole package on Windows.
         self.assertIn("run: go test -v -count=1 ./internal/backup\n", job)
         commands = self._windows_run_commands(job)
+        # The tests of flats backup with a configured key are in another file.
+        configured_key = {
+            "TestBackupCommandWithAConfiguredKey",
+            "TestBackupCommandRefusesASecondKeyAndSkipsAnUnreadableOne",
+        }
+        self.assertEqual(configured_key - self._test_functions("app/secretkeypath_cmd_test.go"), set())
         required = {
-            "app": self._test_functions("app/backupcmd_test.go"),
+            "app": self._test_functions("app/backupcmd_test.go") | configured_key,
             "cli": self._test_functions("cli/backup_test.go"),
             "store": self._test_functions("store/txlock_test.go"),
         }
@@ -362,10 +368,8 @@ class WindowsPackageTests(unittest.TestCase):
                 with self.subTest(package=package, test=name):
                     # go test -run searches each name unanchored, as re.search does.
                     self.assertIsNotNone(re.search(commands[package], name))
-        # The job selects tests by name in the large app package.
-        for name in self._test_functions("app/*_test.go"):
-            if re.search(commands["app"], name):
-                self.assertTrue(name.startswith("TestBackup"), name)
+        # The app package is large, so the job selects its tests by this prefix.
+        self.assertEqual(commands["app"], "^TestBackup")
 
     def test_windows_runs_the_websocket_close_regressions(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
