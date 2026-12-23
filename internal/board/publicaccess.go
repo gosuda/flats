@@ -50,7 +50,7 @@ const (
 
 // publicLimits are the guest limits of one board (TECH public edit 3.1, 4).
 // The buckets use the wall clock; the numbers are fields so tests can
-// lower them.
+// lower them, and a test can drive a bucket's clock.
 type publicLimits struct {
 	guestSockets  int     // simultaneous guest sockets
 	guestSessions int     // guest session rows kept
@@ -70,6 +70,7 @@ type publicLimits struct {
 	deletedMax   int64 // rows guests deleted
 	roomShare    int   // percent of the disk quota, elements and assets guests may fill
 	presRate     float64
+	batchRate    float64 // one guest's batches a second, burst 20
 }
 
 func newPublicLimits() publicLimits {
@@ -80,24 +81,26 @@ func newPublicLimits() publicLimits {
 		frameMax: 64 << 10, opsMax: 100, chargeMax: 512 << 20,
 		createdMax: 5000, createdTotal: 50000, groupsMax: 2000,
 		receiptsMax: 4 << 20, undoMax: 8 << 20, deletedMax: 4 << 20,
-		roomShare: 90, presRate: 10,
+		roomShare: 90, presRate: 10, batchRate: 10,
 	}
 }
 
-// bucket is a token bucket shared by goroutines, on the wall clock.
+// bucket is a token bucket shared by goroutines. now is time.Now unless a
+// test drives it.
 type bucket struct {
 	mu          sync.Mutex
 	rate, burst float64
 	tokens      float64
 	last        time.Time
+	now         func() time.Time
 }
 
 func newBucket(perSecond, burst float64) *bucket {
-	return &bucket{rate: perSecond, burst: burst, tokens: burst}
+	return &bucket{rate: perSecond, burst: burst, tokens: burst, now: time.Now}
 }
 
 func (b *bucket) refill() {
-	now := time.Now()
+	now := b.now()
 	if !b.last.IsZero() {
 		b.tokens = min(b.burst, b.tokens+now.Sub(b.last).Seconds()*b.rate)
 	}
@@ -173,7 +176,7 @@ func (in *Instance) guestWelcome(r *http.Request, c *conn, h helloMsg) error {
 	c.guest, c.chargeGuest = true, true
 	c.mu.Unlock()
 	c.name, c.label = name, name
-	c.batches = rate{perSec: 10, burst: 20}
+	c.batches = rate{perSec: in.pub.batchRate, burst: 20}
 	c.pres = rate{perSec: in.pub.presRate, burst: in.pub.presRate}
 	if !in.publicStarts.wait(r.Context(), publicWait) {
 		c.close(1013, "busy; try again")

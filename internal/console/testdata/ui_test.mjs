@@ -641,6 +641,71 @@ const wikiCalls = calls.slice(wikiCallsFrom).map((c) => c.key).filter((k) => k.i
 assert.ok(wikiCalls.includes('GET /console/api/flats/wiki/revision-quota'), wikiCalls.join(', '));
 assert.deepEqual(wikiCalls.filter((k) => /\/flats\/wiki\/(versions|previews|deployments|version-quota|env|secrets|network|snapshots|database|public-edit)/.test(k)), [],
   'a notebook requests no versions, previews, database, server or guest-edit settings');
+// A sheet is a Revision-model flat with its own label and icon (not the
+// board's or the notebook's), an open link, Overview, revision quotas and no
+// versions, previews, Database or server settings. Its pages request none of
+// them.
+const ledger = { ...notes, type: 'sheet', slug: 'ledger', name: 'Ledger', private_url: 'https://ledger.tail.ts.net' };
+routes['GET /console/api/flats/ledger'] = ledger;
+routes['GET /console/api/flats/ledger/revision-quota'] = { revision_quota: 30, pin_quota: null, default_revision_quota: 100, default_pin_quota: 20, pins: 3 };
+const ledgerCallsFrom = calls.length;
+routes['GET /console/api/flats'] = { flats: [ledger] };
+const sheetList = new Element('main');
+const stopSheetList = list.mount(sheetList, [], ctx);
+await tick();
+const sheetRow = all(sheetList, (e) => e.tagName === 'LI' && e.className === 'flat')[0];
+assert.deepEqual(typeLabel(sheetRow), [['img', 'Sheet', 'Sheet', '0']]);
+const sheetIcon = all(sheetRow, (e) => e.className.startsWith('type-icon'))[0];
+assert.ok(sheetIcon.className.includes('type-sheet'), sheetIcon.className);
+const sheetGlyph = all(sheetIcon, (e) => e.tagName === 'PATH')[0]?.getAttribute('d');
+assert.ok(sheetGlyph && sheetGlyph !== 'M3 4h18v16H3zM6 7h5v5H6zM13 16l5-5M15 11h3v3' && sheetGlyph !== notebookGlyph, 'a sheet has its own glyph');
+assert.ok(sheetRow.textContent.includes('Running') && !sheetRow.textContent.includes('Live v'), 'a sheet row shows no version: ' + sheetRow.textContent);
+assert.equal(startsWith(sheetRow, 'Save as').length + startsWith(sheetRow, 'Publish').length, 0);
+assert.equal(all(sheetRow, (e) => (e.getAttribute('class') || '').includes('open-private')).length, 1, 'a running sheet links to itself');
+assert.equal(byText(sheetRow, 'Overview').length, 1);
+for (const label of ['Deployments', 'Database']) assert.equal(byText(sheetRow, label).length, 0, `a sheet row offers ${label}`);
+stopSheetList();
+routes['GET /console/api/flats'] = { flats: [{ ...ledger, running: false }] };
+const stoppedSheetList = new Element('main');
+const stopStoppedSheetList = list.mount(stoppedSheetList, [], ctx);
+await tick();
+assert.ok(all(stoppedSheetList, (e) => e.tagName === 'LI' && e.className === 'flat')[0].textContent.includes('Not running'));
+stopStoppedSheetList();
+routes['GET /console/api/flats'] = listedFlats;
+const sheetMain = new Element('main');
+const stopSheet = flat.mount(sheetMain, ['ledger'], ctx);
+await tick();
+assert.deepEqual(typeLabel(sheetMain), [['img', 'Sheet', 'Sheet', '0']]);
+assert.deepEqual(tabLinks(sheetMain).map((a) => a.textContent), ['Overview', 'Analytics', 'Settings']);
+for (const id of ['versions', 'previews']) {
+  assert.equal(all(sheetMain, (e) => e.getAttribute('id') === id).length, 0, `sheet page shows ${id}`);
+}
+for (const id of ['status', 'logs']) {
+  assert.equal(all(sheetMain, (e) => e.tagName === 'SECTION' && e.getAttribute('id') === id).length, 1, `sheet page lacks ${id}`);
+}
+assert.equal(all(sheetMain, (e) => e.tagName === 'DT' && e.textContent === 'Sheet').length, 1, 'sheet status names the type');
+assert.ok(sheetMain.textContent.includes('Running') && !sheetMain.textContent.includes('Not published'));
+for (const prefix of ['Save as', 'Publish', 'Roll back', 'Redeploy']) {
+  assert.equal(startsWith(sheetMain, prefix).length, 0, `sheet page offers ${prefix}`);
+}
+stopSheet();
+const sheetSettings = new Element('main');
+const stopSheetSettings = flat.mountSettings(sheetSettings, ['ledger'], ctx);
+await tick();
+for (const id of ['env', 'secrets', 'network', 'version-history']) {
+  assert.equal(all(sheetSettings, (e) => e.getAttribute('id') === id).length, 0, `sheet settings show ${id}`);
+}
+assert.equal(all(sheetSettings, (e) => e.getAttribute('id') === 'revisions').length, 1, 'sheet settings lack revision quotas');
+assert.equal(all(sheetSettings, (e) => e.getAttribute('id') === 'rev-quota')[0].value, '30');
+assert.ok(sheetSettings.textContent.includes('People and agents manage revisions on the sheet itself'));
+assert.ok(sheetSettings.textContent.includes('3 in use'));
+assert.ok(sheetSettings.textContent.includes('Who can view your site'), 'a sheet has no guest-edit wording');
+assert.equal(all(sheetSettings, (e) => e.getAttribute('id') === 'delete').length, 1);
+stopSheetSettings();
+const ledgerCalls = calls.slice(ledgerCallsFrom).map((c) => c.key).filter((k) => k.includes('/flats/ledger'));
+assert.ok(ledgerCalls.includes('GET /console/api/flats/ledger/revision-quota'), ledgerCalls.join(', '));
+assert.deepEqual(ledgerCalls.filter((k) => /\/flats\/ledger\/(versions|previews|deployments|version-quota|env|secrets|network|snapshots|database|public-edit)/.test(k)), [],
+  'a sheet requests no versions, previews, database, server or guest-edit settings');
 // The Settings tab holds every setting once, and still offers the redeploy
 // that applies environment changes.
 const management = new Element('main');
@@ -854,9 +919,10 @@ assert.ok(!publicConfirm.textContent.includes(PUBLIC), 'the confirm must not cla
 publicConfirm.close('cancel');
 await tick();
 quietShare.close();
-// Designs and boards run without published versions (live_version 0), so
-// widening them reaches the confirm; a versioned flat still publishes first.
-for (const type of ['design', 'board', 'notebook']) {
+// Designs, boards, notebooks and sheets run without published versions
+// (live_version 0), so widening them reaches the confirm; a versioned flat
+// still publishes first.
+for (const type of ['design', 'board', 'notebook', 'sheet']) {
   const live = { ...quiet, type, slug: 'live-' + type, name: 'Live ' + type, running: true, live_version: 0, versions: 0, draft: null, providers: ['portal'] };
   const widened = versionActions.setVisibility(live, 'public');
   await tick();
@@ -913,7 +979,7 @@ globalThis.location = { origin: 'http://127.0.0.1:7878' };
 const settingsPage = await import('./settings.js');
 const byId = (root, id) => all(root, (e) => e.getAttribute('id') === id)[0];
 const SETTINGS = { upload_max_bytes: '20971520', version_quota: '20', disk_quota_bytes: '32212254720', preview_ttl_seconds: '86400',
-  rate_limit_rps: '50', redirect_days: '7', events_keep: '5000', portal_relays: 'https://relay.example.com', portal_discovery: 'true', portal_max_relays: '3', portal_hide: 'false' };
+  rate_limit_rps: '50', redirect_days: '7', events_keep: '5000', portal_relays: 'https://relay.example.com', portal_discovery: 'true', portal_max_relays: '3', portal_name_suffix: 'false', portal_hide: 'false' };
 const CONFIG = {
   mode: 'config', schema_version: 5, etag: 'etag-1', changed_on_disk: false,
   host: { console_addr: '127.0.0.1:7878', local_addr: '127.0.0.1:7879', server_runtime: true },
@@ -922,13 +988,21 @@ const CONFIG = {
   credentials: { operator_file: true, tailscale_authkey_file: false },
   keys: { upload_max_bytes: 'system.upload_max_bytes', version_quota: 'system.version_quota', disk_quota_bytes: 'system.disk_quota_bytes',
     preview_ttl_seconds: 'system.preview_ttl_seconds', rate_limit_rps: 'system.rate_limit_rps', redirect_days: 'system.redirect_days',
-    events_keep: 'system.events_keep', portal_relays: 'portal.relays', portal_discovery: 'portal.discovery', portal_max_relays: 'portal.max_active_relays', portal_hide: 'portal.hide' },
+    events_keep: 'system.events_keep', portal_relays: 'portal.relays', portal_discovery: 'portal.discovery', portal_max_relays: 'portal.max_active_relays', portal_name_suffix: 'portal.name_suffix', portal_hide: 'portal.hide' },
   sources: { 'host.console_addr': 'flag', 'host.local_addr': 'default', 'tailscale.console_hosts': 'default', 'host.server_runtime': 'default',
     'network.permitted': 'file', 'network.private_backend': 'default', 'credentials.operator_file': 'file', 'credentials.tailscale_authkey_file': 'default',
     'system.version_quota': 'file', 'system.events_keep': 'default', 'portal.relays': 'file' },
   pinned: { portal_relays: "the service's --relays flag" },
 };
-const settingsRoute = (config) => ({ settings: SETTINGS, defaults: SETTINGS, apply_on_restart: ['portal_relays'], config });
+const settingsRoute = (config, extra = {}) => ({
+  settings: SETTINGS,
+  defaults: SETTINGS,
+  apply_on_restart: ['portal_relays', 'portal_discovery', 'portal_max_relays', 'portal_name_suffix'],
+  pending_restart: [],
+  apply_on_provider_start: [],
+  config,
+  ...extra,
+});
 routes['GET /console/api/settings'] = settingsRoute(CONFIG);
 const provider = (id, scope, enabled, flats = []) => ({ id, scope, enabled, configured: enabled, flats });
 const PROVIDERS = { providers: [provider('local', 'private', true), provider('tailscale', 'private', false),
@@ -1730,11 +1804,15 @@ routes['GET /console/api/settings'] = settingsRoute(CONFIG);
 
 // The Portal settings save with the Portal page's save bar.
 routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {} });
-routes['PUT /console/api/settings'] = { settings: SETTINGS, applied: [], restart_required: ['portal_max_relays'], etag: 'etag-3' };
+routes['PUT /console/api/settings'] = { settings: SETTINGS, applied: [], restart_required: ['portal_max_relays'], pending_restart: ['portal_max_relays'], apply_on_provider_start: [], etag: 'etag-3' };
 page = await mountSettings(['networks', 'portal']);
 const portalForm = byId(page, 'portal-form');
 assert.ok(portalForm, 'the Portal page holds the Portal settings');
-assert.ok(byId(page, 'row-portal_max_relays').textContent.includes('Applies after restart'), 'a restart-only setting is tagged');
+const maxRelaysRow = byId(page, 'row-portal_max_relays');
+assert.ok(maxRelaysRow.textContent.includes('Changes apply after restart'), 'a restart-only setting keeps its static role tag');
+assert.equal(all(maxRelaysRow, (e) => e.className === 'tag').length, 1, 'static role uses the neutral tag without warning styling');
+assert.equal(all(maxRelaysRow, (e) => e.className.includes('pill-busy')).length, 0, 'clean load shows no pending-restart pill');
+assert.equal(byId(page, 'pending-restart-notice'), undefined, 'clean load shows no pending-restart banner');
 byId(page, 'set-portal_max_relays').value = '5';
 putCount = puts().length;
 portalForm.dispatch('submit');
@@ -1762,7 +1840,8 @@ assert.equal(authBox.checked, false);
 assert.ok(byId(page, 'set-portal_require_auth-help').textContent.includes('Portal serves a flat only when the flat has sign-in'));
 assert.ok(byId(page, 'set-portal_require_auth-help').textContent.includes('Other public providers are not covered'));
 assert.ok(byId(page, 'row-portal_require_auth').textContent.includes('Applies at once'));
-assert.ok(!byId(page, 'row-portal_require_auth').textContent.includes('Applies after restart'));
+assert.ok(!byId(page, 'row-portal_require_auth').textContent.includes('Changes apply after restart'));
+assert.ok(!byId(page, 'row-portal_require_auth').textContent.includes('Pending restart'));
 authBox.checked = true;
 byId(page, 'portal-form').dispatch('change');
 assert.ok(savebarOf(page).textContent.includes('Serve flats on Portal only with sign-in: Off → On'));
@@ -1774,13 +1853,13 @@ assert.deepEqual(JSON.parse(puts().at(-1).body), { portal_require_auth: 'true' }
 
 // portal.name_suffix is a switch of the same page, after Active relays, that applies after a restart
 // (docs/spec/portal-name-suffix.md, rules 21 and 22).
-routes['PUT /console/api/settings'] = { settings: SETTINGS, applied: [], restart_required: ['portal_name_suffix'], etag: 'etag-4' };
+routes['PUT /console/api/settings'] = { settings: SETTINGS, applied: [], restart_required: ['portal_name_suffix'], pending_restart: ['portal_name_suffix'], apply_on_provider_start: [], etag: 'etag-4' };
 page = await mountSettings(['networks', 'portal']);
 const suffixBox = byId(page, 'set-portal_name_suffix');
 assert.equal(suffixBox.getAttribute('role'), 'switch');
 assert.equal(suffixBox.checked, false);
 assert.ok(byId(page, 'row-portal_name_suffix').textContent.includes('Add a random suffix to Portal names'));
-assert.ok(byId(page, 'row-portal_name_suffix').textContent.includes('Applies after restart'), 'the name suffix is tagged as restart-only');
+assert.ok(byId(page, 'row-portal_name_suffix').textContent.includes('Changes apply after restart'), 'the name suffix is tagged as restart-only');
 assert.equal(byId(page, 'set-portal_name_suffix-help').textContent,
   'Registers each flat on Portal as its name plus 8 random characters, so the address is hard to guess and rarely taken. It is not access control. A change moves the Portal address of every flat.');
 const portalText = byId(page, 'portal-form').textContent;
@@ -1796,6 +1875,147 @@ byId(page, 'portal-form').dispatch('submit');
 await tick();
 assert.equal(puts().length, putCount + 1);
 assert.deepEqual(JSON.parse(puts().at(-1).body), { portal_name_suffix: 'true' });
+
+// Pending restart state renders a live warning pill beside the neutral role tag
+// and a persistent top notice across Settings pages.
+routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {} }, { pending_restart: ['portal_max_relays'] });
+page = await mountSettings(['networks', 'portal']);
+const pendingRow = byId(page, 'row-portal_max_relays');
+assert.ok(all(pendingRow, (e) => e.className === 'pill pill-busy' && e.textContent === 'Pending restart').length === 1, 'pending row shows live warning pill');
+assert.ok(all(pendingRow, (e) => e.className === 'tag' && e.textContent === 'Changes apply after restart').length === 1, 'pending row keeps its neutral role tag');
+const cleanRow = byId(page, 'row-portal_relays');
+assert.equal(all(cleanRow, (e) => e.className.includes('pill-busy')).length, 0, 'unaffected restart row has no warning pill');
+assert.ok(all(cleanRow, (e) => e.className === 'tag' && e.textContent === 'Changes apply after restart').length === 1);
+let pendingNotice = byId(page, 'pending-restart-notice');
+assert.ok(pendingNotice && pendingNotice.textContent.includes('Settings pending restart') && pendingNotice.textContent.includes('Saved changes to Active relays apply after Flats restarts.'));
+for (const section of [['networks'], ['console'], ['limits']]) {
+  const sp = await mountSettings(section);
+  const sn = byId(sp, 'pending-restart-notice');
+  assert.ok(sn && sn.textContent.includes('Active relays'), `pending restart notice persists on ${section.join('/')}`);
+}
+
+// Reverting a pending setting shows "matches the running host" and clears the pill and banner.
+routes['PUT /console/api/settings'] = () => {
+  routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {} }, { pending_restart: [] });
+  return { settings: SETTINGS, applied: ['portal_max_relays'], restart_required: [], pending_restart: [], apply_on_provider_start: [], etag: 'etag-4' };
+};
+page = await mountSettings(['networks', 'portal']);
+byId(page, 'set-portal_max_relays').value = '4';
+byId(page, 'portal-form').dispatch('submit');
+await tick();
+assert.ok(page.textContent.includes('Active relays: saved, matches the running host.'), 'revert summary distinguishes matching running host');
+assert.equal(byId(page, 'pending-restart-notice'), undefined, 'banner clears once pending_restart is empty');
+assert.equal(all(byId(page, 'row-portal_max_relays'), (e) => e.className.includes('pill-busy')).length, 0, 'pill clears once pending_restart is empty');
+
+// Deferred Portal start uses "Applies when Portal turns on" on tags and save summary,
+// and savedSummary prefers res.apply_on_provider_start over a stale data payload.
+routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {} }, {
+  pending_restart: [],
+  apply_on_provider_start: ['portal_relays', 'portal_discovery', 'portal_max_relays', 'portal_name_suffix'],
+});
+routes['PUT /console/api/settings'] = {
+  settings: SETTINGS,
+  applied: ['portal_relays'],
+  restart_required: [],
+  pending_restart: [],
+  apply_on_provider_start: ['portal_relays', 'portal_discovery', 'portal_max_relays', 'portal_name_suffix'],
+  etag: 'etag-5',
+};
+page = await mountSettings(['networks', 'portal']);
+assert.ok(byId(page, 'row-portal_relays').textContent.includes('Applies when Portal turns on'));
+assert.equal(byId(page, 'pending-restart-notice'), undefined);
+byId(page, 'set-portal_relays').value = 'https://deferred.example.com';
+byId(page, 'portal-form').dispatch('submit');
+await tick();
+assert.ok(page.textContent.includes('Relay list: saved, applies when Portal turns on.'));
+// Stale data still had apply_on_provider_start, but PUT returns empty apply_on_provider_start -> prefers res.
+routes['PUT /console/api/settings'] = {
+  settings: SETTINGS,
+  applied: ['portal_relays'],
+  restart_required: [],
+  pending_restart: [],
+  apply_on_provider_start: [],
+  etag: 'etag-6',
+};
+byId(page, 'set-portal_relays').value = 'https://other.example.com';
+byId(page, 'portal-form').dispatch('submit');
+await tick();
+assert.ok(page.textContent.includes('Relay list: saved, matches the running host.'), 'savedSummary must prefer res.apply_on_provider_start');
+
+// Turning Portal on from a deferred state refetches settings and transitions
+// the static role tags to "Changes apply after restart" without a manual reload.
+const portalOffProviders = { providers: PROVIDERS.providers.map((x) => (x.id === 'portal' ? provider('portal', 'public', false, []) : x)) };
+routes['GET /console/api/providers'] = portalOffProviders;
+routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {} }, {
+  pending_restart: [],
+  apply_on_provider_start: ['portal_relays', 'portal_discovery', 'portal_max_relays', 'portal_name_suffix'],
+});
+routes['PUT /console/api/providers/portal'] = () => {
+  routes['GET /console/api/providers'] = PROVIDERS;
+  routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {} }, { pending_restart: [], apply_on_provider_start: [] });
+  return { providers: PROVIDERS.providers, etag: 'etag-7' };
+};
+page = await mountSettings(['networks', 'portal']);
+assert.ok(byId(page, 'row-portal_max_relays').textContent.includes('Applies when Portal turns on'));
+byText(page, 'Turn on')[0].dispatch('click');
+await tick();
+const portalTurnOn = all(document.body, (e) => e.tagName === 'DIALOG').pop();
+assert.ok(portalTurnOn && portalTurnOn.textContent.includes('Turn on Portal?'));
+portalTurnOn.close('ok');
+await tick();
+assert.ok(byId(page, 'row-portal_max_relays').textContent.includes('Changes apply after restart'), 'turning Portal on transitions tags immediately via reload');
+assert.equal(byId(page, 'pending-restart-notice'), undefined);
+assert.equal(all(byId(page, 'row-portal_max_relays'), (e) => e.className.includes('pill-busy')).length, 0);
+
+// A 412 conflict while turning Portal on (where the server already attached Portal
+// before rejecting the stale ETag) still reloads settings so deferred tags clear.
+routes['GET /console/api/providers'] = portalOffProviders;
+routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {} }, {
+  pending_restart: [],
+  apply_on_provider_start: ['portal_relays', 'portal_discovery', 'portal_max_relays', 'portal_name_suffix'],
+});
+routes['PUT /console/api/providers/portal'] = () => {
+  routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {}, changed_on_disk: true }, { pending_restart: [], apply_on_provider_start: [] });
+  return { __status: 412, category: 'config_changed', error: 'config.json changed on disk' };
+};
+page = await mountSettings(['networks', 'portal']);
+assert.ok(byId(page, 'row-portal_max_relays').textContent.includes('Applies when Portal turns on'));
+byText(page, 'Turn on')[0].dispatch('click');
+await tick();
+const portalConflictConfirm = all(document.body, (e) => e.tagName === 'DIALOG').pop();
+portalConflictConfirm.close('ok');
+await tick();
+const portalConflictInfo = all(document.body, (e) => e.tagName === 'DIALOG').pop();
+assert.ok(portalConflictInfo && portalConflictInfo.textContent.includes('Cannot turn on Portal'));
+portalConflictInfo.close('ok');
+await tick();
+assert.ok(byId(page, 'row-portal_max_relays').textContent.includes('Changes apply after restart'), '412 on Portal turn-on reloads settings and clears stale deferred tags');
+routes['GET /console/api/providers'] = PROVIDERS;
+
+// Coexistence with changed_on_disk, including after a 412 save error refreshing page.notice.
+routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {}, changed_on_disk: false }, { pending_restart: ['portal_max_relays'] });
+page = await mountSettings(['limits']);
+byId(page, 'set-upload_max_bytes').value = '30';
+routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {}, changed_on_disk: true }, { pending_restart: ['portal_max_relays'] });
+routes['PUT /console/api/settings'] = { __status: 412, category: 'config_changed', error: 'config.json changed on disk' };
+byId(page, 'limits-form').dispatch('submit');
+await tick();
+assert.ok(page.textContent.includes('config.json changed on disk'), 'changed_on_disk notice appears after 412');
+pendingNotice = byId(page, 'pending-restart-notice');
+assert.ok(pendingNotice && pendingNotice.textContent.includes('Saved changes to Active relays also await a Flats restart.'), '412 notice refresh keeps pending-restart notice with non-redundant copy');
+assert.equal(pendingNotice.getAttribute('role'), null, 'pending alert carries no nested role="status"');
+const diskAlert = all(page, (e) => e.className === 'alert alert-warn' && e.textContent.includes('config.json changed on disk'))[0];
+assert.ok(diskAlert && diskAlert.getAttribute('role') === null, 'changed_on_disk alert carries no nested role="status"');
+const noticeRegions = all(page, (e) => e.getAttribute('role') === 'status' && e.textContent.includes('config.json changed on disk'));
+assert.equal(noticeRegions.length, 1, 'both alerts live inside one role="status" notice container');
+assert.equal(all(noticeRegions[0], (e) => e === pendingNotice).length, 1, 'pending-restart notice sits inside the single role="status" container');
+
+// Backward compatibility with an older server omitting pending_restart and apply_on_provider_start.
+routes['GET /console/api/settings'] = { settings: SETTINGS, defaults: SETTINGS, apply_on_restart: ['portal_relays', 'portal_discovery', 'portal_max_relays', 'portal_name_suffix'], config: { ...CONFIG, pinned: {} } };
+page = await mountSettings(['networks', 'portal']);
+assert.equal(byId(page, 'pending-restart-notice'), undefined);
+assert.ok(byId(page, 'row-portal_max_relays').textContent.includes('Changes apply after restart'));
+assert.equal(all(byId(page, 'row-portal_max_relays'), (e) => e.className.includes('pill-busy')).length, 0);
 
 // Networks lists new-flat defaults, then Private and Public providers, each
 // a row that opens its own page.
@@ -2506,7 +2726,7 @@ localShare.close();
 globalThis.location = shareLocation;
 assert.ok(shareRoute({ ...shareFixture, private_url: '', private_state: '' }).message.includes('No link'));
 assert.ok(shareRoute({ ...shareFixture, live_version: 0 }).message.includes('not been published'));
-for (const type of ['docs', 'design', 'board', 'notebook']) {
+for (const type of ['docs', 'design', 'board', 'notebook', 'sheet']) {
   const message = shareRoute({ ...shareFixture, type, running: false }).message;
   assert.ok(message.includes('not running') && !message.includes('publish'));
 }
@@ -2565,9 +2785,11 @@ assert.equal(observedChanges, 1, 'parent refreshes after an observed change');
   assert.equal(dom.accessOf({ type: 'board', visibility: 'public' }), 'view', 'a Public board without a level is view only');
   assert.equal(dom.accessOf({ type: 'flat', visibility: 'public' }), 'public');
   assert.equal(dom.accessOf({ type: 'board', visibility: 'public', public_access: 'edit' }), 'edit');
-  // A notebook has no public edit level: it is plain Public.
-  assert.equal(dom.publicEditOf({ type: 'notebook' }), null);
-  assert.equal(dom.accessOf({ type: 'notebook', visibility: 'public' }), 'public');
+  // A notebook or sheet has no public edit level: it is plain Public.
+  for (const type of ['notebook', 'sheet']) {
+    assert.equal(dom.publicEditOf({ type }), null);
+    assert.equal(dom.accessOf({ type, visibility: 'public' }), 'public');
+  }
 }
 const retro = { ...notes, type: 'board', slug: 'retro', name: 'Retro', visibility: 'public', public_access: 'view', running: true, live_version: 0,
   providers: ['portal'], private_url: 'https://retro.tail.ts.net', public_url: 'https://retro.portal.example', public_notice: PUBLIC,
@@ -2587,17 +2809,18 @@ const retroEdit = { ...retro, public_access: 'edit', public_presence: { guests: 
 }
 const visCalls = () => calls.filter((c) => c.key === 'POST /console/api/flats/retro/visibility').map((c) => JSON.parse(c.body));
 const openDialogs = () => all(document.body, (e) => e.tagName === 'DIALOG' && e.open);
-{
-  // A Public notebook offers only Private and Public: guests never edit it.
-  const atlas = { ...retro, type: 'notebook', slug: 'atlas', name: 'Atlas', public_access: undefined, public_presence: undefined };
+for (const type of ['notebook', 'sheet']) {
+  // A Public notebook or sheet offers only Private and Public: guests never
+  // edit it.
+  const atlas = { ...retro, type, slug: 'atlas', name: 'Atlas', public_access: undefined, public_presence: undefined };
   const before = calls.length;
   shareDialog(atlas);
   const dlg = openDialogs().pop();
-  assert.deepEqual(radios(dlg).map((r) => r.value), ['private', 'public']);
+  assert.deepEqual(radios(dlg).map((r) => r.value), ['private', 'public'], type);
   assert.equal(radios(dlg).find((r) => r.checked).value, 'public');
   assert.ok(!dlg.textContent.includes('anyone can edit') && dlg.textContent.includes('Can open'));
   assert.equal(byText(dlg, 'Stop guest editing')[0].parentNode.hidden, true);
-  assert.equal(calls.slice(before).some((c) => c.key.includes('/public-edit')), false, 'a notebook has no guest-edit preflight');
+  assert.equal(calls.slice(before).some((c) => c.key.includes('/public-edit')), false, `a ${type} has no guest-edit preflight`);
   dlg.close();
 }
 {

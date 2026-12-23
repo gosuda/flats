@@ -173,7 +173,12 @@ in the console.
       names the missing operations. This holds for `reject_request` as well:
       agents reject only what they could approve, and the operator keeps the
       other approvals;
-    - `agent` is empty or longer than 100 characters.
+    - `agent` is empty or longer than 100 characters;
+    - the client token of the call requested the approval: its ID or its
+      name is the requester that the approval records
+      ([built-in authentication](built-in-auth.md), rules 59 and 61). The
+      refusal has the category `autopilot_self_decision` and says that
+      another agent or the operator must decide it.
 
     Autopilot and the switches are checked at the moment the decision takes
     effect, together with claiming the approval: a switch turned off before
@@ -182,8 +187,9 @@ in the console.
 18. Within the allowed operations, agents may decide every pending
     approval, whoever requested it (MCP,
     CLI or API) and whether it was requested before or after Autopilot was
-    turned on. Flats has no identity for agents, so it does not tell one
-    agent's requests from another's.
+    turned on, except one that the client token of the call requested
+    (rule 17). An agent has no identity but its client token, so Flats
+    does not tell apart the requests of agents that send none.
 19. Every network the MCP endpoint is served on may use the tools: the
     console listener on whatever address the operator bound it to,
     Tailscale and NetBird console domains, and the operator's configured
@@ -252,14 +258,17 @@ in the console.
     - over Tailscale, the tailnet login or node name of the calling device,
       as the console records an operator's tailnet login today;
     - over NetBird, the calling peer's name, as the console records an
-      operator's NetBird peer today.
+      operator's NetBird peer today;
+    - the name of the client token that authenticated the call, when one
+      did ([built-in authentication](built-in-auth.md), rule 61).
 27. The approval page in the console shows who decided an approval
     ("Decided by"): the operator's tailnet login or "the console" as
     recorded today, or Autopilot with the details of rule 26. The approvals
     list does not change.
 28. The flat's event log says the operation was approved or rejected by
-    Autopilot, with the same details, where it says "by the operator" for a
-    console decision. The events of the operation it applies say "via
+    Autopilot, with the same details and the token's name, where it says
+    "by the operator" for a console decision.
+    The events of the operation it applies say "via
     autopilot" where they say "via console" for a console decision. Deleting a flat deletes its events, as today, so for
     an approved deletion the approval's record of rule 26 is the record:
     approvals are kept after their flat is deleted.

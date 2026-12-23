@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"reflect"
 	"runtime"
 	"sort"
 	"strings"
@@ -61,6 +62,36 @@ var ConfigUsage = "config <subcommand> [args]"
 // and returns its path and the data directory, wired like Serve. Empty
 // configPath and dataDir select the defaults.
 var EnsureConfig func(ctx context.Context, configPath, dataDir string, serveArgs []string, out io.Writer) (string, string, error)
+
+// hooks lists every hook above, and DataDir of auth.go, with a pointer to it.
+// A flats binary wires all of them in init (internal/clihooks), and the tests
+// of both entry points check Unwired.
+var hooks = []struct {
+	name string
+	ptr  any
+}{
+	{"Serve", &Serve},
+	{"Worker", &Worker},
+	{"Config", &Config},
+	{"Key", &Key},
+	{"SecretKey", &SecretKey},
+	{"Backup", &Backup},
+	{"Audit", &Audit},
+	{"EnsureConfig", &EnsureConfig},
+	{"DataDir", &DataDir},
+}
+
+// Unwired names the hooks that are still nil. A command whose hook is nil
+// answers that it is not wired.
+func Unwired() []string {
+	var names []string
+	for _, h := range hooks {
+		if reflect.ValueOf(h.ptr).Elem().IsZero() {
+			names = append(names, h.name)
+		}
+	}
+	return names
+}
 
 // exitCoder is an error that selects the exit code, such as 78 for a
 // configuration the operator must fix.
@@ -141,18 +172,21 @@ func init() {
 		{"logs", "show a flat's events", "logs <slug> [--follow] [--kind k] [--limit n]", (*app).logs},
 		{"board", "read, write or import a board", "board get <slug> [--outline] [--revision n]\n       flats board apply <slug> <ops.json> [--message m]\n       flats board import <slug> <file.zip> [--replace] [--op-id id]", (*app).board},
 		{"notebook", "read or atomically update a notebook", "notebook get <slug> [--page id|--database id] [--view id|--sort json --filter json] [--format structured|markdown] [--limit n] [--revision n]\n       flats notebook get <slug> --cursor cursor [--op-id id]\n       flats notebook apply <slug> <ops.json> [--message m] [--op-id id] [--max-input-bytes n]\n       get follows every continuation; --json returns an array of unchanged response pages\n       apply bounds input before decoding: default 8 MiB + 4 * ceil(20 MiB / 3) bytes\n       for larger host upload limits, set --max-input-bytes to 8 MiB + 4 * ceil(upload_max_bytes / 3)\n       this local limit does not raise the host's upload or operation limits", (*app).notebook},
+		{"sheet", "read or atomically update a sheet", "sheet get <slug> [--tab name] [--range A1:D9] [--format json|csv] [--include shown,formats,widths] [--revision n] [--limit n] [--output file]\n       flats sheet apply <slug> <ops.json> [--state s] [--op-id id] [--message m]\n       get follows every continuation and prints one result; --format csv writes a CSV file\n       apply reads {state, guard, ops} from the file; after a timeout send it again with the same --op-id", (*app).sheet},
 		{"env", "manage ordinary server environment variables", "env set <slug> <NAME> <VALUE>\n       flats env rm <slug> <NAME>\n       flats env ls <slug>", (*app).envVars},
 		{"network", "manage server HTTP(S) origin permissions", "network ls <slug>\n       flats network set <slug> <origin>...\n       flats network clear <slug>", (*app).network},
 		{"secret", "manage server-flat secrets", "secret set <slug> <NAME> [--origin URL --header NAME]   (value from stdin; with --origin and --header the host sends the value as that header of each fetch to that https origin, and it is not in env)\n       flats secret rm <slug> <NAME>\n       flats secret ls <slug>\n       flats secret backup-key [--out path] [--password-file path] [--config path | --data dir]\n       flats secret restore-key [--from path] [--password-file path] [--config path | --data dir]\n       flats secret rotate-key [--out file] [--password-file path] [--yes] [--config path | --data dir]\n       flats secret reset [--yes] [--config path | --data dir]", (*app).secret},
 		{"signin", "manage the Portal sign-in of a flat (it protects the Portal URL only)", "signin show <slug> [--json]\n       flats signin set <slug> oidc --issuer URL --client-id ID --allow ENTRY [--allow ENTRY ...] [--reason TEXT]\n       flats signin set <slug> credential --allow SUBJECT [--allow SUBJECT ...] [--reason TEXT]\n       flats signin off <slug> [--reason TEXT]\n       flats signin secret set <slug> --issuer URL --client-id ID   (value from stdin)\n       flats signin secret rm <slug>\n       flats signin revoke <slug>", (*app).signin},
+		{"auth", "set up console sign-in on the host (stored; sign-in is not used yet)", "auth status [--json]\n       flats auth oidc set --issuer URL --client-id ID --allow ENTRY [--allow ENTRY ...]\n       flats auth oidc allow add ENTRY [ENTRY ...]\n       flats auth oidc allow rm ENTRY [ENTRY ...]\n       flats auth oidc off\n       flats auth oidc secret set --issuer URL --client-id ID   (value from stdin)\n       flats auth oidc secret rm\n       each form also takes [--config path | --data dir] and works only on the host", (*app).auth},
+		{"token", "make, list and revoke client tokens on the host", "token create NAME --scope agent|read [--expires DURATION|TIME] [--json]\n       flats token ls [--json]\n       flats token revoke NAME\n       each form also takes [--config path | --data dir] and works only on the host", (*app).token},
 		{"approvals", "list approval requests, or wait for one to be decided", "approvals [--status pending|approved|rejected|failed]\n       flats approvals wait <id> [--timeout seconds]", (*app).approvals},
 		{"status", "show server and service status", "status", (*app).status},
 		{"install", "run `flats serve` at login (launchd/systemd/scheduled task)", "install [--config path] [--data dir] [--executable path] [-- legacy serve flags...]", (*app).install},
 		{"uninstall", "remove the login service", "uninstall", (*app).uninstall},
-		{"connect", "choose which host this CLI and `flats mcp` talk to (to connect an agent, see mcp-config)", "connect [<url>] [--clear]", (*app).connect},
+		{"connect", "choose which host this CLI and `flats mcp` talk to (to connect an agent, see mcp-config)", "connect [<url> [--token-stdin]] [--clear]", (*app).connect},
 		{"mcp", "relay the host's MCP tools over stdio (what the agent plugins run)", "mcp [--url url]", (*app).mcpBridge},
 		{"mcp-config", "print setup commands for Claude Code, Codex, Cursor and Antigravity", "mcp-config [--url url]", (*app).mcpConfig},
-		{"agent-setup", "make Flats your agents' document tool (opt-in, with a preview)", "agent-setup docs [--agent claude|codex|cursor|all] [--scope user|project] [--dry-run] [--yes] [--undo]", (*app).agentSetup},
+		{"agent-setup", "make Flats your agents' document tool (opt-in, with a preview)", "agent-setup docs [--agent claude|codex|cursor|antigravity|all] [--scope user|project] [--dry-run] [--yes] [--undo]", (*app).agentSetup},
 		{"audit", "list the audit log, or export it with the approval records as JSON lines", "audit ls [--since time] [--kind kind] [--flat slug] [--flat-id id] [--limit n] [--json] [--config path | --data dir]\n       flats audit export [--since time] [--config path | --data dir]", (*app).audit},
 		{"backup", "copy the host's data into a new folder while it runs, or check such a copy", "backup --out path [--exclude-secret-key] [--config path | --data dir]\n       flats backup --verify path", (*app).backup},
 		{"config", "manage the host configuration (config.json)", "", (*app).config},
@@ -179,19 +213,27 @@ func (c *command) commandUsage() string {
 // shows its synopsis only.
 var commandAbout = map[string]string{
 	"connect": "Saves the address of the Flats host that this CLI and `flats mcp` use, after checking that it\n" +
-		"answers as a Flats host. Without arguments it shows the current host and where that choice came\n" +
-		"from. --clear returns to the loopback default.\n\n" +
+		"answers as a Flats host. Without arguments it shows the current host, where that choice came from and\n" +
+		"whether a client token is saved, never the token. --clear forgets the host and its token, and returns to\n" +
+		"the loopback default.\n\n" +
+		"--token-stdin reads a client token from standard input and saves it with the address, after the host\n" +
+		"accepts it. When the host asks for a token, the command asks for one on the terminal without echo. The\n" +
+		"file is private to your user, and the CLI and `flats mcp` send the token only to the saved host.\n\n" +
 		"It does not register an agent. `flats mcp-config` prints the setup commands for Claude Code,\n" +
 		"Codex, Cursor and Antigravity.",
 	"mcp": "Serves the host's MCP tools over stdio and relays them to the selected host. The Flats plugin for\n" +
 		"Claude Code, Codex, Cursor and Antigravity runs this command, so the flats CLI must be on the\n" +
-		"agent's PATH. Choose the host with `flats connect`.",
+		"agent's PATH. Choose the host with `flats connect`. It sends FLATS_TOKEN, or the token that `flats connect`\n" +
+		"saved for the host, and never the local credential of the host.",
 	"mcp-config": "Prints the commands that register this host's MCP endpoint with Claude Code, Codex, Cursor and\n" +
 		"Antigravity, and the commands that install the Flats plugin. Use --url for a host at another address.\n" +
+		"For a host that is not at a loopback address it also prints how each client sends a client token, with\n" +
+		"<token> in place of the token.\n" +
 		"--json prints the endpoint and the registration commands as JSON, without the plugin commands.",
 	"agent-setup": "Makes Flats the document tool of the agents you choose. It adds a short instruction to the agent's\n" +
-		"CLAUDE.md or AGENTS.md (Cursor: a rule file) and, for Claude Code at user scope, blocks the Claude Docs\n" +
-		"connector and skill, which otherwise win by default.\n\n" +
+		"CLAUDE.md or AGENTS.md (Cursor and Antigravity: an owned rule file) and, for Claude Code at user scope,\n" +
+		"blocks the Claude Docs connector and skill, which otherwise win by default. `--agent agy` is an alias for\n" +
+		"`antigravity`.\n\n" +
 		"It shows every change first and asks before it writes. Without a terminal it needs --yes, and --dry-run\n" +
 		"only prints the plan. Each changed file is backed up first. --undo reverses the setup; it also removes a\n" +
 		"settings entry that was already there before. --scope user is the default. At user scope --agent defaults\n" +
@@ -201,6 +243,8 @@ var commandAbout = map[string]string{
 		"standalone skill file is current. The check changes nothing. `flats update` replaces a CLI that\n" +
 		"the check reports as incompatible.",
 	"signin": signInAbout,
+	"auth":   authAbout,
+	"token":  tokenAbout,
 }
 
 // printCommandHelp prints the usage line, then the synopsis and the longer
@@ -391,6 +435,9 @@ func printAPIError(w io.Writer, e *apiError) {
 	if h := e.Body.Health; h != nil {
 		printHealth(w, *h)
 	}
+	if e.Hint != "" {
+		fmt.Fprintln(w, e.Hint)
+	}
 }
 
 func printProblems(w io.Writer, ps []problem) {
@@ -469,8 +516,10 @@ func (a *app) parse(fs *flag.FlagSet, args []string, minPos, maxPos int) ([]stri
 	return pos, nil
 }
 
+// client is the client of a.url with the credential of rule 71.
 func (a *app) client() *client {
-	return &client{base: strings.TrimRight(a.url, "/"), hc: a.env.HTTP}
+	cred, _ := a.credential("", "")
+	return a.clientWith(a.url, cred.value)
 }
 
 func (a *app) writeJSON(v any) {

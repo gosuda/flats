@@ -35,6 +35,13 @@ const cursorFrontMatter = "---\n" +
 	"alwaysApply: true\n" +
 	"---\n"
 
+// antigravityFrontMatter opens an Antigravity rule file that applies to every
+// request. Antigravity discards rules/*.md files without trigger.
+const antigravityFrontMatter = "---\n" +
+	"trigger: always_on\n" +
+	"description: Create documents in Flats\n" +
+	"---\n"
+
 // blockLines is the begin marker, the routing text and the end marker.
 func blockLines() []string {
 	text := strings.Split(strings.TrimRight(RoutingText, "\n"), "\n")
@@ -47,5 +54,11 @@ func blockLines() []string {
 // CursorRule is the content of a new Cursor rule file.
 func CursorRule() []byte {
 	out, _, _ := SetBlock([]byte(cursorFrontMatter))
+	return out
+}
+
+// AntigravityRule is the content of a new Antigravity rule file.
+func AntigravityRule() []byte {
+	out, _, _ := SetBlock([]byte(antigravityFrontMatter))
 	return out
 }

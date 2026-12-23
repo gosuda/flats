@@ -233,9 +233,14 @@ func (e *SignInGateError) Error() string {
 	return "sign-in gate: " + e.Reason
 }
 
-// ErrNoPortalRoute reports a flat whose Portal route has no relay with a
-// canonical host name, or that has no Portal route (rule 50).
+// ErrNoPortalRoute reports a flat that has no Portal route (rule 50).
 var ErrNoPortalRoute = errors.New("no Portal route with a ready relay")
+
+// ErrNoCanonicalHost reports a Portal route without a host name that only
+// the identity of the flat can hold (rule 50). An access link names no other
+// host name (rule 51), and no route has one today
+// (docs/spec/portal-sign-in.md, "Current state").
+var ErrNoCanonicalHost = errors.New("no canonical host name on the Portal route")
 
 // PortalCredential is an access link of the Portal route (rule 51): the link
 // and the canonical host name that it names. The link is in no log, event,
@@ -263,8 +268,8 @@ type LifecycleSignInNet interface {
 	RenewPortalIdentity(ctx context.Context, slug string) (path string, renewed bool, err error)
 	// IssuePortalCredential makes an access link of rule 51 from the
 	// identity of the served route of slug, for the canonical host name of
-	// its first relay. ErrNoPortalRoute reports a slug without a route or a
-	// route without a canonical host name.
+	// its first relay. ErrNoPortalRoute reports a slug without a route, and
+	// ErrNoCanonicalHost a route without a canonical host name.
 	IssuePortalCredential(ctx context.Context, slug, subject string, expiresAt time.Time) (PortalCredential, error)
 	// PortalHosts returns the host names of the PublicHosts of the Portal
 	// route of slug (rule 34), and nil without a route.

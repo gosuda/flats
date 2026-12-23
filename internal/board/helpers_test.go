@@ -379,6 +379,13 @@ type tb struct {
 
 func newTB(t *testing.T) *tb {
 	t.Helper()
+	// Every patient wait ends at the same time, shortly before the test
+	// binary's deadline. A test that starts after it could wait for
+	// nothing, so it fails here, before it opens a board, and the binary
+	// ends in time.
+	if !patientUntil(t).After(time.Now()) {
+		t.Fatal("not run: no time is left before the test binary's deadline (-test.timeout). If an earlier test failed after a patient wait, read that failure first.")
+	}
 	dir := t.TempDir()
 	b := &tb{t: t, dir: dir, core: newFakeCore(dir), clock: &clock{t: time.Unix(1_760_000_000, 0)}}
 	b.open()
@@ -476,7 +483,6 @@ type client struct {
 	backlog []map[string]any
 	session string
 	seq     int64
-	patient bool // next waits until patientUntil instead of 5 s
 }
 
 // headerConn adds headers to the handshake request written through it.
@@ -565,6 +571,13 @@ var binaryStart = time.Now()
 // still reports its own failure and cleans up, and at most 30 minutes from
 // now. Each wait asks when it starts, so a wait that starts late still ends
 // in time.
+//
+// Every wait of a board test for something the board must do ends here:
+// next, closed, settle, waitFor and await use it, and a wait written out in
+// a test takes its end from it. A shorter fixed limit fails on a host that
+// is slow for a while. Only a wait that asserts that something does not
+// happen has a length of its own, as quiet does: a host that is slow there
+// can let a fault pass, and cannot fail a correct board.
 func patientUntil(t *testing.T) time.Time {
 	deadline, ok := t.Deadline()
 	return patienceEnd(time.Now(), binaryStart, deadline, ok)
@@ -600,17 +613,30 @@ func patienceRanOut(t *testing.T) {
 	t.Log("a patient wait ran out after 30 minutes")
 }
 
-// waitPatiently is waitFor without its 5 second limit: it waits for cond
-// until patientUntil and reports whether cond held.
-func waitPatiently(t *testing.T, cond func() bool) bool {
+// waitFor waits until cond holds. If it does not hold by patientUntil, the
+// test fails with what, which says what did not happen.
+func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	for end := patientUntil(t); !cond(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(end) {
 			patienceRanOut(t)
-			return false
+			t.Fatal(what)
 		}
 	}
-	return true
+}
+
+// await receives from ch. If nothing arrives by patientUntil, the test fails
+// with what, which says what did not happen.
+func await[T any](t *testing.T, what string, ch <-chan T) T {
+	t.Helper()
+	var v T
+	select {
+	case v = <-ch:
+	case <-time.After(time.Until(patientUntil(t))):
+		patienceRanOut(t)
+		t.Fatal(what)
+	}
+	return v
 }
 
 func origin(srv *httptest.Server) map[string]string { return map[string]string{"Origin": srv.URL} }
@@ -646,24 +672,23 @@ func (c *client) send(v any) {
 	}
 }
 
-// next returns the next message matching pred within 5 seconds, or for a
-// patient client until patientUntil, keeping other messages for later.
+// next returns the next message matching pred, keeping other messages for
+// later. It waits until patientUntil. It reports false when the connection
+// closes first or the wait runs out, and logs which.
 func (c *client) next(pred func(map[string]any) bool) (map[string]any, bool) {
+	c.t.Helper()
 	for i, m := range c.backlog {
 		if pred(m) {
 			c.backlog = slices.Delete(c.backlog, i, i+1)
 			return m, true
 		}
 	}
-	end := time.Now().Add(5 * time.Second)
-	if c.patient {
-		end = patientUntil(c.t)
-	}
-	timeout := time.After(time.Until(end))
+	timeout := time.After(time.Until(patientUntil(c.t)))
 	for {
 		select {
 		case m, ok := <-c.msgs:
 			if !ok {
+				c.t.Log("the connection closed before the message arrived")
 				return nil, false
 			}
 			if pred(m) {
@@ -671,9 +696,7 @@ func (c *client) next(pred func(map[string]any) bool) (map[string]any, bool) {
 			}
 			c.backlog = append(c.backlog, m)
 		case <-timeout:
-			if c.patient {
-				patienceRanOut(c.t)
-			}
+			patienceRanOut(c.t)
 			return nil, false
 		}
 	}
@@ -712,9 +735,12 @@ func (c *client) quiet(d time.Duration, pred func(map[string]any) bool) bool {
 	}
 }
 
-// closed waits until the socket is closed by the server.
-func (c *client) closed(d time.Duration) bool {
-	timeout := time.After(d)
+// closed waits until the server has closed the socket, discarding the
+// messages that arrive first. It reports false when the socket is still
+// open at patientUntil.
+func (c *client) closed() bool {
+	c.t.Helper()
+	timeout := time.After(time.Until(patientUntil(c.t)))
 	for {
 		select {
 		case _, ok := <-c.msgs:
@@ -722,6 +748,8 @@ func (c *client) closed(d time.Duration) bool {
 				return true
 			}
 		case <-timeout:
+			patienceRanOut(c.t)
+			c.t.Log("the server did not close the socket")
 			return false
 		}
 	}
@@ -759,15 +787,28 @@ func (c *client) batch(n int, ops ...map[string]any) map[string]any {
 }
 
 // settle sends batch n until it is not refused as transient, as the
-// client does with backoff.
+// client does with backoff: it pauses 20 ms before the first resend and
+// twice as long before each next one, up to 250 ms. A refusal that lasts
+// then costs 4 batches a second, under the 10 a second the board allows a
+// guest's socket and the 30 it allows a member's, so the resends do not use
+// up the socket's rate and get the test's next batch refused. settle stops
+// a second before patientUntil, so that the last batch it sends still has
+// time to be answered, and returns the transient refusal the board still
+// answers with.
 func (c *client) settle(n int, ops ...map[string]any) map[string]any {
 	c.t.Helper()
-	for i := 0; ; i++ {
+	end := patientUntil(c.t).Add(-time.Second)
+	for pause := 20 * time.Millisecond; ; pause = min(2*pause, 250*time.Millisecond) {
 		m := c.batch(n, ops...)
-		if m["retry"] != true || i == 50 {
+		if m["retry"] != true {
 			return m
 		}
-		time.Sleep(20 * time.Millisecond)
+		if time.Now().After(end) {
+			patienceRanOut(c.t)
+			c.t.Logf("batch %d is still refused as transient", n)
+			return m
+		}
+		time.Sleep(pause)
 	}
 }
 

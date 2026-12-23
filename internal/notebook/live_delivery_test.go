@@ -16,7 +16,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/gosuda/flats/internal/wsconn"
 )
@@ -37,7 +36,7 @@ func TestLiveUndecodableActionResends(t *testing.T) {
 			liveUntil(t, ws, "welcome")
 			liveSend(t, ws, map[string]any{"type": "action", "n": tc.n, "ops": []any{}})
 			for {
-				raw, err := ws.ReadMessage(liveServerFrame)
+				raw, err := liveRead(t, ws, "the undecodable action did not close the socket")
 				if err != nil {
 					var closed *wsconn.CloseError
 					if !errors.As(err, &closed) || closed.Code != 1008 || closed.Reason != "resend" {
@@ -153,11 +152,7 @@ func assertLiveReplayCommands(t *testing.T, replaySecond bool) {
 	ws, _ := liveDial(t, f.in, "private", nil)
 	liveHelloSend(t, ws, f.session.Token, f.page.ID)
 	liveUntil(t, ws, "welcome")
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("required capture did not start")
-	}
+	await(t, entered, "required capture did not start")
 	sendLiveAction(t, ws, a)
 	sendLiveAction(t, ws, second)
 	var delta bool
@@ -264,11 +259,7 @@ func TestLivePublicWithdrawalDiscardsQueuedContent(t *testing.T) {
 			}
 			defer ws.Close(1000, "")
 			liveHelloSend(t, ws, "", f.page.ID)
-			select {
-			case <-entered:
-			case <-time.After(5 * time.Second):
-				t.Fatal("transport not gated")
-			}
+			await(t, entered, "transport not gated")
 			f.in.live.mu.Lock()
 			var conn *liveConn
 			for c := range f.in.live.conns {
@@ -284,14 +275,9 @@ func TestLivePublicWithdrawalDiscardsQueuedContent(t *testing.T) {
 			tc.cancel(conn)
 			f.in.CancelPublic()
 			unblock()
-			_ = ws.NetConn().SetReadDeadline(time.Now().Add(3 * time.Second))
 			for {
-				raw, err := ws.ReadMessage(liveServerFrame)
+				raw, err := liveRead(t, ws, "withdrawal did not abort the transport")
 				if err != nil {
-					var timeout net.Error
-					if errors.As(err, &timeout) && timeout.Timeout() {
-						t.Fatal("withdrawal did not abort the transport")
-					}
 					break
 				}
 				t.Fatalf("Public payload delivered after withdrawal: %s", raw)

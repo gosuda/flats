@@ -149,6 +149,13 @@ func (in *Instance) SubmitAction(ctx context.Context, session string, n uint64, 
 		return Ack{}, err
 	}
 	r := &actionRequest{session: contentHash([]byte(session)), n: n, action: a, hash: contentHash(raw)}
+	if carriesMarkdown(a.Ops) {
+		if err := in.takeMarkdownTurn(ctx); err != nil {
+			return Ack{}, err
+		}
+		defer func() { <-in.mdTurn }()
+		r.prepared = in.prepareOpsMarkdown(a.Ops)
+	}
 	err = in.execute(ctx, &writerWork{action: r})
 	return r.ack, err
 }
@@ -213,7 +220,11 @@ func (in *Instance) applyAction(ctx context.Context, tx *sql.Tx, r *actionReques
 		if len(r.action.Ops) == 1 && isUndoControl(r.action.Ops[0]) {
 			result, undo, err = applyBrowserUndo(ctx, tx, opts, r.action.Ops[0].OperationName() == "redo")
 		} else {
-			result, err = applyEdit(ctx, tx, opts, r.action.Ops)
+			editCtx := ctx
+			if r.prepared != nil {
+				editCtx = context.WithValue(ctx, markdownPreparationKey{}, r.prepared)
+			}
+			result, err = applyEdit(editCtx, tx, opts, r.action.Ops)
 		}
 		if err != nil {
 			return result, err
@@ -428,7 +439,7 @@ func (in *Instance) Update(ctx context.Context, u Update, other int64) (result W
 	if err != nil {
 		return result, err
 	}
-	prepared := in.prepareUpdateMarkdown(u.Ops)
+	prepared := in.prepareOpsMarkdown(u.Ops)
 	var outcomeErr error
 	err = in.write(ctx, func(tx *sql.Tx) error {
 		var storedHash, storedOutcome string

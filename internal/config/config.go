@@ -182,7 +182,7 @@ var specs = []spec{
 	{key: "portal.discovery", kind: kindBool, def: true,
 		hint: "use true or false"},
 	intSpec("portal.max_active_relays", 3, 1, 1<<31-1),
-	// name_suffix registers each flat on Portal as <slug>-<suffix>, with a
+	// name_suffix registers each flat on Portal as <base>-<suffix>, with a
 	// random suffix kept for the slug (docs/spec/portal-name-suffix.md). It
 	// is not access control: the URL still opens the flat.
 	{key: "portal.name_suffix", kind: kindBool, def: false,
@@ -849,7 +849,7 @@ type PortalConfig struct {
 	MaxActiveRelays int64
 	Hide            bool // default relay listing of public flats
 	RequireAuth     bool // Portal serves only flats that have sign-in
-	NameSuffix      bool // flats register as <slug>-<suffix>
+	NameSuffix      bool // flats register as <base>-<suffix>
 }
 
 type NetbirdConfig struct {

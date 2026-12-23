@@ -82,6 +82,9 @@ type ConsoleDomainAdmin interface {
 type Server struct {
 	Svc    *core.Service
 	System System
+	// LocalCredential is the local credential that the host wrote at its start (docs/spec/built-in-auth.md, rule 48).
+	// The host commands take it and no other credential; empty takes none.
+	LocalCredential string
 }
 
 // Handler returns the API mux (mount at /).
@@ -89,29 +92,35 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	for _, prefix := range []string{"/api", "/console/api"} {
 		console := prefix == "/console/api"
-		h := func(pattern string, fn func(w http.ResponseWriter, r *http.Request, via core.Via)) {
+		// route serves fn after the guard of the surface and, unless host is set, the credential check (rule 6). A host
+		// command checks its own credential (hostCommand).
+		route := func(pattern string, host bool, fn func(w http.ResponseWriter, r *http.Request, via core.Via)) {
 			method, path, _ := strings.Cut(pattern, " ")
 			mux.HandleFunc(method+" "+prefix+path, func(w http.ResponseWriter, r *http.Request) {
-				via := core.ViaAPI
 				if console {
-					if err := consoleRequest(r); err != nil {
-						writeErr(w, http.StatusForbidden, err)
-						return
-					}
-					via = core.ViaConsole
-					// A change of a sealed value that this request makes names who asked in its audit event.
-					r = r.WithContext(core.WithAuditActor(r.Context(), consoleActor(r)))
-				} else {
-					if code, err := agentRequest(r); err != nil {
-						writeErr(w, code, err)
-						return
-					}
-					if r.Header.Get("X-Flats-Client") == "cli" {
-						via = core.ViaCLI
-					}
+					s.consoleRoute(w, r, fn)
+					return
 				}
-				fn(w, r, via)
+				if code, err := agentRequest(r); err != nil {
+					writeErr(w, code, err)
+					return
+				}
+				via := core.ViaAPI
+				if r.Header.Get("X-Flats-Client") == "cli" {
+					via = core.ViaCLI
+				}
+				if host {
+					fn(w, r, via)
+					return
+				}
+				s.agentRoute(w, r, via, fn)
 			})
+		}
+		h := func(pattern string, fn func(w http.ResponseWriter, r *http.Request, via core.Via)) {
+			route(pattern, false, fn)
+		}
+		hostCmd := func(pattern string, fn func(w http.ResponseWriter, r *http.Request, via core.Via)) {
+			route(pattern, true, s.hostCommand(fn))
 		}
 		h("GET /status", s.status)
 		h("GET /client", s.clientManifest)
@@ -194,8 +203,19 @@ func (s *Server) Handler() http.Handler {
 			h("POST /flats/{slug}/board/import", s.importBoard)
 			h("GET /flats/{slug}/notebook", s.getNotebook)
 			h("POST /flats/{slug}/notebook", s.updateNotebook)
+			h("GET /flats/{slug}/sheet", s.getSheet)
+			h("POST /flats/{slug}/sheet", s.updateSheet)
 			h("PUT /flats/{slug}/signin/secret", s.putSignInSecret)
 			h("DELETE /flats/{slug}/signin/secret", s.deleteSignInSecret)
+			hostCmd("GET /auth", s.authStatus)
+			hostCmd("PUT /auth/oidc", s.setOIDC)
+			hostCmd("PATCH /auth/oidc", s.changeOIDCAllow)
+			hostCmd("DELETE /auth/oidc", s.oidcOff)
+			hostCmd("PUT /auth/oidc/secret", s.setOIDCSecret)
+			hostCmd("DELETE /auth/oidc/secret", s.deleteOIDCSecret)
+			hostCmd("GET /tokens", s.listTokens)
+			hostCmd("POST /tokens", s.createToken)
+			hostCmd("DELETE /tokens/{name}", s.revokeToken)
 		}
 	}
 	return mux
@@ -252,6 +272,8 @@ func errorBody(err error) ErrorBody {
 		body.Category = notebookError.Code
 	} else if errors.Is(err, core.ErrNotNotebook) {
 		body.Category = "not_notebook"
+	} else if category := sheetCategory(err); category != "" {
+		body.Category = category
 	}
 
 	if v, ok := bundle.IsValidation(err); ok {
@@ -290,6 +312,9 @@ func statusOf(err error) int {
 	if code := notebookStatus(err); code != 0 {
 		return code
 	}
+	if code := sheetStatus(err); code != 0 {
+		return code
+	}
 	var de *core.DeployError
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -298,6 +323,8 @@ func statusOf(err error) int {
 		return http.StatusPreconditionFailed
 	case errors.Is(err, core.ErrInvalid), errors.Is(err, slug.ErrInvalid):
 		return http.StatusBadRequest
+	case errors.Is(err, core.ErrUnauthenticated):
+		return http.StatusUnauthorized
 	case errors.Is(err, core.ErrForbidden), errors.Is(err, core.ErrAutopilotOff), errors.Is(err, core.ErrAutopilotNotAllowed):
 		return http.StatusForbidden
 	case errors.Is(err, core.ErrConflict), errors.Is(err, core.ErrNotDeployed), errors.Is(err, core.ErrUnavailable),
@@ -846,7 +873,7 @@ func operatorVia(r *http.Request, via core.Via) (core.Via, error) {
 	if via == core.ViaConsole {
 		return via, nil
 	}
-	if via == core.ViaCLI && isLoopback(r) {
+	if via == core.ViaCLI && localCaller(r) {
 		return via, nil
 	}
 	return via, errors.New("secret values are set by the operator: use the web console or `flats secret set` on the Flats host")
@@ -1287,28 +1314,31 @@ func (s *Server) setPreferredConsole(w http.ResponseWriter, r *http.Request, _ c
 	writeJSON(w, 200, map[string]any{"etag": etag})
 }
 
-// restartKeys are settings `flats serve` reads only at startup.
-var restartKeys = []string{core.SetPortalRelays, core.SetPortalDiscover, core.SetPortalMaxRelay, core.SetNameSuffix}
-
-// restartNote also names the other start of the Portal backend, which reads
-// the saved values without a restart (docs/spec/portal-name-suffix.md, rule 5).
-const restartNote = "Portal relay and name settings are saved to config.json and apply after `flats serve` restarts, or when Portal is first turned on in a run that started without it"
+const (
+	restartNote        = "portal relay and name settings are saved to config.json and apply after `flats serve` restarts"
+	deferredPortalNote = "portal relay and name settings are saved to config.json and apply when Portal turns on, or after `flats serve` restarts once Portal has started"
+)
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request, _ core.Via) {
-	// The ETag is read first: a save in between leaves it older than the
-	// settings, so a change based on them is refused rather than accepted.
-	cfg, err := s.Svc.SettingsConfig()
+	snap, err := s.Svc.SettingsSnapshot()
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	st, err := s.Svc.Settings(r.Context())
-	if err != nil {
-		fail(w, err)
-		return
+	setETag(w, snap.Config)
+	note := restartNote
+	if len(snap.ApplyOnProviderStart) > 0 {
+		note = deferredPortalNote
 	}
-	setETag(w, cfg)
-	writeJSON(w, 200, map[string]any{"settings": st, "defaults": core.Defaults, "apply_on_restart": restartKeys, "note": restartNote, "config": cfg})
+	writeJSON(w, 200, map[string]any{
+		"settings":                snap.Settings,
+		"defaults":                core.Defaults,
+		"apply_on_restart":        core.RestartSettings(),
+		"pending_restart":         snap.PendingRestart,
+		"apply_on_provider_start": snap.ApplyOnProviderStart,
+		"note":                    note,
+		"config":                  snap.Config,
+	})
 }
 
 // setETag sends the settings ETag, the hash of config.json as the host last
@@ -1339,18 +1369,23 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, _ core.Via)
 		fail(w, err)
 		return
 	}
-	// applied lists the changed settings in effect now; restart_required
-	// those that take effect only after a restart, so the console can say
-	// which is which instead of "saved".
+	// applied lists the changed settings that do not await a restart;
+	// restart_required lists those changed by this save that await a restart.
 	applied, restart := []string{}, []string{}
 	for _, k := range u.Changed {
-		if slices.Contains(restartKeys, k) {
+		if slices.Contains(u.PendingRestart, k) {
 			restart = append(restart, k)
 		} else {
 			applied = append(applied, k)
 		}
 	}
-	out := map[string]any{"settings": u.Settings, "applied": applied, "restart_required": restart}
+	out := map[string]any{
+		"settings":                u.Settings,
+		"applied":                 applied,
+		"restart_required":        restart,
+		"pending_restart":         u.PendingRestart,
+		"apply_on_provider_start": u.ApplyOnProviderStart,
+	}
 	if u.ETag != "" {
 		out["etag"] = u.ETag
 		w.Header().Set("ETag", strconv.Quote(u.ETag))

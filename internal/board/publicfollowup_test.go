@@ -60,11 +60,7 @@ func TestGoneNeverFollowsRejoin(t *testing.T) {
 	m.expectPres(func(p map[string]any) bool { return p["key"] == key })
 
 	e.ws.Close(1000, "")
-	select {
-	case <-reached:
-	case <-time.After(5 * time.Second):
-		t.Fatal("relayGone did not run for the closed socket")
-	}
+	await(t, "relayGone did not run for the closed socket", reached)
 	again := connect(t, b.priv, map[string]any{"editor": "eve", "name": "Eve"}, nil)
 	again.snapshot()
 	again.send(map[string]any{"t": "pres", "c": []float64{7, 7}})
@@ -81,7 +77,7 @@ func TestGoneNeverFollowsRejoin(t *testing.T) {
 	}
 	m.backlog = nil
 	close(proceed)
-	waitFor(t, func() bool {
+	waitFor(t, "relayGone did not finish for the closed socket", func() bool {
 		b.in.hub.mu.Lock()
 		defer b.in.hub.mu.Unlock()
 		return len(b.in.hub.departing) == 0
@@ -142,7 +138,7 @@ func TestLargeDeltaResyncsPublicSockets(t *testing.T) {
 	for name, c := range map[string]*client{"guest 1": g1, "guest 2": g2, "viewer 1": v1, "viewer 2": v2} {
 		r, ok := c.next(func(x map[string]any) bool { return x["t"] == "resync" || x["t"] == "delta" || x["t"] == "delta_part" })
 		if !ok {
-			t.Fatalf("%s received nothing after the import (closed: %v)", name, c.closed(0))
+			t.Fatalf("%s received nothing after the import", name)
 		}
 		if r["t"] != "resync" {
 			t.Fatalf("%s got %v instead of a resync", name, r["t"])
@@ -185,7 +181,7 @@ func TestLargeDeltaResyncsPublicSockets(t *testing.T) {
 	for _, c := range []*client{m, g1, g2, v1, v2} {
 		c.ws.Close(1000, "")
 	}
-	waitFor(t, func() bool {
+	waitFor(t, "the closed sockets left the Public budget or the guests' share charged", func() bool {
 		return publicQueued.Load() == queued && publicSnaps.Load() == snaps && guestShare.Load() == share
 	})
 }
@@ -475,11 +471,9 @@ func pendingAcrossResync(t *testing.T, first map[string]any, want string) {
 	// The gate holds the guest's writes from the fill through the import,
 	// and the guest sends nothing from its first batch until the answer, a
 	// window that grows with the host's load. Neither socket limit may run
-	// out in it, and no wait of the test may give up in it: both clients
-	// wait until patientUntil.
+	// out in it.
 	b.keepStalledSocketsOpen()
 	m := connect(t, b.priv, map[string]any{"editor": "mia", "name": "Mia"}, nil)
-	m.patient = true
 	m.snapshot()
 	// The guest connects through a listener whose writes to it the test
 	// can hold, so what the server queues for it stays queued.
@@ -500,7 +494,6 @@ func pendingAcrossResync(t *testing.T, first map[string]any, want string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g.patient = true
 	g.send(map[string]any{"t": "hello", "v": 1, "pending": map[string]any{"count": 0}, "guest": map[string]any{"name": "Gia"}})
 	g.session = g.expect("welcome")["session"].(string)
 	g.snapshot()

@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"log"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -305,6 +306,114 @@ func TestZrokEnrollmentHoldsProviderLock(t *testing.T) {
 			}
 		})
 	}
+}
+
+// captureProcessLog sends the log of the process to a buffer until the test ends, and returns a function that reads
+// the buffer. The host logs through the log package, also from the goroutine of the start enrollment, so a test calls
+// this before it starts the host. Such a test does not run in parallel.
+func captureProcessLog(t *testing.T) func() string {
+	t.Helper()
+	var logs lockedLog
+	prev := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(prev) })
+	return logs.String
+}
+
+// startFailureLogged fails unless the host logged that the zrok account is done ("connected" or "replaced") and that
+// zrok did not start, with the error of that start on the same line. It takes the error from a start of its own, which
+// also shows that the backend of this host cannot start.
+func startFailureLogged(t *testing.T, h *Host, logged, done string) {
+	t.Helper()
+	z, err := zrok.New(h.zrokOptions)
+	if err == nil {
+		z.Close()
+		t.Fatal("the zrok backend starts on this host, so the test shows nothing about a start that fails")
+	}
+	prefix := "warning: the zrok account is " + done + ", but zrok did not start: "
+	for line := range strings.SplitSeq(logged, "\n") {
+		_, reason, found := strings.Cut(line, prefix)
+		if !found {
+			continue
+		}
+		if !strings.Contains(reason, err.Error()) {
+			t.Errorf("the log gives the reason %q, want the error of the start, %q", reason, err)
+		}
+		return
+	}
+	t.Errorf("the log has no line with %q:\n%s", prefix, logged)
+}
+
+// A connect or a replace that succeeded at zrok has succeeded, also when the zrok backend then does not start. The
+// fake connect creates no environment, so the start that follows it fails. The caller gets no error, nothing records
+// one for the token, and the log has the reason. The test reads the process log, so it does not run in parallel.
+func TestZrokStartFailureIsNotTheTokensError(t *testing.T) {
+	t.Run("console", func(t *testing.T) {
+		logged := captureProcessLog(t)
+		x := startEnrolling(t, false, "", nil)
+		waitEnrolled(t, x.h)
+		if err := x.h.ConnectZrok(annCtx, "zrok-token-new"); err != nil {
+			t.Fatalf("ConnectZrok: %v, want no error for a connect that succeeded at zrok", err)
+		}
+		if got := x.connectedWith(); !slices.Equal(got, []string{"zrok-token-new"}) {
+			t.Errorf("zrok received %q, want the token of the console", got)
+		}
+		if r, has := x.row(t); !has || r.Source != core.KeySourceConsole || r.LastError != "" {
+			t.Errorf("record: exists %v, source %q, error %q; want one from the console with no error", has, r.Source, r.LastError)
+		}
+		if k := x.keyInfo(t); !k.Set || k.LastError != "" {
+			t.Errorf("key info: set %v, error %q; want a connected account with no error", k.Set, k.LastError)
+		}
+		startFailureLogged(t, x.h, logged(), "connected")
+	})
+
+	t.Run("console replace", func(t *testing.T) {
+		logged := captureProcessLog(t)
+		x := startEnrolling(t, true, "", nil)
+		waitEnrolled(t, x.h)
+		if err := x.h.ConnectZrok(annCtx, "zrok-token-new"); err != nil {
+			t.Fatalf("ConnectZrok: %v, want no error for a replace that succeeded at zrok", err)
+		}
+		if r, has := x.row(t); !has || r.Source != core.KeySourceConsole || r.LastError != "" {
+			t.Errorf("record: exists %v, source %q, error %q; want one from the console with no error", has, r.Source, r.LastError)
+		}
+		startFailureLogged(t, x.h, logged(), "replaced")
+	})
+
+	t.Run("waiting token", func(t *testing.T) {
+		logged := captureProcessLog(t)
+		x := startEnrolling(t, false, "zrok-token-waiting", nil)
+		waitEnrolled(t, x.h)
+		if got := x.connectedWith(); !slices.Equal(got, []string{"zrok-token-waiting"}) {
+			t.Fatalf("zrok received %q, want the waiting token", got)
+		}
+		if r, has := x.row(t); !has || r.HasValue() || r.LastError != "" {
+			t.Errorf("record: exists %v, value %v, error %q; want the token consumed and no error", has, r.HasValue(), r.LastError)
+		}
+		if k := x.keyInfo(t); k.LastError != "" {
+			t.Errorf("key info has the error %q, want none", k.LastError)
+		}
+		startFailureLogged(t, x.h, logged(), "connected")
+	})
+
+	t.Run("start input", func(t *testing.T) {
+		logged := captureProcessLog(t)
+		x := startEnrolling(t, false, "", nil, "FLATS_ZROK_TOKEN", "zrok-token-start")
+		waitEnrolled(t, x.h)
+		if got := x.connectedWith(); !slices.Equal(got, []string{"zrok-token-start"}) {
+			t.Fatalf("zrok received %q, want the token given at start", got)
+		}
+		x.h.pmu.Lock()
+		recorded := x.h.enrollErr[core.HostKeyZrok]
+		x.h.pmu.Unlock()
+		if recorded != "" {
+			t.Errorf("the enrollment recorded the error %q for the start input, want none", recorded)
+		}
+		if k := x.keyInfo(t); k.LastError != "" {
+			t.Errorf("key info has the error %q, want none", k.LastError)
+		}
+		startFailureLogged(t, x.h, logged(), "connected")
+	})
 }
 
 // A console action that arrives while the enrollment is at a step waits for the enrollment and then acts on its

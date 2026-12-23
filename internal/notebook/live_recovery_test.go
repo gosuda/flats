@@ -38,8 +38,7 @@ func TestLiveMalformedActionsCorrelate(t *testing.T) {
 			liveUntil(t, ws, "welcome")
 			liveSend(t, ws, tc.frame)
 			for {
-				_ = ws.NetConn().SetReadDeadline(time.Now().Add(5 * time.Second))
-				raw, err := ws.ReadMessage(liveServerFrame)
+				raw, err := liveRead(t, ws, "no answer to the malformed frame")
 				if err != nil {
 					var closed *wsconn.CloseError
 					if tc.name != "anonymous" || !errors.As(err, &closed) || closed.Code != 1008 || closed.Reason != "resend" {
@@ -106,7 +105,7 @@ func TestLiveReplayWaitsForRequiredPage(t *testing.T) {
 	unblock()
 	var tree bool
 	for {
-		v := receiveLiveFrame(t, ws)
+		v := liveReceive(t, ws)
 		if liveType(v) == "snapshot" {
 			var s liveScope
 			_ = json.Unmarshal(v["scope"], &s)
@@ -209,7 +208,7 @@ func TestLiveHydratedViewNotices(t *testing.T) {
 		final := false
 		seen := map[string]bool{}
 		for {
-			frame := receiveLiveFrame(t, next)
+			frame := liveReceive(t, next)
 			if liveType(frame) == "snapshot" && string(frame["final_window"]) == "true" {
 				final = true
 			}
@@ -227,7 +226,7 @@ func TestLiveHydratedViewNotices(t *testing.T) {
 	// Rehydration in one connection does not repeat already delivered notices.
 	liveSend(t, ws, map[string]any{"type": "watch", "generation": 3, "page": f.page.ID, "visible_databases": []ID{db}, "pending_scopes": []any{}})
 	for {
-		frame := receiveLiveFrame(t, ws)
+		frame := liveReceive(t, ws)
 		if liveType(frame) == "view_adjustment" {
 			t.Fatalf("duplicate adjustment: %s", frame)
 		}
@@ -308,7 +307,7 @@ func TestLiveReplayBypassesUnrelatedCapture(t *testing.T) {
 	sendLiveAction(t, ws, a)
 	var canonical bool
 	for {
-		v := receiveLiveFrame(t, ws)
+		v := liveReceive(t, ws)
 		if liveType(v) == "snapshot" {
 			var scope liveScope
 			_ = json.Unmarshal(v["scope"], &scope)
@@ -467,7 +466,7 @@ func TestLiveSlowWindowsYieldToDeltas(t *testing.T) {
 	}
 	defer ws.Close(1000, "")
 	var conn *liveConn
-	deadline := time.Now().Add(time.Second)
+	deadline := livePatience(t)
 	for conn == nil && time.Now().Before(deadline) {
 		f.in.live.mu.Lock()
 		for c := range f.in.live.conns {
@@ -479,18 +478,14 @@ func TestLiveSlowWindowsYieldToDeltas(t *testing.T) {
 		}
 	}
 	if conn == nil {
-		t.Fatal("connection not registered")
+		ranOut(t, "connection not registered")
 	}
 	conn.ws.Budget().Lower(128 << 10)
 	liveHelloSend(t, ws, f.session.Token, f.page.ID)
 	liveUntil(t, ws, "welcome")
 	liveSend(t, ws, map[string]any{"type": "watch", "generation": 2, "page": f.page.ID, "visible_databases": []ID{database}, "pending_scopes": []any{}})
 	// Let a blocked row frame saturate a snapshot-prefetching implementation.
-	select {
-	case <-entered:
-	case <-time.After(30 * time.Second):
-		t.Fatal("row window not started")
-	}
+	await(t, entered, "row window not started")
 	time.Sleep(100 * time.Millisecond)
 	if err := f.in.write(t.Context(), func(tx *sql.Tx) error {
 		record, err := loadRecord(t.Context(), tx, f.page.ID)
@@ -516,16 +511,10 @@ func TestLiveSlowWindowsYieldToDeltas(t *testing.T) {
 	go func() {
 		accepted <- conn.command(liveOutbound{kind: "activity", value: map[string]any{"message": "delivery probe"}})
 	}()
-	select {
-	case ok := <-accepted:
-		if !ok {
-			t.Fatal("connection closed")
-		}
 	// The snapshot frame stays blocked until unblock, so a pump that waits on
-	// it never accepts the command; the bound only has to outlast a loaded
-	// race run.
-	case <-time.After(10 * time.Second):
-		t.Fatal("snapshot backpressure blocked live pump")
+	// it never accepts the command, and this wait runs out.
+	if !await(t, accepted, "snapshot backpressure blocked live pump") {
+		t.Fatal("connection closed")
 	}
 	if used := conn.ws.Budget().Used(); used > liveServerFrame {
 		t.Fatalf("snapshot prefetch retained %d bytes", used)
@@ -533,7 +522,7 @@ func TestLiveSlowWindowsYieldToDeltas(t *testing.T) {
 	unblock()
 	snapshots := 0
 	for {
-		v := receiveLiveFrame(t, ws)
+		v := liveReceive(t, ws)
 		if liveType(v) == "resync" {
 			t.Fatal("slow hydration forced resync")
 		}
@@ -552,7 +541,7 @@ func TestLiveSlowWindowsYieldToDeltas(t *testing.T) {
 		}
 	}
 	for {
-		v := receiveLiveFrame(t, ws)
+		v := liveReceive(t, ws)
 		if liveType(v) == "resync" {
 			t.Fatal("slow hydration forced resync")
 		}
@@ -609,7 +598,7 @@ func TestLiveReplayUsesOnlyRequiredRowWindow(t *testing.T) {
 	var required bool
 	var units = map[int]bool{}
 	for {
-		v := receiveLiveFrame(t, ws)
+		v := liveReceive(t, ws)
 		if liveType(v) == "snapshot" {
 			var scope liveScope
 			_ = json.Unmarshal(v["scope"], &scope)
@@ -633,19 +622,7 @@ func TestLiveReplayUsesOnlyRequiredRowWindow(t *testing.T) {
 		}
 	}
 }
-func receiveLiveFrame(t *testing.T, ws *wsconn.Conn) map[string]json.RawMessage {
-	t.Helper()
-	_ = ws.NetConn().SetReadDeadline(time.Now().Add(30 * time.Second))
-	raw, err := ws.ReadMessage(liveServerFrame)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var frame map[string]json.RawMessage
-	if err = json.Unmarshal([]byte(raw), &frame); err != nil {
-		t.Fatal(err)
-	}
-	return frame
-}
+
 func TestLiveReplayDeletedDatabaseSettles(t *testing.T) {
 	f := newWriterFixture(t)
 	database, _, _ := createLiveDatabase(t, f, 1)
@@ -671,7 +648,7 @@ func TestLiveReplayDeletedDatabaseSettles(t *testing.T) {
 	sendLiveAction(t, ws, a)
 	var empty bool
 	for {
-		frame := receiveLiveFrame(t, ws)
+		frame := liveReceive(t, ws)
 		if liveType(frame) == "fatal" || liveType(frame) == "reject" {
 			t.Fatalf("deleted database cannot settle: %s", frame)
 		}

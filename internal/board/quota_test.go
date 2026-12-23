@@ -7,6 +7,7 @@ import (
 	"maps"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,11 +16,16 @@ import (
 )
 
 // holdLoop parks the apply loop until the returned release runs, so items
-// queue and the next batch's group commit collects them together.
+// queue and the next batch's group commit collects them together. A test
+// that fails while it holds the loop frees it in its cleanup: the board
+// cannot stop while its loop is parked.
 func holdLoop(t *testing.T, b *tb) (release func()) {
 	t.Helper()
 	started, gate := make(chan struct{}), make(chan struct{})
 	done := make(chan error, 1)
+	var once sync.Once
+	free := func() { once.Do(func() { close(gate) }) }
+	t.Cleanup(free)
 	go func() {
 		done <- b.in.do(context.Background(), func() error {
 			close(started)
@@ -27,9 +33,9 @@ func holdLoop(t *testing.T, b *tb) (release func()) {
 			return nil
 		})
 	}()
-	<-started
+	await(t, "the apply loop did not take the hold", started)
 	return func() {
-		close(gate)
+		free()
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
@@ -87,7 +93,7 @@ func TestQuotaRefusalInsideOneGroupCommit(t *testing.T) {
 		bigOps = append(bigOps, sticky(eid(), noise(4000, i), float64(1200+i*300)))
 	}
 	o.send(map[string]any{"t": "ops", "n": 2, "ops": bigOps})
-	waitFor(t, func() bool { return len(b.in.items) == 2 })
+	waitFor(t, "the two batches were not queued for the apply loop", func() bool { return len(b.in.items) == 2 })
 	release()
 
 	answer := func(c *client) map[string]any {

@@ -116,7 +116,7 @@ func TestRepliesToASlowReaderStayWithinTheQueueCap(t *testing.T) {
 	defer c.gate.Unlock()
 	c.send(map[string]any{"t": "hello", "v": 1, "pending": map[string]any{"count": 0}, "editor": "flood"})
 	var sc *conn
-	waitFor(t, func() bool {
+	waitFor(t, "the flooding socket did not register", func() bool {
 		for _, o := range b.in.hub.list() {
 			if o.key == "browser:flood" {
 				sc = o
@@ -142,14 +142,13 @@ func TestRepliesToASlowReaderStayWithinTheQueueCap(t *testing.T) {
 	answered := func() int64 { return hostStats.retried.Load() + hostStats.applied.Load() + hostStats.rejected.Load() }
 	base := answered()
 	var maxQueued, maxFlight, maxHeld int64
+	end := patientUntil(t)
 	for i := 0; i < 400_000 && !done(); i++ {
-		last, at := answered(), time.Now()
 		for int64(i) > answered()-base+1024 && !done() {
 			time.Sleep(time.Millisecond)
-			if a := answered(); a != last {
-				last, at = a, time.Now()
-			} else if time.Since(at) > 30*time.Second {
-				t.Fatal("the server answered no frame for 30 seconds")
+			if time.Now().After(end) {
+				patienceRanOut(t)
+				t.Fatalf("the server answered %d of %d frames and no more", answered()-base, i)
 			}
 		}
 		if c.ws.WriteFrame(wsconn.OpText, msg) != nil {
@@ -177,7 +176,7 @@ func TestRepliesToASlowReaderStayWithinTheQueueCap(t *testing.T) {
 	if maxHeld > b.in.privateQueue {
 		t.Fatalf("queued, held and in-flight bytes reached %d, over the cap of %d", maxHeld, b.in.privateQueue)
 	}
-	waitFor(t, done)
+	waitFor(t, "the socket over its queue cap stayed open", done)
 	if code, reason := sc.ws.CloseStatus(); code != 1008 {
 		t.Fatalf("closed with %d %q", code, reason)
 	}
@@ -210,12 +209,8 @@ func pauseOnWelcome(t *testing.T, b *tb, c *client) (sc *conn, free func()) {
 		free()
 	})
 	c.send(map[string]any{"t": "hello", "v": 1, "pending": map[string]any{"count": 0}, "editor": "parts"})
-	select {
-	case sc = <-welcome:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the pump sent no welcome")
-	}
-	waitFor(t, func() bool {
+	sc = await(t, "the pump sent no welcome", welcome)
+	waitFor(t, "no snapshot job was queued behind the welcome", func() bool {
 		sc.mu.Lock()
 		defer sc.mu.Unlock()
 		return sc.snaps == 1
@@ -260,12 +255,7 @@ func TestASnapshotPartCountsUntilTheSocketHoldsIt(t *testing.T) {
 		releaseOnce.Do(func() { close(release) })
 	})
 	c.send(map[string]any{"t": "hello", "v": 1, "pending": map[string]any{"count": 0}, "editor": "parts"})
-	var p heldPart
-	select {
-	case p = <-held:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the pump encoded no part")
-	}
+	p := await(t, "the pump encoded no part", held)
 	sc, n := p.c, p.n
 	if q, h, u := heldCounts(sc); h != n || q+h+u > b.in.privateQueue {
 		t.Fatalf("a %d-byte part: queued %d, held %d, in flight %d, cap %d", n, q, h, u, b.in.privateQueue)
@@ -282,7 +272,7 @@ func TestASnapshotPartCountsUntilTheSocketHoldsIt(t *testing.T) {
 		t.Fatalf("resync %v", r)
 	}
 	readSnapshot(t, c, 1)
-	waitFor(t, func() bool { q, h, _ := heldCounts(sc); return q == 0 && h == 0 })
+	waitFor(t, "the socket's queue did not drain", func() bool { q, h, _ := heldCounts(sc); return q == 0 && h == 0 })
 }
 
 // A part that can never fit beside the frames queued behind it, none of
@@ -316,14 +306,15 @@ func TestASnapshotPartThatCannotFitClosesTheSocket(t *testing.T) {
 	free()
 	// No delta is queued, so the socket closes without a resync, which
 	// would move the generation first.
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(time.Millisecond) {
+	for end := patientUntil(t); ; time.Sleep(time.Millisecond) {
 		if g := sc.currentGen(); g != 0 {
 			t.Fatalf("generation %d: the socket was switched to a snapshot with no delta queued", g)
 		}
 		if code, _ := sc.ws.CloseStatus(); code != 0 {
 			break
 		}
-		if time.Now().After(deadline) {
+		if time.Now().After(end) {
+			patienceRanOut(t)
 			t.Fatal("the socket stayed open")
 		}
 	}
@@ -377,12 +368,7 @@ func TestASnapshotPartWaitsForRoom(t *testing.T) {
 		pumpHook.Store(nil)
 	})
 	c.send(map[string]any{"t": "hello", "v": 1, "pending": map[string]any{"count": 0}, "editor": "parts"})
-	var w wait
-	select {
-	case w = <-waiting:
-	case <-time.After(30 * time.Second):
-		t.Fatal("no part waited for room: the socket did not stall")
-	}
+	w := await(t, "no part waited for room: the socket did not stall", waiting)
 	if w.h != 0 || w.q+w.u > b.in.privateQueue || w.q+w.u+maxServerFrame <= b.in.privateQueue {
 		t.Fatalf("waiting with queued %d, held %d, in flight %d, cap %d", w.q, w.h, w.u, b.in.privateQueue)
 	}
@@ -424,15 +410,14 @@ func TestDeltasBehindASnapshotPartResync(t *testing.T) {
 		t.Fatalf("generation %d, %d bytes queued", sc.currentGen(), q)
 	}
 	free()
-	deadline := time.Now().Add(30 * time.Second)
-	for sc.currentGen() == 0 {
+	for end := patientUntil(t); sc.currentGen() == 0; time.Sleep(time.Millisecond) {
 		if code, why := sc.ws.CloseStatus(); code != 0 {
 			t.Fatalf("closed with %d %q", code, why)
 		}
-		if time.Now().After(deadline) {
+		if time.Now().After(end) {
+			patienceRanOut(t)
 			t.Fatal("no resync")
 		}
-		time.Sleep(time.Millisecond)
 	}
 	if r := c.expect("resync"); r["gen"] != 1.0 {
 		t.Fatalf("resync %v", r)
@@ -487,11 +472,7 @@ func TestAPartAsksForNoResyncAfterADeltasResync(t *testing.T) {
 		resumeOnce.Do(func() { close(resume) })
 	})
 	free()
-	select {
-	case <-noRoom:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the part found room")
-	}
+	await(t, "the part found room", noRoom)
 	// The pump has decided to ask for a resync and waits here. A delta of
 	// about 795 KB, over the cap, switches the socket first.
 	stickyDelta(t, b, 3, 200, 3400)
@@ -567,14 +548,7 @@ func TestAClosingSocketSendsItsQueueBehindASnapshotPart(t *testing.T) {
 	}
 	pumpHook.Store(&record)
 	free()
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(time.Millisecond) {
-		if code, _ := sc.ws.CloseStatus(); code != 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the socket stayed open")
-		}
-	}
+	waitFor(t, "the socket stayed open", func() bool { code, _ := sc.ws.CloseStatus(); return code != 0 })
 	// The pump closes with 1000 only once it has handed its whole queue to
 	// the socket; a frame the socket refused would have stopped it first.
 	if code, why := sc.ws.CloseStatus(); code != 1000 || why != "" || sc.currentGen() != 0 {
@@ -738,7 +712,7 @@ func TestReservePartReservesWaitsOrStops(t *testing.T) {
 			go func() { done <- c.reservePart(0) }()
 			var turn partTurn
 			moved := false
-			timeout := time.After(30 * time.Second)
+			timeout := time.After(time.Until(patientUntil(t)))
 		wait:
 			for {
 				select {
@@ -757,7 +731,8 @@ func TestReservePartReservesWaitsOrStops(t *testing.T) {
 						moveGen()
 					}
 				case <-timeout:
-					t.Fatalf("no turn after 30 seconds, %d rounds", rounds.Load())
+					patienceRanOut(t)
+					t.Fatalf("reservePart did not return, %d rounds", rounds.Load())
 				}
 			}
 			if tc.rounds < 0 && !moved {
@@ -796,14 +771,39 @@ func TestAClosingSocketTakesDeltasThatFit(t *testing.T) {
 	}
 }
 
+// recordingServer serves b's sockets, Public or Private, through a listener
+// that records the deadlines the board sets on each connection. The listener
+// caps the send buffer as b's own servers do, and its gate is never held.
+func recordingServer(t *testing.T, b *tb, public bool) (*httptest.Server, *writeGate) {
+	t.Helper()
+	gate := &writeGate{}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Del("X-Flats-Access")
+		r.Header.Del(PublicAccessHeader)
+		if public {
+			r.Header.Set(PublicAccessHeader, AccessView)
+		} else {
+			r.Header.Set("X-Flats-Access", "private")
+		}
+		b.in.ServeHTTP(w, r)
+	}))
+	srv.Listener = gatedListener{Listener: cappedSendListener{Listener: srv.Listener}, gate: gate}
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return srv, gate
+}
+
 // A socket whose client stops taking frames is dropped without a close
 // frame (1006) once a frame has waited the write timeout, 10 seconds by
 // default (6, Limits), Private and Public alike. The test lowers the timeout
-// so it runs fast. The client reads the welcome and the snapshot of the
-// empty board before it stops, so the short timeout only meets frames it
-// never reads. Nothing else closes the socket: the deltas stay under the
-// Private queue cap, and a Public socket, whose 1 MiB cap they pass,
-// switches to a snapshot (resync) that stalls the same way.
+// so that it runs fast. It reads the write deadline that the server sets on
+// the connection to see that the socket got the lowered timeout, so how long
+// the drop takes on the host decides nothing. The client reads the welcome
+// and the snapshot of the empty board before it stops, so the short timeout
+// only meets frames it never reads. Nothing else closes the socket: the read
+// idle limit outlasts the test, the deltas stay under the Private queue cap,
+// and a Public socket, whose 1 MiB cap they pass, switches to a snapshot
+// (resync) that stalls the same way.
 func TestAStalledSocketIsDroppedAfterTheWriteTimeout(t *testing.T) {
 	for _, kind := range []string{"private", "public"} {
 		t.Run(kind, func(t *testing.T) {
@@ -813,15 +813,24 @@ func TestAStalledSocketIsDroppedAfterTheWriteTimeout(t *testing.T) {
 				t.Fatalf("the default write timeout is %v, not 10 seconds", b.in.writeTimeout)
 			}
 			b.in.writeTimeout = time.Second
-			var c *client
-			if public {
-				c, _ = joinViewer(t, b, "", nil)
-			} else {
-				c = connect(t, b.priv, map[string]any{"editor": "stall"}, nil)
-			}
+			b.in.readIdleTimeout = time.Hour
+			srv, gate := recordingServer(t, b, public)
+			c := connect(t, srv, map[string]any{"editor": "stall"}, nil)
 			c.snapshot()
+			// The server wrote the welcome and the snapshot under a deadline
+			// one write timeout away. A slow host only shortens the span from
+			// the call that set the deadline to the deadline, so a socket
+			// still on the default of 10 seconds cannot pass for the 1 second
+			// set here.
+			d := gate.last.Load().write.Load()
+			if d == nil || d.at.IsZero() {
+				t.Fatal("the server set no write deadline")
+			}
+			if span := d.at.Sub(d.when); span > time.Second {
+				t.Fatalf("the write deadline is %v away, more than the second set", span)
+			}
 			var sc *conn
-			waitFor(t, func() bool {
+			waitFor(t, "the socket did not register", func() bool {
 				for _, o := range b.in.hub.list() {
 					if o.public == public {
 						sc = o
@@ -832,11 +841,7 @@ func TestAStalledSocketIsDroppedAfterTheWriteTimeout(t *testing.T) {
 			c.gate.Lock() // the client stops reading
 			defer c.gate.Unlock()
 			fillBoard(t, b, 600, 4000) // about 2.4 MB of deltas, past the socket buffers
-			select {
-			case <-sc.ws.Done():
-			case <-time.After(5 * time.Second): // half the default
-				t.Fatal("the stalled socket stayed open")
-			}
+			await(t, "the stalled socket stayed open", sc.ws.Done())
 			if code, reason := sc.ws.CloseStatus(); code != 1006 {
 				t.Fatalf("closed with %d %q", code, reason)
 			}
@@ -860,21 +865,7 @@ func TestASilentSocketIsClosedAfterTheReadIdleTimeout(t *testing.T) {
 			if wsconn.DefaultReadIdleTimeout != 2*time.Minute {
 				t.Fatalf("wsconn's default read idle is %v, not 2 minutes", wsconn.DefaultReadIdleTimeout)
 			}
-			// The gate is never held; the listener records the deadlines.
-			gate := &writeGate{}
-			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				r.Header.Del("X-Flats-Access")
-				r.Header.Del(PublicAccessHeader)
-				if kind == "public" {
-					r.Header.Set(PublicAccessHeader, AccessView)
-				} else {
-					r.Header.Set("X-Flats-Access", "private")
-				}
-				b.in.ServeHTTP(w, r)
-			}))
-			srv.Listener = gatedListener{Listener: srv.Listener, gate: gate}
-			srv.Start()
-			t.Cleanup(srv.Close)
+			srv, gate := recordingServer(t, b, kind == "public")
 
 			// Before it reads the hello, the server sets a read deadline the
 			// setting away.
@@ -883,14 +874,12 @@ func TestASilentSocketIsClosedAfterTheReadIdleTimeout(t *testing.T) {
 				t.Fatal(err)
 			}
 			var d *recordedDeadline
-			if !waitPatiently(t, func() bool {
+			waitFor(t, "the server set no read deadline", func() bool {
 				if gc := gate.last.Load(); gc != nil {
 					d = gc.read.Load()
 				}
 				return d != nil && d.at.After(d.when)
-			}) {
-				t.Fatal("the server set no read deadline")
-			}
+			})
 			if span := d.at.Sub(d.when); span <= 4*time.Minute || span > 5*time.Minute {
 				t.Fatalf("the read deadline is %v away, not the 5 minutes set", span)
 			}
@@ -902,7 +891,7 @@ func TestASilentSocketIsClosedAfterTheReadIdleTimeout(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !c.closed(time.Until(patientUntil(t))) {
+			if !c.closed() {
 				t.Fatal("a silent socket stayed open")
 			}
 		})
@@ -989,7 +978,7 @@ func TestSlowPublicViewersShareTheSnapshot(t *testing.T) {
 			c.gate.Unlock()
 		}
 	}()
-	waitFor(t, func() bool {
+	waitFor(t, "not every viewer's socket registered", func() bool {
 		n := 0
 		for _, c := range b.in.hub.list() {
 			if c.public {
@@ -1035,6 +1024,10 @@ func TestSlowPublicViewersShareTheSnapshot(t *testing.T) {
 // budget is closed and admitted once the budget has room.
 func TestPublicSnapshotStateCountsTowardTheHostBudget(t *testing.T) {
 	b := newTB(t)
+	// The first viewer must still hold its state when the second is
+	// refused, however long a slow host takes to get there: the stalled
+	// socket's limits outlast the test.
+	b.keepStalledSocketsOpen()
 	fillBoard(t, b, 3071, 4000) // a 3 MiB state; its 12 MB transfer stalls
 	var cost int64
 	b.state(func(st *engine.State) { cost = int64(len(st.Alive())+1) * snapElementCost })
@@ -1050,14 +1043,14 @@ func TestPublicSnapshotStateCountsTowardTheHostBudget(t *testing.T) {
 	}
 	a.gate.Lock() // holds its snapshot state while the transfer stalls
 	a.send(map[string]any{"t": "hello", "v": 1, "pending": map[string]any{"count": 0}})
-	waitFor(t, func() bool { return publicSnaps.Load() == cost })
+	waitFor(t, "the stalled viewer's snapshot state was not charged", func() bool { return publicSnaps.Load() == cost })
 	fillBoard(t, b, 1, 10) // a new seq needs a new state
 	late, err := dial(t, b.pub, origin(b.pub))
 	if err != nil {
 		t.Fatal(err)
 	}
 	late.send(map[string]any{"t": "hello", "v": 1, "pending": map[string]any{"count": 0}})
-	if !late.closed(5 * time.Second) {
+	if !late.closed() {
 		t.Fatal("a viewer beyond the host budget stayed open")
 	}
 	for _, m := range late.backlog {
@@ -1070,7 +1063,7 @@ func TestPublicSnapshotStateCountsTowardTheHostBudget(t *testing.T) {
 	}
 	a.ws.Close(1000, "")
 	a.gate.Unlock()
-	waitFor(t, func() bool { return publicSnaps.Load() == 0 })
+	waitFor(t, "the closed viewer's snapshot state stayed charged", func() bool { return publicSnaps.Load() == 0 })
 	c := connect(t, b.pub, nil, nil)
 	if _, els, _ := c.snapshot(); len(els) != len(b.alive()) {
 		t.Fatalf("snapshot of %d elements", len(els))
@@ -1289,7 +1282,7 @@ func TestAssemblyTimeoutHasOneOutcome(t *testing.T) {
 		t.Fatalf("%d answers after %d attempts: an assembly had two outcomes", extra, answers)
 	}
 	c.ws.Close(1000, "")
-	waitFor(t, func() bool { return hostAssembly.Load() == start })
+	waitFor(t, "the host's assembly bytes did not return to where they were", func() bool { return hostAssembly.Load() == start })
 }
 
 // A board whose creation stopped after board.db and its schema existed,
@@ -1456,7 +1449,7 @@ func TestContentFromFilesReadsKnownAssetsOnce(t *testing.T) {
 // two snapshot states (or a state and queued frames) racing for the last
 // room never both get it.
 func TestPublicHostBudgetAdmissionIsAtomic(t *testing.T) {
-	waitFor(t, func() bool { return publicQueued.Load() == 0 && publicSnaps.Load() == 0 && publicBudget.Used() == 0 })
+	waitFor(t, "earlier tests left the host's Public budget charged", func() bool { return publicQueued.Load() == 0 && publicSnaps.Load() == 0 && publicBudget.Used() == 0 })
 	const cost = 4 << 20
 	old := hostPublicCap
 	hostPublicCap = cost + cost/2 // room for one charge, not two
@@ -1506,7 +1499,7 @@ func TestPublicSnapshotPartsCountTowardTheHostBudget(t *testing.T) {
 	fillBoard(t, b, 20, 100)
 	var cost int64
 	b.state(func(st *engine.State) { cost = int64(len(st.Alive())+1) * snapElementCost })
-	waitFor(t, func() bool { return publicQueued.Load() == 0 && publicSnaps.Load() == 0 && publicBudget.Used() == 0 })
+	waitFor(t, "earlier tests left the host's Public budget charged", func() bool { return publicQueued.Load() == 0 && publicSnaps.Load() == 0 && publicBudget.Used() == 0 })
 	old := hostPublicCap
 	hostPublicCap = cost + maxServerFrame/2 // the state fits, a part does not
 	defer func() { hostPublicCap = old }()
@@ -1515,7 +1508,7 @@ func TestPublicSnapshotPartsCountTowardTheHostBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	v.send(map[string]any{"t": "hello", "v": 1, "pending": map[string]any{"count": 0}})
-	if !v.closed(5 * time.Second) {
+	if !v.closed() {
 		t.Fatal("a viewer whose snapshot part exceeds the host budget stayed open")
 	}
 	for _, m := range v.backlog {
@@ -1523,7 +1516,7 @@ func TestPublicSnapshotPartsCountTowardTheHostBudget(t *testing.T) {
 			t.Fatal("a snapshot part went past the host budget")
 		}
 	}
-	waitFor(t, func() bool { return publicQueued.Load() == 0 && publicSnaps.Load() == 0 && publicBudget.Used() == 0 })
+	waitFor(t, "the refused viewer left the host's Public budget charged", func() bool { return publicQueued.Load() == 0 && publicSnaps.Load() == 0 && publicBudget.Used() == 0 })
 	hostPublicCap = old
 	c := connect(t, b.pub, nil, nil)
 	if _, els, _ := c.snapshot(); len(els) != len(b.alive()) {

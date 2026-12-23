@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/gosuda/portal-tunnel/v2/utils"
+	"github.com/gosuda/portal-tunnel/v2/portal/namespace"
 
 	"github.com/gosuda/flats/internal/slug"
 )
@@ -47,8 +47,9 @@ func validSuffix(s string) bool {
 }
 
 // portalName returns the name the slug sl registers under, for an identity whose
-// base name is base. An identity without a name stays without one, and its
-// suffix file is not touched (rule 8).
+// base name is base. An empty base stays empty defensively and its suffix file
+// is not touched; loadIdentity normally substitutes the slug for a file that
+// stores no service name (rule 8).
 func (n *Net) portalName(sl, base string) (string, error) {
 	if !n.cfg.NameSuffix || base == "" {
 		return base, nil
@@ -58,7 +59,7 @@ func (n *Net) portalName(sl, base string) (string, error) {
 		return "", err
 	}
 	name := base + "-" + suffix
-	if _, err := utils.NormalizeServiceName(name); err != nil {
+	if _, err := namespace.NormalizeServiceName(name); err != nil {
 		return "", fmt.Errorf("portal: %s: %q, the name with the suffix of portal.name_suffix, is not a Portal name: %w", sl, name, err)
 	}
 	return name, nil

@@ -19,6 +19,7 @@ func TestStatusOfUsesTypedErrors(t *testing.T) {
 		{wrap(core.ErrInvalid, "bad version"), 400},
 		{wrap(slug.ErrInvalid, `"X" must start with a lowercase letter`), 400},
 		{wrap(core.ErrForbidden, "agents cannot do that"), 403},
+		{wrap(core.ErrUnauthenticated, "the request sent no credential"), 401},
 		{wrap(core.ErrUnavailable, "public exposure is disabled on this host"), 409},
 		{wrap(core.ErrConflict, `flat "demo" already exists`), 409},
 		{core.ErrNotDeployed, 409},

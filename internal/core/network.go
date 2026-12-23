@@ -38,6 +38,6 @@ func (s *Service) SetNetworkPolicy(ctx context.Context, slugName string, origins
 	if changed {
 		s.notifyOrigins(ctx, f, normalized)
 	}
-	s.Event(ctx, slugName, "info", "network", fmt.Sprintf("network permissions set to %d origins via %s; redeploy to apply", len(normalized), via), nil)
+	s.Event(ctx, slugName, "info", "network", fmt.Sprintf("network permissions set to %d origins via %s; redeploy to apply", len(normalized), surface(ctx, via)), nil)
 	return nil
 }

@@ -382,7 +382,7 @@ func TestWALBusyIsRetriedAndSurvivesACrash(t *testing.T) {
 		ops = append(ops, sticky(id, ids[id], float64(i*210)))
 	}
 	start := time.Now()
-	if m := batchWithin(a, 30*time.Second, 2, ops...); m["t"] != "ack" {
+	if m := a.batch(2, ops...); m["t"] != "ack" {
 		t.Fatal(m)
 	}
 	// The truncation does not wait for the reader: an answer as late as the
@@ -423,7 +423,7 @@ func TestWALBusyIsRetriedAndSurvivesACrash(t *testing.T) {
 	}
 	// The next commit records the pending truncation in meta (and retries).
 	start = time.Now()
-	if m := batchWithin(a, 30*time.Second, 3, sticky(eid(), "while busy", 0)); m["t"] != "ack" {
+	if m := a.batch(3, sticky(eid(), "while busy", 0)); m["t"] != "ack" {
 		t.Fatal(m)
 	}
 	answered("the next commit with a busy log", time.Since(start))
@@ -512,7 +512,7 @@ func TestWALTimeoutRestoreFailure(t *testing.T) {
 	for i := 0; i < 120; i++ {
 		ops = append(ops, sticky(eid(), noise(2000, i), float64(i*210)))
 	}
-	if m := batchWithin(a, 30*time.Second, 1, ops...); m["t"] != "ack" {
+	if m := a.batch(1, ops...); m["t"] != "ack" {
 		t.Fatal(m)
 	}
 	if failed == 0 {
@@ -522,7 +522,7 @@ func TestWALTimeoutRestoreFailure(t *testing.T) {
 	if ms := busyTimeoutOf(t, b.in); ms != busyTimeoutMS {
 		t.Fatalf("busy timeout %d ms after a failed restore", ms)
 	}
-	if m := batchWithin(a, 30*time.Second, 2, sticky(eid(), "after", 0)); m["t"] != "ack" {
+	if m := a.batch(2, sticky(eid(), "after", 0)); m["t"] != "ack" {
 		t.Fatal(m)
 	}
 }
@@ -538,21 +538,4 @@ func busyTimeoutOf(t *testing.T, in *Instance) int {
 		t.Fatal(err)
 	}
 	return ms
-}
-
-// batchWithin is client.batch with a longer wait for the answer.
-func batchWithin(c *client, d time.Duration, n int, ops ...map[string]any) map[string]any {
-	c.t.Helper()
-	c.send(map[string]any{"t": "ops", "n": n, "ops": ops})
-	deadline := time.Now().Add(d)
-	for time.Now().Before(deadline) {
-		m, ok := c.next(func(m map[string]any) bool {
-			return (m["t"] == "ack" || m["t"] == "reject") && int(m["n"].(float64)) == n
-		})
-		if ok {
-			return m
-		}
-	}
-	c.t.Fatalf("no answer to batch %d within %v", n, d)
-	return nil
 }

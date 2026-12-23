@@ -188,7 +188,7 @@ for (const name of [...packages].sort()) {
   const files = (await readdir(dir)).filter((f) =>
     /^(license|licence|copying)([.-]|$)/i.test(f),
   );
-  // A few packages (fastdom) carry their license only as a README section.
+  // A package whose license is only a README section contributes that section.
   let readmeLicense = "";
   if (!files.length) {
     const readme = await readFile(dir + "/README.md", "utf8").catch(() => ""),

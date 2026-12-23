@@ -174,7 +174,8 @@ type Options struct {
 	PublicAccess string
 	// ImportStore and ImportSeq are the import cursor flats.db holds for this
 	// flat, empty when it has none. Open refuses a board.db with that store
-	// id whose outbox never reached ImportSeq.
+	// id whose outbox never reached ImportSeq. With a cursor it also refuses
+	// a board.db that is missing or holds nothing.
 	ImportStore string
 	ImportSeq   int64
 
@@ -254,8 +255,12 @@ type Instance struct {
 // Open opens the board in dir (flats/<slug>/board), creating board.db with
 // a forced created outbox entry when it does not exist or an earlier
 // creation was interrupted before it committed. created reports that it
-// did.
+// did. For a flat that has an import cursor it creates nothing: a board.db
+// that is missing or holds nothing is refused.
 func Open(dir string, b Backend, opts Options) (in *Instance, created bool, err error) {
+	if err := refuseMissingStore(dir, opts); err != nil {
+		return nil, false, err
+	}
 	now := opts.Now
 	if now == nil {
 		now = time.Now
@@ -287,7 +292,11 @@ func Open(dir string, b Backend, opts Options) (in *Instance, created bool, err 
 	}
 	in.db = db
 	if created {
-		if err := in.initialize(opts.Title); err != nil {
+		err := refuseEmptyStore(opts)
+		if err == nil {
+			err = in.initialize(opts.Title)
+		}
+		if err != nil {
 			db.close()
 			cancel()
 			return nil, false, err

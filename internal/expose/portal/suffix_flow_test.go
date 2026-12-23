@@ -36,10 +36,10 @@ func TestNameSuffixSignInHostsAndCallbackURLs(t *testing.T) {
 	if name != "app-"+strings.TrimSuffix(string(suffix), "\n") || len(name) != len("app")+9 {
 		t.Fatalf("registered %q with the suffix file %q", name, suffix)
 	}
-	canonical, alias := name+"-0xabc.relay.test", name+".relay.test"
-	exp.SetRelays(sdk.RelayStatus{RelayURL: "https://relay.test", PublicURL: "https://" + canonical, AliasURL: "https://" + alias, State: sdk.RelayReady})
+	alias := name + ".relay.test"
+	exp.SetRelays(sdk.RelayStatus{RelayURL: "https://relay.test", PublicURL: "https://" + alias, AliasURL: "https://" + alias, State: sdk.RelayReady})
 
-	hosts := []string{canonical, alias}
+	hosts := []string{alias}
 	if got := h.svc.SignInHosts("app"); !slices.Equal(got, hosts) {
 		t.Fatalf("SignInHosts = %q, want %q", got, hosts)
 	}
@@ -47,11 +47,11 @@ func TestNameSuffixSignInHostsAndCallbackURLs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	callbacks := []string{"https://" + canonical + "/_portal/auth/callback", "https://" + alias + "/_portal/auth/callback"}
+	callbacks := []string{"https://" + alias + "/_portal/auth/callback"}
 	if !slices.Equal(v.CallbackURLs, callbacks) {
 		t.Fatalf("callback URLs = %q, want %q", v.CallbackURLs, callbacks)
 	}
-	// The gate accepts both host names: a sign-in on each reaches the flat.
+	// The gate accepts the reported host name: a sign-in on it reaches the flat.
 	for _, host := range hosts {
 		ann := portal.NewTestVisitor(exp.Addr(), host)
 		ann.OIDCLogin(t, idp, "ann-1", "ann@example.com")

@@ -327,6 +327,16 @@ the zrok overlay is asynchronous: the route is `starting` until the listener
 is established, then `ready`, or `error` with the reason. A name another
 account owns is refused with a rename hint.
 
+The start of the backend can fail after a connect or a replacement that
+succeeded at zrok. The host then logs the error, and the call still reports
+success, because the failure is not the token's. A zrok that the host allows
+then stays not running until the host starts again, the account is connected
+in the console again, or zrok is turned off and on again. Of these three,
+only the connect in the console runs `Net.Adopt`. After a replacement whose
+backend did not start, the name records of the earlier account therefore stay
+as they are until the account is connected in the console again. A
+configuration reload that leaves zrok allowed does not start its backend.
+
 The enrollment that the host runs after its start (`enrollWaiting`), which
 connects a token given at start or one that `flats key set zrok` left
 waiting, holds the host's provider lock (`h.pmu`) from its first read of the
@@ -334,6 +344,19 @@ account and the stored token to its last write. The console's connect,
 replace and disconnect hold the same lock, so each lands before or after the
 enrollment. The console's other provider and key routes take it too, so they
 wait for an enrollment in progress, as they wait for a console connect.
+
+Flats fails every request to the zrok service whose answer has not arrived in
+full after 30 seconds (`requestTimeout` in `internal/expose/zrok`). The limit
+is on the HTTP client that `controllerClient` builds, so it covers the version
+check, the account calls of `Connect`, `Disconnect` and `Replace`, and the
+name and share calls of `Net`. It does not cover `Listen`, which binds a
+share's listener on the zrok overlay through the OpenZiti SDK and not through
+this client. A caller's context that ends sooner still ends the request. The
+requests that undo a connect or a replacement that failed halfway are the
+exception: they run under a 30-second context of their own, also after the
+caller's context ended. The limit is for each request: an operation that
+makes several requests can wait 30 seconds for each of them. A request that
+Flats gave up may still take effect at zrok.
 
 `Stop`, used by `StopPublicRoutes`, drains HTTP, closes the overlay listener
 and deletes the share; the name stays reserved, so a later Public transition

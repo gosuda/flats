@@ -26,6 +26,10 @@ const (
 	// The two keys of the event webhook (docs/spec/event-webhook.md, rule 6). Only `flats key` sets them.
 	HostKeyWebhookURL    = "webhook-url"
 	HostKeyWebhookSecret = "webhook-secret"
+
+	// The client secret of console sign-in (docs/spec/built-in-auth.md, rule 15). `flats key ls` lists it, and only
+	// `flats auth oidc secret set` and `rm` change it, so that every stored value has a binding.
+	HostKeyConsoleOIDC = store.ConsoleOIDCKeyID
 )
 
 // ProviderKeyIDs lists the keys of the network providers in display order. The console shows and sets these.

@@ -1,7 +1,6 @@
 package portal
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/gosuda/portal-tunnel/v2/portal/identity"
+	"github.com/gosuda/portal-tunnel/v2/portal/namespace"
 	"github.com/gosuda/portal-tunnel/v2/sdk"
 	"github.com/gosuda/portal-tunnel/v2/types"
 	"github.com/gosuda/portal-tunnel/v2/utils"
@@ -112,11 +112,11 @@ func TestNameSuffixRegistersTheSlugWithItsSuffix(t *testing.T) {
 			if len(name) != length+9 || len(name) > 63 {
 				t.Fatalf("the name has %d characters", len(name))
 			}
-			if got, err := utils.NormalizeServiceName(name); err != nil || got != name {
+			if got, err := namespace.NormalizeServiceName(name); err != nil || got != name {
 				t.Fatalf("NormalizeServiceName(%q) = %q, %v", name, got, err)
 			}
-			if got := storedName(t, dir, slug); got != slug {
-				t.Fatalf("the identity file holds the name %q, want the slug", got)
+			if got := storedName(t, dir, slug); got != "" {
+				t.Fatalf("the identity file holds the service name %q, want none", got)
 			}
 		})
 	}
@@ -189,7 +189,7 @@ func TestNameSuffixBelongsToTheSlug(t *testing.T) {
 }
 
 // C4 and C8 (rules 16 and 17): what a deletion and a rename do in the backend leaves the suffix file, the identity
-// file keeps the base name, and a served route keeps the name it registered.
+// file keeps the service name it stored (empty for a new SDK v2.8 file), and a served route keeps the name it registered.
 func TestNameSuffixSurvivesStopAndRenewal(t *testing.T) {
 	dir := t.TempDir()
 	pinSuffix(t, "keep0001")
@@ -203,8 +203,8 @@ func TestNameSuffixSurvivesStopAndRenewal(t *testing.T) {
 		if got := readFile(t, path); got != "keep0001\n" {
 			t.Fatalf("after %s the suffix file holds %q", after, got)
 		}
-		if got := storedName(t, dir, "blog"); got != "blog" {
-			t.Fatalf("after %s the identity file holds the name %q, want the base name", after, got)
+		if got := storedName(t, dir, "blog"); got != "" {
+			t.Fatalf("after %s the identity file holds the service name %q, want none", after, got)
 		}
 	}
 
@@ -424,8 +424,8 @@ func writeIdentityNamed(t *testing.T, dir, slug, name string) {
 	}
 }
 
-// C7 (rules 8 and 10): the base name is the name of the identity as the SDK loaded it. A base name that leaves no
-// room for the suffix fails the open, and an identity without a name gets no suffix and no suffix file.
+// C7 (rules 8 and 10): the base name is a legacy identity file's service name, or the slug when the file stores
+// none as SDK v2.8 files do. A base name that leaves no room for the suffix fails the open.
 func TestNameSuffixBaseName(t *testing.T) {
 	long := "a" + strings.Repeat("b", 54) // 55 characters: one more than a slug can have
 	t.Run("a base name of 55 characters", func(t *testing.T) {
@@ -461,24 +461,20 @@ func TestNameSuffixBaseName(t *testing.T) {
 			t.Fatalf("the suffix file of the slug holds %q", got)
 		}
 	})
-	t.Run("no base name", func(t *testing.T) {
+	t.Run("no stored service name", func(t *testing.T) {
 		dir := t.TempDir()
 		writeIdentityNamed(t, dir, "blog", "")
 		writeIdentityNamed(t, dir, "docs", "")
-		writeFile(t, suffixFile(dir, "blog"), "NOT A SUFFIX")
-		noDraw(t)
+		pinSuffix(t, "base0001")
 		n, ff := suffixNet(t, dir, true)
-		if name := registered(t, n, ff, "blog"); name != "" {
-			t.Fatalf("registered %q for an identity without a name", name)
+		if name := registered(t, n, ff, "blog"); name != "blog-base0001" {
+			t.Fatalf("registered %q for an identity without a stored service name", name)
 		}
-		if got := readFile(t, suffixFile(dir, "blog")); got != "NOT A SUFFIX" {
-			t.Fatalf("the backend changed the file to %q", got)
+		if name := registered(t, n, ff, "docs"); name != "docs-base0001" {
+			t.Fatalf("registered %q for an identity without a stored service name", name)
 		}
-		if name := registered(t, n, ff, "docs"); name != "" {
-			t.Fatalf("registered %q for an identity without a name", name)
-		}
-		if _, err := os.Stat(suffixFile(dir, "docs")); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("a suffix file exists for an identity without a name: %v", err)
+		if got := storedName(t, dir, "blog"); got != "" {
+			t.Fatalf("the backend wrote service name %q into the identity file", got)
 		}
 	})
 }
@@ -490,33 +486,22 @@ func TestNameSuffixShowsTheReportedHost(t *testing.T) {
 	dir := t.TempDir()
 	pinSuffix(t, "show0001")
 	n, ff := newTestNet(t, Config{Dir: dir, Relays: []string{"https://relay.example"}, NameSuffix: true})
-	// The alias memory from before the change of the key: the name without the suffix.
-	writeFile(t, n.aliasPath("blog"), `{"https://relay.example":"https://blog.relay.example"}`+"\n")
 	name := registered(t, n, ff, "blog")
 	if name != "blog-show0001" {
 		t.Fatalf("registered %q", name)
 	}
-	canonical := "https://" + name + "-0123456789abcdef0123456789abcdef01234567.relay.example"
 	alias := "https://" + name + ".relay.example"
-	ff.last(t).set(sdk.RelayStatus{RelayURL: "https://relay.example", PublicURL: canonical, AliasURL: alias, State: sdk.RelayReady})
+	ff.last(t).set(sdk.RelayStatus{RelayURL: "https://relay.example", PublicURL: alias, AliasURL: alias, State: sdk.RelayReady})
 
 	waitFor(t, func() bool { return n.URL("blog") == alias })
 	if got := n.URLs("blog"); !slices.Equal(got, []string{alias}) {
 		t.Fatalf("URLs = %v", got)
 	}
-	waitFor(t, func() bool {
-		b, err := os.ReadFile(n.aliasPath("blog"))
-		return err == nil && bytes.Contains(b, []byte(`"`+alias+`"`))
-	})
 	st := n.Status()
 	if len(st.Hosts) != 1 || st.Hosts[0].Host != "blog" || st.Hosts[0].URL != alias || st.Hosts[0].State != "ready" {
 		t.Fatalf("status hosts = %+v", st.Hosts)
 	}
-	// The alias of the new name replaced the old one without a warning.
-	if strings.Contains(st.Hosts[0].Detail, "no longer granted") || strings.Contains(st.Detail, "no longer granted") {
-		t.Fatalf("a lost alias is reported: %q, %q", st.Hosts[0].Detail, st.Detail)
-	}
-	wantHosts := []string{name + "-0123456789abcdef0123456789abcdef01234567.relay.example", name + ".relay.example"}
+	wantHosts := []string{name + ".relay.example"}
 	if got := n.PortalHosts("blog"); !slices.Equal(got, wantHosts) {
 		t.Fatalf("PortalHosts = %q, want %q", got, wantHosts)
 	}

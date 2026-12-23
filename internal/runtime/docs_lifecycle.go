@@ -166,6 +166,10 @@ func (d *docsInstance) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	lease.ServeHTTP(w, r)
 }
 
+// docsWakeWaitHook runs when Wake has bounded its wait for a quiescing
+// transition, with the context that carries the bound; for tests.
+var docsWakeWaitHook = func(context.Context) {}
+
 func (d *docsInstance) Wake(ctx context.Context, prepare func(context.Context, http.Handler) error) (core.RuntimeLease, error) {
 	waitDeadline := time.Now().Add(4 * time.Second)
 	for {
@@ -182,6 +186,7 @@ func (d *docsInstance) Wake(ctx context.Context, prepare func(context.Context, h
 			cancel := func() {}
 			if quiescing {
 				waitCtx, cancel = context.WithDeadline(ctx, waitDeadline)
+				docsWakeWaitHook(waitCtx)
 			}
 			select {
 			case <-done:

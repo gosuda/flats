@@ -21,6 +21,13 @@ const auditPage = 500
 // defaultAuditLimit is how many of the newest events `flats audit ls` lists without --limit.
 const defaultAuditLimit = 100
 
+// DataDirOf finds the data directory as `flats audit ls` does, from --config, --data, FLATS_CONFIG or the default. The
+// CLI reads the local credential there (docs/spec/built-in-auth.md, rule 50).
+func DataDirOf(configFlag, dataFlag string) (string, error) {
+	dir, _, err := (&configCmd{configFlag: configFlag, dataFlag: dataFlag}).location()
+	return dir, err
+}
+
 // AuditCommand runs `flats audit ls` and `flats audit export`. Both work on the data directory, read flats.db without
 // a host lock and never call the host.
 func AuditCommand(ctx context.Context, args []string, out io.Writer) error {

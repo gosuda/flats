@@ -150,7 +150,7 @@ func TestGuestNameRules(t *testing.T) {
 		t.Fatalf("second viewer %v", w2)
 	}
 	v.ws.Close(1000, "")
-	waitFor(t, func() bool { _, n := b.in.PublicPresence(); return n == 1 })
+	waitFor(t, "the closed viewer was still counted", func() bool { _, n := b.in.PublicPresence(); return n == 1 })
 	_, w3 := joinViewer(t, b, "", nil)
 	if w3["me"].(map[string]any)["label"] != "Viewer 3" {
 		t.Fatalf("a new viewer took a held number: %v", w3)
@@ -164,7 +164,7 @@ func TestGuestNameRules(t *testing.T) {
 	defer func(h time.Duration) { viewerHold = h }(viewerHold)
 	viewerHold = 10 * time.Millisecond
 	again.ws.Close(1000, "")
-	waitFor(t, func() bool { _, n := b.in.PublicPresence(); return n == 2 })
+	waitFor(t, "the closed viewer was still counted", func() bool { _, n := b.in.PublicPresence(); return n == 2 })
 	time.Sleep(20 * time.Millisecond)
 	if _, w5 := joinViewer(t, b, "", nil); w5["me"].(map[string]any)["label"] != "Viewer 1" {
 		t.Fatalf("a released number was not reused: %v", w5)
@@ -476,6 +476,12 @@ func (c *client) expectPres(pred func(map[string]any) bool) map[string]any {
 func TestGuestLimits(t *testing.T) {
 	b := editTB(t)
 	b.in.pub.guestSockets = 2
+	// Section 4.1: a guest's batches refill at 10 a second. The steps
+	// below run with no refill, so the shipped rate is checked here.
+	if b.in.pub.batchRate != 10 {
+		t.Fatalf("a guest's batch rate is %v a second, want 10", b.in.pub.batchRate)
+	}
+	b.in.pub.batchRate = 0
 	g, _ := joinGuest(t, b, "Ana", "")
 	ben, _ := joinGuest(t, b, "Ben", "")
 	c, _ := dial(t, b.pub, origin(b.pub))
@@ -497,25 +503,30 @@ func TestGuestLimits(t *testing.T) {
 	if m := g.settle(3, sticky(eid(), "ok", 0)); m["t"] != "ack" {
 		t.Fatalf("after refusals %v", m)
 	}
-	// The per-guest batch rate: a burst beyond 20 gets guest_rate.
-	n, limited := 4, false
-	for range 40 {
+	// The per-guest batch rate: batches 1 to 3 took 3 of the burst of 20,
+	// and nothing refills it, so batch 21 gets guest_rate.
+	n := 4
+	for ; n <= 40; n++ {
 		g.send(map[string]any{"t": "ops", "n": n, "ops": []any{map[string]any{"op": "bogus"}}})
-		m, _ := g.next(func(m map[string]any) bool { return m["n"] == float64(n) })
+		m, ok := g.next(func(m map[string]any) bool { return m["n"] == float64(n) })
+		if !ok {
+			t.Fatalf("no answer to batch %d", n)
+		}
 		if m["code"] == CodeGuestRate {
-			limited = true
 			break
 		}
-		n++
 	}
-	if !limited {
-		t.Fatal("no guest_rate over the per-guest batch rate")
+	switch {
+	case n > 40:
+		t.Fatal("no guest_rate in 40 batches")
+	case n != 21:
+		t.Fatalf("guest_rate at batch %d, want 21 after a burst of 20", n)
 	}
 
 	// The board's guest operations.
 	b.limits(func(p *publicLimits) { p.guestOps = newBucket(1, 3) })
 	ben.ws.Close(1000, "")
-	waitFor(t, func() bool { g, _ := b.in.PublicPresence(); return g == 1 })
+	waitFor(t, "the closed guest was still counted", func() bool { g, _ := b.in.PublicPresence(); return g == 1 })
 	time.Sleep(time.Second)
 	g2, _ := joinGuest(t, b, "Dee", "")
 	if m := g2.batch(1, sticky(eid(), "", 0), sticky(eid(), "", 0), sticky(eid(), "", 0), sticky(eid(), "", 0)); m["code"] != CodeGuestRate || m["retry"] != true {
@@ -688,22 +699,19 @@ func TestKillSwitchEpoch(t *testing.T) {
 	b := editTB(t)
 	g, _ := joinGuest(t, b, "Ana", "")
 	v, _ := joinViewer(t, b, "", nil)
-	release := make(chan struct{})
-	held := make(chan struct{})
-	go b.in.do(context.Background(), func() error { close(held); <-release; return nil })
-	<-held
+	release := holdLoop(t, b)
 	done := make(chan error, 1)
 	go func() { done <- b.in.SetPublicAccess(context.Background(), AccessView) }()
-	waitFor(t, func() bool { return len(b.in.items) == 1 })
+	waitFor(t, "the level change was not queued for the apply loop", func() bool { return len(b.in.items) == 1 })
 	el := eid()
 	g.send(map[string]any{"t": "ops", "n": 1, "ops": []any{sticky(el, "late", 0)}})
-	waitFor(t, func() bool { return len(b.in.items) == 2 })
-	close(release)
+	waitFor(t, "the guest's batch was not queued for the apply loop", func() bool { return len(b.in.items) == 2 })
+	release()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
 	expectFatal(t, g, FatalEditingEnded)
-	if !g.closed(5 * time.Second) {
+	if !g.closed() {
 		t.Fatal("the guest socket stayed open")
 	}
 	if _, ok := b.alive()[el]; ok {
@@ -738,7 +746,7 @@ func TestLabelChurn(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	waitFor(t, func() bool {
+	waitFor(t, "the labels and keys of the guests that left were not released", func() bool {
 		b.in.hub.mu.Lock()
 		defer b.in.hub.mu.Unlock()
 		return len(b.in.hub.labels) == 1 && len(b.in.hub.keys) == 1 && b.in.hub.guests == 0
@@ -815,7 +823,7 @@ func TestGuestChargeRecovery(t *testing.T) {
 	b.core.extra -= 400 << 10
 	b.core.data.Unlock()
 	b.in.meas.start()
-	waitFor(t, func() bool { o, ok := b.in.meas.get(); return ok && o < 2<<30 })
+	waitFor(t, "the freed space was not measured", func() bool { o, ok := b.in.meas.get(); return ok && o < 2<<30 })
 	tick()
 	if c := charge(); c != 0 {
 		t.Fatalf("charge %d after freeing space", c)
@@ -837,7 +845,7 @@ func TestGuestDiskRoom(t *testing.T) {
 	b.core.extra = 64<<20*90/100 - 100<<10
 	b.core.data.Unlock()
 	b.in.meas.start()
-	waitFor(t, func() bool { o, ok := b.in.meas.get(); return ok && o > 50<<20 })
+	waitFor(t, "the board's other content was not measured", func() bool { o, ok := b.in.meas.get(); return ok && o > 50<<20 })
 	g, _ := joinGuest(t, b, "Ana", "")
 	refused := false
 	for n := 1; n < 200 && !refused; n++ {
@@ -1031,7 +1039,7 @@ func TestGuestTokenMustBeIssued(t *testing.T) {
 	// Once its session expired, the token is a stranger's again.
 	again.ws.Close(1000, "")
 	c1.ws.Close(1000, "")
-	waitFor(t, func() bool { g, _ := b.in.PublicPresence(); return g == 1 })
+	waitFor(t, "the closed guest sockets were still counted", func() bool { g, _ := b.in.PublicPresence(); return g == 1 })
 	b.clock.Add(2 * time.Hour)
 	_, w4 := joinGuest(t, b, "Ana", t1)
 	if w4["guest_token"] == nil {
@@ -1041,15 +1049,23 @@ func TestGuestTokenMustBeIssued(t *testing.T) {
 
 // TestGuestUnknownFrameFlood: frames a board ignores still count toward the
 // guests' byte budget, so a flood of them leaves guests' operations refused
-// until the budget recovers, and the sockets stay open.
+// until the budget recovers, and the sockets stay open. The budget's clock
+// moves only when the test moves it.
 func TestGuestUnknownFrameFlood(t *testing.T) {
 	b := editTB(t)
+	budget := &clock{t: time.Unix(1_760_000_000, 0)}
 	b.in.pub.guestBytes = newBucket(1<<20, 200<<10)
+	b.in.pub.guestBytes.now = budget.Now
 	flooder, _ := joinGuest(t, b, "Flo", "")
 	other, _ := joinGuest(t, b, "Ana", "")
 	pad := strings.Repeat("p", 100<<10) // larger than a guest frame, too
 	for range 30 {
 		flooder.send(map[string]any{"t": "unknown", "padding": pad})
+	}
+	// A socket's frames are read in order, so the answer to the flooder's
+	// batch comes after the board charged every frame of the flood.
+	if m := flooder.batch(1, sticky(eid(), "", 0)); m["code"] != CodeGuestRate || m["retry"] != true {
+		t.Fatalf("the flooder's operation after the flood: %v", m)
 	}
 	if m := other.batch(1, sticky(eid(), "", 0)); m["code"] != CodeGuestRate || m["retry"] != true {
 		t.Fatalf("an operation during the flood: %v", m)
@@ -1057,8 +1073,27 @@ func TestGuestUnknownFrameFlood(t *testing.T) {
 	if !flooder.quiet(100*time.Millisecond, func(m map[string]any) bool { return m["t"] == "fatal" }) {
 		t.Fatal("the flood closed the socket")
 	}
-	if m := other.settle(1, sticky(eid(), "", 0)); m["t"] != "ack" {
+	// One second refills 1 MiB: more than the debt of one burst, less than
+	// the 2.74 MiB a flood would owe without that floor. The fixture has no
+	// disk quota, so nothing else answers the batch with a retry.
+	budget.Add(time.Second)
+	if m := other.batch(1, sticky(eid(), "", 0)); m["t"] != "ack" {
 		t.Fatalf("after the budget recovered: %v", m)
+	}
+}
+
+// TestBucketRefillsOnTheWallClock: a bucket's clock is time.Now unless a
+// test drives it, and this test checks that default: a bucket on it refills
+// as real time passes. A millisecond is a thousand tokens at a million a
+// second, and a slower host only adds time.
+func TestBucketRefillsOnTheWallClock(t *testing.T) {
+	b := newBucket(1e6, 1)
+	if !b.take(1) {
+		t.Fatal("the burst was refused")
+	}
+	time.Sleep(time.Millisecond)
+	if !b.take(1) {
+		t.Fatal("a bucket on its default clock did not refill in a millisecond")
 	}
 }
 
@@ -1135,7 +1170,7 @@ func TestStalledGuestsStayInTheirShare(t *testing.T) {
 		g.gate.Unlock()
 		g.ws.Close(1000, "")
 	}
-	waitFor(t, func() bool { return guestShare.Load() == 0 })
+	waitFor(t, "the guests that left kept bytes charged to the guests' share", func() bool { return guestShare.Load() == 0 })
 }
 
 // TestContentEquals: the live board, unrecorded edits included, is
@@ -1207,7 +1242,7 @@ func TestClosingGuestKeepsItsShare(t *testing.T) {
 		t.Fatal("the frame was refused")
 	}
 	n := int64(len(frame))
-	waitFor(t, func() bool { return c.ws.Budget().Used() == n })
+	waitFor(t, "the frame did not reach the socket", func() bool { return c.ws.Budget().Used() == n })
 	c.closeAfterQueue()
 	<-pumped
 	if got := guestShare.Load() - base; got != n {
@@ -1221,7 +1256,7 @@ func TestClosingGuestKeepsItsShare(t *testing.T) {
 		t.Fatal("a replacement guest took the room of a closing guest's unwritten bytes")
 	}
 	<-c.ws.Done()
-	waitFor(t, func() bool { return guestShare.Load() == base })
+	waitFor(t, "the closed guest's bytes stayed charged to the guests' share", func() bool { return guestShare.Load() == base })
 }
 
 // TestDepartedLabelNotReusedBeforeGone: the others learn at once that an
@@ -1238,7 +1273,9 @@ func TestDepartedLabelNotReusedBeforeGone(t *testing.T) {
 	start := time.Now()
 	leaving.ws.Close(1000, "")
 	watcher.expectPres(func(m map[string]any) bool { return m["gone"] == true && m["key"] == lp["key"] })
-	if d := time.Since(start); d > time.Second {
+	d := time.Since(start)
+	t.Logf("the gone frame arrived after %v", d)
+	if d > time.Second {
 		t.Fatalf("the gone frame waited %v for the leaving socket", d)
 	}
 	newcomer, _ := joinGuest(t, b, "New", "")
@@ -1264,7 +1301,7 @@ func TestGuestDeltaMarkedForMembers(t *testing.T) {
 		t.Fatalf("member-facing delta by %v", by)
 	}
 	m.settle(1, sticky(eid(), "", 0))
-	own, _ := m.next(func(x map[string]any) bool { return x["t"] == "delta" })
+	own := m.expect("delta")
 	if _, ok := own["by"].(map[string]any)["guest"]; ok {
 		t.Fatalf("a member's delta is marked as a guest's: %v", own["by"])
 	}

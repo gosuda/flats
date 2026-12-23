@@ -105,7 +105,7 @@ func TestReconnectResendsWithoutDuplicates(t *testing.T) {
 	// Batch 2 is sent and applied, but the socket drops before the answer
 	// arrives.
 	a.send(map[string]any{"t": "ops", "n": 2, "ops": []any{sticky(id2, "two", 300)}})
-	waitFor(t, func() bool { _, ok := b.alive()[id2]; return ok })
+	waitFor(t, "batch 2 was not applied", func() bool { _, ok := b.alive()[id2]; return ok })
 	a.ws.Close(1000, "")
 
 	r := connect(t, b.priv, map[string]any{"editor": "alice", "session": a.session, "watermark": watermark,
@@ -178,17 +178,6 @@ func connectRaw(t *testing.T, b *tb, hello map[string]any) *client {
 	return c
 }
 
-func waitFor(t *testing.T, cond func() bool) {
-	t.Helper()
-	for i := 0; i < 500; i++ {
-		if cond() {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("condition not reached")
-}
-
 func TestPublicProjectionAndRefusals(t *testing.T) {
 	b := newTB(t)
 	a := connect(t, b.priv, map[string]any{"editor": "alice", "name": "Alice"}, nil)
@@ -235,7 +224,7 @@ func TestPublicProjectionAndRefusals(t *testing.T) {
 		q := connect(t, b.pub, nil, nil)
 		q.snapshot()
 		q.send(msg)
-		if f := q.expect("fatal"); f["code"] != engine.FatalProtocol || !q.closed(2*time.Second) {
+		if f := q.expect("fatal"); f["code"] != engine.FatalProtocol || !q.closed() {
 			t.Fatalf("%v: %v", msg["t"], f)
 		}
 	}
@@ -252,7 +241,7 @@ func TestPublicProjectionAndRefusals(t *testing.T) {
 
 	// Withdrawing Public access closes open public sockets at once.
 	b.withdraw()
-	if !p.closed(2 * time.Second) {
+	if !p.closed() {
 		t.Fatal("the public socket stayed open")
 	}
 }

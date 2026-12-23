@@ -23,10 +23,14 @@ func liveRaw(t *testing.T, srv *httptest.Server, version, msg string) (net.Conn,
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { c.Close() })
-	c.SetDeadline(time.Now().Add(30 * time.Second))
+	end := livePatience(t)
+	c.SetDeadline(end)
 	fmt.Fprintf(c, "GET /_notebook/ws HTTP/1.1\r\nHost: %s\r\nOrigin: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: %s\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n", host, srv.URL, version)
 	res, err := http.ReadResponse(bufio.NewReader(c), nil)
 	if err != nil {
+		if !time.Now().Before(end) {
+			ranOut(t, "no answer to the handshake ("+err.Error()+")")
+		}
 		t.Fatal(err)
 	}
 	if res.StatusCode == http.StatusSwitchingProtocols && msg != "" {
@@ -49,10 +53,10 @@ func liveServer(t *testing.T, in *Instance, public bool) *httptest.Server {
 	return srv
 }
 
-// waitLive polls the live hub until cond holds.
+// waitLive polls the live hub until cond holds, waiting until livePatience.
 func waitLive(t *testing.T, in *Instance, cond func(*liveHub) bool, what string) {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+	for deadline := livePatience(t); ; time.Sleep(time.Millisecond) {
 		in.live.mu.Lock()
 		ok := cond(in.live)
 		in.live.mu.Unlock()
@@ -60,15 +64,15 @@ func waitLive(t *testing.T, in *Instance, cond func(*liveHub) bool, what string)
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatal(what)
+			ranOut(t, what)
 		}
 	}
 }
 
 // A socket counts toward the notebook's Private or Public connections
 // until its close has ended, not only until its handler returned. The
-// socket has a minute of grace, so only the client's end of stream, or
-// CancelPublic for a Public socket, ends the wait.
+// socket's grace of an hour outlasts every wait of the test, so only the
+// client's end of stream, or CancelPublic for a Public socket, ends the wait.
 func TestAClosingSocketKeepsItsNotebookSlot(t *testing.T) {
 	count := func(public bool) func(*liveHub) int {
 		return func(h *liveHub) int {
@@ -81,7 +85,7 @@ func TestAClosingSocketKeepsItsNotebookSlot(t *testing.T) {
 	for _, public := range []bool{true, false} {
 		t.Run(fmt.Sprintf("public %t", public), func(t *testing.T) {
 			f := newWriterFixture(t)
-			f.in.live.closeGrace = time.Minute
+			f.in.live.closeGrace = time.Hour
 			gauge := new(atomic.Int64) // notebookConnections, for this notebook alone
 			f.in.live.connections = gauge
 			c, st := liveRaw(t, liveServer(t, f.in, public), "13", "{}") // a bad hello: the notebook closes it
@@ -102,7 +106,7 @@ func TestAClosingSocketKeepsItsNotebookSlot(t *testing.T) {
 	}
 	t.Run("CancelPublic aborts a closing socket", func(t *testing.T) {
 		f := newWriterFixture(t)
-		f.in.live.closeGrace = time.Minute
+		f.in.live.closeGrace = time.Hour
 		if _, st := liveRaw(t, liveServer(t, f.in, true), "13", "{}"); st != http.StatusSwitchingProtocols {
 			t.Fatalf("upgrade: %d", st)
 		}

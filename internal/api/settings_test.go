@@ -110,13 +110,16 @@ func settingsCall(t *testing.T, h *configHost, method, path, body string, hdr ma
 }
 
 type settingsBody struct {
-	Settings        map[string]string `json:"settings"`
-	Applied         []string          `json:"applied"`
-	RestartRequired []string          `json:"restart_required"`
-	ETag            string            `json:"etag"`
-	Error           string            `json:"error"`
-	Category        string            `json:"category"`
-	Config          *core.ConfigView  `json:"config"`
+	Settings             map[string]string `json:"settings"`
+	Applied              []string          `json:"applied"`
+	RestartRequired      []string          `json:"restart_required"`
+	PendingRestart       []string          `json:"pending_restart"`
+	ApplyOnProviderStart []string          `json:"apply_on_provider_start"`
+	Note                 string            `json:"note"`
+	ETag                 string            `json:"etag"`
+	Error                string            `json:"error"`
+	Category             string            `json:"category"`
+	Config               *core.ConfigView  `json:"config"`
 }
 
 func decodeSettings(t *testing.T, raw []byte) settingsBody {
@@ -496,4 +499,115 @@ func openPreview(t *testing.T, h *configHost, slug string, version int) string {
 		t.Fatalf("preview %s v%d: %d %v", slug, version, code, out)
 	}
 	return out["host"].(string)
+}
+
+func assertRawJSON(t *testing.T, raw []byte, want map[string]string) {
+	t.Helper()
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatalf("unmarshal raw JSON: %v\n%s", err, raw)
+	}
+	for k, w := range want {
+		got := string(bytes.TrimSpace(fields[k]))
+		if got != w {
+			t.Errorf("raw JSON field %q = %q, want %q\n%s", k, got, w, raw)
+		}
+	}
+}
+
+func TestSettingsPendingRestartAPI(t *testing.T) {
+	h := setupConfig(t, false)
+	read := map[string]string{"X-Flats-Console": "1"}
+	hdr := func(etag string) map[string]string {
+		return map[string]string{"X-Flats-Console": "1", "Origin": h.srv.URL, "Sec-Fetch-Site": "same-origin", "If-Match": etag}
+	}
+
+	// Raw JSON must encode empty arrays as [] rather than null.
+	code, etag, raw := settingsCall(t, h, "GET", "/settings", "", read)
+	if code != 200 {
+		t.Fatalf("initial GET: %d %s", code, raw)
+	}
+	assertRawJSON(t, raw, map[string]string{"pending_restart": "[]", "apply_on_provider_start": "[]"})
+
+	// Changing a restart-only setting sets restart_required, pending_restart and note.
+	code, etag, raw = settingsCall(t, h, "PUT", "/settings", `{"portal_max_relays":"5"}`, hdr(etag))
+	b := decodeSettings(t, raw)
+	if code != 200 || !slices.Equal(b.RestartRequired, []string{"portal_max_relays"}) ||
+		!slices.Equal(b.PendingRestart, []string{"portal_max_relays"}) || b.Note == "" {
+		t.Fatalf("edit portal_max_relays: %d %s", code, raw)
+	}
+	assertRawJSON(t, raw, map[string]string{"applied": "[]", "apply_on_provider_start": "[]"})
+	code, _, raw = settingsCall(t, h, "GET", "/settings", "", read)
+	if b = decodeSettings(t, raw); code != 200 || !slices.Equal(b.PendingRestart, []string{"portal_max_relays"}) {
+		t.Fatalf("GET after edit: %d %s", code, raw)
+	}
+
+	// Changing an unrelated setting leaves restart_required [] while preserving pending_restart.
+	code, etag, raw = settingsCall(t, h, "PUT", "/settings", `{"version_quota":"7"}`, hdr(etag))
+	b = decodeSettings(t, raw)
+	if code != 200 || !slices.Equal(b.Applied, []string{"version_quota"}) ||
+		!slices.Equal(b.PendingRestart, []string{"portal_max_relays"}) || b.Note != "" {
+		t.Fatalf("unrelated edit: %d %s", code, raw)
+	}
+	assertRawJSON(t, raw, map[string]string{"restart_required": "[]"})
+
+	// Reverting portal_max_relays to the running value puts it in applied and clears pending_restart.
+	code, _, raw = settingsCall(t, h, "PUT", "/settings", `{"portal_max_relays":"3"}`, hdr(etag))
+	b = decodeSettings(t, raw)
+	if code != 200 || !slices.Equal(b.Applied, []string{"portal_max_relays"}) || b.Note != "" {
+		t.Fatalf("revert edit: %d %s", code, raw)
+	}
+	assertRawJSON(t, raw, map[string]string{"restart_required": "[]", "pending_restart": "[]"})
+
+	// In-memory service returns config:null with non-null empty arrays.
+	memSrv, _ := setup(t)
+	r, _ := http.NewRequest("GET", memSrv.URL+"/console/api/settings", nil)
+	r.Header.Set("X-Flats-Console", "1")
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	memRaw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("memory GET: %d %s", resp.StatusCode, memRaw)
+	}
+	assertRawJSON(t, memRaw, map[string]string{"config": "null", "pending_restart": "[]", "apply_on_provider_start": "[]"})
+
+	// Deferred Portal source: Portal edits go to applied and never enter pending_restart.
+	ddir := t.TempDir()
+	dpath := filepath.Join(ddir, "config.json")
+	ddoc, err := config.New(config.NewInstanceID(), ddir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dhash, err := config.Create(dpath, ddoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dsrc, err := core.NewSettingsSource(ddoc, &core.SettingsFile{
+		Mode:           "config",
+		Hash:           dhash,
+		PortalDeferred: true,
+		Save:           config.NewWriter(dpath).Save,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dsrv, _ := setupWith(t, ddir, func(c *core.Config) { c.Settings = dsrc })
+	dh := &configHost{dir: ddir, path: dpath, src: dsrc, srv: dsrv}
+	code, detag, raw := settingsCall(t, dh, "GET", "/settings", "", read)
+	b = decodeSettings(t, raw)
+	if code != 200 || !slices.Equal(b.ApplyOnProviderStart, core.RestartSettings()) || !strings.Contains(b.Note, "when Portal turns on") {
+		t.Fatalf("deferred GET: %d %s", code, raw)
+	}
+	assertRawJSON(t, raw, map[string]string{"pending_restart": "[]"})
+	dhdr := map[string]string{"X-Flats-Console": "1", "Origin": dsrv.URL, "Sec-Fetch-Site": "same-origin", "If-Match": detag}
+	code, _, raw = settingsCall(t, dh, "PUT", "/settings", `{"portal_relays":"https://deferred.example"}`, dhdr)
+	b = decodeSettings(t, raw)
+	if code != 200 || !slices.Equal(b.Applied, []string{"portal_relays"}) ||
+		!slices.Equal(b.ApplyOnProviderStart, core.RestartSettings()) || b.Note != "" {
+		t.Fatalf("deferred PUT: %d %s", code, raw)
+	}
+	assertRawJSON(t, raw, map[string]string{"restart_required": "[]", "pending_restart": "[]"})
 }

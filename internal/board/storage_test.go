@@ -272,6 +272,32 @@ func TestImportCrashBeforeAcknowledge(t *testing.T) {
 	}
 }
 
+// measuring reports whether the board's disk measurement runs or holds a
+// value that is not stale.
+func (b *tb) measuring() bool {
+	m := b.in.meas
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.running || m.valid && m.in.now().Sub(m.at) <= measureTTL
+}
+
+// settleMiss is client.settle for a batch that finds the disk measurement
+// missing or stale. The board refuses such a batch as transient and starts
+// a measurement (5.4). settleMiss checks that start before it sends the
+// batch again: the refresher measures every 45 seconds while a Private
+// connection is open, so the resends alone would succeed without it.
+func (b *tb) settleMiss(c *client, n int, ops ...map[string]any) map[string]any {
+	b.t.Helper()
+	m := c.batch(n, ops...)
+	if m["retry"] != true {
+		return m
+	}
+	if m["code"] == "no_budget" && !b.measuring() {
+		b.t.Fatal("the refused batch started no measurement")
+	}
+	return c.settle(n, ops...)
+}
+
 // A Private connection starts the disk measurement, so the first batch
 // finds a fresh value instead of a transient refusal and its resend (5.4).
 func TestPrivateConnectionMeasuresBeforeTheFirstBatch(t *testing.T) {
@@ -282,14 +308,15 @@ func TestPrivateConnectionMeasuresBeforeTheFirstBatch(t *testing.T) {
 	}
 	a := connect(t, b.priv, map[string]any{"editor": "alice"}, nil)
 	a.snapshot()
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		if _, ok := b.in.meas.get(); ok {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("opening the connection did not measure")
-		}
+	// The connection starts the measurement before its upgrade, so one runs
+	// or is done once the client has its welcome. The test checks that
+	// before it waits for the value: the refresher measures too, 45 seconds
+	// after the board opened, and a wait alone would take that measurement
+	// for the connection's.
+	if !b.measuring() {
+		t.Fatal("opening the connection did not measure")
 	}
+	waitFor(t, "the measurement the connection started did not finish", func() bool { _, ok := b.in.meas.get(); return ok })
 	if m := a.batch(1, sticky(eid(), "first", 0)); m["t"] != "ack" {
 		t.Fatalf("first batch %v", m)
 	}
@@ -318,20 +345,12 @@ func TestIdleBoardEditAfterTwoMinutes(t *testing.T) {
 	b.core.setQuota(1 << 30)
 	a := connect(t, b.priv, map[string]any{"editor": "alice"}, nil)
 	a.snapshot()
+	// The connection's measurement is done before the board idles, so its
+	// value is stale afterwards.
+	waitFor(t, "the measurement the connection started did not finish", func() bool { _, ok := b.in.meas.get(); return ok })
 	b.clock.Add(3 * time.Minute)
 	id := eid()
-	var m map[string]any
-	for n := 0; n < 20; n++ {
-		m = a.batch(1, sticky(id, "after idle", 0))
-		if m["t"] == "ack" {
-			break
-		}
-		if m["retry"] != true {
-			t.Fatalf("idle edit refused permanently: %v", m)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if m["t"] != "ack" || b.alive()[id] != "after idle" {
+	if m := b.settleMiss(a, 1, sticky(id, "after idle", 0)); m["t"] != "ack" || b.alive()[id] != "after idle" {
 		t.Fatalf("idle edit %v", m)
 	}
 }

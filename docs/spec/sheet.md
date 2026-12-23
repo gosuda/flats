@@ -4,6 +4,12 @@ Status: planned. Nothing on this page is implemented yet; see
 [Current state](#current-state). The technical design is in
 [sheet-technical-design.md](sheet-technical-design.md).
 
+This page is the target design of S1, not a description of the code. The
+code in `internal/sheet` implements an earlier, smaller draft, which
+[sheet-as-built.md](sheet-as-built.md) describes. That page is the
+reference for what a sheet does now. Where the two pages differ, the code
+follows the as-built page, and a rule found only here is not implemented.
+
 This page sets what the first sheet release (S1) must do, why, and the rules
 a sheet keeps. The technical design decides the storage format, the protocol
 and where computation runs. The plan and its history are in
@@ -1220,8 +1226,10 @@ across hosts, and Version-model features.
 
 ## Current state
 
-Nothing of the `sheet` type is implemented. No type registration, tool,
-route, CLI command, browser client or guide topic exists.
+Nothing on this page is implemented. The code in `internal/sheet`
+implements an earlier draft of S1, and
+[sheet-as-built.md](sheet-as-built.md#current-state) describes that draft
+and its state.
 
 The S0 prototype was a server flat outside this repository. It is not the
 product and none of its code is in the host. Its reports on

@@ -30,7 +30,7 @@ import (
 // the change; core imports it into the revision store shared with designs.
 
 // ErrNoRevisions refuses a revision tool on a flat without revisions.
-var ErrNoRevisions = fmt.Errorf("%w: flat has no revisions: only documents, designs, boards and notebooks do", ErrInvalid)
+var ErrNoRevisions = fmt.Errorf("%w: flat has no revisions: only documents, designs, boards, notebooks and sheets do", ErrInvalid)
 
 const (
 	// docsTick is how often each running document syncs and imports.
@@ -1010,7 +1010,7 @@ func (s *Service) rollbackDocs(ctx context.Context, slugName string, n int, labe
 		num = capture.recorded()
 	}
 	if num > 0 {
-		s.Event(ctx, slugName, "info", "revision", fmt.Sprintf("restored revision %d as revision %d via %s", n, num, via), map[string]int{"revision": num, "rollback_of": n})
+		s.Event(ctx, slugName, "info", "revision", fmt.Sprintf("restored revision %d as revision %d via %s", n, num, surface(ctx, via)), map[string]int{"revision": num, "rollback_of": n})
 		return num, nil
 	}
 	if err != nil {

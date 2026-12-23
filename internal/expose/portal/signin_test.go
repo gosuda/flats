@@ -31,7 +31,7 @@ import (
 
 // The gate on the Portal route (docs/spec/portal-sign-in.md, rules 33 to 40), with a handler in place of the flat.
 
-const testHost = "app-0xabc.relay.test"
+const testHost = "app.relay.test"
 
 // flatHit is one request that reached the flat behind the gate.
 type flatHit struct {
@@ -116,7 +116,7 @@ func serveGated(t *testing.T, n *Net, ff *fakeFactory, h http.Handler, si *core.
 // signInWith redeems a fresh credential of subject, so v holds a session of the gate.
 func signInWith(t *testing.T, n *Net, v *TestVisitor, subject string) {
 	t.Helper()
-	link, err := n.IssuePortalCredential(t.Context(), "app", subject, time.Now().Add(time.Hour))
+	link, err := n.TestCredential("app", testHost, subject, time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestSignInGateAroundTheHandlerBox(t *testing.T) {
 	wantLogin(t, v, "/page")
 
 	// Rule 53: a machine client sends the credential in X-Portal-Access-Credential instead of a session.
-	link, err := n.IssuePortalCredential(t.Context(), "app", "other", time.Now().Add(time.Hour))
+	link, err := n.TestCredential("app", testHost, "other", time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -398,6 +398,9 @@ func TestSignInKeepsTheTokenSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if stored.Name == "" {
+		stored.Name = "app"
+	}
 	cred, err := appauth.IssueCredential(stored, testHost, "guest", time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
@@ -407,17 +410,23 @@ func TestSignInKeepsTheTokenSecret(t *testing.T) {
 	}
 	wantFlat(t, v, "/", "flat /")
 
-	// Survival: a new Net on the same folder accepts a session of the canonical host name from before the restart.
+	// Survival (rule 39): a new Net on the same folder accepts a session from before the restart while the relay
+	// reports the alias under the same epoch, as it does for a host that registers again within the time of its lease.
 	if err := n.Close(); err != nil {
 		t.Fatal(err)
 	}
 	n2, ff2 := newTestNet(t, Config{Dir: dir, Discovery: true})
-	v2, _ := serveGated(t, n2, ff2, flat.handler("restarted"), credentialGate(1, "guest"))
+	v2, f2 := serveGated(t, n2, ff2, flat.handler("restarted"), credentialGate(1, "guest"))
 	v2.Cookies = v.Cookies
 	wantFlat(t, v2, "/", "restarted /")
 	if _, again := storedTokenSecret(t, path); again != secret {
 		t.Fatal("a restart changed the token secret")
 	}
+	// A registration that found no lease gets a new epoch, as after a clean restart, and the session ends.
+	renewed := ReadyRelay("relay.test", testHost)
+	renewed.AliasEpoch = "alias_after_restart"
+	f2.set(renewed)
+	wantLogin(t, v2, "/")
 }
 
 func TestSignInTokenSecretCannotBeWritten(t *testing.T) {
@@ -466,8 +475,8 @@ func TestSignInTokenSecretCannotBeWritten(t *testing.T) {
 			t.Fatal(err)
 		}
 		otherExp := ff.last(t)
-		otherExp.set(ReadyRelay("relay.test", "other-0xabc.relay.test"))
-		otherVisitor := NewTestVisitor(otherExp.Addr().String(), "other-0xabc.relay.test")
+		otherExp.set(ReadyRelay("relay.test", "other.relay.test"))
+		otherVisitor := NewTestVisitor(otherExp.Addr().String(), "other.relay.test")
 		wantFlat(t, otherVisitor, "/", "other page")
 		// The route of app with sign-in off has no gate yet, so its token secret is not checked.
 		var flat flatRecorder
@@ -580,45 +589,81 @@ func TestSignInPublicHosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := ff.last(t)
+	id := n.entry("app").id
+	credFor := func(host string) string {
+		t.Helper()
+		cred, err := appauth.IssueCredential(id, host, "guest", time.Now().Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cred
+	}
 	held := time.Now().Add(-time.Hour)
-	a := sdk.RelayStatus{RelayURL: "https://a.test", PublicURL: "https://app-0xabc.a.test", AliasURL: "https://app.a.test", AliasSince: held, State: sdk.RelayReady}
-	b := sdk.RelayStatus{RelayURL: "https://b.test", PublicURL: "https://app-0xabc.b.test:443", State: sdk.RelayConnecting}
-	f.set(a, b)
+	// A relay with epochs reports the alias in both URLs and no AliasSince. A relay without epochs dates the alias. A
+	// relay that reports connecting keeps the alias of its lease.
+	a := sdk.RelayStatus{RelayURL: "https://a.test", PublicURL: "https://app.a.test", AliasURL: "https://app.a.test", AliasEpoch: "epoch-1", State: sdk.RelayReady}
+	b := sdk.RelayStatus{RelayURL: "https://b.test", PublicURL: "https://app.b.test:443", AliasURL: "https://app.b.test:443", AliasSince: held, State: sdk.RelayConnecting}
+	// A relay that failed for good, for example with a hostname conflict: the SDK cleared AliasURL and keeps PublicURL,
+	// and another identity can hold the name now.
+	c := sdk.RelayStatus{RelayURL: "https://c.test", PublicURL: "https://app.c.test", State: sdk.RelayFailed, Failure: sdk.RelayFailureTerminal}
+	f.set(a, b, c)
 
-	// Rule 34: every relay whatever its state, the canonical URL with a zero Since and the alias with its AliasSince.
+	// Rule 34: the alias of every relay that has one, whatever its state, with its epoch or else its Since, one entry
+	// for each; never a PublicURL.
 	got := publicHosts(n.entry("app"))
-	want := []appauth.PublicHost{{URL: a.PublicURL}, {URL: a.AliasURL, Since: held}, {URL: b.PublicURL}}
+	want := []appauth.PublicHost{{URL: a.AliasURL, Epoch: "epoch-1"}, {URL: b.AliasURL, Since: held}}
 	if !slices.Equal(got, want) {
 		t.Fatalf("PublicHosts = %+v, want %+v", got, want)
 	}
-	if hosts := n.PortalHosts("app"); !slices.Equal(hosts, []string{"app-0xabc.a.test", "app.a.test", "app-0xabc.b.test"}) {
+	if hosts := n.PortalHosts("app"); !slices.Equal(hosts, []string{"app.a.test", "app.b.test"}) {
 		t.Fatalf("PortalHosts = %q", hosts)
 	}
 	if n.PortalHosts("other") != nil {
 		t.Fatal("a slug that is not served has host names")
 	}
-	// Another host name gets 421.
-	if code, _ := NewTestVisitor(f.Addr().String(), "elsewhere.test").Get(t, "/", nil); code != http.StatusMisdirectedRequest {
-		t.Fatalf("another host name = %d, want 421", code)
+	// Another host name gets 421, and so does the host name that a failed relay keeps in PublicURL.
+	for _, host := range []string{"elsewhere.test", "app.c.test"} {
+		if code, _ := NewTestVisitor(f.Addr().String(), host).Get(t, "/", http.Header{"X-Portal-Access-Credential": {credFor(host)}}); code != http.StatusMisdirectedRequest {
+			t.Fatalf("%s = %d, want 421", host, code)
+		}
 	}
-	// A relay that reports connecting keeps its host names.
-	cred, err := appauth.IssueCredential(n.entry("app").id, "app-0xabc.b.test", "guest", time.Now().Add(time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code, body := NewTestVisitor(f.Addr().String(), "app-0xabc.b.test").Get(t, "/b", http.Header{"X-Portal-Access-Credential": {cred}}); code != http.StatusOK || body != "flat /b" {
+	// A relay that reports connecting keeps its host name.
+	if code, body := NewTestVisitor(f.Addr().String(), "app.b.test").Get(t, "/b", http.Header{"X-Portal-Access-Credential": {credFor("app.b.test")}}); code != http.StatusOK || body != "flat /b" {
 		t.Fatalf("a connecting relay = %d %q", code, body)
 	}
-	// A session on the alias from before its Since does not count: the alias came back as a new hold.
-	alias := NewTestVisitor(f.Addr().String(), "app.a.test")
-	cred, _ = appauth.IssueCredential(n.entry("app").id, "app.a.test", "guest", time.Now().Add(time.Hour))
-	if code := alias.Redeem(t, cred); code != http.StatusOK {
-		t.Fatalf("redeem on the alias = %d", code)
+	// A session on an alias from before its Since does not count: the alias came back as a new hold.
+	since := NewTestVisitor(f.Addr().String(), "app.b.test")
+	if code := since.Redeem(t, credFor("app.b.test")); code != http.StatusOK {
+		t.Fatalf("redeem on the alias with a Since = %d", code)
 	}
-	wantFlat(t, alias, "/a", "flat /a")
-	a.AliasSince = time.Now().Add(time.Second)
-	f.set(a, b)
-	wantLogin(t, alias, "/a")
+	wantFlat(t, since, "/b", "flat /b")
+	b.AliasSince = time.Now().Add(time.Second)
+	f.set(a, b, c)
+	wantLogin(t, since, "/b")
+
+	// A session on an alias ends when the relay gives the alias a new epoch, and a session of the new epoch passes.
+	epoch := NewTestVisitor(f.Addr().String(), "app.a.test")
+	if code := epoch.Redeem(t, credFor("app.a.test")); code != http.StatusOK {
+		t.Fatalf("redeem on the alias with an epoch = %d", code)
+	}
+	wantFlat(t, epoch, "/a", "flat /a")
+	a.AliasEpoch = "epoch-2"
+	f.set(a, b, c)
+	wantLogin(t, epoch, "/a")
+	if code := epoch.Redeem(t, credFor("app.a.test")); code != http.StatusOK {
+		t.Fatalf("redeem under the new epoch = %d", code)
+	}
+	wantFlat(t, epoch, "/a", "flat /a")
+
+	// The relay fails and loses the alias: its host name leaves the list, and the session opens nothing there.
+	a.State, a.Failure, a.AliasURL, a.AliasEpoch = sdk.RelayFailed, sdk.RelayFailureTerminal, "", ""
+	f.set(a, b, c)
+	if hosts := n.PortalHosts("app"); !slices.Equal(hosts, []string{"app.b.test"}) {
+		t.Fatalf("PortalHosts after the failure = %q", hosts)
+	}
+	if code, _ := epoch.Get(t, "/a", nil); code != http.StatusMisdirectedRequest {
+		t.Fatalf("a failed relay = %d, want 421", code)
+	}
 }
 
 func TestSignInEndpointPaths(t *testing.T) {
@@ -708,13 +753,14 @@ func TestRenewPortalIdentity(t *testing.T) {
 	var flat flatRecorder
 	v, _ := serveGated(t, n, ff, flat.handler("flat"), credentialGate(1, "guest"))
 	signInWith(t, n, v, "guest")
-	link, err := n.IssuePortalCredential(t.Context(), "app", "guest", time.Now().Add(time.Hour))
+	link, err := n.TestCredential("app", testHost, "guest", time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "app.json")
 	address, before := storedTokenSecret(t, path)
 	hosts := n.PortalHosts("app")
+	key := n.entry("app").id.Key()
 
 	// Rule 54: a new token secret ends every session and every link, and the host names stay.
 	got, renewed, err := n.RenewPortalIdentity(t.Context(), "app")
@@ -733,6 +779,10 @@ func TestRenewPortalIdentity(t *testing.T) {
 	}
 	if !slices.Equal(n.PortalHosts("app"), hosts) {
 		t.Fatal("the host names changed")
+	}
+	// The identity file holds no name, and the renewed identity keeps the name of the slug, so its key stays.
+	if id := n.entry("app").id; id.Name != "app" || id.Key() != key {
+		t.Fatalf("the renewed identity = %q with key %q, want the name app and the key %q", id.Name, id.Key(), key)
 	}
 	signInWith(t, n, fresh, "guest")
 	wantFlat(t, fresh, "/", "flat /")
@@ -776,6 +826,9 @@ func TestRenewPortalIdentityWithAFailedFolderSync(t *testing.T) {
 	stored, err := identity.Parse(raw)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if stored.Name == "" {
+		stored.Name = "app"
 	}
 	cred, err := appauth.IssueCredential(stored, testHost, "guest", time.Now().Add(time.Hour))
 	if err != nil {
@@ -925,40 +978,66 @@ func TestSignInGateErrorHidesEntries(t *testing.T) {
 func TestIssuePortalCredential(t *testing.T) {
 	n, ff := newTestNet(t, Config{Relays: []string{"https://r1.test", "https://r2.test"}})
 	var flat flatRecorder
-	if _, err := n.IssuePortalCredential(t.Context(), "app", "guest", time.Now().Add(time.Hour)); !errors.Is(err, core.ErrNoPortalRoute) {
-		t.Fatalf("no route = %v", err)
+	refused := func(when string, want error) {
+		t.Helper()
+		link, err := n.IssuePortalCredential(t.Context(), "app", "guest", time.Now().Add(time.Hour))
+		if !errors.Is(err, want) || link != (core.PortalCredential{}) {
+			t.Fatalf("%s = %v %v, want %v and no link", when, link, err, want)
+		}
 	}
+	refused("no route", core.ErrNoPortalRoute)
 	if _, err := n.ServeSignIn(t.Context(), "app", flat.handler("flat"), false, credentialGate(1, "guest")); err != nil {
 		t.Fatal(err)
 	}
+	// Rules 50 and 51: a served route has no canonical host name, whatever its relays report, so no link is made.
+	refused("before the first relay report", core.ErrNoCanonicalHost)
 	f := ff.last(t)
 	f.set(sdk.RelayStatus{RelayURL: "https://r1.test", State: sdk.RelayConnecting})
-	if _, err := n.IssuePortalCredential(t.Context(), "app", "guest", time.Now().Add(time.Hour)); !errors.Is(err, core.ErrNoPortalRoute) {
-		t.Fatalf("no canonical host name = %v", err)
+	refused("a connecting relay", core.ErrNoCanonicalHost)
+	// A ready relay reports the alias in PublicURL and in AliasURL.
+	r1 := sdk.RelayStatus{RelayURL: "https://r1.test", PublicURL: "https://app.r1.test", AliasURL: "https://app.r1.test", AliasEpoch: "epoch-1", State: sdk.RelayReady}
+	f.set(r1)
+	refused("a ready relay", core.ErrNoCanonicalHost)
+	// A relay that failed with a hostname conflict keeps PublicURL without AliasURL: another identity holds the name.
+	r1.State, r1.Failure, r1.AliasURL, r1.AliasEpoch = sdk.RelayFailed, sdk.RelayFailureTerminal, "", ""
+	f.set(r1)
+	refused("a failed relay that keeps PublicURL", core.ErrNoCanonicalHost)
+	// A status with different URLs proves no canonical host name either.
+	f.set(sdk.RelayStatus{RelayURL: "https://r2.test", PublicURL: "https://app-0xabc.r2.test", AliasURL: "https://app.r2.test", AliasEpoch: "epoch-1", State: sdk.RelayReady})
+	refused("a relay with two URLs", core.ErrNoCanonicalHost)
+	// A route that is stopping is no route.
+	e := n.entry("app")
+	e.mu.Lock()
+	e.stopping = true
+	e.mu.Unlock()
+	refused("a stopping route", core.ErrNoPortalRoute)
+	e.mu.Lock()
+	e.stopping = false
+	e.mu.Unlock()
+	if err := n.Stop("app"); err != nil {
+		t.Fatal(err)
 	}
-	r1 := sdk.RelayStatus{RelayURL: "https://r1.test", PublicURL: "https://app-0xabc.r1.test", AliasURL: "https://app.r1.test", AliasSince: time.Now().Add(-time.Hour), State: sdk.RelayReady}
-	r2 := sdk.RelayStatus{RelayURL: "https://r2.test", PublicURL: "https://app-0xabc.r2.test", State: sdk.RelayReady}
-	f.set(r2, r1)
-	// Rule 51: the canonical host name of the first relay, never an alias, in the form of CredentialRedeemURL.
-	link, err := n.IssuePortalCredential(t.Context(), "app", "guest", time.Now().Add(time.Hour))
+	refused("a stopped route", core.ErrNoPortalRoute)
+}
+
+func TestTestCredentialKeepsTheLinkOutOfText(t *testing.T) {
+	n, ff := newTestNet(t, Config{Discovery: true})
+	var flat flatRecorder
+	v, f := serveGated(t, n, ff, flat.handler("flat"), credentialGate(1, "guest"))
+	link, err := n.TestCredential("app", testHost, "guest", time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
 	cred := CredentialOf(t, link.URL)
-	want, _ := appauth.CredentialRedeemURL("app-0xabc.r1.test", cred)
-	if link.Host != "app-0xabc.r1.test" || link.URL != want || !strings.HasPrefix(link.URL, "https://app-0xabc.r1.test/_portal/auth/login#credential=pcred_") {
-		t.Fatalf("link = %q on %q", link.URL, link.Host)
-	}
 	if fmt.Sprint(link) == link.URL || strings.Contains(fmt.Sprintf("%v %#v", link, link), cred) {
 		t.Fatal("a formatted link holds the credential")
 	}
-	// Rule 53: it signs a visitor in on its host name only.
-	if code := NewTestVisitor(f.Addr().String(), "app-0xabc.r1.test").Redeem(t, cred); code != http.StatusOK {
+	// Rule 53: a credential signs a visitor in on its host name only.
+	if code := v.Redeem(t, cred); code != http.StatusOK {
 		t.Fatalf("on its host = %d", code)
 	}
-	for _, other := range []string{"app.r1.test", "app-0xabc.r2.test"} {
-		if code := NewTestVisitor(f.Addr().String(), other).Redeem(t, cred); code != http.StatusUnauthorized {
-			t.Fatalf("on %s = %d, want 401", other, code)
-		}
+	f.set(ReadyRelay("relay.test", testHost), ReadyRelay("other.test", "app.other.test"))
+	if code := NewTestVisitor(f.Addr().String(), "app.other.test").Redeem(t, cred); code != http.StatusUnauthorized {
+		t.Fatalf("on another host name of the flat = %d, want 401", code)
 	}
 }

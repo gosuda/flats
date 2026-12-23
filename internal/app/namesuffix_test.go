@@ -10,6 +10,17 @@ import (
 	"github.com/gosuda/flats/internal/expose/provider"
 )
 
+// portalOptionsForSavedSettings reports the Portal configuration that a
+// deferred attach would read from the saved settings.
+func portalOptionsForSavedSettings(t *testing.T, h *Host) portal.Config {
+	t.Helper()
+	st, err := h.Svc.Settings(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return portalOptionsFrom(h.portalOptions, st)
+}
+
 // docs/spec/portal-name-suffix.md, rules 2 and 4 (C14): the Portal backend gets the value of portal.name_suffix that
 // is saved when the backend starts. A save does not reach the options of a running host, and each later start reads
 // the value from config.json.
@@ -80,9 +91,9 @@ func TestNameSuffixReachesThePortalBackendAtStart(t *testing.T) {
 func TestNameSuffixReachesAPortalTurnedOnFromTheConsole(t *testing.T) {
 	for _, tc := range []struct{ name, permitted string }{
 		{"no other provider", ""},
-		// zrok is permitted and has no account, so its backend does not run. The turn-on of Portal must leave the
-		// zrok part of the token as the start computed it.
-		{"zrok permitted without an account", "zrok"},
+		// zrok is permitted with an account, so its backend runs. The turn-on of Portal must leave the zrok
+		// part of the token as the start computed it.
+		{"zrok permitted with an account", "zrok"},
 	} {
 		t.Run(tc.name, func(t *testing.T) { portalTurnOnKeepsTheToken(t, tc.permitted) })
 	}
@@ -96,12 +107,15 @@ func portalTurnOnKeepsTheToken(t *testing.T, permitted string) {
 		if err := first.Close(); err != nil {
 			t.Fatal(err)
 		}
+		if permitted == "zrok" {
+			fakeZrokEnvironment(t, dir)
+		}
 	}
 	h, client := consoleHostWith(t, dir, nil)
 	if permitted != "" && !h.Providers.HostAllows(provider.ID(permitted)) {
 		t.Fatalf("the host does not permit %s", permitted)
 	}
-	if h.portalNet != nil || h.currentPortalOptions().NameSuffix {
+	if h.portalNet != nil || portalOptionsForSavedSettings(t, h).NameSuffix {
 		t.Fatal("the host started with Portal or with the key on")
 	}
 	if _, err := h.Svc.UpdateSettings(t.Context(), map[string]string{core.SetNameSuffix: "true"}); err != nil {
@@ -110,15 +124,26 @@ func portalTurnOnKeepsTheToken(t *testing.T, permitted string) {
 	if h.portalOptions.NameSuffix {
 		t.Fatal("a save changed the Portal options that the host read at its start")
 	}
-	if !h.currentPortalOptions().NameSuffix {
+	if !portalOptionsForSavedSettings(t, h).NameSuffix {
 		t.Fatal("the options that a turn-on reads do not carry the saved key")
+	}
+	h.pmu.Lock()
+	zrokBefore, netbirdBefore := h.zrokPolicy, h.netbirdPolicy
+	zrokRunning := h.zrokNet != nil
+	h.pmu.Unlock()
+	if permitted == "zrok" && (!zrokRunning || zrokBefore == "") {
+		t.Fatalf("zrok evidence setup: running=%t, policy part %q", zrokRunning, zrokBefore)
 	}
 	if code, out := setHost(t, h, client, "portal", true); code != 200 {
 		t.Fatalf("turn Portal on: %d %v", code, out)
 	}
 	h.pmu.Lock()
 	started := h.portalNet != nil
+	zrokAfter, netbirdAfter := h.zrokPolicy, h.netbirdPolicy
 	h.pmu.Unlock()
+	if zrokAfter != zrokBefore || netbirdAfter != netbirdBefore {
+		t.Fatalf("Portal attach changed other provider policy parts: zrok %q -> %q, netbird %q -> %q", zrokBefore, zrokAfter, netbirdBefore, netbirdAfter)
+	}
 	if !started || !h.Providers.HostAllows(provider.Portal) {
 		t.Fatal("the turn-on did not start the Portal backend")
 	}
@@ -143,7 +168,7 @@ func portalTurnOnKeepsTheToken(t *testing.T, permitted string) {
 		t.Fatal(err)
 	}
 	h.pmu.Lock()
-	reads, runsWith := h.currentPortalOptions().NameSuffix, h.portalOptions.NameSuffix
+	reads, runsWith := portalOptionsForSavedSettings(t, h).NameSuffix, h.portalOptions.NameSuffix
 	h.pmu.Unlock()
 	if reads || !runsWith || policy(h) != turnedOn {
 		t.Fatalf("after a save of false: a turn-on reads %t, the backend runs with %t, token changed %t", reads, runsWith, policy(h) != turnedOn)

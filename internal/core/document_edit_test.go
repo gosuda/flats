@@ -280,7 +280,7 @@ func TestEditSummaryIsBounded(t *testing.T) {
 	for range 12 {
 		e.Ops = append(e.Ops, DocumentEditChange{Op: "insert", Line: 1, Inserted: 2})
 	}
-	got := editSummary(e, ViaMCP)
+	got := editSummary(e, string(ViaMCP))
 	if strings.Count(got, "insert at line") != 8 || !strings.Contains(got, ", …); seq 1 -> 2; now 3 bytes") {
 		t.Fatal(got)
 	}

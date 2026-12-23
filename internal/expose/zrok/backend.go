@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"sync"
 	"time"
@@ -148,6 +149,13 @@ func (b *sdkBackend) zrokClient(ctx context.Context) (*rest_client_zrok.Zrok, er
 	return c, nil
 }
 
+// requestTimeout bounds each request to the zrok service: the connection, the
+// request and the whole answer. The generated client's context constructors
+// set no timeout, so without this bound a controller that accepts a request
+// and never answers holds its caller until the caller's context ends. A
+// variable for tests.
+var requestTimeout = 30 * time.Second
+
 // controllerClient connects to the zrok controller at endpoint and checks
 // the client version under ctx.
 func controllerClient(ctx context.Context, endpoint string) (*rest_client_zrok.Zrok, error) {
@@ -155,7 +163,7 @@ func controllerClient(ctx context.Context, endpoint string) (*rest_client_zrok.Z
 	if err != nil {
 		return nil, fmt.Errorf("zrok api endpoint %q: %w", endpoint, err)
 	}
-	transport := httptransport.New(u.Host, "/api/v2", []string{u.Scheme})
+	transport := httptransport.NewWithClient(u.Host, "/api/v2", []string{u.Scheme}, &http.Client{Timeout: requestTimeout})
 	transport.Producers["application/zrok.v1+json"] = runtime.JSONProducer()
 	transport.Consumers["application/zrok.v1+json"] = runtime.JSONConsumer()
 	c := rest_client_zrok.New(transport, strfmt.Default)

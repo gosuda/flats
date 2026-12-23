@@ -82,7 +82,7 @@ func TestSlowEditorSwitchesToSnapshot(t *testing.T) {
 	slow.expect("welcome")
 	slow.snapshot()
 	var sc *conn
-	waitFor(t, func() bool {
+	waitFor(t, "the slow editor's socket did not register", func() bool {
 		for _, c := range b.in.hub.list() {
 			if c.key == "browser:slow" {
 				sc = c
@@ -153,7 +153,7 @@ func slowSetup(t *testing.T) (b *tb, slow *client, sc *conn, resume func()) {
 	slow.send(map[string]any{"t": "hello", "v": 1, "pending": map[string]any{"count": 0}, "editor": "slow"})
 	slow.expect("welcome")
 	slow.snapshot()
-	waitFor(t, func() bool {
+	waitFor(t, "the slow editor's socket did not register", func() bool {
 		for _, c := range b.in.hub.list() {
 			if c.key == "browser:slow" {
 				sc = c
@@ -226,12 +226,7 @@ func TestAHeldDeltaCountsTowardTheCap(t *testing.T) {
 		releaseOnce.Do(func() { close(release) })
 	})
 	stickyDelta(t, b, 1, 60, 3000)
-	var n int64
-	select {
-	case n = <-held:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the pump took no delta")
-	}
+	n := await(t, "the pump took no delta", held)
 	if q, h, _ := heldCounts(sc); h != n || q != 0 {
 		t.Fatalf("the pump holds a %d-byte delta: queued %d, held %d", n, q, h)
 	}
@@ -248,7 +243,7 @@ func TestAHeldDeltaCountsTowardTheCap(t *testing.T) {
 		t.Fatalf("resync %v", r)
 	}
 	readSnapshot(t, slow, 1)
-	waitFor(t, func() bool { q, h, _ := heldCounts(sc); return q == 0 && h == 0 })
+	waitFor(t, "the socket's queue did not drain", func() bool { q, h, _ := heldCounts(sc); return q == 0 && h == 0 })
 }
 
 // A frame another goroutine queues while deliver encodes a delta is part of
@@ -257,7 +252,7 @@ func TestAHeldDeltaCountsTowardTheCap(t *testing.T) {
 // frame until deliver has decided, so the writer cannot release it first.
 func TestADeltaDecidesOnFramesQueuedMeanwhile(t *testing.T) {
 	b, slow, sc, resume := slowSetup(t)
-	waitFor(t, func() bool { return sc.ws.Budget().Used() == 0 })
+	waitFor(t, "the slow editor's socket kept bytes in flight", func() bool { return sc.ws.Budget().Used() == 0 })
 	release := make(chan struct{})
 	var releaseOnce sync.Once
 	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
@@ -322,8 +317,7 @@ func TestAFrameWaitingInFeedCounts(t *testing.T) {
 		if !sc.enqueue(pad) {
 			t.Fatalf("frame %d was refused", n)
 		}
-		deadline := time.Now().Add(30 * time.Second)
-		for {
+		for end := patientUntil(t); ; time.Sleep(time.Millisecond) {
 			q, h, u := heldCounts(sc)
 			if q == 0 && h == 0 {
 				break // handed to the socket
@@ -334,10 +328,10 @@ func TestAFrameWaitingInFeedCounts(t *testing.T) {
 				}
 				return
 			}
-			if time.Now().After(deadline) {
-				t.Fatalf("frame %d: queued %d, held %d, in flight %d", n, q, h, u)
+			if time.Now().After(end) {
+				patienceRanOut(t)
+				t.Fatalf("frame %d was neither handed to the socket nor held in feed: queued %d, held %d, in flight %d", n, q, h, u)
 			}
-			time.Sleep(time.Millisecond)
 		}
 	}
 }
@@ -544,10 +538,13 @@ func TestCacheMissWhileTheFlatLockIsHeld(t *testing.T) {
 	b.core.setQuota(1 << 30)
 	a := connect(t, b.priv, map[string]any{"editor": "alice"}, nil)
 	a.snapshot()
+	// The connection's measurement is done before the clock moves, so its
+	// value is stale afterwards.
+	waitFor(t, "the measurement the connection started did not finish", func() bool { _, ok := b.in.meas.get(); return ok })
 	b.core.mu.Lock() // a rollback or import holds the flat lock
 	defer b.core.mu.Unlock()
 	b.clock.Add(2 * time.Minute)
-	if m := a.settle(1, sticky(eid(), "while locked", 0)); m["t"] != "ack" {
+	if m := b.settleMiss(a, 1, sticky(eid(), "while locked", 0)); m["t"] != "ack" {
 		t.Fatalf("batch while the flat lock is held: %v", m)
 	}
 	// A failing measurement keeps refusing as transient, never permanently.
@@ -568,7 +565,7 @@ func TestShutdownTellsCanvasesWhy(t *testing.T) {
 	p.snapshot()
 	b.in.Shutdown(FatalDeleted)
 	for _, c := range []*client{a, p} {
-		if f := c.expect("fatal"); f["code"] != FatalDeleted || !c.closed(3*time.Second) {
+		if f := c.expect("fatal"); f["code"] != FatalDeleted || !c.closed() {
 			t.Fatalf("fatal %v", f)
 		}
 	}
@@ -587,13 +584,13 @@ func TestShutdownTellsSocketsBeforeHelloWhy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool {
+	waitFor(t, "the socket was not accepted", func() bool {
 		b.in.hub.mu.Lock()
 		defer b.in.hub.mu.Unlock()
 		return len(b.in.hub.all) == 1
 	})
 	b.in.Shutdown(FatalDeleted)
-	if f := c.expect("fatal"); f["code"] != FatalDeleted || !c.closed(3*time.Second) {
+	if f := c.expect("fatal"); f["code"] != FatalDeleted || !c.closed() {
 		t.Fatalf("fatal %v", f)
 	}
 }
@@ -608,7 +605,7 @@ func TestShutdownTellsSocketsAcceptedAfterItWhy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f := c.expect("fatal"); f["code"] != FatalTypeChanged || !c.closed(3*time.Second) {
+	if f := c.expect("fatal"); f["code"] != FatalTypeChanged || !c.closed() {
 		t.Fatalf("fatal %v", f)
 	}
 }
@@ -663,7 +660,7 @@ func TestShutdownTellsLateRegisteredSocketsWhy(t *testing.T) {
 			<-reached
 			done := make(chan struct{})
 			go func() { b.in.Shutdown(FatalRenamed); close(done) }()
-			if f := c.expect("fatal"); f["code"] != FatalRenamed || !c.closed(3*time.Second) {
+			if f := c.expect("fatal"); f["code"] != FatalRenamed || !c.closed() {
 				t.Fatalf("fatal %v", f)
 			}
 			<-done

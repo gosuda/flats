@@ -44,11 +44,12 @@ not of the flat's current state:
 | `delete`, from `delete_flat` | Delete flats |
 
 Both tools refuse an approval that needs an operation the operator does not
-allow (`refusal.autopilot_not_allowed`). They also refuse one whose action or
-frozen parameters Flats cannot read, such as a `set_visibility` approval from
-an older Flats version that did not freeze its starting visibility. The
-operator decides those in the console: give the user its `approval_url` and
-poll `get_approval`.
+allow (`refusal.autopilot_not_allowed`), and an approval that the client token
+of the call requested (`refusal.autopilot_self_decision`). They also refuse one
+whose action or frozen parameters Flats cannot read, such as a `set_visibility`
+approval from an older Flats version that did not freeze its starting
+visibility. The operator decides those in the console: give the user its
+`approval_url` and poll `get_approval`.
 
 ### Decisions
 

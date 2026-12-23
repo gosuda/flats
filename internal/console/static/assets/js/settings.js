@@ -18,7 +18,7 @@ const FIELDS = [
   { key: 'upload_max_bytes', group: 'storage', label: 'Upload size', unit: 'MB', factor: 1 << 20, bytes: true, help: 'Total uncompressed size of one saved version.' },
   { key: 'disk_quota_bytes', group: 'storage', label: 'Disk per flat', perFlat: true, unit: 'GB', factor: 1 << 30, bytes: true, help: 'A change that would exceed it is refused; nothing is deleted. 0 means no quota.' },
   { key: 'version_quota', group: 'history', label: 'Versions', perFlat: true, unit: 'versions', factor: 1, step: 1, whole: true, help: 'For websites and pages. Never deleted automatically; a full quota refuses new versions. Lowering it keeps existing versions. 0 is unlimited.' },
-  { key: 'revision_quota', group: 'history', label: 'Revisions', perFlat: true, unit: 'revisions', factor: 1, step: 1, whole: true, help: 'Unpinned revisions each document, design, board or notebook keeps. Older ones are deleted at once when lowered. 0 keeps all.' },
+  { key: 'revision_quota', group: 'history', label: 'Revisions', perFlat: true, unit: 'revisions', factor: 1, step: 1, whole: true, help: 'Unpinned revisions each document, design, board, notebook or sheet keeps. Older ones are deleted at once when lowered. 0 keeps all.' },
   { key: 'pin_quota', group: 'history', label: 'Pinned revisions', perFlat: true, unit: 'pins', factor: 1, step: 1, whole: true, help: 'Pinned revisions are never deleted automatically. A full quota refuses new pins. 0 is unlimited.' },
   { key: 'events_keep', group: 'history', label: 'Log events', unit: 'events', factor: 1, step: 1, min: 1, whole: true, help: 'Kept per flat. Older events are deleted.' },
   { key: 'rate_limit_rps', group: 'traffic', label: 'Rate limit', unit: 'req/s', factor: 1, step: 1, min: 1, help: 'Requests per second per flat. Bursts up to twice this are allowed.' },
@@ -29,7 +29,7 @@ const FIELDS = [
 
 const LIMIT_GROUPS = [
   ['storage', 'Storage', ''],
-  ['history', 'History', 'Versions for websites and pages; revisions for documents, designs, boards and notebooks.'],
+  ['history', 'History', 'Versions for websites and pages; revisions for documents, designs, boards, notebooks and sheets.'],
   ['traffic', 'Traffic and addresses', ''],
 ];
 
@@ -69,7 +69,7 @@ const CONFIG_ROWS = [
 export function mount(main, [section, sub], ctx) {
   const active = section || 'networks';
   const known = SECTIONS.some(([id]) => id === active) && (!sub || active === 'networks');
-  const notice = h('div');
+  const notice = h('div', { role: 'status' });
   const content = h('div', { class: 's-content' }, loading());
   main.appendChild(h('div', { class: 's-shell' },
     h('aside', { class: 's-side' },
@@ -206,9 +206,25 @@ function callout(kind, ...body) {
 // changedNotice tells the operator that config.json changed on disk.
 function changedNotice(cfg) {
   if (!cfg || !cfg.changed_on_disk) return null;
-  return h('div', { class: 'alert alert-warn', role: 'status' },
+  return h('div', { class: 'alert alert-warn' },
     h('strong', { text: 'config.json changed on disk' }),
     h('p', { text: 'Restart Flats to load it. Until then Flats keeps the settings it loaded, and saving here is refused.' }));
+}
+
+// pendingRestartNotice tells the operator that saved settings differ from the
+// running host and wait for a restart.
+function pendingRestartNotice(data) {
+  const keys = (data && data.pending_restart) || [];
+  if (!keys.length) return null;
+  const names = andList(keys.map((k) => LABELS[k] || k));
+  const onDisk = !!(data && data.config && data.config.changed_on_disk);
+  return h('div', { class: 'alert alert-warn', id: 'pending-restart-notice' },
+    h('strong', { text: 'Settings pending restart' }),
+    h('p', { text: onDisk ? `Saved changes to ${names} also await a Flats restart.` : `Saved changes to ${names} apply after Flats restarts.` }));
+}
+
+function settingsNotices(data) {
+  return [changedNotice(data && data.config), pendingRestartNotice(data)];
 }
 
 // withReason disables button when reason is set and shows why. A disabled
@@ -294,7 +310,7 @@ async function loadAll(page, want) {
     fill(page.content, errorPanel(out.settingsError, 'Cannot load settings'));
     return null;
   }
-  fill(page.notice, changedNotice(out.settings.config));
+  fill(page.notice, settingsNotices(out.settings));
   return out;
 }
 
@@ -471,7 +487,7 @@ async function setHostProvider(p, info, enabled, etag, notes = []) {
     return true;
   } catch (err) {
     await infoDialog(`Cannot turn ${enabled ? 'on' : 'off'} ${info.label}`, errorPanel(err));
-    return false;
+    return Boolean(err && (err.status === 409 || err.status === 412));
   }
 }
 
@@ -804,7 +820,7 @@ const isProxy = (id) => PROXY_KINDS.includes(id);
 const PROXY_STALE = 'Every pending approval becomes stale and has to be requested again, including version deployments and visibility changes: an approval shows the addresses it was granted for.';
 
 // PROXY_PRIVATE_ACCESS is the warning for the Private kind.
-const PROXY_PRIVATE_ACCESS = 'Whoever your proxy lets through has Private access: they can open Drafts through previews and edit documents, designs, boards and notebooks, as on this device. Flats does not check who they are. Your proxy’s authentication or network restrictions are the only access control.';
+const PROXY_PRIVATE_ACCESS = 'Whoever your proxy lets through has Private access: they can open Drafts through previews and edit documents, designs, boards, notebooks and sheets, as on this device. Flats does not check who they are. Your proxy’s authentication or network restrictions are the only access control.';
 
 // proxySection holds the reverse proxy settings, the same on the pages of
 // both kinds: the address template, the listener address and the kind. The
@@ -1281,15 +1297,19 @@ function stagedForm(spec) {
   const cfgKeys = (cfg && cfg.keys) || {};
   const pinned = (cfg && cfg.pinned) || {};
   const custom = !!spec.save;
+  const pendingRestart = new Set(custom ? [] : (data.pending_restart || []));
+  const applyOnRestart = new Set(custom ? [] : (data.apply_on_restart || []));
+  const applyOnProviderStart = new Set(custom ? [] : (data.apply_on_provider_start || []));
   const controls = {}; // key -> { f, input, unit, error, describedBy, row, read(), reset() }
 
   // A Console save reloads both forms; only the form owning a saved field
   // should announce it, leaving the other form's staged changes separate.
   const ownedKeys = new Set(spec.groups.flatMap(([, , , fields]) => fields.map((f) => f.key)));
+  const restartFieldKeys = new Set(spec.groups.flatMap(([, , , fields]) => fields.filter((f) => f.restart).map((f) => f.key)));
   const applied = (spec.saved?.applied || []).filter((key) => ownedKeys.has(key));
   const later = (spec.saved?.restart_required || []).filter((key) => ownedKeys.has(key));
-  const saved = applied.length || later.length ? { applied, restart_required: later } : null;
-  const result = h('div', { class: 's-result', role: 'status' }, savedSummary(spec.scopeSaved ? saved : spec.saved));
+  const saved = applied.length || later.length ? { ...spec.saved, applied, restart_required: later } : null;
+  const result = h('div', { class: 's-result', role: 'status' }, savedSummary(spec.scopeSaved ? saved : spec.saved, custom ? null : data, restartFieldKeys));
   const errorSlot = h('div');
 
   // wire adds the hint, source, pin reason and error to a field.
@@ -1404,7 +1424,14 @@ function stagedForm(spec) {
     const w = wire(f, input, id);
     if (exact) w.describedBy.push(exact.getAttribute('id'));
     input.setAttribute('aria-describedby', w.describedBy.join(' '));
-    const tags = [f.perFlat ? tag('per flat') : null, f.restart ? tag('Applies after restart', 'restart') : null];
+    const isPending = pendingRestart.has(f.key);
+    const isDeferred = applyOnProviderStart.has(f.key);
+    const needsRestart = !!(f.restart || applyOnRestart.has(f.key));
+    const tags = [
+      f.perFlat ? tag('per flat') : null,
+      isPending ? pill('Pending restart', 'busy') : null,
+      isDeferred ? tag('Applies when Portal turns on') : (needsRestart ? tag('Changes apply after restart') : null),
+    ];
     const stacked = ['relays', 'origins', 'text'].includes(kind);
     const r = h('div', { class: 's-row' + (stacked ? ' stack' : ''), id: 'row-' + f.key },
       h('div', { class: 's-row-main' },
@@ -1548,7 +1575,7 @@ function stagedForm(spec) {
       showError(err);
       // The file may have changed on disk; show that without discarding input.
       if (!custom && spec.notice && (err.status === 412 || err.status === 409)) {
-        api.settings().then((d) => fill(spec.notice, changedNotice(d.config))).catch(() => {});
+        api.settings().then((d) => fill(spec.notice, settingsNotices(d))).catch(() => {});
       }
       refreshBar(true);
     }
@@ -1657,15 +1684,23 @@ function sameChanges(a, b) {
   return ka.length === Object.keys(b).length && ka.every((k) => k in b && a[k] === b[k]);
 }
 
-// savedSummary lists what the last save changed: in effect now, or after
-// a restart.
-function savedSummary(res) {
+// savedSummary lists what the last save changed: in effect now, when Portal
+// turns on, matching the running host, or after a restart.
+function savedSummary(res, data, restartFieldKeys) {
   if (!res) return null;
   const applied = res.applied || [];
   const later = res.restart_required || [];
   if (!applied.length && !later.length) return h('p', { class: 'muted', text: 'Saved. No value changed.' });
+  const deferred = new Set(Array.isArray(res.apply_on_provider_start) ? res.apply_on_provider_start : ((data && data.apply_on_provider_start) || []));
+  const onRestart = new Set([...((data && data.apply_on_restart) || []), ...(restartFieldKeys || [])]);
+  const appliedText = (k) => {
+    const label = LABELS[k] || k;
+    if (deferred.has(k)) return `${label}: saved, applies when Portal turns on.`;
+    if (onRestart.has(k)) return `${label}: saved, matches the running host.`;
+    return `${label}: saved, applied now.`;
+  };
   return callout('ok', h('ul', { class: 'compact saved-list' },
-    applied.map((k) => h('li', { text: `${LABELS[k] || k}: saved, applied now.` })),
+    applied.map((k) => h('li', { text: appliedText(k) })),
     later.map((k) => h('li', { text: `${LABELS[k] || k}: saved, applies after Flats restarts.` }))));
 }
 
@@ -1708,7 +1743,7 @@ export function impactPanel(impact, onConfirm, onCancel) {
     }),
     impact.revision_quota ? h('div', null, h('p', null,
       h('strong', { text: `Revisions: ${impact.revision_quota.current === '0' ? 'all' : impact.revision_quota.current} → ${impact.revision_quota.candidate} revisions.` }), ' ',
-      'Every document, design, board and notebook that uses this default deletes its older unpinned revisions beyond the new limit at once. Pinned revisions and flats with their own limit are kept. The number deleted cannot be shown in advance.')) : null,
+      'Every document, design, board, notebook and sheet that uses this default deletes its older unpinned revisions beyond the new limit at once. Pinned revisions and flats with their own limit are kept. The number deleted cannot be shown in advance.')) : null,
     h('div', { class: 'actions' }, cancel, confirm));
   queueMicrotask(() => heading.focus());
   return panel;

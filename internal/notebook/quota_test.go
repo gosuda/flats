@@ -1,7 +1,6 @@
 package notebook
 
 import (
-	"context"
 	"database/sql"
 	"encoding/binary"
 	"errors"
@@ -449,12 +448,18 @@ func TestWriterQuotaPinnedWAL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	start := time.Now()
-	if err := in.truncateWAL(); err != nil {
+	// The writer's connection gets an hour of busy timeout, longer than any
+	// wait of the test. A checkpoint that waits for the pinned reader with
+	// the timeout of its connection then cannot return, so truncateWAL
+	// returns only because it sets its own zero timeout. It must also put
+	// 5000 ms back.
+	if _, err := in.db.db.ExecContext(t.Context(), `PRAGMA busy_timeout=3600000`); err != nil {
 		t.Fatal(err)
 	}
-	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatalf("pinned reader blocked writer for %v", elapsed)
+	truncated := make(chan error, 1)
+	go func() { truncated <- in.truncateWAL() }()
+	if err := await(t, truncated, "pinned reader blocked the checkpoint"); err != nil {
+		t.Fatal(err)
 	}
 	var timeout int
 	if err := in.db.db.QueryRowContext(t.Context(), `PRAGMA busy_timeout`).Scan(&timeout); err != nil || timeout != 5000 {
@@ -500,7 +505,7 @@ func TestWriterQuotaPinnedWAL(t *testing.T) {
 	if got, err := in.quotaWALBytes(); err != nil || got != idle {
 		t.Fatalf("released-reader WAL allowance = %d, %v; want %d", got, err, idle)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := patientContext(t)
 	defer cancel()
 	if err := in.db.transaction(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE meta SET wal_bytes=0`)

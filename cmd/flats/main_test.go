@@ -6,13 +6,9 @@ import (
 	"github.com/gosuda/flats/internal/cli"
 )
 
-// The commands that work on the data directory are wired in init: a command whose hook is nil answers "not wired".
-func TestTheCommandsOfTheDataDirectoryAreWired(t *testing.T) {
-	for name, wired := range map[string]bool{
-		"audit": cli.Audit != nil, "backup": cli.Backup != nil, "config": cli.Config != nil, "key": cli.Key != nil, "secret": cli.SecretKey != nil,
-	} {
-		if !wired {
-			t.Errorf("flats %s is not wired in cmd/flats", name)
-		}
+// init wires every hook of package cli: a command whose hook is nil answers "not wired".
+func TestEveryCommandIsWired(t *testing.T) {
+	if names := cli.Unwired(); len(names) != 0 {
+		t.Errorf("cmd/flats leaves the cli hooks %v unwired", names)
 	}
 }

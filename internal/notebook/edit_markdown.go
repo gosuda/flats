@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -26,7 +27,10 @@ type markdownPreparation struct {
 	err error
 }
 
-func (in *Instance) prepareUpdateMarkdown(ops []Operation) map[string]markdownPreparation {
+// prepareOpsMarkdown parses the Markdown of each markdown_to_blocks operation
+// in ops, once for each source text. Callers run it before writer admission,
+// so the parse does not hold the writer. It returns nil when ops has none.
+func (in *Instance) prepareOpsMarkdown(ops []Operation) map[string]markdownPreparation {
 	var prepared map[string]markdownPreparation
 	for _, op := range ops {
 		markdown, ok := op.(*MarkdownToBlocksOp)
@@ -46,6 +50,30 @@ func (in *Instance) prepareUpdateMarkdown(ops []Operation) map[string]markdownPr
 		prepared[markdown.Markdown] = markdownPreparation{doc, err}
 	}
 	return prepared
+}
+
+// carriesMarkdown reports whether ops has a markdown_to_blocks operation.
+func carriesMarkdown(ops []Operation) bool {
+	return slices.ContainsFunc(ops, func(op Operation) bool {
+		_, ok := op.(*MarkdownToBlocksOp)
+		return ok
+	})
+}
+
+// takeMarkdownTurn waits until no other browser action of this notebook is
+// between the start of its Markdown parse and the writer's answer, and takes
+// the turn. The caller gives it back with a receive from in.mdTurn. A parsed
+// document is many times the size of its source, and the turn keeps at most
+// one of a browser action alive, as when the writer parsed it.
+func (in *Instance) takeMarkdownTurn(ctx context.Context) error {
+	select {
+	case in.mdTurn <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-in.ctx.Done():
+		return unavailable("stopped")
+	}
 }
 
 func preparedMarkdown(ctx context.Context, src string) (*markdownDocument, error) {

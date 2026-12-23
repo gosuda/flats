@@ -19,7 +19,7 @@ func TestRoutingTextIsShortAndHostFree(t *testing.T) {
 			t.Errorf("routing text names a host: %q", bad)
 		}
 	}
-	for _, want := range []string{"check_client", "guide", "topic.docs", "create_flat", "save_document", "tell me"} {
+	for _, want := range []string{"check_client", "guide", "topic.docs", "create_flat", "type `docs`", "save_document", "tell me"} {
 		if !strings.Contains(RoutingText, want) {
 			t.Errorf("routing text lacks %q", want)
 		}
@@ -232,6 +232,17 @@ func TestCursorRuleIsFrontMatterThenBlock(t *testing.T) {
 	}
 	dropped, _, err := DropBlock(rule)
 	if err != nil || string(dropped) != cursorFrontMatter || !OnlyFrontMatter(dropped) {
+		t.Errorf("DropBlock(rule) = %q, %v", dropped, err)
+	}
+}
+
+func TestAntigravityRuleIsFrontMatterThenBlock(t *testing.T) {
+	rule := AntigravityRule()
+	if !strings.HasPrefix(string(rule), "---\n") || !strings.Contains(string(rule), "trigger: always_on\n") || !strings.Contains(string(rule), "description: Create documents in Flats\n---\n\n"+BeginMarker) {
+		t.Errorf("rule = %q", rule)
+	}
+	dropped, _, err := DropBlock(rule)
+	if err != nil || string(dropped) != antigravityFrontMatter || !OnlyFrontMatter(dropped) {
 		t.Errorf("DropBlock(rule) = %q, %v", dropped, err)
 	}
 }

@@ -247,7 +247,7 @@ func TestPublicReceivesNoPresenceOrAuthors(t *testing.T) {
 	a.expect("pres")
 
 	var deltas []map[string]any
-	timeout := time.After(10 * time.Second)
+	timeout := time.After(time.Until(patientUntil(t)))
 	var settle <-chan time.Time
 collect:
 	for {
@@ -273,6 +273,7 @@ collect:
 		case <-settle:
 			break collect
 		case <-timeout:
+			patienceRanOut(t)
 			break collect
 		}
 	}

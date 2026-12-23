@@ -146,13 +146,14 @@ type newFlatPolicy struct {
 	events                []store.Event
 }
 
-func (s *Service) newFlatPolicy(now time.Time, via Via) (newFlatPolicy, error) {
+// via is the surface that creates the flat, as surface names it.
+func (s *Service) newFlatPolicy(now time.Time, via string) (newFlatPolicy, error) {
 	s.pi.mu.Lock()
 	defer s.pi.mu.Unlock()
 	on := s.PublicInstance().Enabled
 	n := s.settings.network()
 	p := newFlatPolicy{visibility: store.Private}
-	message := "flat created via " + string(via)
+	message := "flat created via " + via
 	var grants []defaultGrant
 	if on {
 		id, usable, reason := publicNetworkOf(n.DefaultPublic, n.Permitted)

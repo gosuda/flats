@@ -204,8 +204,9 @@ func hello(body string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, body) })
 }
 
+// ready is a ready relay as the SDK reports one for a registration without Local TLS: the alias in both URLs.
 func ready(relay, public string) sdk.RelayStatus {
-	return sdk.RelayStatus{RelayURL: relay, PublicURL: public, State: sdk.RelayReady}
+	return sdk.RelayStatus{RelayURL: relay, PublicURL: public, AliasURL: public, State: sdk.RelayReady}
 }
 
 func TestIdentityPersistedAndReused(t *testing.T) {
@@ -891,20 +892,16 @@ func TestNoPinWithExplicitRelays(t *testing.T) {
 	}
 }
 
-func TestDisplayURLPrefersGrantedAliasURL(t *testing.T) {
-	const (
-		canonical = "https://blog-0123456789abcdef0123456789abcdef01234567.relay.example:443"
-		friendly  = "https://blog.relay.example:443"
-	)
+func TestDisplayURL(t *testing.T) {
+	const alias = "https://blog.relay.example:443"
 	tests := []struct {
 		name string
 		st   sdk.RelayStatus
 		want string
 	}{
-		{"friendly alias granted", sdk.RelayStatus{PublicURL: canonical, AliasURL: friendly}, "https://blog.relay.example"},
-		{"canonical fallback", sdk.RelayStatus{PublicURL: canonical}, "https://blog-0123456789abcdef0123456789abcdef01234567.relay.example"},
-		{"explicit port kept", sdk.RelayStatus{PublicURL: "https://blog-x.relay.example:8443", AliasURL: "https://blog.relay.example:8443"}, "https://blog.relay.example:8443"},
-		{"no port", sdk.RelayStatus{PublicURL: "https://blog.relay.example"}, "https://blog.relay.example"},
+		{"alias of a ready relay", sdk.RelayStatus{PublicURL: alias, AliasURL: alias}, "https://blog.relay.example"},
+		{"explicit port kept", sdk.RelayStatus{PublicURL: "https://blog.relay.example:8443", AliasURL: "https://blog.relay.example:8443"}, "https://blog.relay.example:8443"},
+		{"PublicURL that a failed relay keeps", sdk.RelayStatus{PublicURL: "https://blog.relay.example"}, "https://blog.relay.example"},
 		{"ipv6 default port", sdk.RelayStatus{PublicURL: "https://[::1]:443"}, "https://[::1]"},
 		{"empty status", sdk.RelayStatus{}, ""},
 	}
@@ -913,12 +910,6 @@ func TestDisplayURLPrefersGrantedAliasURL(t *testing.T) {
 			t.Errorf("%s: displayURL() = %q, want %q", tc.name, got, tc.want)
 		}
 	}
-}
-
-func aliased(relay, canonical, alias string) sdk.RelayStatus {
-	s := ready(relay, canonical)
-	s.AliasURL = alias
-	return s
 }
 
 func hostDetail(n *Net, slug string) (url, detail string) {
@@ -930,33 +921,25 @@ func hostDetail(n *Net, slug string) (url, detail string) {
 	return "", ""
 }
 
-// A granted alias is shown; when a ready relay stops granting it (another
-// identity took the name), Flats shows the canonical URL and warns, also
-// after a restart, until the alias is granted again.
-func TestAliasShownAndLossWarned(t *testing.T) {
+// The alias of a relay is shown once the relay is ready. An <slug>.alias file of an older release, which remembered
+// the alias that Flats showed, is neither read nor written: it raises no warning, and its bytes stay.
+func TestAliasShownAndOldAliasFileIgnored(t *testing.T) {
 	const (
-		relay     = "https://m-relay.example"
-		canonical = "https://blog-0123456789abcdef0123456789abcdef01234567.m-relay.example:443"
-		alias     = "https://blog.m-relay.example:443"
+		relay = "https://m-relay.example"
+		alias = "https://blog.m-relay.example:443"
 	)
 	dir := t.TempDir()
+	old := filepath.Join(dir, "blog.alias")
+	const remembered = `{"https://m-relay.example":"https://other.m-relay.example"}` + "\n"
+	if err := os.WriteFile(old, []byte(remembered), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	var mu sync.Mutex
 	var logs []string
 	logf := func(format string, args ...any) {
 		mu.Lock()
 		logs = append(logs, fmt.Sprintf(format, args...))
 		mu.Unlock()
-	}
-	lostLogs := func() int {
-		mu.Lock()
-		defer mu.Unlock()
-		c := 0
-		for _, l := range logs {
-			if strings.Contains(l, "no longer granted") {
-				c++
-			}
-		}
-		return c
 	}
 	n, ff := newTestNet(t, Config{Dir: dir, Relays: []string{relay}, Logf: logf})
 	if _, err := n.Serve(t.Context(), "blog", hello("x"), false); err != nil {
@@ -965,7 +948,7 @@ func TestAliasShownAndLossWarned(t *testing.T) {
 	f := ff.last(t)
 
 	// While connecting, a held alias is not shown yet.
-	connecting := aliased(relay, canonical, alias)
+	connecting := ready(relay, alias)
 	connecting.State = sdk.RelayConnecting
 	f.set(connecting)
 	time.Sleep(50 * time.Millisecond)
@@ -973,133 +956,57 @@ func TestAliasShownAndLossWarned(t *testing.T) {
 		t.Fatalf("URL while connecting = %q, want empty", got)
 	}
 
-	f.set(aliased(relay, canonical, alias))
+	f.set(ready(relay, alias))
 	waitFor(t, func() bool { return n.URL("blog") == "https://blog.m-relay.example" })
-	if u, d := hostDetail(n, "blog"); u != "https://blog.m-relay.example" || strings.Contains(d, "no longer granted") {
-		t.Fatalf("status with alias: url %q detail %q", u, d)
-	}
 	waitFor(t, func() bool {
-		b, _ := os.ReadFile(n.aliasPath("blog"))
-		return strings.Contains(string(b), "https://blog.m-relay.example")
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.ContainsFunc(logs, func(l string) bool { return strings.Contains(l, "ready at https://blog.m-relay.example") })
 	})
-	if fi, err := os.Stat(n.aliasPath("blog")); err != nil || ostest.WrongMode(fi, 0o600) {
-		t.Errorf("alias file mode: %v %v", fi, err)
+	if u, d := hostDetail(n, "blog"); u != "https://blog.m-relay.example" || strings.Contains(d, "other.m-relay.example") || strings.Contains(d, "granted") {
+		t.Fatalf("status: url %q detail %q", u, d)
 	}
-
-	// Canonical fallback: the relay no longer grants the alias.
-	f.set(ready(relay, canonical))
-	waitFor(t, func() bool {
-		return n.URL("blog") == "https://blog-0123456789abcdef0123456789abcdef01234567.m-relay.example"
-	})
-	if _, d := hostDetail(n, "blog"); !strings.Contains(d, "https://blog.m-relay.example no longer granted") {
-		t.Fatalf("detail after losing the alias = %q", d)
-	}
-	waitFor(t, func() bool { return lostLogs() == 1 })
-	f.set(ready(relay, canonical)) // the same state again: no new log line
-	time.Sleep(3 * pollInterval)
-	if got := lostLogs(); got != 1 {
-		t.Fatalf("lost-alias log lines = %d, want 1", got)
-	}
-	n.Close()
-
-	// The warning survives a restart, and goes away once the alias is back.
-	n2, ff2 := newTestNet(t, Config{Dir: dir, Relays: []string{relay}})
-	if _, err := n2.Serve(t.Context(), "blog", hello("x"), false); err != nil {
-		t.Fatal(err)
-	}
-	f2 := ff2.last(t)
-	f2.set(ready(relay, canonical))
-	waitFor(t, func() bool {
-		_, d := hostDetail(n2, "blog")
-		return strings.Contains(d, "https://blog.m-relay.example no longer granted")
-	})
-	f2.set(aliased(relay, canonical, alias))
-	waitFor(t, func() bool {
-		u, d := hostDetail(n2, "blog")
-		return u == "https://blog.m-relay.example" && !strings.Contains(d, "no longer granted")
-	})
-}
-
-// A relay that never granted an alias (for example an older relay) shows
-// its canonical URL without a warning.
-func TestNoAliasWarningWithoutEarlierAlias(t *testing.T) {
-	const relay = "https://m-relay.example"
-	n, ff := newTestNet(t, Config{Relays: []string{relay}})
-	if _, err := n.Serve(t.Context(), "blog", hello("x"), false); err != nil {
-		t.Fatal(err)
-	}
-	ff.last(t).set(ready(relay, "https://blog-x.m-relay.example:443"))
+	// A ready relay without AliasURL was the state in which an older release warned about the remembered alias.
+	f.set(sdk.RelayStatus{RelayURL: relay, PublicURL: "https://blog-x.m-relay.example:443", State: sdk.RelayReady})
 	waitFor(t, func() bool { return n.URL("blog") == "https://blog-x.m-relay.example" })
-	if _, d := hostDetail(n, "blog"); strings.Contains(d, "no longer granted") {
-		t.Fatalf("detail = %q, want no alias warning", d)
+	if _, d := hostDetail(n, "blog"); strings.Contains(d, "other.m-relay.example") || strings.Contains(d, "granted") {
+		t.Fatalf("detail without an alias = %q, want no word about the remembered alias", d)
 	}
-	if _, err := os.Stat(n.aliasPath("blog")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("alias file without any alias: %v", err)
+	mu.Lock()
+	all := strings.Join(logs, "\n")
+	mu.Unlock()
+	if strings.Contains(all, "other.m-relay.example") || strings.Contains(all, "granted") {
+		t.Fatalf("the log names the remembered alias: %s", all)
+	}
+	if err := n.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(old); err != nil || string(b) != remembered {
+		t.Fatalf("the old alias file = %q, %v, want its bytes unchanged", b, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".alias") && e.Name() != "blog.alias" {
+			t.Fatalf("an alias file was written: %s", e.Name())
+		}
 	}
 }
 
-// A corrupt or JSON-null alias file is ignored instead of breaking the
-// watcher, and the next granted alias replaces it.
-func TestAliasFileCorruptOrNull(t *testing.T) {
-	const relay = "https://m-relay.example"
-	for _, content := range []string{"null\n", "{not json", "[]"} {
-		dir := t.TempDir()
-		n, ff := newTestNet(t, Config{Dir: dir, Relays: []string{relay}})
-		if err := os.WriteFile(n.aliasPath("blog"), []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := n.Serve(t.Context(), "blog", hello("x"), false); err != nil {
-			t.Fatal(err)
-		}
-		ff.last(t).set(aliased(relay, "https://blog-x.m-relay.example:443", "https://blog.m-relay.example:443"))
-		waitFor(t, func() bool { return n.URL("blog") == "https://blog.m-relay.example" })
-		waitFor(t, func() bool {
-			b, _ := os.ReadFile(n.aliasPath("blog"))
-			return strings.Contains(string(b), `"https://m-relay.example":"https://blog.m-relay.example"`)
-		})
-		n.Close()
-	}
-}
-
-// A deselected relay is no longer shown, so it raises no alias warning.
-func TestNoAliasWarningForDeselectedRelay(t *testing.T) {
+// A deselected relay is no longer shown.
+func TestDeselectedRelayNotShown(t *testing.T) {
 	const relay = "https://m-relay.example"
 	n, ff := newTestNet(t, Config{Relays: []string{relay}})
 	if _, err := n.Serve(t.Context(), "blog", hello("x"), false); err != nil {
 		t.Fatal(err)
 	}
 	f := ff.last(t)
-	f.set(aliased(relay, "https://blog-x.m-relay.example:443", "https://blog.m-relay.example:443"))
+	f.set(ready(relay, "https://blog.m-relay.example:443"))
 	waitFor(t, func() bool { return n.URL("blog") == "https://blog.m-relay.example" })
-	gone := ready(relay, "https://blog-x.m-relay.example:443")
+	gone := ready(relay, "https://blog.m-relay.example:443")
 	gone.Deselected = true
 	f.set(gone)
 	waitFor(t, func() bool { return n.URL("blog") == "" })
-	if _, d := hostDetail(n, "blog"); strings.Contains(d, "no longer granted") {
-		t.Fatalf("detail = %q, want no alias warning for a deselected relay", d)
-	}
-}
-
-func TestAliasPathRejectsNonFileSlugs(t *testing.T) {
-	dir := t.TempDir()
-	n, _ := newTestNet(t, Config{Dir: dir, Discovery: true})
-	for _, slug := range []string{"", "..", "../blog", "a/b", `a\b`} {
-		if got := n.aliasPath(slug); got != "" {
-			t.Errorf("aliasPath(%q) = %q, want empty", slug, got)
-		}
-		if got := n.loadAliases(slug); len(got) != 0 {
-			t.Errorf("loadAliases(%q) = %v, want empty", slug, got)
-		}
-		n.saveAliases(slug, map[string]string{"https://r.example": "https://x.r.example"})
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 0 {
-		t.Fatalf("files written for rejected slugs: %v", entries)
-	}
-	if got, want := n.aliasPath("blog"), filepath.Join(dir, "blog.alias"); got != want {
-		t.Fatalf("aliasPath(blog) = %q, want %q", got, want)
-	}
 }

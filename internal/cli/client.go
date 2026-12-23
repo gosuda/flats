@@ -20,6 +20,8 @@ const DefaultURL = "http://127.0.0.1:7878"
 type client struct {
 	base string
 	hc   *http.Client
+	// bearer is the credential that each request sends as Authorization: Bearer, or empty.
+	bearer string
 }
 
 // apiError is a non-2xx API response.
@@ -27,6 +29,28 @@ type apiError struct {
 	Status int
 	Body   errorBody
 	Raw    []byte
+	// Hint is a line that the CLI adds to the answer, or empty.
+	Hint string
+}
+
+// withHint returns a copy of e with hint, which the CLI prints after the answer. When the host's body is a JSON object
+// without the member "hint", the copy's body also carries hint as that member. --json then shows every member of the
+// host as the host sent it.
+func (e *apiError) withHint(hint string) *apiError {
+	out := *e
+	out.Hint = hint
+	var body map[string]json.RawMessage
+	if json.Unmarshal(e.Raw, &body) != nil || body == nil {
+		return &out
+	}
+	if _, sent := body["hint"]; sent {
+		return &out
+	}
+	body["hint"], _ = json.Marshal(hint)
+	if raw, err := json.MarshalIndent(body, "", "  "); err == nil {
+		out.Raw = raw
+	}
+	return &out
 }
 
 func (e *apiError) Error() string {
@@ -51,6 +75,7 @@ func (e *unreachableError) Unwrap() error { return e.err }
 // response is a raw API reply.
 type response struct {
 	Status int
+	Header http.Header
 	Body   []byte
 }
 
@@ -70,6 +95,9 @@ func (c *client) do(ctx context.Context, method, path string, q url.Values, body
 	if ctype != "" {
 		req.Header.Set("Content-Type", ctype)
 	}
+	if c.bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+c.bearer)
+	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -82,8 +110,12 @@ func (c *client) do(ctx context.Context, method, path string, q url.Values, body
 	if err != nil {
 		return response{}, fmt.Errorf("read response: %w", err)
 	}
-	return response{Status: resp.StatusCode, Body: raw}, nil
+	return response{Status: resp.StatusCode, Header: resp.Header, Body: raw}, nil
 }
+
+// sentAsWritten is a JSON body that call sends byte for byte. Marshalling
+// it would write some characters as escapes and change its size.
+type sentAsWritten []byte
 
 // call sends JSON (when in != nil), and decodes a 2xx reply into out.
 // Non-2xx replies become *apiError.
@@ -91,9 +123,12 @@ func (c *client) call(ctx context.Context, method, path string, q url.Values, in
 	var body io.Reader
 	ctype := ""
 	if in != nil {
-		b, err := json.Marshal(in)
-		if err != nil {
-			return response{}, err
+		b, written := in.(sentAsWritten)
+		if !written {
+			var err error
+			if b, err = json.Marshal(in); err != nil {
+				return response{}, err
+			}
 		}
 		body, ctype = bytes.NewReader(b), "application/json"
 	}

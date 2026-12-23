@@ -14,8 +14,9 @@ func TestCommandHelpDescribesTheCommand(t *testing.T) {
 		usage  string
 		detail string
 	}{
-		{"connect", "usage: flats connect [<url>] [--clear]", "It does not register an agent."},
-		{"connect", "usage: flats connect [<url>] [--clear]", "Claude Code,\nCodex, Cursor and Antigravity."},
+		{"connect", "usage: flats connect [<url> [--token-stdin]] [--clear]", "It does not register an agent."},
+		{"connect", "usage: flats connect [<url> [--token-stdin]] [--clear]", "Claude Code,\nCodex, Cursor and Antigravity."},
+		{"connect", "usage: flats connect [<url> [--token-stdin]] [--clear]", "whether a client token is saved, never the token."},
 		{"mcp", "usage: flats mcp [--url url]", "Claude Code, Codex, Cursor and Antigravity runs this command"},
 		{"mcp-config", "usage: flats mcp-config [--url url]", "as JSON, without the plugin commands."},
 		{"mcp-config", "usage: flats mcp-config [--url url]", "Claude Code, Codex, Cursor and\nAntigravity"},

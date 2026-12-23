@@ -365,13 +365,8 @@ func TestSpillForwardProgressAndReplayExpiry(t *testing.T) {
 				if !errors.Is(err, errSpillExpired) {
 					t.Fatalf("replay retained slot: %v", err)
 				}
-				select {
-				case e := <-done:
-					if e != nil {
-						t.Fatal(e)
-					}
-				case <-time.After(3 * time.Second):
-					t.Fatal("waiter not admitted")
+				if e := spillAwait(t, m, done, "waiter not admitted"); e != nil {
+					t.Fatal(e)
 				}
 			}
 			if !tc.fitting && tc.advancing {
@@ -380,13 +375,8 @@ func TestSpillForwardProgressAndReplayExpiry(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				select {
-				case e := <-done:
-					if e != nil {
-						t.Fatal(e)
-					}
-				case <-time.After(3 * time.Second):
-					t.Fatal("completion did not release slot")
+				if e := spillAwait(t, m, done, "completion did not release slot"); e != nil {
+					t.Fatal(e)
 				}
 			}
 			if tc.fitting {
@@ -415,13 +405,8 @@ func TestSpillCompletedOverRetention(t *testing.T) {
 			if waiter {
 				done := make(chan error, 1)
 				go func() { _, err := m.acquire(t.Context(), 2, Scope{Database: spillID(DatabaseKind, 1)}); done <- err }()
-				select {
-				case err := <-done:
-					if err != nil {
-						t.Fatal(err)
-					}
-				case <-time.After(3 * time.Second):
-					t.Fatal("completed oversize spill did not release immediately")
+				if err := spillAwait(t, m, done, "completed oversize spill did not release immediately"); err != nil {
+					t.Fatal(err)
 				}
 				if _, ok := m.Lookup(s.Cursor()); ok {
 					t.Fatal("completed contended spill retained")
@@ -479,13 +464,8 @@ func TestSpillCancelBeforeAdmission(t *testing.T) {
 	go func() { _, err := m.Capture(t.Context(), read, Scope{Tree: true, Public: true}, nil); done <- err }()
 	<-entered
 	m.CancelScope(func(s Scope) bool { return s.Public })
-	select {
-	case err := <-done:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("preflight cancellation: %v", err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("preflight not cancelled")
+	if err := await(t, done, "preflight not cancelled"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("preflight cancellation: %v", err)
 	}
 }
 
@@ -506,13 +486,8 @@ func TestSpillCancelledCaptureClosesTransaction(t *testing.T) {
 	go func() { _, err := m.Capture(t.Context(), blocked, Scope{Database: db, Public: true}, nil); done <- err }()
 	<-entered
 	m.CancelScope(func(s Scope) bool { return s.Public })
-	select {
-	case err := <-done:
-		if !errors.Is(err, errSpillUnavailable) {
-			t.Fatalf("cancelled capture: %v", err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("capture not cancelled")
+	if err := await(t, done, "capture not cancelled"); !errors.Is(err, errSpillUnavailable) {
+		t.Fatalf("cancelled capture: %v", err)
 	}
 	<-released
 	entries, err := os.ReadDir(m.dir)

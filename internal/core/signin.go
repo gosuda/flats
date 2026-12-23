@@ -765,7 +765,7 @@ func (s *Service) SetSignInSecret(ctx context.Context, slugName, value, issuer, 
 		}
 		return ActionResult{}, err
 	}
-	msg := fmt.Sprintf("sign-in client secret set via %s for issuer %s and client ID %s", via, iss, cid)
+	msg := fmt.Sprintf("sign-in client secret set via %s for issuer %s and client ID %s", surface(ctx, via), iss, cid)
 	return ActionResult{Status: "done", Message: s.afterSignInSecret(ctx, slugName, msg)}, nil
 }
 
@@ -789,7 +789,7 @@ func (s *Service) DeleteSignInSecret(ctx context.Context, slugName string, via V
 		}
 		return ActionResult{}, err
 	}
-	msg := fmt.Sprintf("sign-in client secret removed via %s", via)
+	msg := fmt.Sprintf("sign-in client secret removed via %s", surface(ctx, via))
 	return ActionResult{Status: "done", Message: s.afterSignInSecret(ctx, slugName, msg)}, nil
 }
 

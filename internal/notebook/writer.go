@@ -26,8 +26,11 @@ type actionRequest struct {
 	n       uint64
 	action  Action
 	hash    string
-	ack     Ack
-	err     error
+	// prepared is the Markdown of the action's operations, parsed before the
+	// writer admitted the action; nil when the action has none.
+	prepared map[string]markdownPreparation
+	ack      Ack
+	err      error
 }
 
 func (in *Instance) execute(ctx context.Context, work *writerWork) error {

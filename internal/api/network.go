@@ -21,7 +21,7 @@ func (s *Server) networkPolicy(w http.ResponseWriter, r *http.Request, _ core.Vi
 }
 
 func (s *Server) putNetworkPolicy(w http.ResponseWriter, r *http.Request, via core.Via) {
-	if via != core.ViaConsole && !(via == core.ViaCLI && isLoopback(r)) {
+	if via != core.ViaConsole && !(via == core.ViaCLI && localCaller(r)) {
 		writeErr(w, 403, errors.New("network permissions are set by the operator: use the web console or `flats network set` on the Flats host"))
 		return
 	}

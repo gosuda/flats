@@ -3,7 +3,6 @@ package notebook
 import (
 	"bufio"
 	"bytes"
-	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -43,6 +42,10 @@ func (c *liveSnapshotGateConn) Write(p []byte) (int, error) {
 
 func TestLiveWithdrawalAfterHandlerExit(t *testing.T) {
 	f := newWriterFixture(t)
+	// The socket's grace of an hour outlasts every wait of the test, so the
+	// close that the handler began cannot end the transport, and only
+	// CancelPublic does.
+	f.in.live.closeGrace = time.Hour
 	entered, release, returned := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var once, releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
@@ -61,19 +64,11 @@ func TestLiveWithdrawalAfterHandlerExit(t *testing.T) {
 	defer ws.Abort()
 	liveHelloSend(t, ws, "", f.page.ID)
 	liveUntil(t, ws, "welcome")
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("snapshot transport not gated")
-	}
+	await(t, entered, "snapshot transport not gated")
 	if err := ws.WriteFrame(wsconn.OpText, []byte(`{`)); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-returned:
-	case <-time.After(time.Second):
-		t.Fatal("handler did not exit")
-	}
+	await(t, returned, "handler did not exit")
 	f.in.live.mu.Lock()
 	registered := len(f.in.live.conns)
 	f.in.live.mu.Unlock()
@@ -82,13 +77,8 @@ func TestLiveWithdrawalAfterHandlerExit(t *testing.T) {
 	}
 	f.in.CancelPublic()
 	unblock()
-	_ = ws.NetConn().SetReadDeadline(time.Now().Add(2 * time.Second))
-	raw, err := ws.ReadMessage(liveServerFrame)
+	raw, err := liveRead(t, ws, "withdrawal did not abort the transport")
 	if err == nil {
 		t.Fatalf("content delivered after withdrawal and handler exit: %s", raw)
-	}
-	var timeout net.Error
-	if errors.As(err, &timeout) && timeout.Timeout() {
-		t.Fatal("withdrawal did not abort the transport")
 	}
 }

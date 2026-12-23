@@ -52,7 +52,7 @@ func toNotebookError(err error) error {
 	return err
 }
 
-func (s *Service) refuseNotebookVersion(ctx context.Context, slugName string) error {
+func (s *Service) refuseNotebookOrSheetVersion(ctx context.Context, slugName string) error {
 	f, err := s.st.GetFlat(ctx, slugName)
 	if err != nil {
 		return err
@@ -61,8 +61,11 @@ func (s *Service) refuseNotebookVersion(ctx context.Context, slugName string) er
 	if err != nil {
 		return err
 	}
-	if typ == contenttype.Notebook {
+	switch typ {
+	case contenttype.Notebook:
 		return ErrNotebookUnversioned
+	case contenttype.Sheet:
+		return ErrSheetUnversioned
 	}
 	return nil
 }
@@ -185,7 +188,7 @@ func (s *Service) finishNotebookLocked(ctx context.Context, slugName, title stri
 		return in, err
 	}
 	if len(res.revisions) > 0 {
-		s.Event(ctx, slugName, "info", "notebook", fmt.Sprintf("created notebook (revision %d) via %s", res.revisions[0], via), map[string]int{"revision": res.revisions[0]})
+		s.Event(ctx, slugName, "info", "notebook", fmt.Sprintf("created notebook (revision %d) via %s", res.revisions[0], surface(ctx, via)), map[string]int{"revision": res.revisions[0]})
 	}
 	return in, nil
 }

@@ -4,13 +4,15 @@ Status: partly implemented. The request is issue #319.
 
 ## Summary
 
-Flats registers each Public flat on Portal under the name of its Portal identity, which is the slug of the flat. A
-relay then grants the alias `<slug>.<relay host>`. Anyone can guess that name. Another Portal identity can also hold
-it on a shared relay. Then the flat gets no alias, or no route at all (see "Before this change").
+Flats registers each Public flat on Portal under a service name. A legacy identity file can store that name; a new
+SDK v2.8 file stores none and uses the slug of the flat. A relay then grants the alias `<name>.<relay host>`. Anyone
+can guess the slug-based name. Another Portal identity can also hold it on a shared relay. Then the flat gets no
+alias, or no route at all (see "Before this change").
 
 This spec adds the host key `portal.name_suffix` (default `false`). While it is on, Flats registers a flat on Portal
-as `<slug>-<suffix>`. The suffix is 8 random characters that Flats draws one time for each slug and stores in the
-Portal directory.
+as `<base name>-<suffix>`. The base name is the service name of a legacy identity file, or the slug when the file
+stores none. The suffix is 8 random characters that Flats draws one time for each slug and stores in the Portal
+directory.
 
 The suffix is not access control. [Portal sign-in](portal-sign-in.md) and
 [`portal.require_auth`](portal-require-auth.md) control who can open a flat. The suffix makes a name hard to guess
@@ -18,42 +20,25 @@ and makes it improbable that another identity holds the name.
 
 ## Current state
 
-Every rule of this spec is implemented, and each completion criterion except C11 has a test that passes. C11 is not
-met. Its test `TestE2ENameSuffix` is in the tree, but no test publishes through a public relay while `go.mod` pins
-portal-tunnel v2.7.4 (see "Known limits"). After pull request #308 moves the pin, C11 must pass against a relay.
-Then the status becomes `implemented`.
+Every rule of this spec is implemented. Each completion criterion except C11 has a local test. C11 is the public
+relay end-to-end check `TestE2ENameSuffix`; it depends on the availability and behavior of the public relays.
 
 ## SDK version
 
-This spec is written for portal-tunnel v2.7.4, which `go.mod` pins. The rules name the two places where another
-version changes a fact: the source of the base name (rule 6) and the answer of a relay to a name that another
-identity holds ("Before this change"). The rules do not depend on which URL a relay reports. If the relay grants an
-alias, Flats shows it. If not, Flats shows the canonical URL that a v2.7.4 relay reports (`displayURL`). A v2.8
-relay reports no canonical URL for an HTTP registration, so a flat without the alias has no URL there.
-
-The public relays run portal-tunnel v2.8.0, and the v2.7.4 SDK cannot register with them. The registration fails
-with `relay did not return canonical hostname`. Pull request #308 moves the pin. Until it lands, no test of Flats
-can publish through a public relay, with this key or without it (see "Known limits").
+This spec is written for portal-tunnel v2.8, which `go.mod` pins. An HTTP registration has only the friendly alias;
+there is no canonical host name bound to the identity address. New identity files store the reusable signing key
+without a service name. A legacy identity file can still carry a service name.
 
 ## Before this change
 
-- `loadIdentity` calls `identity.LoadOrCreate(slug, path, "")` (`internal/expose/portal/portal.go`). A new identity
-  gets the slug as its name. With v2.7.4, an identity file that exists is parsed as it is, so the name in the file is
-  the name of the identity.
-- A relay grants the alias `<name>.<relay host>` only while no other identity holds that name.
-- With v2.7.4, a relay that cannot grant the alias registers the flat without it. The SDK sends
-  `AllowCanonicalFallback`, and the relay clears the alias (`portal/lease.go`). Flats then shows the canonical URL
-  `<name>-<address>.<relay host>`. No error and no hint appear.
-- With v2.7.4, only one case gives the answer `hostname_conflict`: another identity holds the same canonical host
-  name. The status detail then shows `ConflictHint`, which tells the operator to rename the flat.
-- With v2.8.0, an HTTP registration has only the alias. If another identity holds the name, the relay answers
-  `hostname_conflict` (`checkRegisterHostnameLocked` in `portal/lease.go` of v2.8.0). The flat then has no route on
-  that relay.
+- `loadIdentity` calls `identity.LoadOrCreate(slug, path, "")` (`internal/expose/portal/portal.go`). The slug is the
+  explicit service name of every registration. A new identity file stores the signing key without a service name.
+- A relay grants the alias `<name>.<relay host>` only while no other identity holds that name. If another identity
+  holds the name, the relay answers `hostname_conflict`. The flat then has no route on that relay.
 - An alias that Flats showed can go to another identity, for example while the flat was offline. A link to it then
-  opens the other service. Flats remembers each alias that it showed. If a ready relay no longer grants it, Flats
-  warns (`aliasLostHint`).
-- The Portal directory `portal/` in the data directory holds three files for a slug. `<slug>.json` is the identity.
-  `<slug>.relay` is the pinned relay. `<slug>.alias` is the memory of the alias that Flats showed.
+  opens the other service.
+- The Portal directory `portal/` in the data directory holds two current files for a slug. `<slug>.json` is the
+  identity and `<slug>.relay` is the pinned relay. A `<slug>.alias` file is from an older release and is not used.
 - These files belong to the slug, not to the flat. A renamed flat uses the identity file of its new slug, because the
   file name is the slug ([Portal sign-in](portal-sign-in.md), rule 41). A deleted flat leaves its identity file, and
   a later flat with the same slug keeps the host name (rule 42).
@@ -87,7 +72,8 @@ Out of scope:
 Issue #319 fixes these points:
 
 1. The key is `portal.name_suffix`, a boolean with the default `false`.
-2. The name is `<slug>-<suffix>`. The suffix has 8 characters of `0-9a-z` from `crypto/rand`.
+2. The name is `<base name>-<suffix>`, with the base name of rule 6. The suffix has 8 characters of `0-9a-z` from
+   `crypto/rand`.
 3. Flats draws the suffix one time and stores it in the Portal directory. A restart keeps it.
 4. A change applies at a restart, like `portal.relays`.
 5. With the key off again, Flats registers the name without the suffix and keeps the stored suffix.
@@ -101,12 +87,12 @@ The author of this spec decided these points. The first three differ from the te
   of its new slug and gets new host names, so the old suffix keeps no URL. The redirect route of the old slug needs
   the old name. So each slug has its own suffix (rule 16).
 - A deletion leaves the suffix file. A deletion that fails after it removed the file moves the URL of a flat that
-  stays. The identity file also stays (sign-in rule 42), so the canonical host name of the slug stays in any case.
+  stays. The identity file also stays (sign-in rule 42), so the signing key of the slug stays in any case.
   The cost is that a later flat with the same slug gets the URL of the deleted flat (see "Known limits").
 - Issue #319 said that a relay rejects a name that another identity holds, and that a rename is the only fix. With
-  v2.7.4 that is false, as "Before this change" says. This spec states the benefit of the key for each version.
-- The name of the identity as the SDK loads it stays the base of the name (rule 6). With the key off, the name is
-  then the same as before this change for every identity file, also for a file that an operator edited.
+  v2.8 that is the behavior of an HTTP registration, as "Before this change" says.
+- The base of the name is the service name of a legacy identity file, or the slug when the file stores none (rule 6).
+  With the key off, the name is then the same as before this change for every ordinary file.
 - Flats never replaces a suffix file that it cannot use (rule 12). A new suffix moves the URL, and the operator must
   see that first.
 - The generator is `slug.Random`, which also makes the suffix of a preview name. It takes each byte modulo 36, so 4
@@ -128,7 +114,7 @@ The author of this spec decided these points. The first three differ from the te
    - The backend starts with the host.
    - In a run that started without Portal, the backend starts at the first turn-on of Portal. A turn-on from the
      console and a turn-on by a SIGHUP reload are the same path (`attachLocked`). That start reads the saved value,
-     as it reads the saved relay keys (`currentPortalOptions`).
+     as it reads the saved relay keys (`BeginPortalAttach` and `portalOptionsFrom`).
    - A backend keeps one value until the host stops, so a running backend never changes a name. A turn-off of
      Portal does not stop the backend. So a later turn-on in the same run does not read the key again. The same
      holds after a turn-on that started the backend and then failed to save the grant.
@@ -150,19 +136,18 @@ The author of this spec decided these points. The first three differ from the te
 
 ## The name
 
-6. The base name of a slug is the name of the identity that `identity.LoadOrCreate(slug, path, "")` returns. With
-   v2.7.4 that is the name in the identity file, which is the slug for every file that Flats made. With an SDK that
-   stores no name in the file, as pull request #308 says of v2.8, it is the slug that Flats passes. With the key
-   off, Flats registers the base name, as before this change.
+6. The base name of a slug is the service name that a legacy identity file stores. When the file stores no service
+   name, as SDK v2.8 files do, the base name is the slug. With the key off, Flats registers the base name, as before
+   this change.
 7. With the key on, Flats registers `<base name>-<suffix>`. A relay then grants the alias
    `<base name>-<suffix>.<relay host>`.
-8. An identity without a base name stays without a name, with the key on or off. For such an identity Flats does not
-   read, write or check the suffix file. Only an identity file that an operator edited has no name.
+8. An identity file without a service name is the ordinary SDK v2.8 form, not an operator edit. It uses the slug as
+   its base name, with the key on or off.
 9. The suffix has 8 characters. Each character is one of `abcdefghijklmnopqrstuvwxyz0123456789`. Flats draws it
    with `slug.Random(slug.RandomLen)`. The default alphabet of nanoid is not used, because it has uppercase letters
    and `_`, which a DNS label does not allow.
 10. A slug has at most 54 characters, so the name has at most `54 + 1 + 8 = 63` characters. That is the limit of a
-    DNS label, which the Portal SDK enforces (`utils.NormalizeDNSLabel`). If the SDK refuses the name with the
+    DNS label, which the Portal SDK enforces (`namespace.NormalizeServiceName`). If the SDK refuses the name with the
     suffix, the open of the Portal route fails. The error names the name and the reason, and Flats registers
     nothing. Only a base name of more than 54 characters, from an identity file that an operator edited, has that
     result.
@@ -194,21 +179,18 @@ The author of this spec decided these points. The first three differ from the te
       remove none. The first open of a new slug writes its file (rule 13).
     - A slug that had a flat before keeps the file of that time. A new flat with that slug, and a flat that is
       renamed to that slug, get the name that the earlier flat had.
-17. The identity file never holds the suffix. Each write of the identity file stores the identity as the SDK
-    loaded it, without the suffix (sign-in rules 36, 41, 42 and 54). With v2.7.4 the file then holds the base name.
-    A renewal of the token secret of a served route keeps the name that the route registered. The sign-in gate
-    and the access links of a route use the identity with the registered name, because the SDK derives their keys
-    from the name and the address of the identity. So a restart that keeps the suffix keeps the sessions, and a
+17. The identity file never holds the suffix. Each write of the identity file preserves the service name that the
+    file stored, without the suffix (sign-in rules 36, 41, 42 and 54); a new SDK v2.8 file stores no service name.
+    A renewal of the token secret of a served route keeps the name that the route registered in memory. The sign-in
+    gate and the access links of a route use the identity with the registered name, because the SDK derives their
+    keys from the name and the address of the identity. So a restart that keeps the suffix keeps the sessions, and a
     change of the key ends them (rule 25).
 
-## The alias memory
+## The alias
 
-18. `portal/<slug>.alias` keeps its rules. After a change of the key it still holds the alias that Flats showed
-    before, which is the old name.
-    - If a relay grants the alias of the new name, Flats shows it and stores it in place of the old one. No warning
-      appears.
-    - If a ready relay does not grant the alias of the new name, the warning of `aliasLostHint` names the old alias.
-      The warning is correct. Flats no longer registers the old name, so another identity can hold it.
+18. Since SDK v2.8 the alias is the only host name of an HTTP registration. A `<slug>.alias` file is from an older
+    release and is not read or written. After a change of the key, links to the old alias can reach another Portal
+    identity because Flats no longer registers that name.
 
 ## What shows
 
@@ -256,7 +238,7 @@ The author of this spec decided these points. The first three differ from the te
     - [config reload](config-reload.md): requirement 8 lists `portal.name_suffix` as a key that applies at the next
       start.
     - [Portal sign-in](portal-sign-in.md): the known limit on host names gains a change of this key. Rule 36 says
-      that the file keeps the name that it held (rule 17).
+      that the file keeps the service name that it held (rule 17).
     - `docs/spec/README.md`: the row of this spec.
 
 ## Docs
@@ -281,27 +263,21 @@ The author of this spec decided these points. The first three differ from the te
   one.
 - The key covers every flat of the host. No flat can choose for itself.
 - A later flat with the slug of a deleted flat gets the URL of the deleted flat, also with the key on (rule 16). A
-  link to the deleted flat then opens the later flat. The same holds for the canonical host name with the key off
-  (sign-in rule 42). To give the slug a new suffix, the operator deletes `portal/<slug>.suffix` while the host is
-  stopped.
+  link to the deleted flat then opens the later flat (sign-in rule 42). To give the slug a new suffix, the operator
+  deletes `portal/<slug>.suffix` while the host is stopped.
 - Another identity can hold exactly a name with a suffix. By accident, the probability is about 2^-40 for each such
   identity on a relay. Someone who knows the full name can also register it on purpose while the flat is offline,
-  as someone who knows the slug can with the key off. With v2.7.4 the flat then gets the canonical URL and no
-  alias. With v2.8 the relay answers `hostname_conflict`, and the hint of rule 20 tells the operator to rename the
-  flat. A new suffix file also gives a new name.
+  as someone who knows the slug can with the key off. The relay answers `hostname_conflict`, and the hint of rule 20
+  tells the operator to rename the flat. A new suffix file also gives a new name.
 - Flats does not sync the suffix file to the disk, as it does not sync `<slug>.relay`. A power loss directly after
   the first open of a slug can lose the file. The next open then draws a new suffix, and the address changes. The
   power loss can also leave a file that is empty or cut short. Then the open fails with the error of rule 12, and
   the operator deletes the file.
 - In one run, only the first turn-on of Portal reads the key (rule 4). An operator who turns Portal off, changes
   the key and turns Portal on again gets the earlier value until a restart.
-- For a slug of 14 characters or more, the name with a suffix is longer than 22 characters. With portal-tunnel
-  v2.7.4, the canonical host name of such a name starts with a hash instead of the name
-  ([design](../design.md#exposure), "Portal hostnames").
-- No test of this spec publishes through a public relay while `go.mod` pins v2.7.4 ("SDK version"). `TestE2E` fails
-  on the base for the same reason. The variant of `TestE2E` with the key on is in the tree, and it can pass only
-  after pull request #308. Until then, a relay never gets the name with the suffix in a test. The tests cover the
-  name that Flats hands to the SDK, and what Flats shows for the hosts that a relay reports.
+- `TestE2E` with the key on needs a reachable compatible public relay. Its result therefore depends on the public
+  service, unlike the local tests. The local tests cover the name that Flats hands to the SDK, and what Flats shows
+  for the hosts that a relay reports.
 
 ## Completion criteria
 
@@ -312,9 +288,10 @@ relay statuses.
 
 Tests with the key on:
 
-- C1 (rules 7, 9 and 10). The test runs for slugs of 3, 22, 23 and 54 characters. The name that the backend hands
-  to the SDK is the slug, a hyphen and the content of the suffix file of that slug. The suffix matches
-  `^[0-9a-z]{8}$`, and `utils.NormalizeServiceName` accepts the name. The suffix is the real draw. The test
+- C1 (rules 7, 9 and 10). The test runs for slugs of 3, 22, 23 and 54 characters, with identity files that store no
+  service name. The name that the backend hands to the SDK is the slug, a hyphen and the content of the suffix file
+  of that slug. The suffix matches
+  `^[0-9a-z]{8}$`, and `namespace.NormalizeServiceName` accepts the name. The suffix is the real draw. The test
   compares the name with the file, so no assertion depends on the value.
 - C2 (rules 12 to 14). The open writes the file with the pinned suffix and a line feed. On a system with file modes
   the mode is 0600 (`ostest.WrongMode`). A second backend on the same directory registers the same name and does
@@ -326,22 +303,22 @@ Tests with the key on:
   slug holds the same bytes. A later open of the slug registers the same name. Those three calls are what a
   deletion and a rename do in the Portal backend.
 - C5 (rule 15). Three backends run in turn on one directory, with the key on, off and on. They register the name
-  with the suffix, the slug, and the first name again. The backend with the key off leaves the bytes of the file as
-  they were.
+  with the suffix, the base name, and the first name again. The backend with the key off leaves the bytes of the
+  file as they were.
 - C6 (rules 12 and 13). Each of five cases fails the open, the error names the file, and the fake `exposeFunc` gets
   no call. Three cases are files: one with 7 characters, one with an uppercase letter and one that is empty. The
   fourth case is a path that is a directory, which no system reads as a file. The fifth is a `writeSuffixFile` that
   fails.
-- C7 (rules 8 and 10). An identity file with a name of 55 characters fails the open with the key on, and the fake
-  gets no call. An identity file without a name registers an identity without a name, with the key on. The backend
-  then makes no suffix file, and it does not read one that holds an invalid suffix.
+- C7 (rules 8 and 10). An identity file with a legacy service name of 55 characters fails the open with the key on,
+  and the fake gets no call. An identity file without a service name uses the slug as its base name and writes no
+  service name into the file.
 - C8 (rule 17). After the token secret is kept (sign-in rule 36) and after it is renewed, the identity file holds
-  the base name and not the suffix. The base name in the file is a fact of v2.7.4. A session of a route with the
-  key on is accepted after a restart with the key on and refused after a start with the key off. After a renewal
-  a new access link works. After a renewal on a served route, the entry still holds the name with the suffix.
+  the service name it stored and never the suffix. A session of a route with the key on is accepted after a restart
+  with the key on and refused after a start with the key off. After a renewal a new access link works. After a
+  renewal on a served route, the entry still holds the name with the suffix.
 - C9 (rules 18 and 19). The test sets a ready relay status whose alias host is the name that the fake recorded.
-  `URL`, `URLs`, the host of `Status` and, with sign-in on, `PortalHosts` then give that host, and the alias file
-  holds it. The view of the sign-in setting builds each callback URL from `PortalHosts`, as
+  `URL`, `URLs`, the host of `Status` and, with sign-in on, `PortalHosts` then give that host. The view of the
+  sign-in setting builds each callback URL from `PortalHosts`, as
   `https://<host>/_portal/auth/callback`. A second test runs on a host with the provider manager and the core
   service. It turns `oidc` sign-in on, and it compares the host names and the callback URLs of the sign-in view
   with the hosts of the relay status. A visitor then signs in on each host name. This proves that Flats shows the
@@ -349,13 +326,14 @@ Tests with the key on:
 - C10 (rule 20). A relay status with a `hostname_conflict` error gives the hint with `portal.name_suffix` while the
   key is off, and the hint without it while the key is on.
 - C11 (rule 19, env-gated). `TestE2E` (`FLATS_PORTAL_E2E=1`) has a variant with the key on. It publishes a page
-  through a real relay. The URL must start with `https://<slug>-<suffix>.`, with the suffix of the file, and the
+  through a real relay. The URL must start with `https://<base name>-<suffix>.`, with the suffix of the file, and the
   page must load from that URL. "Known limits" gives the condition for a pass.
 
 Tests for the default and the key:
 
-- C12 (rules 6 and 15). With the key off, the name is the slug, and the backend makes no suffix file. The Portal
-  tests from before this change pass without an edit, except the tests that pin the conflict hint.
+- C12 (rules 6 and 15). With the key off, the name is the base name, which is the slug for an identity file that
+  stores no service name, and the backend makes no suffix file. The Portal tests from before this change pass
+  without an edit, except the tests that pin the conflict hint.
 - C13 (rule 1). `portal.name_suffix` is a boolean that is off by default. `config.json` accepts `true` and `false`
   and refuses other values. `Set` and `Unset` store and remove it.
 - C14 (rules 2 and 4). A host that starts on a `config.json` with the key on has the key in its Portal options. A
@@ -365,7 +343,7 @@ Tests for the default and the key:
   change. After a turn-on that read the key as on, the token is the token of a later start with the key on, and it
   differs from the token of a later start with the key off. A save after the turn-on changes neither the value that
   the backend runs with nor the token. The test runs on a host without another provider and on a host that permits
-  zrok without a zrok account.
+  zrok with a zrok account.
 - C15 (rule 5). A settings save that changes the key reports it in `restart_required` with the note of rule 5, and
   not in `applied`. `GET /console/api/settings` names it in `apply_on_restart`. A reload reports it as a key that
   awaits a restart.

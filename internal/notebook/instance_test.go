@@ -75,7 +75,7 @@ func TestWriterStopCancelsReadersAndJoinsAdmission(t *testing.T) {
 			<-f.in.ctx.Done()
 			// database/sql rolls the transaction back from its own goroutine
 			// after the context ends, so one more read can still succeed.
-			deadline := time.Now().Add(5 * time.Second)
+			deadline := livePatience(t)
 			for {
 				_, err := loadRecord(context.Background(), tx, f.page.ID)
 				if err != nil || time.Now().After(deadline) {
@@ -94,7 +94,7 @@ func TestWriterStopCancelsReadersAndJoinsAdmission(t *testing.T) {
 	f.in.Shutdown("unavailable")
 	wg.Wait()
 	if err := <-done; err == nil {
-		t.Fatal("stopped read retained a transaction")
+		ranOut(t, "stopped read retained a transaction")
 	}
 	writerReason(t, f.in.Barrier(t.Context()), "stopped", true)
 }
@@ -155,18 +155,27 @@ func TestWriterReadPoolPressureDoesNotEnterWriter(t *testing.T) {
 			<-done
 		}
 	}()
-	deadline := time.Now().Add(time.Second)
+	deadline := livePatience(t)
 	for f.in.readers.Stats().WaitCount == 0 && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
 	if f.in.readers.Stats().WaitCount == 0 {
-		t.Fatal("ninth reader never reached pool pressure")
+		ranOut(t, "ninth reader never reached pool pressure")
 	}
-	barrier, stop := context.WithTimeout(t.Context(), time.Second)
-	defer stop()
-	if err := f.in.Barrier(barrier); err != nil {
+	if err := awaitBarrier(t, f.in, "read pool pressure blocked writer"); err != nil {
 		t.Fatalf("read pool pressure blocked writer: %v", err)
 	}
+}
+
+// awaitBarrier returns the result of a Barrier of in, waiting until
+// livePatience. The Barrier runs in a goroutine of its own because a call
+// that the writer admitted waits for the writer whatever its context says, so
+// a deadline on the context cannot end the wait for a writer that is stuck.
+func awaitBarrier(t *testing.T, in *Instance, what string) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- in.Barrier(t.Context()) }()
+	return await(t, done, what)
 }
 
 func TestWriterReadCancellationBeforeBarrier(t *testing.T) {
@@ -178,9 +187,7 @@ func TestWriterReadCancellationBeforeBarrier(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || called {
 		t.Fatalf("cancelled barrier: called=%t %v", called, err)
 	}
-	deadline, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	if err := f.in.Barrier(deadline); err != nil {
+	if err := awaitBarrier(t, f.in, "no barrier passed the writer after the cancelled read"); err != nil {
 		t.Fatal(err)
 	}
 }

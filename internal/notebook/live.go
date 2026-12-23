@@ -29,8 +29,12 @@ type liveHub struct {
 	connections     *atomic.Int64         // notebookConnections; a test can give a hub its own counter
 	resumes         map[string]liveResume
 	starts          liveRate
+	now             func() time.Time // the Public watch limit's clock; time.Now unless a test drives it
 	publicEpoch     uint64
 	private, public int
+	// startDeadline gives the channel that ends a Public start wait of the
+	// given length: time.After unless a test holds the deadline.
+	startDeadline func(time.Duration) <-chan time.Time
 }
 
 type liveResume struct {
@@ -100,7 +104,7 @@ type liveConn struct {
 }
 
 func newLiveHub() *liveHub {
-	return &liveHub{conns: map[*liveConn]bool{}, draining: map[*wsconn.Conn]bool{}, connections: &notebookConnections, resumes: map[string]liveResume{}}
+	return &liveHub{conns: map[*liveConn]bool{}, draining: map[*wsconn.Conn]bool{}, connections: &notebookConnections, resumes: map[string]liveResume{}, now: time.Now, startDeadline: time.After}
 }
 
 func (in *Instance) publishLive() {
@@ -468,7 +472,7 @@ func (c *liveConn) readLoop() {
 		}
 		switch kind {
 		case "watch":
-			if c.public && !c.watches.take(time.Now(), 4, 8) {
+			if c.public && !c.watches.take(c.in.live.now(), 4, 8) {
 				c.fatal("unavailable")
 				return
 			}
@@ -882,8 +886,7 @@ func (c *liveConn) awaitPublicStart(ctx context.Context) bool {
 }
 
 func (c *liveConn) waitPublicStart(ctx context.Context) bool {
-	deadline := time.NewTimer(10 * time.Second)
-	defer deadline.Stop()
+	deadline := c.in.live.startDeadline(10 * time.Second)
 	tick := time.NewTicker(25 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -899,7 +902,7 @@ func (c *liveConn) waitPublicStart(ctx context.Context) bool {
 		select {
 		case <-ctx.Done():
 			return false
-		case <-deadline.C:
+		case <-deadline:
 			return false
 		case <-tick.C:
 		}

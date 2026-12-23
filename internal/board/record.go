@@ -6,7 +6,10 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -194,6 +197,33 @@ func sortedKeys[V any](m map[string]V) []string {
 
 // maxCreditedGuests is how many guest names an entry lists (spec rule 25).
 const maxCreditedGuests = 5
+
+// refuseMissingStore refuses to open a board for a flat that has an import
+// cursor when board.db does not exist. flats.db imported entries from a store
+// that is gone. A store created in its place would start empty under a new
+// id, checkImportCursor would not apply to it, and its created entry would
+// become a revision that removes every element. Open runs this before SQLite
+// opens anything, so the refusal creates no file and leaves a -wal beside the
+// missing file as it is.
+func refuseMissingStore(dir string, opts Options) error {
+	if opts.ImportStore == "" {
+		return nil
+	}
+	if _, err := os.Stat(filepath.Join(dir, dbName)); !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return errorf(CategoryUnavailable, "board.db is missing: flats.db imported its entries through %d; restore both from one backup", opts.ImportSeq)
+}
+
+// refuseEmptyStore refuses to initialize a board.db that exists and holds
+// nothing (an empty file, or a schema with no store id) for a flat that has
+// an import cursor, for the reason refuseMissingStore gives.
+func refuseEmptyStore(opts Options) error {
+	if opts.ImportStore == "" {
+		return nil
+	}
+	return errorf(CategoryUnavailable, "board.db is empty: flats.db imported entries through %d from the board.db it replaces; restore both from one backup", opts.ImportSeq)
+}
 
 // checkImportCursor refuses a board.db that lacks entries flats.db imported.
 // Its next entries would reuse sequence numbers the cursor passed, and import

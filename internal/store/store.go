@@ -144,6 +144,12 @@ type Approval struct {
 	ResultData     json.RawMessage `json:"result_data,omitempty"`
 	DecidedBy      string          `json:"decided_by,omitempty"`
 	AuthorizedAt   *time.Time      `json:"authorized_at,omitempty"`
+	// RequestedBy names who requested it: token:<name>, cli, the console's decider, or empty for a request without a
+	// credential (docs/spec/built-in-auth.md, rule 59).
+	RequestedBy string `json:"requested_by,omitempty"`
+	// RequestedTokenID is the ID of the client token that requested it, or empty. The name in RequestedBy stays after a
+	// revocation; the ID is never part of a response.
+	RequestedTokenID string `json:"-"`
 	// FlatID is the ID of the flat that the slug named when the request was made. It is never part of a response:
 	// agents do not see the ID of a flat (docs/spec/event-webhook.md, rule 28).
 	FlatID string `json:"-"`
@@ -970,18 +976,18 @@ func (s *Store) EventFlats(ctx context.Context) ([]string, error) {
 func (s *Store) InsertApproval(ctx context.Context, a Approval) error {
 	// flat_id comes from the flat that the slug names now, so that a request for a flat that is deleted later still
 	// says which flat it was about.
-	_, err := s.db.ExecContext(ctx, `INSERT INTO approvals(id,flat,action,params,status,via,reason,requested_at,idempotency_key,flat_id) VALUES(?,?,?,?,?,?,?,?,?,COALESCE((SELECT uid FROM flats WHERE slug=?),''))`,
-		a.ID, a.Flat, a.Action, string(a.Params), a.Status, a.Via, a.Reason, unix(a.RequestedAt), nullString(a.IdempotencyKey), a.Flat)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO approvals(id,flat,action,params,status,via,reason,requested_at,idempotency_key,requested_token_id,requested_by,flat_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,COALESCE((SELECT uid FROM flats WHERE slug=?),''))`,
+		a.ID, a.Flat, a.Action, string(a.Params), a.Status, a.Via, a.Reason, unix(a.RequestedAt), nullString(a.IdempotencyKey), nullString(a.RequestedTokenID), a.RequestedBy, a.Flat)
 	return err
 }
 
 func scanApproval(sc interface{ Scan(...any) error }) (Approval, error) {
 	var a Approval
 	var params string
-	var reason, result, idem, data, actor sql.NullString
+	var reason, result, idem, data, actor, tokenID sql.NullString
 	var req int64
 	var dec, authorized sql.NullInt64
-	if err := sc.Scan(&a.ID, &a.Flat, &a.Action, &params, &a.Status, &a.Via, &reason, &result, &req, &dec, &idem, &data, &actor, &authorized, &a.FlatID); err != nil {
+	if err := sc.Scan(&a.ID, &a.Flat, &a.Action, &params, &a.Status, &a.Via, &reason, &result, &req, &dec, &idem, &data, &actor, &authorized, &tokenID, &a.RequestedBy, &a.FlatID); err != nil {
 		return a, err
 	}
 	a.Params = json.RawMessage(params)
@@ -991,7 +997,7 @@ func scanApproval(sc interface{ Scan(...any) error }) (Approval, error) {
 		at := fromUnix(authorized.Int64)
 		a.AuthorizedAt = &at
 	}
-	a.Reason, a.Result, a.IdempotencyKey = reason.String, result.String, idem.String
+	a.Reason, a.Result, a.IdempotencyKey, a.RequestedTokenID = reason.String, result.String, idem.String, tokenID.String
 	a.RequestedAt = fromUnix(req)
 	if dec.Valid {
 		t := fromUnix(dec.Int64)
@@ -1000,7 +1006,7 @@ func scanApproval(sc interface{ Scan(...any) error }) (Approval, error) {
 	return a, nil
 }
 
-const approvalCols = `id,flat,action,params,status,via,reason,result,requested_at,decided_at,idempotency_key,result_data,decided_by,authorized_at,flat_id`
+const approvalCols = `id,flat,action,params,status,via,reason,result,requested_at,decided_at,idempotency_key,result_data,decided_by,authorized_at,requested_token_id,requested_by,flat_id`
 
 // GetApproval returns one approval.
 func (s *Store) GetApproval(ctx context.Context, id string) (Approval, error) {

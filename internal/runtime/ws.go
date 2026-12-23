@@ -87,11 +87,14 @@ type wsHub struct {
 	closeGrace time.Duration
 }
 
-// wsHooks observe the hub in tests.
+// wsHooks observe the hub in tests. connClock also drives it: when set, it
+// is the clock of the buckets of each new Public connection.
 type wsHooks struct {
 	posted     func(*wsEvent)
 	dispatched func(wsEvent)
-	stopping   func() // shutdown, after it stopped the hub and before it closes the sockets
+	stopping   func()                   // shutdown, after it stopped the hub and before it closes the sockets
+	paced      func(wait time.Duration) // pace, with the wait it found for a message and before it waits
+	connClock  func() time.Time
 }
 
 // wsEventQueue bounds the events waiting for the websocket runtime. Readers
@@ -348,6 +351,9 @@ func (h *wsHub) serve(w http.ResponseWriter, r *http.Request, url string, header
 	if public {
 		frames = newTokenBucket(wsPublicConnFrames, wsPublicConnBurst)
 		bytes = newTokenBucket(wsPublicConnBytes, wsPublicConnBytesB)
+		if h.hooks != nil && h.hooks.connClock != nil {
+			frames.now, bytes.now = h.hooks.connClock, h.hooks.connClock
+		}
 	}
 	for {
 		msg, err := c.ReadMessage(MaxWSMessage)
@@ -383,6 +389,9 @@ func (h *wsHub) serve(w http.ResponseWriter, r *http.Request, url string, header
 func (h *wsHub) pace(c *wsconn.Conn, frames, bytes *tokenBucket, size int) bool {
 	wait := max(frames.reserve(1), bytes.reserve(float64(size)),
 		h.publicFrames.reserve(1), h.publicBytes.reserve(float64(size)))
+	if h.hooks != nil && h.hooks.paced != nil {
+		h.hooks.paced(wait)
+	}
 	if wait <= 0 {
 		return true
 	}
@@ -504,16 +513,18 @@ func (h *wsHub) shutdown(by time.Time) {
 	}
 }
 
-// tokenBucket is a token bucket on the wall clock, shared by goroutines.
+// tokenBucket is a token bucket shared by goroutines. now is time.Now
+// unless a test drives it.
 type tokenBucket struct {
 	mu          sync.Mutex
 	rate, burst float64
 	tokens      float64
 	last        time.Time
+	now         func() time.Time
 }
 
 func newTokenBucket(perSecond, burst float64) *tokenBucket {
-	return &tokenBucket{rate: perSecond, burst: burst, tokens: burst}
+	return &tokenBucket{rate: perSecond, burst: burst, tokens: burst, now: time.Now}
 }
 
 func (b *tokenBucket) refill(now time.Time) {
@@ -527,7 +538,7 @@ func (b *tokenBucket) refill(now time.Time) {
 func (b *tokenBucket) take(n float64) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.refill(time.Now())
+	b.refill(b.now())
 	if b.tokens < n {
 		return false
 	}
@@ -540,7 +551,7 @@ func (b *tokenBucket) take(n float64) bool {
 func (b *tokenBucket) reserve(n float64) time.Duration {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.refill(time.Now())
+	b.refill(b.now())
 	b.tokens -= n
 	if b.tokens >= 0 {
 		return 0

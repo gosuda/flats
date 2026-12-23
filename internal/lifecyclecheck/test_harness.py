@@ -180,20 +180,50 @@ class StoreSnapshotChecks(unittest.TestCase):
                             "pruned INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (flat, number))")
         self.writer.execute("CREATE TABLE version_numbers (flat TEXT NOT NULL, number INTEGER NOT NULL, "
                             "PRIMARY KEY (flat, number))")
+        # The columns of store.go, without the references to flats.
+        self.writer.execute("CREATE TABLE drafts (flat TEXT PRIMARY KEY, revision INTEGER NOT NULL, "
+                            "hash TEXT NOT NULL, base_version INTEGER NOT NULL DEFAULT 0, "
+                            "dirty INTEGER NOT NULL DEFAULT 1, size INTEGER NOT NULL, files INTEGER NOT NULL, "
+                            "kind TEXT NOT NULL, manifest TEXT NOT NULL, git_sha TEXT, "
+                            "git_dirty INTEGER NOT NULL DEFAULT 0, message TEXT, updated_at INTEGER NOT NULL, "
+                            "created_at INTEGER NOT NULL)")
+        self.writer.execute("CREATE TABLE draft_revisions (flat TEXT NOT NULL, revision INTEGER NOT NULL, "
+                            "hash TEXT NOT NULL, size INTEGER NOT NULL, files INTEGER NOT NULL, kind TEXT NOT NULL, "
+                            "manifest TEXT NOT NULL, git_sha TEXT, git_dirty INTEGER NOT NULL DEFAULT 0, "
+                            "message TEXT, screenshot TEXT, created_at INTEGER NOT NULL, "
+                            "pruned INTEGER NOT NULL DEFAULT 0, legacy_number INTEGER NOT NULL DEFAULT 0, "
+                            "PRIMARY KEY (flat, revision))")
         self.write("INSERT INTO versions (flat, number, hash, published) VALUES ('boundary-notebook', 1, 'h1', 1)")
         self.write("INSERT INTO version_numbers VALUES ('boundary-notebook', 1)")
+        self.write_draft("boundary-notebook", 1, "d1")
 
-    def write(self, sql):
-        self.writer.execute(sql)
+    def write(self, sql, params=()):
+        self.writer.execute(sql, params)
         self.writer.commit()
+
+    def write_draft(self, flat, revision, digest):
+        self.write("INSERT INTO drafts (flat, revision, hash, dirty, size, files, kind, manifest, updated_at, "
+                   "created_at) VALUES (?, ?, ?, 0, 1, 1, 'notebook', '{}', 1, 1)", (flat, revision, digest))
+        self.write_draft_revision(flat, revision, digest)
+
+    def write_draft_revision(self, flat, revision, digest):
+        self.write("INSERT INTO draft_revisions (flat, revision, hash, size, files, kind, manifest, created_at) "
+                   "VALUES (?, ?, ?, 1, 1, 'notebook', '{}', 1)", (flat, revision, digest))
+
+    def assertOnlyDiffers(self, after, before, key):
+        self.assertNotEqual(after[key], before[key])
+        self.assertEqual({**after, key: None}, {**before, key: None})
 
     def test_equal_snapshots_pass_and_read_the_slug(self):
         before = version_rows(self.host, "boundary-notebook")
         self.assertEqual(before["versions"], [(1, "h1", 1, 0)])
         self.assertEqual(before["version_numbers"], [(1,)])
+        self.assertEqual(before["draft"], [(1, "d1", 0)])
+        self.assertEqual(before["draft_revisions"], [(1, "d1")])
         self.assertEqual(version_rows(self.host, "boundary-notebook"), before)
         self.write("INSERT INTO versions (flat, number, hash, published) VALUES ('other-flat', 1, 'x', 1)")
         self.write("INSERT INTO version_numbers VALUES ('other-flat', 1)")
+        self.write_draft("other-flat", 1, "x")
         self.assertEqual(version_rows(self.host, "boundary-notebook"), before)
 
     def test_inserted_row_makes_the_snapshots_differ(self):
@@ -208,6 +238,16 @@ class StoreSnapshotChecks(unittest.TestCase):
         self.assertEqual(after["versions"], before["versions"])
         self.assertEqual(after["version_numbers"], [(1,), (2,)])
         self.assertNotEqual(after, before)
+
+    def test_a_draft_row_change_makes_the_snapshots_differ(self):
+        before = version_rows(self.host, "boundary-notebook")
+        self.write("UPDATE drafts SET dirty = 1 WHERE flat = 'boundary-notebook'")
+        self.assertOnlyDiffers(version_rows(self.host, "boundary-notebook"), before, "draft")
+
+    def test_a_draft_revisions_row_alone_makes_the_snapshots_differ(self):
+        before = version_rows(self.host, "boundary-notebook")
+        self.write_draft_revision("boundary-notebook", 2, "d2")
+        self.assertOnlyDiffers(version_rows(self.host, "boundary-notebook"), before, "draft_revisions")
 
     def test_missing_store_file_raises(self):
         with tempfile.TemporaryDirectory() as folder:

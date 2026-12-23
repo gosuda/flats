@@ -253,6 +253,7 @@ type Host struct {
 	Mux        http.Handler
 	srv        *http.Server
 	ln         net.Listener
+	credDir    string // the data directory that holds the local credential of this run, empty before it is written
 	localNet   *local.Net
 	pmu        sync.Mutex // guards tsNet, portalNet, zrokNet and quickNet, which the console can attach
 	tsNet      *tsnetx.Net
@@ -527,7 +528,8 @@ func Start(ctx context.Context, o Options) (*Host, error) {
 		mode = "legacy"
 	}
 	settings, err := core.NewSettingsSource(p.doc, &core.SettingsFile{Mode: mode, Hash: p.hash, Overrides: s.overrides,
-		Save: config.NewWriter(p.path).Save, DiskHash: func() (string, error) { return configHash(p.path) },
+		PortalDeferred: h.portalNet == nil,
+		Save:           config.NewWriter(p.path).Save, DiskHash: func() (string, error) { return configHash(p.path) },
 		Load: func() (*config.Loaded, error) { return config.Load(p.path) }})
 	if err != nil {
 		return nil, err
@@ -615,6 +617,13 @@ func Start(ctx context.Context, o Options) (*Host, error) {
 		return nil, fmt.Errorf("listen %s: %w", cfg.Host.ConsoleAddr, err)
 	}
 	h.console = managementConsoleURL(h.ln.Addr())
+	// The local credential is new at each start, written before the host serves, with the port as bound
+	// (docs/spec/built-in-auth.md, rule 48). Close removes it.
+	localCred, err := core.WriteLocalCredential(dataDir, h.ln.Addr().(*net.TCPAddr).Port)
+	if err != nil {
+		return nil, err
+	}
+	h.credDir = dataDir
 	coreCfg := core.Config{DocsApp: core.DocsApp{FS: docsapp.FS(), Hash: docsapp.Hash(), Entry: docsapp.Entry, ContentModule: docsapp.ContentModule}, DataDir: dataDir, SecretKeyPath: cfg.Host.SecretKeyPath, Store: st, Private: h.Private, Lifecycle: mgr, Runtime: rt, Settings: settings,
 		ConsoleURL: h.ConsoleURL, ConsoleURLFor: h.ConsoleURLFor, PrivateBackend: cfg.Network.PrivateBackend,
 		// "flats" is the console's usual tailnet name: kept free for it, as before.
@@ -639,19 +648,19 @@ func Start(ctx context.Context, o Options) (*Host, error) {
 	h.metrics = metrics.New(metrics.Options{Source: svc, Endpoints: mgr, PerFlat: cfg.Metrics.PerFlat})
 	h.metrics.Start()
 
-	apiSrv := &api.Server{Svc: svc, System: h}
+	apiSrv := &api.Server{Svc: svc, System: h, LocalCredential: localCred}
 	mux := http.NewServeMux()
 	apiH := apiSrv.Handler()
 	mux.Handle("/api/", apiH)
 	mux.Handle("/console/api/", apiH)
-	mux.Handle("/mcp", mcpx.Handler(svc, mcpx.Options{Version: buildinfo.Get().Version}))
+	mux.Handle("/mcp", mcpx.Handler(svc, mcpx.Options{Version: buildinfo.Get().Version, LocalCredential: localCred}))
 	llms := mcpx.LLMsHandler(svc, mcpx.Options{Version: buildinfo.Get().Version})
 	for _, p := range mcpx.LLMsPaths {
 		mux.Handle(p, llms)
 	}
 	// Match every method so a hidden endpoint returns 404, and an exposed
 	// endpoint rejects unsupported methods instead of reaching the console page.
-	mux.Handle("/metrics", metricsHandler(h.metrics.Handler(), cfg.Metrics))
+	mux.Handle("/metrics", metricsHandler(h.metrics.Handler(), cfg.Metrics, svc, localCred))
 	mux.Handle("/", console.Handler())
 	h.Mux = mux
 
@@ -918,6 +927,10 @@ func (h *Host) Close() error {
 			if err := h.ln.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 				collect("management listener", err)
 			}
+		}
+		// The local credential is valid only while this host serves (rule 48).
+		if h.credDir != "" {
+			collect("local credential", core.RemoveLocalCredential(h.credDir))
 		}
 		if h.metrics != nil {
 			h.metrics.Close()

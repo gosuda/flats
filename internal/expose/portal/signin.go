@@ -170,18 +170,17 @@ func gateConfig(e *entry, g core.SignInGate) appauth.Config {
 	return cfg
 }
 
-// publicHosts gives, on each call, every relay that the exposure reports, whatever its state (rule 34): its canonical
-// URL, which only this identity can hold, and its alias since this exposure came to hold it. A relay reports
-// connecting while a burst of visitors takes its idle reverse sessions, so its state is no signal; a lost alias leaves
-// the list, and one that comes back is a new hold.
+// publicHosts gives, on each call, the alias of every relay that the exposure reports with one, whatever its state
+// (rule 34), with the epoch of the hold that the relay gave, or its Since for a relay without epochs. A relay reports
+// connecting while a burst of visitors takes its idle reverse sessions, so its state is no signal: the SDK keeps
+// AliasURL while the lease is held and clears it when the relay fails, so a lost alias leaves the list, and one that
+// comes back is a new hold. PublicURL is never listed: without Local TLS it is the alias, and the SDK keeps it after
+// a failure that cleared AliasURL, when another identity can hold the name.
 func publicHosts(e *entry) []appauth.PublicHost {
 	var hosts []appauth.PublicHost
 	for _, s := range e.exp.Relays() {
-		if s.PublicURL != "" {
-			hosts = append(hosts, appauth.PublicHost{URL: s.PublicURL})
-		}
 		if s.AliasURL != "" {
-			hosts = append(hosts, appauth.PublicHost{URL: s.AliasURL, Since: s.AliasSince})
+			hosts = append(hosts, appauth.PublicHost{URL: s.AliasURL, Epoch: s.AliasEpoch, Since: s.AliasSince})
 		}
 	}
 	return hosts
@@ -249,7 +248,7 @@ func (n *Net) gateFailed(slug string, cause, stopErr error) error {
 // keepTokenSecret checks, before the first build of a gate for the identity of e, that the identity file holds its
 // token secret (rule 36). The SDK makes a new random one at each load of a file without one, which would end every
 // session and link at each restart, so the file is written again with the identity that was loaded: the address,
-// the keys and the canonical host name stay.
+// the keys and the host names stay.
 func (n *Net) keepTokenSecret(e *entry) error {
 	if e.gate.kept {
 		return nil
@@ -263,16 +262,18 @@ func (n *Net) keepTokenSecret(e *entry) error {
 		return fmt.Errorf("the identity file %s cannot be read: %v; deploy again or restart when it can", path, err)
 	}
 	var stored struct {
+		Name        string `json:"name"`
 		TokenSecret string `json:"token_secret"`
 	}
 	if json.Unmarshal(raw, &stored) == nil && strings.TrimSpace(stored.TokenSecret) != "" {
 		e.gate.kept = true
 		return nil
 	}
-	// The file keeps the base name: the name suffix is never stored in it
+	// The file keeps the service name it stored (possibly empty, as SDK v2.8
+	// writes new files): the name suffix is never stored in it
 	// (docs/spec/portal-name-suffix.md, rule 17).
 	keep := e.id
-	keep.Name = e.base
+	keep.Name = stored.Name
 	data, err := identity.Marshal(keep)
 	if err == nil {
 		err = writePrivateFile(path, data, n.logf)
@@ -390,8 +391,10 @@ func (n *Net) RenewPortalIdentity(ctx context.Context, slug string) (string, boo
 	if e == nil {
 		return path, true, nil
 	}
-	// The file holds the base name. The served route keeps the name it
-	// registered, which carries the name suffix when that is on.
+	// renewTokenSecret has already written the file with the base name.
+	// Rebind only the served route's in-memory identity to the new token
+	// secret, keeping the registered name it had; that name carries the
+	// suffix when it is on.
 	id.Name = e.id.Name
 	e.id = id
 	e.gate.kept = true
@@ -433,9 +436,11 @@ func (n *Net) FailPortalGate(_ context.Context, slug, reason string) error {
 	return n.gateFailed(slug, errors.New(reason), n.finishStop(slug, e))
 }
 
-// IssuePortalCredential makes an access link from the identity of the entry of slug for the canonical host name of
-// its first relay (rule 51). A link never names an alias, which can change hands.
-func (n *Net) IssuePortalCredential(ctx context.Context, slug, subject string, expiresAt time.Time) (core.PortalCredential, error) {
+// IssuePortalCredential refuses every access link of a served route with core.ErrNoCanonicalHost (rules 50 and 51).
+// A link names only a host name that no other identity can hold, and a route has none: Flats registers without Local
+// TLS, and the SDK then reports the alias alone, in PublicURL too, also after a failure that cleared AliasURL. So no
+// relay status proves a canonical host name, and no credential is made.
+func (n *Net) IssuePortalCredential(ctx context.Context, slug, _ string, _ time.Time) (core.PortalCredential, error) {
 	if err := ctx.Err(); err != nil {
 		return core.PortalCredential{}, err
 	}
@@ -447,29 +452,12 @@ func (n *Net) IssuePortalCredential(ctx context.Context, slug, subject string, e
 		return core.PortalCredential{}, core.ErrNoPortalRoute
 	}
 	e.mu.Lock()
-	stopping, pinned, primary := e.stopping, e.pinned, e.primary
+	stopping := e.stopping
 	e.mu.Unlock()
 	if stopping {
 		return core.PortalCredential{}, core.ErrNoPortalRoute
 	}
-	host := ""
-	for _, s := range n.ordered(e.exp.Relays(), pinned, primary) {
-		if host = hostOf(s.PublicURL); host != "" {
-			break
-		}
-	}
-	if host == "" {
-		return core.PortalCredential{}, core.ErrNoPortalRoute
-	}
-	cred, err := appauth.IssueCredential(e.id, host, subject, expiresAt)
-	if err != nil {
-		return core.PortalCredential{}, err
-	}
-	link, err := appauth.CredentialRedeemURL(host, cred)
-	if err != nil {
-		return core.PortalCredential{}, err
-	}
-	return core.PortalCredential{URL: link, Host: host}, nil
+	return core.PortalCredential{}, core.ErrNoCanonicalHost
 }
 
 // PortalHosts returns the host names of the PublicHosts of the entry of slug (rule 34), in relay order without

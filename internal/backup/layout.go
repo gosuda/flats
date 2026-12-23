@@ -3,6 +3,8 @@ package backup
 import (
 	"path"
 	"strings"
+
+	"github.com/gosuda/flats/internal/core"
 )
 
 // class is the way the copy treats a path (rule 2 of the spec).
@@ -36,16 +38,18 @@ const (
 	nameConfigHist   = "config-history"
 	nameConfig       = "config.json"
 	nameLock         = "flats.lock"
+	nameCredential   = core.LocalCredentialFile // the local credential of the running host, new at each start
 	nameDataDB       = "db.sqlite"
 	nameBoardDB      = "board.db"
 	nameNotebookDB   = "notebook.db"
+	nameSheetDB      = "sheet.db"
 	nameJournal      = "restore-journal.json"
 	nameSnapshotMark = ".flats-snapshot-complete"
 )
 
 // topExcluded lists the top-level entries that rule 3 leaves out.
 var topExcluded = map[string]bool{
-	"logs": true, "cache": true, "run": true, "runtime": true, "backups": true, nameLock: true,
+	"logs": true, "cache": true, "run": true, "runtime": true, "backups": true, nameLock: true, nameCredential: true,
 }
 
 // flatExcluded lists the entries of a flat's directory that rule 3 leaves out.
@@ -81,6 +85,9 @@ func classify(rel string) classification {
 		// A key file that is not the host key: the pending key of a rotation, and a temporary key file that a crash
 		// can leave. Never copied, with or without --exclude-secret-key (rule 3).
 		return classification{class: classExcluded}
+	case len(seg) == 1 && strings.HasPrefix(top, "."+nameCredential+"-"):
+		// The temporary file of a local credential that a start is writing.
+		return classification{class: classExcluded}
 	case top != nameFlats:
 		return classification{class: classHost}
 	}
@@ -110,6 +117,8 @@ func classify(rel string) classification {
 		return dbOrElse(rest[1:], nameBoardDB, KindBoard, classHost)
 	case "notebook":
 		return dbOrElse(rest[1:], nameNotebookDB, KindNotebook, classHost)
+	case "sheet":
+		return dbOrElse(rest[1:], nameSheetDB, KindSheet, classHost)
 	case "previews":
 		// previews/<host>/db.sqlite is a database; the rest of a preview is guest data.
 		switch {

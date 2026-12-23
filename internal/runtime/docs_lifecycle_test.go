@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -382,11 +383,47 @@ func TestManagedDocsQuiescenceWaitBoundAndStopWithHeldLease(t *testing.T) {
 	if !ok {
 		t.Fatal("quiescence failed")
 	}
+	// Wake waits at most four seconds for the quiescing transition. Its
+	// context here has no deadline, so only Wake's own bound ends the wait
+	// with DeadlineExceeded. The hook reads the bound where Wake sets it.
+	// Wake chose it before that, so the time left is four seconds or less
+	// however late the hook runs. With more left, or with no bound, the hook
+	// cancels the wait, which is another error. So does the guard, shortly
+	// before the test binary's deadline, when Wake has not returned.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	end := patience(t)
+	guard := time.AfterFunc(time.Until(end), cancel)
+	defer guard.Stop()
+	var mu sync.Mutex
+	var bounds []time.Duration // the time left to each bound that Wake set; an hour for none
+	defer func() { docsWakeWaitHook = func(context.Context) {} }()
+	docsWakeWaitHook = func(wait context.Context) {
+		left := time.Hour
+		if at, ok := wait.Deadline(); ok {
+			left = time.Until(at)
+		}
+		mu.Lock()
+		bounds = append(bounds, left)
+		mu.Unlock()
+		if left > 4*time.Second {
+			cancel()
+		}
+	}
 	start := time.Now()
-	if _, err := d.Wake(t.Context(), nil); !errors.Is(err, context.DeadlineExceeded) {
+	_, err := d.Wake(ctx, nil)
+	elapsed := time.Since(start)
+	mu.Lock()
+	set := slices.Clone(bounds)
+	mu.Unlock()
+	t.Logf("Wake returned %v after %s; time left to the bounds it set: %v", err, waited(start, end), set)
+	if len(set) == 0 || slices.Max(set) > 4*time.Second {
+		t.Fatalf("time left to the bounds Wake set: %v, want at least one and none over 4s", set)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("unbounded transition: %v", err)
 	}
-	if elapsed := time.Since(start); elapsed < 3900*time.Millisecond || elapsed > 6*time.Second {
+	if elapsed < 3900*time.Millisecond {
 		t.Fatalf("wait %v", elapsed)
 	}
 	if next.Load() != 1 {

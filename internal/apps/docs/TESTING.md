@@ -63,10 +63,10 @@ binaries and temporary data created by your own test run when finished.
 
 ## Reproducible build inputs
 
-`dist/BUILD-INPUTS.sha256` hashes sorted `_web/src/**` (including unit tests),
-package metadata, the build script, `internal/design/web/wheel.js` (shared with
-the design app) and all other dist outputs. `TestBuildInputs` recomputes it
-without Node, so source, test or `wheel.js` changes require rebuilding dist.
+`dist/BUILD-INPUTS.sha256` hashes the files listed under
+[Build and development](README.md#build-and-development).
+`TestBuildInputs` recomputes it without Node, so a change to any of them
+requires rebuilding dist.
 The generated fixture bytes are real Yjs updates consumed by Go tests.
 Verify a byte-identical rebuild:
 
