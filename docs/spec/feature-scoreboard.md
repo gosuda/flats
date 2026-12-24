@@ -88,9 +88,11 @@ host.
 9. A check counts only when CI runs it without a person and the scoreboard can
    see that it ran and passed. A check that a person starts by hand proves
    nothing here. Neither does a check whose skipping nobody would notice. For a
-   Node test, the scoreboard sees that its file ran and passed, and reads in the
-   source that it holds the case and no skip. Code around a case that keeps it
-   from running is for the reviewer to notice.
+   Node test, the scoreboard sees that the Go test or the job which the row
+   names for its file passed. In the source it reads that the file holds the
+   case and none of the usual ways to skip one. That the Go test starts this
+   file, and that nothing else keeps the case from running, is for the reviewer
+   to notice.
 10. On a pull request, a named check fails the pull request when it failed in
     any job, or when no job ran it without skipping it. A row marks a check that
     proves something only in one job, or that CI runs only on `main`. Then only
@@ -179,13 +181,14 @@ host.
        that does not exist;
     2. the generated tables or the map do not match the rows and results;
     3. a check named by any row failed, was skipped or did not run;
-    4. a requirement that was proven no longer is, left the rows, or stands for
-       another item than before. When the item has new words, its requirement
-       keeps the id and needs checks that prove them. Dropping a proven item
-       needs an acceptance (rule 31). A requirement that was never proven may
-       move to the unscored list, but may not leave both while a page still
-       states its item. Rows on `main` that cannot be read fall under this
-       rule, too;
+    4. a requirement that was proven on `main` is not proven any more; or it
+       left the rows or names another item, and no requirement that is new or
+       was not proven on `main` proves its item now. When the item has new
+       words, its requirement keeps the id and needs checks that prove them.
+       Dropping a proven item needs an acceptance (rule 31). A requirement that
+       was never proven may move to the unscored list, but may not leave both
+       while a page still states its item. Rows on `main` that cannot be read
+       fall under this rule, too;
     5. a measured action of a changed feature has a scenario but no speed
        comparison that belongs to the pull request's present content. An action
        that its row marks "not measured", on `main` and in the merge, needs
@@ -200,8 +203,10 @@ host.
     included. The report names the changed and the linked features, their
     scores before and after, and the hand-run checks that exist for them, so
     that the reviewer knows what else to look at. It also names each proven
-    requirement whose item has other words than on `main`, so that the reviewer
-    can compare them with the checks.
+    requirement whose item has other words in its first paragraph than on
+    `main`, so that the reviewer can compare them with the checks. Changes
+    further down in an item, such as in a list below it, are for the reviewer to
+    notice.
 27. Speed comparisons are needed for changed features only, not for linked
     ones. A row without a speed score can name the features that measure its
     speed, such as concurrent editing, which is measured under live updates.
@@ -331,7 +336,7 @@ host.
 | Criterion | Target |
 | --- | --- |
 | Coverage | Every shipped file has an owner or a reason, and every rule, criterion and statement of rule 5 is in a row or has a reason. |
-| Honest checks | For each form of check that counts, a named check that is removed or made to skip fails the run that should have shown it. For a Node test this means a case that left its file, or a skip of the Node test runner in it (rule 9). |
+| Honest checks | For each form of check that counts, a named check that is removed or made to skip fails the run that should have shown it. For a Node test this means a case that left its file, or one of the usual ways to skip a case in it (rule 9). |
 | Missing row | A pull request that adds a shipped file without an owner fails, and the message names the file and the features that own its neighbours. |
 | Lost proof | A pull request that loses the proof of one requirement and adds another proven one fails, also when it changes the words, the number or the page of the item. |
 | Slower | A pull request in which an action became slower by the amount of rule 42 fails. The same pull request without the slowdown passes. |

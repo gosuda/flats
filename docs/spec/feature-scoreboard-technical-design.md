@@ -88,7 +88,9 @@ The texts in this example are invented.
   was rewritten. The report lists each proven requirement whose words changed.
 - The same rule may be a requirement of several features. Each row then names
   the checks for its own part, so the proof of one does not replace that of
-  another.
+  another. The gate tells them apart by their ids. It cannot see that a
+  requirement which was proven on `main` got a new id, so that one counts as
+  new.
 - A row without `speed` has `no_speed` with the reason, and `scored_by` with the
   features that measure its speed, if there are any (rule 27). An action without
   `scenario` has `not_measured` with the reason.
@@ -103,12 +105,12 @@ The texts in this example are invented.
   cannot move an exemption to another rule.
 
 `Load` rejects unknown fields, duplicate ids, a glob that matches nothing, an
-unknown rule, test, file or link target, words that do not match the page, a
-row with neither `speed` nor `no_speed`, a requirement with neither `checks` nor
-`missing` nor `not_built`, a scenario that imports a file outside
-`scripts/scoreboard/` and `scripts/lib/`, and a file under `features/` or
-`results/` whose name belongs to no table or feature. It reports every problem
-in one run, sorted by file.
+unknown rule, test, file or link target, words that do not match the page, a row
+without `requirements` or with neither `speed` nor `no_speed`, a requirement
+with neither `checks` nor `missing` nor `not_built`, a scenario that imports a
+file outside `scripts/scoreboard/` and `scripts/lib/`, and a file under
+`features/` or `results/` whose name belongs to no table or feature. It reports
+every problem in one run, sorted by file.
 
 The rows on `main` may have been written for another version of the tool. In
 them `gate` ignores fields that it does not know, so a pull request can remove
@@ -184,8 +186,9 @@ comment or in other data is no case. The file cannot skip when it holds no
 
 - as a member of `test`, `it`, `describe`, `suite`, or of a test context named
   `t`, `ctx` or `context`, called or handed on under another name;
-- as an option after the title of a case or a group. Options of a group have to
-  be written out there;
+- as an option after the title of a case or a group, when the title is a string
+  and the option stands before any inner object. Options of a group have to be
+  written out there;
 - as a name taken out of `node:test` or `test`.
 
 The same words elsewhere, such as the block kind `todo`, mean nothing. Reading
