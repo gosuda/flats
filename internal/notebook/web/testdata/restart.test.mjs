@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startApp, FakeSocket, page, block, para, caretAt } from './page.mjs';
+import { startApp, FakeSocket, page, block, para, bid, caretAt } from './page.mjs';
 import { fire } from './dom.mjs';
 
 const content = { pages: [page('a')], blocks: [block('x', 'a', para('original'))] };
@@ -102,14 +102,60 @@ for (const response of ['new session', 'session_expired']) {
   });
 }
 
-test('a session refused for the disk quota names the quota and does not reconnect', async () => {
-  const { app, socket, timers } = await startApp({ access: null });
+const readOnly = { type: 'welcome', access: 'private', read_only: 'disk_quota' };
+
+function assertReadOnly(app) {
+  assert.equal(app.titleEl.textContent, 'Page a');
+  assert.equal(app.titleEl.getAttribute('contenteditable'), null);
+  assert.equal(app.editableOf(bid('x')).textContent, 'original');
+  assert.equal(app.editableOf(bid('x')).getAttribute('contenteditable'), null);
+  assert.equal(app.newPageBtn.hidden, true);
+  assert.match(app.banners.textContent, /over its disk quota.*can read it, but not edit it.*reload/);
+}
+
+test('a notebook over its quota opens read-only and becomes editable when it gets a session', async () => {
+  const { app, socket, timers } = await startApp({ ...content, readOnly: 'disk_quota' });
+  assertReadOnly(app);
+  assert.equal(app.statusEl.textContent, 'Read only');
+  assert.equal(app.historyBtn.hidden, false);
+  assert.equal(app.historyBtn.classList.contains('priv-only'), false, 'the style sheet hides priv-only outside editing');
+  close(socket);
+  assertReadOnly(app);
+  assert.equal(app.statusEl.textContent, 'Disconnected');
+  timers.advance(1000);
+  const hello = socket().open();
+  assert.equal(hello.session, undefined);
+  assert.deepEqual(hello.pending, { count: 0 });
+  socket().recv(welcome());
+  assert.equal(app.banners.textContent, '');
+  assert.equal(app.newPageBtn.hidden, false);
+  type(app, timers);
+  assert.equal(socket().frames('action')[0].n, '1');
+});
+
+test('an edit typed before a read-only welcome comes back, and the next session counts from 1', async () => {
+  const { app, socket, timers } = await startApp(content);
+  close(socket);
+  timers.advance(1000);
   socket().open();
-  socket().recv({ type: 'fatal', code: 'disk_quota' });
-  timers.advance(120000);
-  assert.equal(FakeSocket.all.length, 1);
-  assert.equal(app.statusEl.textContent, 'Editing stopped');
-  assert.match(app.banners.textContent, /over its disk quota/);
+  socket().recv({ type: 'fatal', code: 'session_expired' });
+  timers.advance(2000);
+  assert.deepEqual(socket().open().pending, { count: 0 });
+  type(app, timers);
+  assert.equal(app.store.pending.size, 1);
+  socket().recv(readOnly);
+  assert.equal(socket().frames('action')[0].n, '1');
+  socket().recv({ type: 'reject', n: '1', code: 'notebook_capacity', retry: false, detail: { reason: 'disk_quota', message: '' } });
+  assert.equal(app.net.stopped, null);
+  assert.equal(app.store.pending.size, 0);
+  assert.match(app.banners.querySelector('[data-notice]').textContent, /was refused.*unsaved original/);
+  assertReadOnly(app);
+  close(socket);
+  timers.advance(1000);
+  socket().open();
+  socket().recv(welcome('new-token'));
+  type(app, timers);
+  assert.equal(socket().frames('action')[0].n, '1');
 });
 
 for (const code of ['deleted', 'renamed']) {

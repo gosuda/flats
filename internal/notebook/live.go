@@ -86,6 +86,7 @@ type liveConn struct {
 	noticeSeen         map[liveNotice]bool
 	receipts           map[*Ack]context.CancelFunc
 	session            Session
+	refusal            *WriteError // why this Private connection has no session and refuses every action
 	wake               chan struct{}
 	commands           chan liveOutbound
 	snapshots          chan liveSnapshot
@@ -346,6 +347,11 @@ func (in *Instance) serveLive(w http.ResponseWriter, r *http.Request, public boo
 					}
 				}
 				c.session, err = in.NewSession(ctx, editor, label, verified)
+				// Over its quota a notebook refuses edits, not reading (rule 58).
+				var refusal *WriteError
+				if errors.As(err, &refusal) && refusal.Code == "notebook_capacity" && refusal.Reason == "disk_quota" {
+					c.refusal, c.session, err = refusal, Session{Label: label, Verified: verified}, nil
+				}
 			}
 		}
 		if err != nil {
@@ -359,7 +365,12 @@ func (in *Instance) serveLive(w http.ResponseWriter, r *http.Request, public boo
 	}
 	welcome := map[string]any{"access": "public"}
 	if !public {
-		welcome = map[string]any{"access": "private", "session": c.session.Token, "session_id": c.session.ID, "expires": c.session.Expires, "me": map[string]any{"label": c.session.Label, "verified": c.session.Verified}}
+		welcome = map[string]any{"access": "private", "me": map[string]any{"label": c.session.Label, "verified": c.session.Verified}}
+		if c.refusal != nil {
+			welcome["read_only"] = c.refusal.Reason
+		} else {
+			welcome["session"], welcome["session_id"], welcome["expires"] = c.session.Token, c.session.ID, c.session.Expires
+		}
 	}
 	if err := c.send(mustLiveEnvelope("welcome", welcome)); err != nil {
 		return
@@ -507,11 +518,17 @@ func (c *liveConn) readLoop() {
 				refusedAssembly = 0
 			}
 			if kind == "action" || assembly.parts == 0 {
+				var refusal error
 				if !c.actions.take(c.in.now(), 30, 60) {
+					refusal = unavailable("action_rate")
+				} else if c.refusal != nil {
+					refusal = c.refusal
+				}
+				if refusal != nil {
 					if kind == "action_part" {
 						refusedAssembly = n
 					}
-					c.reject(unavailable("action_rate"), n)
+					c.reject(refusal, n)
 					continue
 				}
 			}

@@ -59,8 +59,9 @@ export const para = (text, kind = 'paragraph') => {
 };
 
 // startApp loads the app with a fake connection. With welcome and items it
-// also plays the server's welcome and the tree and page snapshots.
-export async function startApp({ hash = '', access = 'private', pages = [], blocks = [], seq = '10', fetch = async () => { throw new Error('no network in tests'); } } = {}) {
+// also plays the server's welcome and the tree and page snapshots. readOnly is
+// the reason a Private welcome gives for having no session.
+export async function startApp({ hash = '', access = 'private', readOnly = null, pages = [], blocks = [], seq = '10', fetch = async () => { throw new Error('no network in tests'); } } = {}) {
   const doc = installDOM();
   doc.body.append(doc.createElement('div'));
   doc.body.firstChild.setAttribute('id', 'app');
@@ -76,7 +77,7 @@ export async function startApp({ hash = '', access = 'private', pages = [], bloc
   const t = { app, doc, socket, timers, fire };
   if (access) {
     t.hello = socket().open();
-    socket().recv({ t: 'welcome', access, session: 'tok', session_id: 'me', me: { label: 'Ann', verified: true } });
+    socket().recv({ t: 'welcome', access, ...(readOnly ? { read_only: readOnly } : { session: 'tok', session_id: 'me' }), me: { label: 'Ann', verified: true } });
     socket().recv({ t: 'snapshot', generation: 0, seq, scope: { kind: 'tree' }, spill: 's1', spill_part: 0, part: 0, parts: 1, data: { items: pages } });
     const shown = app.page;
     const watch = socket().frames('watch').at(-1);
