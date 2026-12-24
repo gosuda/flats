@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -173,6 +174,29 @@ func TestEvidence(t *testing.T) {
 	}
 }
 
+// TestEvidenceOfRepeatedAndUnfinishedTests adds the results of a lane by hand,
+// because go test gives them only when something is badly broken.
+func TestEvidenceOfRepeatedAndUnfinishedTests(t *testing.T) {
+	const pass = `{"package":"example.test/app/internal/notes","test":"TestNotes","result":"pass"}` + "\n"
+	fail, never := strings.Replace(pass, `"pass"`, `"fail"`, 1), strings.Replace(pass, `"pass"`, `"unfinished"`, 1)
+	const broke = "docs/scoreboard/features/notebook.json: notebook.notes/opens-at-once: TestNotes of ./internal/notes failed in netbird\n" +
+		"docs/scoreboard/features/platform.json: platform.store/keeps-text: TestNotes of ./internal/notes failed in netbird"
+	files, dir := evidenceFixture(t, `{"go": "./internal/notes", "tests": ["TestNotes"]}`)
+	for name, c := range map[string]struct{ results, want string }{
+		"passed twice":            {pass + pass, ""},
+		"failed, then passed":     {fail + pass, broke},
+		"passed, then failed":     {pass + fail, broke},
+		"never finished":          {never, broke},
+		"passed, never finished":  {pass + never, broke},
+		"no results in this lane": {"", ""},
+	} {
+		writeFiles(t, dir, map[string]string{"scoreboard.netbird/go.jsonl": c.results})
+		if got := strings.Join(evidenceFindings(t, files, "pr", dir), "\n"); got != c.want {
+			t.Errorf("%s: findings:\n%s\nwant:\n%s", name, got, c.want)
+		}
+	}
+}
+
 // TestEvidenceOfASyntaxCheck covers a job that names the script but only
 // checks its syntax: nothing is recorded.
 func TestEvidenceOfASyntaxCheck(t *testing.T) {
@@ -199,6 +223,14 @@ func TestEvidenceOfFailedJobs(t *testing.T) {
 		writeFiles(t, dir, map[string]string{"jobs.json": c.jobs})
 		if got := strings.Join(evidenceFindings(t, files, c.lanes, dir), "\n"); got != c.want {
 			t.Errorf("%s: findings:\n%s\nwant:\n%s", name, got, c.want)
+		}
+	}
+	for _, job := range []string{"container", "docs-web", "install-macos", "netbird", "notebook-memory", "sheet-browser", "test", "windows"} {
+		jobs := regexp.MustCompile(`"`+job+`": \{"result": "\w+"\}`).ReplaceAllString(allJobs, `"`+job+`": {"result": "failure"}`)
+		writeFiles(t, dir, map[string]string{"jobs.json": jobs})
+		want := ".github/workflows/ci.yml: the job " + job + " ended with failure, so its checks do not count"
+		if got := strings.Join(evidenceFindings(t, files, "pr", dir), "\n"); got != want {
+			t.Errorf("%s failed: findings:\n%s\nwant:\n%s", job, got, want)
 		}
 	}
 }

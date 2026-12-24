@@ -170,7 +170,9 @@ func (e *evidence) judge(k Check) ([]string, error) {
 	case k.Script != "":
 		return e.judgeScript(k), nil
 	}
-	return nil, nil // the result of docs-web is among the jobs
+	// The result of docs-web is among the jobs, and a manual check proves
+	// nothing.
+	return nil, nil
 }
 
 func (e *evidence) judgeTests(pkg string, tests []string, skips map[string]string, job string) ([]string, error) {
@@ -201,9 +203,9 @@ func (e *evidence) judgeTest(pkg, test string, skips map[string]string, job stri
 			if result == "" {
 				continue
 			}
-			bad, skippedTests := subtests(run, pkg, test, skips)
+			skippedTests := unlistedSkips(run, pkg, test, skips)
 			switch {
-			case bad || result == failed || result == unfinished:
+			case result == failed || result == unfinished:
 				broke = append(broke, l.name)
 			case result == skipped:
 				skippedIn = append(skippedIn, l.name)
@@ -229,24 +231,19 @@ func (e *evidence) judgeTest(pkg, test string, skips map[string]string, job stri
 	return "did not run in any job" + howToFix
 }
 
-// subtests looks at the subtests of a test: whether one failed, and which
-// were skipped without being listed.
-func subtests(run map[[2]string]string, pkg, test string, skips map[string]string) (bad bool, skippedTests []string) {
+// unlistedSkips are the subtests of a test that were skipped although the
+// check does not list them. One that failed makes the test itself fail.
+func unlistedSkips(run map[[2]string]string, pkg, test string, skips map[string]string) (skippedTests []string) {
 	for k, result := range run {
-		if k[0] != pkg || !strings.HasPrefix(k[1], test+"/") {
+		if k[0] != pkg || result != skipped || !strings.HasPrefix(k[1], test+"/") {
 			continue
 		}
-		switch result {
-		case failed, unfinished:
-			bad = true
-		case skipped:
-			if _, listed := skips[k[1]]; !listed {
-				skippedTests = append(skippedTests, k[1])
-			}
+		if _, listed := skips[k[1]]; !listed {
+			skippedTests = append(skippedTests, k[1])
 		}
 	}
 	slices.Sort(skippedTests)
-	return bad, skippedTests
+	return skippedTests
 }
 
 func (e *evidence) judgeScript(k Check) []string {
