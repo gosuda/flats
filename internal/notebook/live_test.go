@@ -556,6 +556,99 @@ func TestLiveRefusedActionKeepsTheConnection(t *testing.T) {
 	}
 }
 
+func TestLiveOverTheQuotaReadsWithoutASession(t *testing.T) {
+	f := newWriterFixture(t)
+	stored := func() string {
+		t.Helper()
+		var seq string
+		if err := f.in.readers.QueryRowContext(t.Context(), `SELECT seq FROM meta`).Scan(&seq); err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("sessions %d, receipts %d, deltas %d, seq %s", writerCount(t, f.in, "sessions"), writerCount(t, f.in, "receipts"), writerCount(t, f.in, "deltas"), seq)
+	}
+	before := stored()
+	f.b.quota.Store(1)
+	ws, server := liveDial(t, f.in, "private", nil)
+	liveSend(t, ws, map[string]any{"type": "hello", "version": 1, "pending": map[string]any{"count": 0}, "name": "Reader", "page": f.page.ID})
+	welcome := liveUntil(t, ws, "welcome")
+	if string(welcome["access"]) != `"private"` || string(welcome["read_only"]) != `"disk_quota"` || string(welcome["me"]) != `{"label":"Reader","verified":false}` {
+		t.Fatalf("welcome over the quota: %s", mustLiveEnvelope("frame", welcome))
+	}
+	for _, field := range []string{"session", "session_id", "expires"} {
+		if welcome[field] != nil {
+			t.Fatalf("welcome over the quota has %s", field)
+		}
+	}
+	for range 2 { // the tree and the page
+		liveUntil(t, ws, "snapshot")
+	}
+
+	refused := func(n string) {
+		t.Helper()
+		reject := liveUntil(t, ws, "reject")
+		var detail struct{ Reason string }
+		if err := json.Unmarshal(reject["detail"], &detail); err != nil {
+			t.Fatal(err)
+		}
+		if string(reject["n"]) != n || string(reject["code"]) != `"notebook_capacity"` || string(reject["retry"]) != "false" || detail.Reason != "disk_quota" {
+			t.Fatalf("action %s over the quota was answered with %s", n, mustLiveEnvelope("frame", reject))
+		}
+	}
+	sendLiveAction(t, ws, writerAction(f.page, "Refused"))
+	refused(`"1"`)
+	for part := range 3 {
+		liveSend(t, ws, map[string]any{"type": "action_part", "n": "2", "part": part, "parts": 3, "data": "x"})
+	}
+	refused(`"2"`)
+	last := writerAction(f.page, "Refused")
+	last.N = 3
+	sendLiveAction(t, ws, last)
+	refused(`"3"`) // the later parts of action 2 got no answer of their own
+	// The clock of the fixture stands still, so the rate gives out after 60 actions.
+	for n := Sequence(4); n <= 61; n++ {
+		last.N = n
+		sendLiveAction(t, ws, last)
+		if n <= 60 {
+			refused(fmt.Sprintf("%q", sequenceString(n)))
+		}
+	}
+	if limited := liveUntil(t, ws, "reject"); string(limited["code"]) != `"unavailable"` || string(limited["retry"]) != "true" {
+		t.Fatalf("action 61 at once was answered with %s", mustLiveEnvelope("frame", limited))
+	}
+	if after := stored(); after != before {
+		t.Fatalf("a tab over the quota changed what is stored from %s to %s", before, after)
+	}
+
+	f.b.quota.Store(0)
+	editor, err := liveConnect(t.Context(), server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { editor.Close(1000, ""); <-editor.Done() })
+	liveHelloSend(t, editor, "", f.page.ID)
+	if welcome := liveUntil(t, editor, "welcome"); welcome["session"] == nil || welcome["read_only"] != nil {
+		t.Fatalf("welcome with room: %s", mustLiveEnvelope("frame", welcome))
+	}
+	liveSend(t, ws, map[string]any{"type": "presence", "page": f.page.ID, "edit": nil})
+	for {
+		var editors []livePresence
+		if err := json.Unmarshal(liveUntil(t, editor, "presence")["editors"], &editors); err != nil {
+			t.Fatal(err)
+		}
+		if len(editors) > 0 {
+			if editors[0].Label != "Reader" || editors[0].Verified || editors[0].Page != f.page.ID {
+				t.Fatalf("presence of the reader: %+v", editors)
+			}
+			break
+		}
+	}
+	sendLiveAction(t, editor, writerAction(f.page, "Seen by the reader"))
+	liveUntil(t, editor, "ack")
+	if delta := liveUntil(t, ws, "delta"); !strings.Contains(string(delta["tree"]), "Seen by the reader") {
+		t.Fatalf("delta of the reader: %s", mustLiveEnvelope("frame", delta))
+	}
+}
+
 func TestLiveSnapshotRefusedByABusyWriter(t *testing.T) {
 	f := newWriterFixture(t)
 	ws, _ := liveDial(t, f.in, "private", nil)

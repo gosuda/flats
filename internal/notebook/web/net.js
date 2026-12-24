@@ -83,6 +83,7 @@ export class Net {
     this.open = false;
     this.stopped = null;       // {code, detail} once editing stopped for good
     this.access = null;
+    this.readOnly = null;      // why a Private notebook takes no edits from this tab
     this.session = null;       // resume token, in memory only
     this.sessionId = null;
     this.name = null;
@@ -221,15 +222,18 @@ export class Net {
   #send(m) { if (this.ws) this.ws.send(JSON.stringify(m)); }
 
   #welcome(m) {
-    const resumed = this.session != null;
-    if (resumed && m.session && m.session !== this.session) {
-      // The server no longer knows this tab's session, so unconfirmed
+    const pending = this.store.pending;
+    if (m.session && m.session !== this.session) {
+      // The server no longer knows the session this tab had, so unconfirmed
       // actions cannot be replayed safely; never renumber them (rule 40).
-      if (this.store.pending.size) { this.stop('session_expired'); return; }
-      this.store.pending.nextN = 1n;
+      if (this.session != null && pending.size) { this.stop('session_expired'); return; }
+      // A new session counts from 1, also after refusals without a session.
+      // Actions typed since the hello already count from 1.
+      if (!pending.size) pending.nextN = 1n;
     }
     this.open = true;
     this.access = m.access;
+    this.readOnly = m.read_only || null;
     if (m.session) this.session = m.session;
     if (m.session_id) this.sessionId = m.session_id;
     // Go starts the hello subscription at generation 1 and ignores watches

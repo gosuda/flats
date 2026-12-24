@@ -113,13 +113,14 @@ function errorText(data, status) {
 }
 
 export class History {
-  constructor(host, { onClose, fetch = globalThis.fetch, session = () => null, currentPages = () => new Set(), onRecovered, onRolledBack, now = () => Date.now() } = {}) {
+  constructor(host, { onClose, fetch = globalThis.fetch, session = () => null, overQuota = () => false, currentPages = () => new Set(), onRecovered, onRolledBack, now = () => Date.now() } = {}) {
     this.host = host;
     this.open = false;
     this._onClose = onClose;
     // Called unbound: window.fetch throws "Illegal invocation" as a method.
     this._fetch = (...args) => fetch(...args);
     this._session = session;
+    this._overQuota = overQuota;
     this._currentPages = currentPages;
     this._onRecovered = onRecovered;
     this._onRolledBack = onRolledBack;
@@ -406,7 +407,8 @@ export class History {
     const token = this._session();
     if (typeof token !== 'string' || token === '') {
       this._confirm = null;
-      this._error = 'This tab has no notebook session, so the page cannot be restored. Reload the notebook and try again.';
+      this._error = this._overQuota() ? errorText({ code: 'notebook_capacity', reason: 'disk_quota' })
+        : 'This tab has no notebook session, so the page cannot be restored. Reload the notebook and try again.';
       this._focusKey = c.trigger;
       this.render();
       return;

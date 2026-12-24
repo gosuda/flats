@@ -421,8 +421,8 @@ const dbItems = [
   { kind: 'view', ref: { id: vid, inc: '5' }, ver: '5', v: {}, database: did, definition: { name: 'Table', display: { layout: 'table', visible: [tid, nid], widths: [] }, sort: [], filter: [] } },
 ].map((i) => ({ ...i, page: i.page || pid('a') }));
 
-async function startDatabase({ access = 'private', rows = [dbRow(1, 'One'), dbRow(2, 'Two'), dbRow(3, 'Three')] } = {}) {
-  const t = await startApp({ access, pages: twoPages.pages, blocks: dbItems });
+async function startDatabase({ access = 'private', readOnly = null, rows = [dbRow(1, 'One'), dbRow(2, 'Two'), dbRow(3, 'Three')] } = {}) {
+  const t = await startApp({ access, readOnly, pages: twoPages.pages, blocks: dbItems });
   t.window = (window, items, final) => {
     const watch = t.socket().frames('watch').at(-1);
     t.socket().recv({ t: 'snapshot', generation: watch ? watch.generation : 0, seq: '10', scope: { kind: 'database', id: did }, spill: 's', window, rows: items.filter((i) => i.kind === 'row').length, final_window: final, spill_part: 2 + window, part: 0, parts: 1, data: { items } });
@@ -499,6 +499,14 @@ test('focusing a database cell sends cell presence, and others show by name', as
   assert.deepEqual(t.socket().frames('presence').at(-1), { type: 'presence', page: pid('a'), edit: { database: { id: did, inc: '5' }, row: { id: rid(2), inc: '5' }, property: { id: nid, inc: '5' } } });
   t.socket().recv({ t: 'presence', editors: [{ label: 'Minji', verified: true, page: pid('a'), edit: { database: { id: did, inc: '5' }, row: { id: rid(3), inc: '5' }, property: { id: tid, inc: '5' } } }] });
   assert.match(t.cell(3).textContent, /Minji editing/);
+});
+
+test('focusing a cell of a read-only notebook shows no edit to others', async () => {
+  const t = await startDatabase({ readOnly: 'disk_quota' });
+  t.cell(2, nid).focus();
+  t.timers.advance(50);
+  assert.deepEqual(t.socket().frames('presence').at(-1), { type: 'presence', page: pid('a'), edit: null });
+  assert.equal(t.el().querySelectorAll('button').find((b) => b.textContent === 'New row'), undefined);
 });
 
 test('a view repair notice names what the schema change removed', async () => {
