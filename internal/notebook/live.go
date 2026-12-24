@@ -418,10 +418,13 @@ func (c *liveConn) resumeCoverage(watermark Sequence) bool {
 	return count == uint64(c.seq-watermark)
 }
 
+// liveErrorCode returns the code of the fatal frame for err. The page stops
+// editing at a code it does not know, so a retryable refusal sends
+// unavailable and not its reason.
 func liveErrorCode(err error) string {
 	var e *WriteError
 	if errors.As(err, &e) {
-		if e.Reason != "" {
+		if e.Reason != "" && e.Code != "unavailable" {
 			return e.Reason
 		}
 		return e.Code
