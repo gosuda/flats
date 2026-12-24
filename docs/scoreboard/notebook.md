@@ -229,7 +229,7 @@ Not proven:
 
 Not proven:
 
-- [docs/spec/notebook.md](../spec/notebook.md), rule 44 under "Agents", "Markdown to blocks. An update\_notebook operation": No check asserts that a table's other columns become text properties or that its database gets a table view.
+- [docs/spec/notebook.md](../spec/notebook.md), rule 44 under "Agents", "Markdown to blocks. An update\_notebook operation": No check asserts that the other columns of a table become text properties or that its view has the table layout.
 - [docs/spec/notebook.md](../spec/notebook.md), criterion "Agent", "A fixed reference corpus of Markdown": The corpus tests call the parser and exporter directly; no check runs update\_notebook with markdown\_to\_blocks and then get\_notebook over the corpus.
 
 ## Read-only Public notebook

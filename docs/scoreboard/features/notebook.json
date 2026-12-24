@@ -353,7 +353,8 @@
               "go": "./internal/notebook",
               "tests": [
                 "TestMarkdownHTMLPasteSemantics",
-                "TestLiveHTTPPaste"
+                "TestLiveHTTPPaste",
+                "TestLiveHTTPPastedTableIsAccepted"
               ]
             },
             {
@@ -1985,11 +1986,12 @@
                 "TestMarkdownNestingFallback",
                 "TestMarkdownDeepContainersBounded",
                 "TestEditMarkdownCallWideNamesAndTable",
-                "TestEditMarkdownAssets"
+                "TestEditMarkdownAssets",
+                "TestEditMarkdownPastedTableShowsEveryColumn"
               ]
             }
           ],
-          "missing": "No check asserts that a table's other columns become text properties or that its database gets a table view."
+          "missing": "No check asserts that the other columns of a table become text properties or that its view has the table layout."
         },
         {
           "id": "reference-corpus-round-trip",
@@ -2214,7 +2216,9 @@
                 "TestWriterQuotaRefusalReserveAndOverQuotaDeletion",
                 "TestWriterQuotaAdmission",
                 "TestLiveOverTheQuotaReadsWithoutASession",
-                "TestHistoryRollbackClearsUndoAndPreservesSurvivors"
+                "TestHistoryRollbackClearsUndoAndPreservesSurvivors",
+                "TestWriterRefusesEditLargerThanFreeSpace",
+                "TestWriterRefusalThatIsNotStoredKeepsItsNumber"
               ]
             },
             {
@@ -2237,7 +2241,8 @@
               "node": "internal/notebook/web/testdata/restart.test.mjs",
               "tests": [
                 "a notebook over its quota opens read-only and becomes editable when it gets a session",
-                "an edit typed before a read-only welcome comes back, and the next session counts from 1"
+                "an edit typed before a read-only welcome comes back, and the next session counts from 1",
+                "an edit without room in the disk quota says that it is not saved until the host takes it"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -2505,7 +2510,8 @@
               "node": "internal/notebook/web/testdata/app.test.mjs",
               "tests": [
                 "at phone width the sidebar is a menu and the page cannot scroll sideways",
-                "the stylesheet styles every class the database views use"
+                "the stylesheet styles every class the database views use",
+                "the stylesheet styles every class of the History panel and shows it at phone width"
               ],
               "via": {
                 "go": "./internal/notebook",
