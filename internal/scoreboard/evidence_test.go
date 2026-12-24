@@ -59,6 +59,7 @@ func TestPart(t *testing.T) {
 	t.Run("runs", func(t *testing.T) {})
 	t.Run("white space", func(t *testing.T) {})
 	t.Run("may skip", func(t *testing.T) { t.Skip("no browser") })
+	t.Run("bell\a", func(t *testing.T) {})
 }
 func TestElsewhere(t *testing.T) {
 	if !testing.Short() {
@@ -136,6 +137,7 @@ func TestEvidence(t *testing.T) {
 		"passes":                        {check: goCheck("TestNotes", "")},
 		"a subtest":                     {check: goCheck("TestPart/runs", "")},
 		"a spaced subtest":              {check: goCheck("TestPart/white space", "")},
+		"a subtest that rings":          {check: goCheck(`TestPart/bell\u0007`, "")},
 		"an unlisted skip":              {check: goCheck("TestPart", ""), want: at + "TestPart of ./internal/notes skipped TestPart/may_skip in test.other" + fix + `, or list the subtest under "skips" with a reason`},
 		"a listed skip":                 {check: goCheck("TestPart", `, "skips": {"TestPart/may_skip": "The browser suite covers it."}`)},
 		"a spaced listed skip":          {check: goCheck("TestPart", `, "skips": {"TestPart/may skip": "The browser suite covers it."}`)},
@@ -196,6 +198,30 @@ func TestEvidenceOfRepeatedAndUnfinishedTests(t *testing.T) {
 		writeFiles(t, dir, map[string]string{"scoreboard.netbird/go.jsonl": c.results})
 		if got := strings.Join(evidenceFindings(t, files, "pr", dir), "\n"); got != c.want {
 			t.Errorf("%s: findings:\n%s\nwant:\n%s", name, got, c.want)
+		}
+	}
+}
+
+// TestEvidenceOfSkippedSubtests checks which skipped tests are part of the
+// named one, and that one job without the skip is enough.
+func TestEvidenceOfSkippedSubtests(t *testing.T) {
+	const pass = `{"package":"example.test/app/internal/notes","test":"TestNotes","result":"pass"}` + "\n"
+	skip := func(pkg, test string) string {
+		return `{"package":"example.test/app/` + pkg + `","test":"` + test + `","result":"skip"}` + "\n"
+	}
+	for name, c := range map[string]struct {
+		job, results string
+		bad          bool
+	}{
+		"a subtest":                        {`, "job": "netbird"`, pass + skip("internal/notes", "TestNotes/in"), true},
+		"a subtest, but not in every job":  {"", pass + skip("internal/notes", "TestNotes/in"), false},
+		"a test whose name begins alike":   {`, "job": "netbird"`, pass + skip("internal/notes", "TestNotesLater"), false},
+		"a subtest of the same name apart": {`, "job": "netbird"`, pass + skip("internal/other", "TestNotes/in"), false},
+	} {
+		files, dir := evidenceFixture(t, `{"go": "./internal/notes", "tests": ["TestNotes"]`+c.job+`}`)
+		writeFiles(t, dir, map[string]string{"scoreboard.netbird/go.jsonl": c.results})
+		if got := evidenceFindings(t, files, "pr", dir); (len(got) > 0) != c.bad {
+			t.Errorf("%s: findings: %q", name, got)
 		}
 	}
 }

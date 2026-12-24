@@ -173,14 +173,24 @@ call `test('title', …)` or `it('title', …)` that starts a line outside block
 comments, or follows a `for` loop on that line. After the title comes its
 function, or first an options object that is written out there. A title in a
 comment or in other data is no case. The file cannot skip when it holds no
-`skip`, `todo` or `only` of the Node test runner: as a call, as an option with
-or without quotes, or as an option that is set later. What reading cannot see is
-a condition around the lines of a call, a loop without a round, or a function
-that returns early. Such a change stands in the diff of a test that a row names,
-and the reviewer of the pull request sees it there. Two files can skip today
-(`internal/board/web/testdata/geom.test.mjs` and
-`internal/sheet/web/testdata/structure.test.mjs`). Their cases count only when
-the Go test that starts them checks the condition itself, or they stay unproven.
+`skip`, `todo` or `only` of the Node test runner outside comments:
+
+- as a member of `test`, `it`, `describe`, `suite`, or of a test context named
+  `t`, `ctx` or `context`, called or handed on under another name;
+- as an option after the title of a case or a group. Options of a group have to
+  be written out there;
+- as a name taken out of `node:test` or `test`.
+
+The same words elsewhere, such as the block kind `todo`, mean nothing. Reading
+cannot see whether the lines run. Examples are a condition around a call, a loop
+without a round, a wrapper that nobody calls, a function that returns early, a
+test context with another name, and a `test` imported from a helper that does
+not start it. Such a change stands in the diff of the test file or of a file
+that it imports, and the reviewer of the pull request has to notice it there
+(rule 9). Two files can skip today (`internal/board/web/testdata/geom.test.mjs`
+and `internal/sheet/web/testdata/structure.test.mjs`). Their cases count only
+when the Go test that starts them checks the condition itself, or they stay
+unproven.
 
 Go test names are found by parsing the `_test.go` files with `go/parser`, so
 the check needs no build and sees tests behind build tags.

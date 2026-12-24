@@ -33,6 +33,7 @@ func TestFail(t *testing.T) {
 `,
 	"b/b_test.go": "package b\n\nimport \"testing\"\n\nfunc TestQuiet(t *testing.T) { t.Log(\"unseen\") }\n",
 	"c/c_test.go": "package c\n\nimport \"testing\"\n\nfunc TestDoesNotBuild(t *testing.T) { undefined() }\n",
+	"e/e.go":      "package e\n",
 	"d/d_test.go": "package d\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestExit(t *testing.T) { t.Run(\"in\", func(t *testing.T) { os.Exit(3) }) }\n",
 }
 
@@ -97,6 +98,7 @@ func TestRecord(t *testing.T) {
 				"ok  \texample.test/app/b\t0.00s\n",
 				"FAIL\texample.test/app/c [build failed]\n",
 				"FAIL\texample.test/app/d\t0.00s\n",
+				"?   \texample.test/app/e\t[no test files]\n",
 			},
 			not: []string{"=== RUN", "quiet", "hidden", "unseen", "--- PASS", "--- SKIP"},
 		},
@@ -218,6 +220,24 @@ func TestRecordNamesTheTestOfEachLine(t *testing.T) {
 		if out.String() != c.want {
 			t.Errorf("verbose %v: output:\n%s\nwant:\n%s", c.verbose, out.String(), c.want)
 		}
+	}
+}
+
+// TestRecordOfAFailureWithoutItsLine checks that the log of a failed test is
+// printed also when go test does not say "--- FAIL".
+func TestRecordOfAFailureWithoutItsLine(t *testing.T) {
+	const in = `{"Action":"run","Package":"x/a","Test":"TestA"}
+{"Action":"output","Package":"x/a","Test":"TestA","Output":"    a_test.go:9: got 1\n"}
+{"Action":"fail","Package":"x/a","Test":"TestA"}
+{"Action":"output","Package":"x/a","Output":"FAIL\tx/a\t1s\n"}
+{"Action":"fail","Package":"x/a"}
+`
+	var out bytes.Buffer
+	if err := Record(strings.NewReader(in), &out, &bytes.Buffer{}, false); err != nil {
+		t.Fatal(err)
+	}
+	if want := "FAIL\tx/a\t1s\n    a_test.go:9: got 1\n"; out.String() != want {
+		t.Errorf("output %q, want %q", out.String(), want)
 	}
 }
 

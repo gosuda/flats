@@ -214,6 +214,10 @@ func TestRowFindings(t *testing.T) {
 			change: replacement{notesRow, `"Rule 3 is not built yet."`, `"is"`},
 			want:   []string{`docs/scoreboard/features/notebook.json: notebook.notes/keyboard-alone: "not_built" quotes at least 4 words of "Current state", not "is"`},
 		},
+		"not built, with a mark in place of a word": {
+			change: replacement{notesRow, `"Rule 3 is not built yet."`, `"- Rule 3 is"`},
+			want:   []string{`docs/scoreboard/features/notebook.json: notebook.notes/keyboard-alone: "not_built" quotes at least 4 words of "Current state", not "- Rule 3 is"`},
+		},
 		"not built, with a blank quote": {
 			change: replacement{notesRow, `"Rule 3 is not built yet."`, `" "`},
 			want:   []string{`docs/scoreboard/features/notebook.json: notebook.notes/keyboard-alone: "not_built" quotes at least 4 words of "Current state", not " "`},
@@ -316,40 +320,64 @@ func TestRowFindings(t *testing.T) {
 	}
 }
 
+// TestCheckNeedsItsFiles checks that a list that is gone is not taken for an
+// empty one.
+func TestCheckNeedsItsFiles(t *testing.T) {
+	for _, name := range []string{unscored, "docs/scoreboard/generated.json"} {
+		files := fixtureFiles()
+		delete(files, name)
+		if _, err := inspect(treeOf(files)); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("without %s: error = %v", name, err)
+		}
+	}
+}
+
 // TestNodeCases covers what makes a title a case that runs.
 func TestNodeCases(t *testing.T) {
 	const noCase, skips = "has no case", "uses skip, todo or only"
 	for source, want := range map[string]string{
-		"test('opens a note', () => {});":                                                "",
-		"test(\"opens a note\", async () => {});":                                        "",
-		"it(`opens a note`, function () {});":                                            "",
-		"await test('opens a note', async (t) => {});":                                   "",
-		"test('opens a note', t => {});":                                                 "",
-		"test(\n  'opens a note',\n  () => {},\n);":                                      "",
-		"test('opens a note', { timeout: 60_000 }, () => {});":                           "",
-		"for (const a of [1, 2]) test('opens a note', () => {});":                        "",
-		"  test('opens a note', () => {}); // in a loop":                                 "",
-		"const items = [{ type: 'todo', text: 'x' }];\ntest('opens a note', () => {});":  "",
-		"const open = list.todo === 1;\ntest('opens a note', () => {});":                 "",
-		"// was: test('opens a note', () => {});":                                        noCase,
-		"// test('opens a note', () => {});":                                             noCase,
-		"/*\ntest('opens a note', () => {});\n*/":                                        noCase,
-		"const title = 'opens a note';":                                                  noCase,
-		"test('opens a note');":                                                          noCase,
-		"test('opens a note', opts, () => {});":                                          noCase,
-		"test('opens a note', { ...opts }, () => {});":                                   noCase,
-		"if (canvas) test('opens a note', () => {});":                                    noCase,
-		"canvas && test('opens a note', () => {});":                                      noCase,
-		"test('opens a note', { skip: true }, () => {});":                                skips,
-		"test('opens a note', { 'skip': true }, () => {});":                              skips,
-		"test('opens a note', { ['skip']: true }, () => {});":                            skips,
-		"const skip = !canvas;\ntest('opens a note', { skip }, () => {});":               skips,
-		"opts.skip = true;\ntest('opens a note', () => {});":                             skips,
-		"opts['todo'] = true;\ntest('opens a note', () => {});":                          skips,
-		"test('opens a note', (t) => { t.skip('no canvas'); });":                         skips,
-		"test('opens a note', (t) => { t['skip'](); });":                                 skips,
-		"test.only('another', () => {});\ntest('opens a note', () => {});":               skips,
-		"const { only } = test;\nonly('another', () => {});\ntest('opens a note', f());": skips,
+		"test('opens a note', () => {});":                                                   "",
+		"test(\"opens a note\", async () => {});":                                           "",
+		"it(`opens a note`, function () {});":                                               "",
+		"await test('opens a note', async (t) => {});":                                      "",
+		"test('opens a note', t => {});":                                                    "",
+		"test(\n  'opens a note',\n  () => {},\n);":                                         "",
+		"test('opens a note', { timeout: 60_000 }, () => {});":                              "",
+		"for (const a of [1, 2]) test('opens a note', () => {});":                           "",
+		"  test('opens a note', () => {}); // in a loop":                                    "",
+		"const items = [{ type: 'todo', text: 'x' }];\ntest('opens a note', () => {});":     "",
+		"const open = list.todo === 1;\ntest('opens a note', () => {});":                    "",
+		"// was: test('opens a note', () => {});":                                           noCase,
+		"// test('opens a note', () => {});":                                                noCase,
+		"/*\ntest('opens a note', () => {});\n*/":                                           noCase,
+		"const title = 'opens a note';":                                                     noCase,
+		"test('opens a note');":                                                             noCase,
+		"test('opens a note', opts, () => {});":                                             noCase,
+		"test('opens a note', { ...opts }, () => {});":                                      noCase,
+		"if (canvas) test('opens a note', () => {});":                                       noCase,
+		"canvas && test('opens a note', () => {});":                                         noCase,
+		"test('opens a note', { skip: true }, () => {});":                                   skips,
+		"test('opens a note', { 'skip': true }, () => {});":                                 skips,
+		"test('opens a note', { ['skip']: true }, () => {});":                               skips,
+		"const skip = !canvas;\ntest('opens a note', { skip }, () => {});":                  skips,
+		"block.todo = true;\nbyKind['todo'] = 2;\ntest('opens a note', () => {});":          "",
+		"const names = { text: 'Text', todo: 'To-do' };\ntest('opens a note', () => {});":   "",
+		"rows.skip(10);\nread({ skip: 10, limit: 5 });\ntest('opens a note', () => {});":    "",
+		"// test.skip hides a case\ntest('opens a note', () => {});":                        "",
+		"const all = 'src/*.js';\ntest('opens a note', () => {});\nread('**/lib');":         "",
+		"describe('notes', { timeout: 5 }, () => {\n  test('opens a note', () => {});\n});": "",
+		"test('opens a note', { [word]: true }, () => {});":                                 noCase,
+		"const it = canvas ? test : test.skip;\nit('opens a note', () => {});":              skips,
+		"const it = test.todo.bind(test);\nit('opens a note', () => {});":                   skips,
+		"import { skip as test } from 'node:test';\ntest('opens a note', () => {});":        skips,
+		"const { skip: test } = require('node:test');\ntest('opens a note', () => {});":     skips,
+		"describe('notes', { skip: true }, () => {\n  test('opens a note', () => {});\n});": skips,
+		"describe('notes', options, () => {\n  test('opens a note', () => {});\n});":        skips,
+		"describe('notes', { ...options }, () => {\n  test('opens a note', () => {});\n});": skips,
+		"test('opens a note', (t) => { t.skip('no canvas'); });":                            skips,
+		"test('opens a note', (t) => { t['skip'](); });":                                    skips,
+		"test.only('another', () => {});\ntest('opens a note', () => {});":                  skips,
+		"const { only } = test;\nonly('another', () => {});\ntest('opens a note', f());":    skips,
 	} {
 		files := fixtureFiles()
 		files["internal/notes/web/testdata/app.test.mjs"] = source + "\n"

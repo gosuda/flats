@@ -167,13 +167,20 @@ func (f *forms) goTests(dir string) (map[string]bool, error) {
 }
 
 var (
-	// nodeSkipRE finds skip, todo and only as a call, as an option with or
-	// without quotes, and as an option that is set later.
-	nodeSkipRE = regexp.MustCompile(`\.(?:skip|todo|only)\s*(?:\(|=[^=])` +
-		`|[{,]\s*(?:skip|todo|only)\s*[:,}]` +
-		`|['"\x60](?:skip|todo|only)['"\x60]\s*(?::|\]\s*[:=(])`)
-	jsBlockCommentRE = regexp.MustCompile(`(?s)/\*.*?\*/`)
-	jsEscapeRE       = regexp.MustCompile(`\\(.)`)
+	jsString   = `(?:'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|\x60(?:\\.|[^\x60\\])*\x60)`
+	nodeRunner = `\b(?:test|it|describe|suite)`
+	skipWord   = `\b(?:skip|todo|only)\b`
+	// nodeSkipRE finds what can leave a case out: test.skip or t.skip, called
+	// or handed on; an option of a case or of a group; options of a group that
+	// are written elsewhere; and a name that is taken out of the runner.
+	nodeSkipRE = regexp.MustCompile(`\b(?:test|it|describe|suite|t|ctx|context)\s*(?:\.\s*|\[\s*['"\x60])` + skipWord +
+		`|` + nodeRunner + `\s*\(\s*` + jsString + `\s*,\s*\{[^{}]*` + skipWord +
+		`|\b(?:describe|suite)\s*\(\s*` + jsString + `\s*,\s*(?:[\w$.]+\s*,|\{[^{}]*\.\.\.)` +
+		`|\{[^{}]*` + skipWord + `[^{}]*\}\s*(?:from|=)\s*(?:` + nodeRunner + `\b|[^\n;]*\bnode:test\b)`)
+	// jsCommentRE also finds strings, so that a sign of a comment in a string
+	// starts none.
+	jsCommentRE = regexp.MustCompile(`(?s)` + jsString + `|//[^\n]*|/\*.*?\*/`)
+	jsEscapeRE  = regexp.MustCompile(`(?s)\\(.)`)
 	// Before the title of a case stands only its call, or a loop that repeats
 	// it. After the title comes the function, or options that are written out.
 	beforeTitle = `(?m)^[ \t]*(?:for \([^\n]*\) )?(?:await )?(?:test|it)\(\s*`
@@ -192,13 +199,19 @@ func (f *forms) nodeProblems(k Check) []string {
 		return []string{k.Node + " does not exist"}
 	}
 	var out []string
-	if nodeSkipRE.Match(b) {
+	src := jsCommentRE.ReplaceAllStringFunc(string(b), func(s string) string {
+		if s[0] == '/' {
+			return ""
+		}
+		return s
+	})
+	if nodeSkipRE.MatchString(src) {
 		out = append(out, k.Node+skipsProblem)
 	}
 	if len(k.Tests) == 0 {
 		out = append(out, k.Node+`: name its "tests"`)
 	}
-	src := jsEscapeRE.ReplaceAllString(jsBlockCommentRE.ReplaceAllString(string(b), ""), "$1")
+	src = jsEscapeRE.ReplaceAllString(src, "$1")
 	for _, title := range k.Tests {
 		if !hasCase(src, title) {
 			out = append(out, fmt.Sprintf("%s has no case test(%q, …) that starts a line and has its function, or plain options, after the title", k.Node, title))

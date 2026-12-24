@@ -157,6 +157,62 @@ func TestIndentedItems(t *testing.T) {
 	}
 }
 
+// TestWhereAnItemEnds checks what ends the text column of a list item, so that
+// the next item is not taken for a part of it.
+func TestWhereAnItemEnds(t *testing.T) {
+	p := parsePage("docs/spec/sample.md", `# Sample
+
+## Rules
+
+1. One.
+
+   1. Nested.
+
+A paragraph.
+
+   2. Two, after a paragraph.
+
+    8. Code, not a rule.
+
+3. Three.
+
+| A | B |
+| --- | --- |
+| c | d |
+
+   4. Four, after a table.
+
+5.	Five, after a tab.
+
+`+"```"+`
+9. Code.
+~~~
+9. Still code.
+`+"```"+`
+
+   6. Six, after code.
+
+7. Seven.
+
+## More rules
+
+   1. One, after a heading.
+ 2. Two, further left.
+   3. Three, not far enough right to be a part of it.
+`)
+	var got []string
+	for _, r := range p.rules {
+		got = append(got, r.number+" "+r.text)
+	}
+	want := []string{
+		"1 One.", "2 Two, after a paragraph.", "3 Three.", "4 Four, after a table.", "5 Five, after a tab.", "6 Six, after code.", "7 Seven.",
+		"1 One, after a heading.", "2 Two, further left.", "3 Three, not far enough right to be a part of it.",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("rules:\n%q\nwant:\n%q", got, want)
+	}
+}
+
 func TestPlainText(t *testing.T) {
 	for in, want := range map[string]string{
 		"- **Bold** and `code`":            "Bold and code",
