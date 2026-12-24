@@ -241,6 +241,7 @@ test('the heading and messages stay outside the part that scrolls, which keeps i
   const { host, history } = setup([
     { json: { revisions: [{ ...REV3 }, REV2] } },
     { json: { pinned: true } },
+    { status: 503, json: { code: 'unavailable', retry: true } },
   ]);
   history.toggle(true);
   await settle();
@@ -252,14 +253,19 @@ test('the heading and messages stay outside the part that scrolls, which keeps i
   assert.match(host.querySelector('.history-status').textContent, /Pinned revision 3/);
   assert.notEqual(host.querySelector('.history-body'), body, 'the panel was built anew');
   assert.equal(host.querySelector('.history-body').scrollTop, 340);
+  button(host, 'Unpin revision 3').click();
+  await settle();
+  assert.ok(host.querySelector('.history-error'));
+  assert.equal(host.querySelector('.history-body').querySelector('.history-error'), null);
 });
 
 // The stylesheet takes the markers away, and Safari then needs the role.
 test('lists without markers keep their list role', async () => {
   const { host, history } = setup([
     { json: { revisions: [REV3] } },
-    { json: TREE },
+    { json: { ...TREE, warnings: ['One page could not be read.'] } },
     { json: DATABASE_PAGE },
+    { json: { revision: 3, schema: DATABASE_SCHEMA, rows: [], complete: true, next: null, warnings: ['One row could not be read.'] } },
   ]);
   history.toggle(true);
   await settle();
@@ -269,7 +275,11 @@ test('lists without markers keep their list role', async () => {
   await settle();
   button(host, 'Open page Plan').click();
   await settle();
-  assert.deepEqual(lists(), ['list', 'list', 'list']);
+  button(host, 'Open database Tasks').click();
+  await settle();
+  assert.equal(host.querySelectorAll('.history-warnings').length, 2);
+  assert.deepEqual([...new Set(lists())], ['list']);
+  assert.deepEqual(host.querySelectorAll('button').filter((b) => !b.className.split(' ').includes('btn')), []);
 });
 
 test('rollback needs inline confirmation, posts the revision and reloads the list', async () => {

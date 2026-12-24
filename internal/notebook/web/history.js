@@ -585,7 +585,7 @@ export class History {
       wrap.appendChild(el('p', { class: 'history-loading' }, 'Loading…'));
       return wrap;
     }
-    if (view.warnings.length) wrap.appendChild(el('ul', { class: 'history-warnings' }, view.warnings.map((w) => el('li', {}, warningText(w)))));
+    if (view.warnings.length) wrap.appendChild(el('ul', { class: 'history-warnings', role: 'list' }, view.warnings.map((w) => el('li', {}, warningText(w)))));
     if (view.tree.length === 0) {
       if (!this._error) wrap.appendChild(el('p', { class: 'history-empty' }, 'This revision has no pages.'));
     } else {
@@ -634,7 +634,7 @@ export class History {
       return box;
     }
     if (pv.error) return box;
-    if (pv.warnings.length) box.appendChild(el('ul', { class: 'history-warnings' }, pv.warnings.map((w) => el('li', {}, warningText(w)))));
+    if (pv.warnings.length) box.appendChild(el('ul', { class: 'history-warnings', role: 'list' }, pv.warnings.map((w) => el('li', {}, warningText(w)))));
     const blocks = pv.records.filter((r) => r.kind === 'block' && r.page === pv.page);
     if (!blocks.length) {
       box.appendChild(el('p', { class: 'history-empty' }, 'This page is empty.'));
@@ -670,7 +670,7 @@ export class History {
       return box;
     }
     if (db.error) return box;
-    if (db.warnings.length) box.appendChild(el('ul', { class: 'history-warnings' }, db.warnings.map((w) => el('li', {}, warningText(w)))));
+    if (db.warnings.length) box.appendChild(el('ul', { class: 'history-warnings', role: 'list' }, db.warnings.map((w) => el('li', {}, warningText(w)))));
     const properties = db.records.filter((r) => r.kind === 'property' && r.database === db.id);
     const ordered = (database?.property_order ?? []).map((id) => properties.find((p) => p.id === id)).filter(Boolean);
     const columns = [...ordered, ...properties.filter((p) => !ordered.includes(p))].map((p) => ({ ...p, ...p.definition }));
