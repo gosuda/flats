@@ -22,7 +22,7 @@ var installerFakes = map[string]string{
 	"uname": `case "$1" in -s) echo "$SYSTEM" ;; *) echo arm64 ;; esac`,
 	"id":    `echo 501`,
 	"curl":  `exit 0`,
-	"sleep": `exit 0`,
+	"sleep": `echo "sleep $*" >>"$HOME/calls"`,
 	"listed": `n=0
 if [ -f "$HOME/asked" ]; then read -r n <"$HOME/asked"; fi
 echo $((n + 1)) >"$HOME/asked"
@@ -44,9 +44,10 @@ esac`,
 esac`,
 }
 
-// runInstaller upgrades an installed service in a temporary home. PATH holds
-// only the fakes and plain file tools, so no real service can be reached.
-func runInstaller(t *testing.T, system string, listed, restart int) (string, error) {
+// runInstaller upgrades a service that runs the binary at runs, or the
+// installed one. PATH holds only the fakes and plain file tools, so no real
+// service can be reached. The output ends with the calls that were made.
+func runInstaller(t *testing.T, system string, listed, restart int, runs string) (string, error) {
 	t.Helper()
 	home, bin, release := t.TempDir(), t.TempDir(), t.TempDir()
 	write := func(path, body string, mode os.FileMode) {
@@ -63,8 +64,11 @@ func runInstaller(t *testing.T, system string, listed, restart int) (string, err
 	}
 	for _, name := range []string{"awk", "cat", "chmod", "cp", "grep", "gzip", "mkdir", "mktemp", "mv", "rm", "sed", "tar", "tr", "sha256sum", "shasum"} {
 		path, err := exec.LookPath(name)
-		if err != nil {
+		if err != nil && strings.HasPrefix(name, "sha") {
 			continue // One of the two checksum tools is enough.
+		}
+		if err != nil {
+			t.Fatal(err)
 		}
 		if err := os.Symlink(path, filepath.Join(bin, name)); err != nil {
 			t.Fatal(err)
@@ -93,8 +97,11 @@ func runInstaller(t *testing.T, system string, listed, restart int) (string, err
 
 	flats := filepath.Join(home, ".local", "bin", "flats")
 	write(flats, "the old binary", 0o755)
-	write(filepath.Join(home, "Library", "LaunchAgents", "dev.flats.serve.plist"), "<string>"+flats+"</string>\n<string>--config</string>\n<string>"+home+"/config.json</string>\n", 0o644)
-	write(filepath.Join(home, ".config", "systemd", "user", "flats.service"), "ExecStart="+flats+" serve --config "+home+"/config.json\n", 0o644)
+	if runs == "" {
+		runs = flats
+	}
+	write(filepath.Join(home, "Library", "LaunchAgents", "dev.flats.serve.plist"), "<string>"+runs+"</string>\n<string>--config</string>\n<string>"+home+"/config.json</string>\n", 0o644)
+	write(filepath.Join(home, ".config", "systemd", "user", "flats.service"), "ExecStart="+runs+" serve --config "+home+"/config.json\n", 0o644)
 
 	script, err := filepath.Abs(filepath.Join("..", "..", "install.sh"))
 	if err != nil {
@@ -111,7 +118,7 @@ func runInstaller(t *testing.T, system string, listed, restart int) (string, err
 	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	return string(out) + "restarts: " + fmt.Sprint(strings.Count(string(calls), "restart")), runErr
+	return fmt.Sprintf("%srestarts: %d, waits of 1 s: %d\n", out, strings.Count(string(calls), "restart\n"), strings.Count(string(calls), "sleep 1\n")), runErr
 }
 
 // An upgrade restarts a running service and leaves one that the user stopped
@@ -121,31 +128,35 @@ func TestInstallerUpgradesTheService(t *testing.T) {
 	const (
 		always  = 1000
 		stopped = "the Flats service is installed but stopped"
+		since   = "the service was stopped in the meantime"
+		restart = "restarting the existing Flats service"
 		start   = "Start the service:"
 		running = "Flats is running at"
 	)
 	for _, tc := range []struct {
 		name            string
 		system          string
-		listed, restart int
+		listed, refusal int
+		runs            string
 		fails           bool
 		want            []string
 		not             []string
 	}{
-		{"macOS running", "Darwin", always, 0, false, []string{running, "restarts: 1"}, []string{stopped, start}},
-		{"macOS stopped before", "Darwin", 0, 113, false, []string{stopped, start, "restarts: 0"}, []string{running}},
-		{"macOS stopped during the download", "Darwin", 1, 113, false, []string{stopped, start, "restarts: 0"}, []string{running}},
-		{"macOS gone at the restart", "Darwin", 2, 113, false, []string{stopped, start, "restarts: 1"}, []string{running, "refused"}},
-		{"macOS still stopping", "Darwin", 12, 37, false, []string{stopped, start, "restarts: 1"}, []string{running, "refused"}},
-		{"macOS refuses", "Darwin", always, 5, true, []string{"could not restart the launchd agent (refused with 5)", "restarts: 1"}, []string{stopped, start, running}},
-		{"Linux running", "Linux", always, 0, false, []string{running, "restarts: 1"}, []string{stopped, start}},
-		{"Linux stopped before", "Linux", 0, 0, false, []string{stopped, start, "restarts: 0"}, []string{running}},
-		{"Linux stopped during the download", "Linux", 1, 0, false, []string{stopped, start, "restarts: 0"}, []string{running}},
-		{"Linux refuses", "Linux", always, 1, true, []string{"could not restart flats.service", "restarts: 1"}, []string{stopped, start, running}},
+		{"macOS running", "Darwin", always, 0, "", false, []string{restart, running, "restarts: 1, waits of 1 s: 0"}, []string{stopped, since, start}},
+		{"macOS stopped before", "Darwin", 0, 113, "", false, []string{stopped, start, "restarts: 0, waits of 1 s: 0"}, []string{restart, since, running}},
+		{"macOS stopped during the download", "Darwin", 1, 113, "", false, []string{since, stopped, start, "restarts: 0, waits of 1 s: 0"}, []string{restart, running}},
+		{"macOS gone at the restart", "Darwin", 2, 113, "", false, []string{since, stopped, start, "restarts: 1, waits of 1 s: 0"}, []string{running, "refused"}},
+		{"macOS still stopping", "Darwin", 12, 37, "", false, []string{since, stopped, start, "restarts: 1, waits of 1 s: 10"}, []string{running, "refused"}},
+		{"macOS still stopping, another binary", "Darwin", 12, 37, "/opt/flats", false, []string{since, start, "restarts: 1, waits of 1 s: 10"}, []string{stopped, running}},
+		{"macOS refuses", "Darwin", always, 5, "", true, []string{"could not restart the launchd agent (exit status 5: refused with 5)", "restarts: 1, waits of 1 s: 30"}, []string{since, stopped, start, running}},
+		{"Linux running", "Linux", always, 0, "", false, []string{restart, running, "restarts: 1, waits of 1 s: 0"}, []string{stopped, since, start}},
+		{"Linux stopped before", "Linux", 0, 0, "", false, []string{stopped, start, "restarts: 0, waits of 1 s: 0"}, []string{restart, since, running}},
+		{"Linux stopped during the download", "Linux", 1, 0, "", false, []string{since, stopped, start, "restarts: 0, waits of 1 s: 0"}, []string{restart, running}},
+		{"Linux refuses", "Linux", always, 1, "", true, []string{"could not restart flats.service", "restarts: 1, waits of 1 s: 0"}, []string{since, stopped, start, running}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			out, err := runInstaller(t, tc.system, tc.listed, tc.restart)
+			out, err := runInstaller(t, tc.system, tc.listed, tc.refusal, tc.runs)
 			if (err != nil) != tc.fails {
 				t.Errorf("err = %v, want failure %t", err, tc.fails)
 			}

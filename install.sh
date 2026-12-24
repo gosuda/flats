@@ -327,14 +327,16 @@ enable_linger() {
 # service since the installer first looked.
 restart_service() {
 	service_active || return 1
+	say "restarting the existing Flats service"
 	if [ "$os" = darwin ]; then
 		err=$(launchctl kickstart -k "gui/$(id -u)/dev.flats.serve" 2>&1) && return 0
+		err="exit status $?${err:+: $err}"
 		# launchd keeps a stopped agent in its list until the process has
 		# ended, and refuses to restart it.
 		i=0
 		while service_active; do
 			[ $i -lt 30 ] ||
-				die "could not restart the launchd agent${err:+ ($err)}; reinstall it with: $binary install -- <serve flags>"
+				die "could not restart the launchd agent ($err); reinstall it with: $binary install -- <serve flags>"
 			sleep 1
 			i=$((i + 1))
 		done
@@ -557,9 +559,9 @@ main() {
 	staged=
 	say "installed $binary: $new_version"
 
-	if [ "$mode" = restart ]; then
-		say "restarting the existing Flats service"
-		restart_service || mode=replace
+	if [ "$mode" = restart ] && ! restart_service; then
+		say "the service was stopped in the meantime and stays stopped"
+		mode=replace
 	fi
 	case "$mode" in
 	replace)
