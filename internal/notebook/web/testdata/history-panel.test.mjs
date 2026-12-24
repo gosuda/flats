@@ -264,7 +264,7 @@ test('lists without markers keep their list role', async () => {
   const { host, history } = setup([
     { json: { revisions: [REV3] } },
     { json: { ...TREE, warnings: ['One page could not be read.'] } },
-    { json: DATABASE_PAGE },
+    { json: { ...DATABASE_PAGE, warnings: ['One block could not be read.'] } },
     { json: { revision: 3, schema: DATABASE_SCHEMA, rows: [], complete: true, next: null, warnings: ['One row could not be read.'] } },
   ]);
   history.toggle(true);
@@ -277,7 +277,7 @@ test('lists without markers keep their list role', async () => {
   await settle();
   button(host, 'Open database Tasks').click();
   await settle();
-  assert.equal(host.querySelectorAll('.history-warnings').length, 2);
+  assert.equal(host.querySelectorAll('.history-warnings').length, 3);
   assert.deepEqual([...new Set(lists())], ['list']);
   assert.deepEqual(host.querySelectorAll('button').filter((b) => !b.className.split(' ').includes('btn')), []);
 });
