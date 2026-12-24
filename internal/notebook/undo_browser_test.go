@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -128,6 +129,90 @@ func TestUndoBrowserWriterReplayAndNewEdit(t *testing.T) {
 	}
 	if writerCount(t, f.in, "receipts") != 6 || writerCount(t, f.in, "deltas") != 6 {
 		t.Fatal("missing durable action boundaries")
+	}
+}
+
+// Undo writes a returning block twice: once to revive it, once for its place.
+func TestUndoBrowserBringsDeletedBlocksBack(t *testing.T) {
+	f := newWriterFixture(t)
+	ids := []ID{vocabID(BlockKind, 1), vocabID(BlockKind, 2), vocabID(BlockKind, 3)}
+	create := Action{N: 1, ActionID: "create"}
+	for i := range ids {
+		create.Ops = append(create.Ops, CreateBlockOp{CreateFields: CreateFields{Ref: fmt.Sprintf("b%d", i), ProposedID: &ids[i]}, Place: Placement{Page: Target{Ref: &f.page}}, Content: Content{Kind: Paragraph, Text: RichText{{Text: fmt.Sprint(i), Marks: []Mark{}}}}})
+	}
+	undoBrowserSubmit(t, f, create)
+	blocks := func(want ...ID) []Ref {
+		t.Helper()
+		var refs []Ref
+		if err := f.in.ReadTx(t.Context(), func(tx *sql.Tx, _ Sequence) error {
+			rows, err := tx.QueryContext(t.Context(), `SELECT b.id FROM blocks b JOIN items i ON i.id=b.id WHERE i.alive=1 ORDER BY b.position`)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			var got []ID
+			for rows.Next() {
+				var id ID
+				if err := rows.Scan(&id); err != nil {
+					return err
+				}
+				got = append(got, id)
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("blocks=%v want=%v", got, want)
+			}
+			for _, id := range got {
+				record, err := loadRecord(t.Context(), tx, id)
+				if err != nil {
+					return err
+				}
+				refs = append(refs, record.Item.Ref)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return refs
+	}
+	refs := blocks(ids...)
+	undoBrowserSubmit(t, f, Action{N: 2, ActionID: "delete", Ops: []Operation{DeleteBlocksOp{Blocks: []Target{{Ref: &refs[0]}, {Ref: &refs[1]}}}}})
+	blocks(ids[2])
+	n := uint64(3)
+	step := func(name string, want ...ID) {
+		t.Helper()
+		undoBrowserSummary(t, undoBrowserSubmit(t, f, undoBrowserAction(t, n, name)), 1, 0, 0, 0)
+		n++
+		blocks(want...)
+	}
+	step("undo", ids...)
+	step("redo", ids[2])
+	step("undo", ids...)
+	step("undo", ids[:2]...)
+	step("redo", ids...)
+}
+
+func TestUpdateWritesOneBlockTwice(t *testing.T) {
+	f := newWriterFixture(t)
+	first, second := vocabID(BlockKind, 1), vocabID(BlockKind, 2)
+	content := func(text string) Content {
+		return Content{Kind: Paragraph, Text: RichText{{Text: text, Marks: []Mark{}}}}
+	}
+	place := Placement{Page: Target{Ref: &f.page}}
+	created := undoBrowserSubmit(t, f, Action{N: 1, ActionID: "create", Ops: []Operation{
+		CreateBlockOp{CreateFields: CreateFields{Ref: "a", ProposedID: &first}, Place: place, Content: content("a")},
+		CreateBlockOp{CreateFields: CreateFields{Ref: "b", ProposedID: &second}, Place: place, Content: content("b")},
+	}})
+	a, b := Ref{ID: first, Inc: Incarnation(created.Seq)}, Ref{ID: second, Inc: Incarnation(created.Seq)}
+	place.After = &Target{Ref: &b}
+	result, err := f.in.Update(t.Context(), Update{Slug: "notes", OpID: "edit-and-move", Ops: []Operation{
+		SetBlockOp{Block: Target{Ref: &a}, Content: content("edited")},
+		MoveBlocksOp{Blocks: []Target{{Ref: &a}}, Place: place},
+	}}, 0)
+	if err != nil || result.Applied != 2 {
+		t.Fatalf("result=%+v err=%v", result, err)
 	}
 }
 

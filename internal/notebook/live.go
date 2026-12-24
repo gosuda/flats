@@ -1125,7 +1125,9 @@ func (in *Instance) initLiveTracking(ctx context.Context) error {
 		`CREATE TABLE IF NOT EXISTS notebook_receipt_units(session TEXT NOT NULL,n TEXT COLLATE notebook_u64 NOT NULL,kind TEXT NOT NULL,scope TEXT NOT NULL,item TEXT NOT NULL,PRIMARY KEY(session,n,kind,scope,item),FOREIGN KEY(session,n) REFERENCES receipts(session,n) ON DELETE CASCADE)`,
 		`CREATE TABLE IF NOT EXISTS notebook_block_sources(block TEXT PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,version TEXT COLLATE notebook_u64 NOT NULL,source TEXT NOT NULL)`,
 		`CREATE TEMP TABLE notebook_live_places(id TEXT PRIMARY KEY,page TEXT NOT NULL)`,
-		`CREATE TEMP TRIGGER notebook_live_move BEFORE UPDATE OF page ON main.blocks BEGIN INSERT OR IGNORE INTO notebook_live_places(id,page) VALUES(OLD.id,OLD.page); END`,
+		// Keeps the first page of each block. The upsert that fires the trigger
+		// overrides an OR IGNORE here, so a second write of a block would fail.
+		`CREATE TEMP TRIGGER notebook_live_move BEFORE UPDATE OF page ON main.blocks WHEN NOT EXISTS(SELECT 1 FROM notebook_live_places WHERE id=OLD.id) BEGIN INSERT INTO notebook_live_places(id,page) VALUES(OLD.id,OLD.page); END`,
 	} {
 		if _, err := in.db.db.ExecContext(ctx, stmt); err != nil {
 			return err
