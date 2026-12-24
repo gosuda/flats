@@ -131,10 +131,7 @@ func applyEdit(ctx context.Context, tx *sql.Tx, opts editOptions, ops []Operatio
 				return rollback(err)
 			}
 			if meta.UnitID != nil {
-				for id, ch := range e.changes {
-					ch.Component = ""
-					e.changes[id] = ch
-				}
+				e.joinComponents()
 			}
 			if err := recordUndo(e, opts); err != nil {
 				return rollback(err)

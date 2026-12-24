@@ -124,6 +124,7 @@ class Element extends Node {
   blur() { if (doc.activeElement === this) { doc.activeElement = doc.body; fireOwn(this, 'blur'); fire(this, 'focusout'); } }
   click() { fire(this, 'click'); }
   select() {}
+  isEqualNode(o) { return equalNodes(this, o); }
   closest(sel) { for (let n = this; n && n.nodeType === 1; n = n.parentNode) if (matches(n, sel)) return n; return null; }
   matches(sel) { return matches(this, sel); }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
@@ -139,6 +140,12 @@ class Element extends Node {
   set innerHTML(v) { htmlWrites.push(String(v)); throw new Error('innerHTML is not allowed'); }
   set outerHTML(v) { htmlWrites.push(String(v)); throw new Error('outerHTML is not allowed'); }
   insertAdjacentHTML(_, v) { htmlWrites.push(String(v)); throw new Error('insertAdjacentHTML is not allowed'); }
+}
+
+function equalNodes(a, b) {
+  return a.nodeName === b.nodeName && a.nodeValue === b.nodeValue && a.childNodes.length === b.childNodes.length
+    && [...(a.attrs || [])].sort().join('\n') === [...(b.attrs || [])].sort().join('\n')
+    && a.childNodes.every((c, i) => equalNodes(c, b.childNodes[i]));
 }
 
 // matches understands comma lists, descendant combinators and compounds of

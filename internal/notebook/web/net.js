@@ -84,6 +84,7 @@ export class Net {
     this.stopped = null;       // {code, detail} once editing stopped for good
     this.access = null;
     this.readOnly = null;      // why a Private notebook takes no edits from this tab
+    this.noRoom = 0;           // refusals in a row for lack of disk quota
     this.session = null;       // resume token, in memory only
     this.sessionId = null;
     this.name = null;
@@ -107,7 +108,9 @@ export class Net {
   get status() {
     if (this.stopped) return 'stopped';
     if (!this.open) return 'offline';
-    return this.store.pending.size ? 'saving' : 'saved';
+    if (!this.store.pending.size) return 'saved';
+    // The first refusal may be a short overrun, the second is worth a warning.
+    return this.noRoom > 1 ? 'unsaved' : 'saving';
   }
 
   start() {
@@ -336,6 +339,7 @@ export class Net {
     if (this.inflight === m.n) this.inflight = null;
     const a = this.store.pending.remove(m.n);
     this.retryDelay = RETRY_MIN;
+    this.noRoom = 0;
     if (a) {
       // Receipt hydration has no attributed delta; confirm before any ack observer renders.
       for (const g of m.outcomes || []) {
@@ -358,6 +362,7 @@ export class Net {
     if (m.retry) {
       // A retryable admission failure does not consume n: resend the same
       // action, and everything later waits behind it.
+      this.noRoom = m.detail?.reason === 'receipt_headroom' ? this.noRoom + 1 : 0;
       this.timers.clearTimeout(this.retryTimer);
       this.retryTimer = this.timers.setTimeout(() => { this.retryTimer = null; this.flush(); }, this.retryDelay);
       this.retryDelay = Math.min(this.retryDelay * 2, RETRY_MAX);
@@ -370,6 +375,7 @@ export class Net {
     }
     // A permanent refusal consumes n; the action's optimistic display is
     // removed and its text offered back.
+    this.noRoom = 0;
     if (a) { this.store.pending.remove(a.n); this.h.reject?.(a, m); }
     this.h.changed?.();
     this.flush();

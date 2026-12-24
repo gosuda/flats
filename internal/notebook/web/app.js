@@ -35,6 +35,7 @@ const STOPPED = {
 };
 
 const READ_ONLY = 'This notebook is over its disk quota. You can read it, but not edit it. Raise the quota or free space, then reload this page to edit.';
+const NO_ROOM = 'This notebook has no room left in its disk quota. Raise the quota or free space.';
 
 const pageTitleOf = (view, id) => { const p = view.get(id); return p ? p.title || 'Untitled' : 'another page'; };
 
@@ -248,7 +249,7 @@ export class App {
 
   #welcome(m) {
     document.body.classList.toggle('public', m.access !== 'private');
-    // Announced here and not by the banner, which every render inserts again.
+    // Announced here and not by the banner, which is inserted again whenever any banner changes.
     if (m.read_only) announce(`Read only. ${READ_ONLY}`);
     if (this.page) this.net.presence({ page: this.page, edit: null });
     this.render();
@@ -274,10 +275,11 @@ export class App {
   #status() {
     const s = this.net.status;
     const pending = this.store.pending.size;
+    if (s === 'unsaved' && this.statusEl.dataset.state !== s) announce(`Not saved. ${NO_ROOM}`);
     this.statusEl.dataset.state = s;
     const text = this.net.access === 'public' && s !== 'offline' ? 'Public · read only'
       : this.net.readOnly && s === 'saved' ? 'Read only'
-      : s === 'saved' ? 'Saved' : s === 'saving' ? 'Saving…' : s === 'stopped' ? 'Editing stopped'
+      : s === 'saved' ? 'Saved' : s === 'saving' ? 'Saving…' : s === 'unsaved' ? 'Not saved' : s === 'stopped' ? 'Editing stopped'
         : pending ? `Disconnected · ${plural(pending, 'unsaved edit')}` : 'Disconnected';
     replace(this.statusEl, h('span', { class: 'dot', 'aria-hidden': 'true' }), text);
     this.#banners();
@@ -537,16 +539,16 @@ export class App {
     const out = [];
     const n = this.store.pending.size;
     if (this.net.stopped) {
-      const texts = this.store.unsentText();
       const { code, detail } = this.net.stopped;
       out.push(h('div', { class: 'banner bad', role: 'alert' }, icon('bad'),
         h('div', {}, h('strong', {}, 'Editing stopped. '), STOPPED[detail.reason] || STOPPED[code] || `The server could not accept your edits (${code}).`, n ? ` ${plural(n, 'unsaved edit')} stay on this screen. Copy them before you reload.` : ''),
-        n ? h('div', { class: 'acts' },
-          h('button', { type: 'button', class: 'btn primary', onclick: () => this.#copyUnsent(texts) }, icon('copy'), ' Copy unsaved text'),
-          h('button', { type: 'button', class: 'btn', onclick: () => this.#downloadUnsent() }, icon('download'), ' Download')) : null,
-        h('textarea', { class: 'unsent', 'aria-label': 'Unsaved text', readonly: '', rows: '3', hidden: !texts.length || null }, texts.join('\n\n'))));
+        n ? this.#unsent() : null));
     } else if (this.net.readOnly) {
       out.push(h('div', { class: 'banner warn' }, icon('warn'), h('div', {}, h('strong', {}, 'Read only. '), READ_ONLY)));
+    } else if (this.net.status === 'unsaved') {
+      out.push(h('div', { class: 'banner bad' }, icon('bad'),
+        h('div', {}, h('strong', {}, 'Not saved. '), `${NO_ROOM} This page keeps ${plural(n, 'unsaved edit')} and tries again to save. Copy your text before you close it.`),
+        this.#unsent()));
     } else if (!this.net.open && n) {
       out.push(h('div', { class: 'banner warn', role: 'status' }, icon('warn'),
         h('div', {}, h('strong', {}, 'Reconnecting. '), `Your ${plural(n, 'unsaved edit')} stay on screen and are sent again when the connection is back. They are not saved yet.`)));
@@ -570,7 +572,22 @@ export class App {
           h('button', { type: 'button', class: 'btn', onclick: () => this.#copyUnsent([text]) }, 'Copy'),
           h('button', { type: 'button', class: 'btn', onclick: () => { this.notices = this.notices.filter((x) => x !== nt); this.render(); } }, 'Dismiss'))));
     }
+    // Presence and every resend come here. A banner that stays the same keeps
+    // its nodes, and with them the focus and a selection in the unsaved text.
+    const shown = this.banners.children;
+    if (out.length === shown.length && out.every((b, i) => b.isEqualNode(shown[i]))) return;
     replace(this.banners, out);
+  }
+
+  // #unsent offers the unconfirmed text for copying and the edits as a file.
+  #unsent() {
+    const texts = this.store.unsentText();
+    return [
+      h('div', { class: 'acts' },
+        h('button', { type: 'button', class: 'btn primary', onclick: () => this.#copyUnsent(texts) }, icon('copy'), ' Copy unsaved text'),
+        h('button', { type: 'button', class: 'btn', onclick: () => this.#downloadUnsent() }, icon('download'), ' Download')),
+      h('textarea', { class: 'unsent', 'aria-label': 'Unsaved text', readonly: '', rows: '3', hidden: !texts.length || null }, texts.join('\n\n')),
+    ];
   }
 
   async #copyUnsent(texts) {

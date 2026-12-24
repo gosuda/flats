@@ -1188,7 +1188,8 @@ refused with `notebook_capacity`.
   task lists, quotes, fenced code with its language and `---` become their
   kinds; `> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` and
   `[!CAUTION]` become callouts. A table becomes an inline database: the first
-  column the title, the others text properties, and one table view.
+  column the title, the others text properties, and one table view that shows
+  every column.
 - Nesting deeper than the limit becomes siblings at the deepest level. Raw
   HTML, footnotes and other constructs without a block kind stay as literal
   paragraph text, and `warnings` lists each with its line. Read the warnings

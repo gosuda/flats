@@ -190,6 +190,35 @@ func TestLiveHTTPApplication(t *testing.T) {
 	}
 }
 
+// The page proposes an id for each name that the conversion returns.
+func TestLiveHTTPPastedTableIsAccepted(t *testing.T) {
+	f := newWriterFixture(t)
+	w := httptest.NewRecorder()
+	f.in.ServeHTTP(w, liveHTTPRequest("POST", "/_notebook/api/paste", `{"html":"<table><tr><th>Name</th><th>Score</th></tr><tr><td>One</td><td>1</td></tr></table>"}`, "private"))
+	var paste struct {
+		Markdown string `json:"markdown"`
+		Refs     []struct {
+			Ref  string `json:"ref"`
+			Kind Kind   `json:"kind"`
+		} `json:"refs"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &paste); err != nil {
+		t.Fatalf("%d %s: %v", w.Code, w.Body, err)
+	}
+	op := MarkdownToBlocksOp{Place: Placement{Page: Target{Ref: &f.page}}, Markdown: paste.Markdown}
+	for _, ref := range paste.Refs {
+		id, err := NewID(ref.Kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		op.ProposedIDs = append(op.ProposedIDs, ProposedItem{Ref: ref.Ref, ProposedID: id})
+	}
+	ack, err := f.in.SubmitAction(t.Context(), f.session.Token, 1, Action{N: 1, ActionID: "paste", Ops: []Operation{op}})
+	if err != nil || ack.Summary.Applied != 1 {
+		t.Fatalf("names=%+v ack=%+v err=%v", paste.Refs, ack.Results, err)
+	}
+}
+
 func TestLiveHTTPPaste(t *testing.T) {
 	f := newWriterFixture(t)
 	for _, tc := range []struct {

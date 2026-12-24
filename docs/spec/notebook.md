@@ -515,7 +515,8 @@ ordinary disconnections. These rules match the board's.
     - A GitHub alert (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`,
       `[!CAUTION]`) becomes a callout with the matching tone.
     - A table becomes an inline database: the first column becomes the title
-      property, the other columns text properties, and one table view.
+      property, the other columns text properties, and one table view shows
+      them all.
     - An image becomes an image block only when its path names an asset of
       the notebook or one uploaded in the same call; otherwise the call is
       refused with that path.
@@ -603,10 +604,11 @@ unchanged.
     and refused if it does not fit; the optimistic display is undone. Agent
     writes get the same check. While a notebook is over its quota, every edit
     is refused, a deletion included, until the quota is raised or space is
-    freed. People can still open and read it, look through its History and
-    roll it back. A tab opened while the notebook is over its quota is
-    read-only and says why. Reloading the tab once there is room makes it
-    editable.
+    freed. When there is no room left to record even the refusal, a person's
+    edits stay on their screen, marked as not saved, and are sent again.
+    People can still open and read it, look through its History and roll it
+    back. A tab opened while the notebook is over its quota is read-only and
+    says why. Reloading the tab once there is room makes it editable.
 59. **Console.** The console lists notebooks with their own label and icon
     and links to the notebook. It shows no versions, previews, database or
     server settings for a notebook.
