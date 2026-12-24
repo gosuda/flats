@@ -111,6 +111,14 @@ func (e *edit) newItem(kind Kind, fields CreateFields, data ItemData) (itemRecor
 	return record, nil
 }
 
+// joinComponents makes undo reverse every change so far as a whole or not at all.
+func (e *edit) joinComponents() {
+	for id, change := range e.changes {
+		change.Component = ""
+		e.changes[id] = change
+	}
+}
+
 func (e *edit) write(record itemRecord, groups ...GroupKey) error {
 	previous, err := loadRecord(e.ctx, e.tx, record.Item.ID())
 	var before *itemRecord

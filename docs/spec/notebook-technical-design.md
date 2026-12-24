@@ -696,10 +696,11 @@ structure, and includes the product's later-edit message.
 
 Undoing creation cannot cascade over later children added by another writer.
 The original subtree must match its stamps and have no outside descendants,
-or that component is skipped. Undoing duplication deletes exactly the copied
-ids recorded by that operation, never the sources or uncopied external link
-targets. The copy is one inverse
-component. Later edits to a copy or new outside descendants skip that component
+or that component is skipped. The blocks and databases converted from one
+Markdown text are one inverse component. Undoing duplication deletes exactly
+the copied ids recorded by that operation, never the sources or uncopied
+external link targets. The copy is one inverse component too. Later edits to
+the converted or copied items or new outside descendants skip that component
 rather than cascading over them. Undoing deletion uses the original ids,
 matching deletion sequence, and fresh incarnations. It validates current
 parents, depth, minima, item limits, and disk quota. A missing page parent
@@ -1446,7 +1447,8 @@ marks, links, and supported quote content map directly. Deeper headings
 become heading 3. Excess list nesting becomes siblings at the deepest legal
 level. Alert tones are NOTE→info, TIP→success, IMPORTANT→neutral,
 WARNING→warning, and CAUTION→danger. A table creates a database with the
-first column as title, other columns as text, and one table view.
+first column as title, other columns as text, and one table view that shows
+every column.
 
 Each image path must identify an existing notebook asset or a same-call
 uploaded asset. An unknown or external path refuses the whole agent call
