@@ -155,12 +155,15 @@ func TestWriterRefusalReserveIncludesSQLGrowth(t *testing.T) {
 func TestWriterRefusesEditLargerThanFreeSpace(t *testing.T) {
 	f := newWriterFixture(t)
 	if err := f.in.write(t.Context(), func(tx *sql.Tx) error {
-		f.b.quota.Store(writerQuotaEstimate(t, f.in, tx, 0, 0) + 1<<20)
-		return nil
+		f.b.quota.Store(writerQuotaEstimate(t, f.in, tx, 0, 0) + 1<<17)
+		// A small cache writes the refused pages to the WAL before the rollback,
+		// as a large edit does.
+		_, err := tx.ExecContext(t.Context(), `PRAGMA cache_size=8`)
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	a := Action{N: 1, ActionID: "paste", Ops: make([]Operation, 400)}
+	a := Action{N: 1, ActionID: "paste", Ops: make([]Operation, 40)}
 	for i := range a.Ops {
 		id, err := NewID(PageKind)
 		if err != nil {
