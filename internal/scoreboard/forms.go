@@ -179,14 +179,15 @@ var (
 		`|` + nodeRunner + `\s*\(\s*` + jsString + `\s*,\s*\{[^{}]*` + skipWord +
 		`|\{[^{}]*` + skipWord + `[^{}]*\}\s*(?:from|=)\s*(?:` + nodeRunner + `\b|[^\n;]*\bnode:test\b)`)
 	// A group can leave out every case in it, so its title and its options have
-	// to be written out like those of a case.
-	nodeGroupRE = regexp.MustCompile(`\b(?:describe|suite)\s*\(`)
-	plainHeadRE = regexp.MustCompile(`^\s*` + jsString + afterTitle)
+	// to be written out like those of a case. It has no other name: outside its
+	// calls, its own name stands only in a list of imported names.
+	nodeGroupRE  = regexp.MustCompile(`\b(?:describe|suite)\b`)
+	plainGroupRE = regexp.MustCompile(`^\s*(?:[,}]|\(\s*` + jsString + afterTitle + `)`)
 	// jsCommentRE also finds strings and regular expressions, so that a sign of
 	// a comment in one of them starts none. A regular expression stands behind
 	// a sign that no value ends with.
 	jsCommentRE = regexp.MustCompile(`(?s)` + jsString + `|//[^\n]*|/\*.*?\*/` +
-		`|(?:[=(,:\[!&|?{};>]|\breturn\b)\s*/(?:\\.|` + jsClass + `|[^/\\\n\[*])(?:\\.|` + jsClass + `|[^/\\\n\[])*/`)
+		`|(?:[=(,:\[!&|?{};>+]|\breturn\b)\s*/(?:\\.|` + jsClass + `|[^/\\\n\[*])(?:\\.|` + jsClass + `|[^/\\\n\[])*/`)
 	jsEscapeRE = regexp.MustCompile(`(?s)\\(.)`)
 	// Before the title of a case stands only its call, or a loop that repeats
 	// it. After the title comes the function, or options that are written out.
@@ -194,7 +195,7 @@ var (
 	afterTitle  = `\s*,\s*(?:\{[^{}.\[]*\}\s*,\s*)?(?:async\b\s*)?(?:\([^()]*\)\s*=>|function\b|\w+\s*=>)`
 
 	viaProblem   = `"via" needs "go" and "test", or "job": "` + webJob + `"`
-	skipsProblem = ` uses skip, todo or only, or has a group whose title and options are not written out, so nobody would notice a skipped case. Name the Go test that starts it as a "go" check, or say what is "missing"`
+	skipsProblem = ` uses skip, todo or only, or describe or suite without a title and options that are written out, so nobody would notice a skipped case. Name the Go test that starts it as a "go" check, or say what is "missing"`
 )
 
 func (f *forms) nodeProblems(k Check) []string {
@@ -206,23 +207,20 @@ func (f *forms) nodeProblems(k Check) []string {
 		return []string{k.Node + " does not exist"}
 	}
 	var out []string
-	src := jsCommentRE.ReplaceAllStringFunc(string(b), func(s string) string {
-		switch {
-		case s[0] == '/':
-			return ""
-		case s[0] == '`' && strings.Contains(s, "\n"):
-			return "``" // text with lines of its own, which may look like cases
-		}
-		return s
-	})
-	if nodeSkipRE.MatchString(src) || slices.ContainsFunc(nodeGroupRE.FindAllStringIndex(src, -1), func(at []int) bool {
-		return !plainHeadRE.MatchString(src[at[1]:])
+	// A skip counts in a string, too: a sign that is misread as the start of one
+	// must not hide it.
+	all := strip(string(b), func(string) bool { return false })
+	code := strip(string(b), func(string) bool { return true })
+	if nodeSkipRE.MatchString(all) || slices.ContainsFunc(nodeGroupRE.FindAllStringIndex(code, -1), func(at []int) bool {
+		return !plainGroupRE.MatchString(code[at[1]:])
 	}) {
 		out = append(out, k.Node+skipsProblem)
 	}
 	if len(k.Tests) == 0 {
 		out = append(out, k.Node+`: name its "tests"`)
 	}
+	// A string with lines of its own may hold what looks like a case.
+	src := strip(string(b), func(s string) bool { return strings.Contains(s, "\n") })
 	src = jsEscapeRE.ReplaceAllString(src, "$1")
 	for _, title := range k.Tests {
 		if !hasCase(src, title) {
@@ -240,6 +238,22 @@ func (f *forms) nodeProblems(k Check) []string {
 		out = append(out, fmt.Sprintf("%s does not run %s; it runs %s", webJob, k.Node, f.web))
 	}
 	return out
+}
+
+// strip takes the comments out of a source, and empties the strings for which
+// empty reports true.
+func strip(src string, empty func(s string) bool) string {
+	return jsCommentRE.ReplaceAllStringFunc(src, func(s string) string {
+		switch s[0] {
+		case '/':
+			return ""
+		case '\'', '"', '`':
+			if empty(s) {
+				return "''"
+			}
+		}
+		return s
+	})
 }
 
 // hasCase reports whether the source calls the test runner with the title. A

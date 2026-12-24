@@ -192,14 +192,15 @@ comments, or follows a `for` loop on that line. After the title comes its
 function, or first an options object that is written out there. A title in a
 comment, in a string of several lines or in other data is no case. The file
 cannot skip when it holds no `skip`, `todo` or `only` of the Node test runner
-outside comments and such strings:
+outside comments:
 
 - as a member of `test`, `it`, `describe`, `suite`, or of a test context named
   `t`, `ctx` or `context`, called or handed on under another name;
 - as an option after the title of a case or a group, when the title is one
   string literal and the option stands before any inner object. A group needs
   such a title and then its function, or first an options object that is written
-  out there without inner objects;
+  out there without inner objects. Outside strings, the names `describe` and
+  `suite` stand only in such calls and in lists of imported names;
 - as a name taken out of `node:test` or `test`.
 
 The same words elsewhere, such as the block kind `todo`, mean nothing. Reading
