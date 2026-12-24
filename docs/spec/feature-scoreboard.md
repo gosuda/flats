@@ -183,11 +183,14 @@ host.
     3. a check named by any row failed, was skipped or did not run;
     4. a requirement that was proven on `main` is not proven any more, left the
        rows or names another item. It keeps its id for good, also when its item
-       moves or gets new words, or when it moves to another feature. New words
-       need checks that prove them. Dropping a proven item needs an acceptance
-       (rule 31). A requirement that was never proven may move to the unscored
-       list, but may not leave both while a page still states its item. Rows on
-       `main` that cannot be read fall under this rule, too;
+       moves or gets new words. New words need checks that prove them. It may
+       move to a feature that did not have the id when the words of its item
+       stay the same. Dropping a proven item needs an acceptance (rule 31), also
+       when another item says the same. So do new words that `main` already had
+       in another item, or that come with the number of another item. A
+       requirement that was never proven may move to the unscored list, but may
+       not leave both while a page still states its item. Rows on `main` that
+       cannot be read fall under this rule, too;
     5. a measured action of a changed feature has a scenario but no speed
        comparison that belongs to the pull request's present content. An action
        that its row marks "not measured", on `main` and in the merge, needs

@@ -131,6 +131,8 @@ func (g *GateReport) findingLines() string {
 	return strings.Join(out, "\n")
 }
 
+const anotherItem = "A maintainer has to accept that, also when the item only has new words, because main had the item that it names as another one"
+
 const secondRule = `
   {"id": "keeps-more", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "2", "starts": "A note keeps", "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]},`
 
@@ -138,6 +140,7 @@ func TestGate(t *testing.T) {
 	const notes = "docs/scoreboard/features/notebook.json: notebook.notes"
 	const store = "docs/scoreboard/features/platform.json: platform.store"
 	const dropped = `, and its item, "A note opens at once.", is gone. If the item has new words, keep the id, with checks that prove them. If it was dropped, a maintainer has to accept that`
+	const other = `, and its item, "A note opens at once.", is gone. ` + anotherItem
 	const twice = `{"id": "opens-twice", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "4", "starts": "A note opens", "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]},`
 	const again = "4. A note opens at once.\n"
 	const extra = `
@@ -381,7 +384,7 @@ func TestGate(t *testing.T) {
 				{notesRow, `"rule": "1", "starts": "A note opens"`, `"rule": "2", "starts": "A note always"`},
 				{storeRow, `"starts": "A note keeps"`, `"starts": "A note always"`},
 			},
-			want: `25.4 ` + notes + `/opens-at-once: was proven on main and names another item now` + dropped,
+			want: `25.4 ` + notes + `/opens-at-once: was proven on main and names another item now` + other,
 		},
 		"a dropped rule whose number and id go to the next rule, with new words": {
 			edits: edits{
@@ -389,7 +392,7 @@ func TestGate(t *testing.T) {
 				{notesRow, `"rule": "1", "starts": "A note opens"`, `"rule": "1", "starts": "Every note keeps"`},
 				{storeRow, `"rule": "2", "starts": "A note keeps"`, `"rule": "1", "starts": "Every note keeps"`},
 			},
-			want: `25.4 ` + notes + `/opens-at-once: was proven on main and names another item now` + dropped,
+			want: `25.4 ` + notes + `/opens-at-once: was proven on main and names another item now` + other,
 		},
 		"a dropped rule whose number goes to one that begins alike": {
 			main: edits{
@@ -401,7 +404,7 @@ func TestGate(t *testing.T) {
 				{specPage, "4. A note opens twice.", "1. A note opens twice."},
 				{notesRow, `"rule": "4"`, `"rule": "1"`},
 			},
-			want: `25.4 ` + notes + `/opens-at-once: was proven on main and names another item now` + dropped,
+			want: `25.4 ` + notes + `/opens-at-once: was proven on main and names another item now` + other,
 		},
 		"two proven rules that become one, with both ids": {
 			main: edits{
@@ -413,8 +416,8 @@ func TestGate(t *testing.T) {
 				{specPage, "4. A note opens twice.\n", ""},
 				{notesRow, `"rule": "4"`, `"rule": "1"`},
 			},
-			want: `25.4 ` + notes + `/opens-at-once: was proven on main and names another item now` + dropped + "\n" +
-				`25.4 ` + notes + `/opens-twice: was proven on main and names another item now` + strings.Replace(dropped, "at once", "twice", 1),
+			want: `25.4 ` + notes + `/opens-at-once: was proven on main and names another item now` + other + "\n" +
+				`25.4 ` + notes + `/opens-twice: was proven on main and names another item now` + strings.Replace(other, "at once", "twice", 1),
 		},
 		"a dropped rule whose id names a criterion that gets new words": {
 			edits: edits{
@@ -425,7 +428,7 @@ func TestGate(t *testing.T) {
        "missing": "No check measures it."}`, ``},
 				{notesRow, `"under": "Behavior", "rule": "1", "starts": "A note opens"`, `"criterion": "Speed", "starts": "A note opens within"`},
 			},
-			want: `25.4 ` + notes + `/opens-at-once: was proven on main and names another item now` + dropped,
+			want: `25.4 ` + notes + `/opens-at-once: was proven on main and names another item now` + other,
 		},
 		"a dropped rule whose id names an old rule of an unscored page": {
 			pages: map[string]string{"docs/spec/extra.md": "# Extra\n\nStatus: implemented\n\n## Behavior\n\n1. Install the host.\n"},
@@ -436,7 +439,7 @@ func TestGate(t *testing.T) {
 				{"docs/spec/extra.md", "1. Install", "9. Install"},
 				{notesRow, `"page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "A note opens"`, `"page": "docs/spec/extra.md", "under": "Behavior", "rule": "9", "starts": "Install the host"`},
 			},
-			want: `25.4 ` + notes + `/opens-at-once: was proven on main and names another item now` + dropped,
+			want: `25.4 ` + notes + `/opens-at-once: was proven on main and names another item now` + other,
 		},
 		"two rules with new words behind a new rule": {
 			edits: edits{
@@ -526,12 +529,13 @@ func TestGate(t *testing.T) {
 			want: `25.4 ` + notes + `/installs: was proven on main and left the rows, and its item, "Install the host on one machine.", is gone. ` +
 				`If the item has new words, keep the id, with checks that prove them. If it was dropped, a maintainer has to accept that`,
 		},
-		"a proof that goes on for the same words on another page": {
+		"a dropped statement that another page of main says, too": {
 			pages: map[string]string{"docs/names.md": "# Names\n\n## Files\n\nA flat keeps its files.\n"},
 			edits: edits{
 				{contractPage, "A flat keeps its files.\n\n", ""},
 				{storeRow, `{"id": "keeps-files", "page": "docs/contract.md",`, `{"id": "keeps-files", "page": "docs/names.md",`},
 			},
+			want: `25.4 ` + store + `/keeps-files: was proven on main and names another item now, and its item, "A flat keeps its files.", is gone. ` + anotherItem,
 		},
 		"a dropped gap that an unscored page repeats": {
 			main:  edits{{storeRow, `"checks": [{"node": "internal/notes/web/testdata/app.test.mjs", "tests": ["opens a note"], "via": {"go": "./internal/notes", "test": "TestWeb"}}]`, `"missing": "No check."`}},
@@ -685,6 +689,7 @@ func TestProvenWithNewWords(t *testing.T) {
        "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]},`
 	const lost = "25.4 docs/scoreboard/features/notebook.json: notebook.notes/opens-at-once: was proven on main and "
 	const dropped = `, and its item, "A note opens at once.", is gone. If the item has new words, keep the id, with checks that prove them. If it was dropped, a maintainer has to accept that`
+	const other = `, and its item, "A note opens at once.", is gone. ` + anotherItem
 	const listed = "- `notebook.notes/opens-at-once`: rule 1 under \"Behavior\" of docs/spec/notes.md, "
 	for name, c := range map[string]struct {
 		edits [][3]string
@@ -714,7 +719,7 @@ func TestProvenWithNewWords(t *testing.T) {
 		"the id names another rule": {
 			edits: [][3]string{{specPage, rule, "1. Every note opens at once."}, {notesRow, row, `{"id": "opens-soon", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "Every note opens", "missing": "No check."},
       {"id": "opens-at-once", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "2", "starts": "A note keeps", "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]},`}},
-			want: lost + "names another item now" + dropped,
+			want: lost + "names another item now" + other,
 		},
 		"new words with the same id and no proof": {
 			edits: [][3]string{{specPage, rule, "1. Every note opens at once."}, {notesRow, row, `{"id": "opens-at-once", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "Every note opens", "missing": "No check."},`}},

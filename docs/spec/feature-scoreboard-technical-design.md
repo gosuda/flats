@@ -85,15 +85,18 @@ The texts in this example are invented.
   and number) with the same words, then where those words moved to on the page,
   then at its place with the same first words, then where the words moved to on
   another page. The words are the text that `starts` is compared with, to the
-  end of its first paragraph. When the requirement names an item with other
-  words, the old item was dropped or rewritten. It counts as rewritten when
-  `main` did not have the named item as another one: `main` did not say its
-  words, no requirement that named another item goes on with it, and it does not
-  have the place of another item that went on nowhere else. The report lists
-  each proven requirement whose words changed. A dropped rule whose id and
-  checks go to a new rule looks the same as a rewritten one, so the reviewer
-  compares those lines. Making one rule out of two proven ones drops one of
-  them, so it needs an acceptance.
+  end of its first paragraph. An item that said the same words on `main`, at the
+  same place, is another one. When the old words are at none of these places,
+  the item was dropped or rewritten. It counts as rewritten when `main` did not
+  have the item that the requirement names now as another one: `main` did not
+  say its words, no requirement that named another item goes on with it, and it
+  does not have the place of another item that went on nowhere else. A rule that
+  is rewritten into one of these cases looks the same as a dropped one, so it
+  needs an acceptance. So does making one rule out of two proven ones.
+- The report lists each proven requirement whose words changed, and the reviewer
+  compares those lines. A dropped rule whose id and checks go to a new rule, or
+  to one that was never proven and takes its number with new words, looks the
+  same there as a rewritten one.
 - The same rule may be a requirement of several features. Each row then names
   the checks for its own part, so the proof of one does not replace that of
   another.

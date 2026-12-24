@@ -187,7 +187,7 @@ func (g *gate) proof(old *Feature, r *Requirement) {
 		return
 	}
 	n := g.goesOn(old, r, said)
-	left, key, problem := "left the rows", itemKey{}, ""
+	left, advice, key, problem := "left the rows", "If the item has new words, keep the id, with checks that prove them. If it was dropped, a maintainer has to accept that", itemKey{}, ""
 	if n != nil {
 		if !n.proven() {
 			why := n.Missing
@@ -198,6 +198,7 @@ func (g *gate) proof(old *Feature, r *Requirement) {
 			return
 		}
 		left = "names another item now"
+		advice = "A maintainer has to accept that, also when the item only has new words, because main had the item that it names as another one"
 		key, problem = g.now.resolve(n.Ref)
 	}
 	switch i := slices.IndexFunc(places, func(p askedItem) bool { return p.key == key }); {
@@ -207,12 +208,10 @@ func (g *gate) proof(old *Feature, r *Requirement) {
 		lost("was proven on main and %s, but %s still states %s. Put it back under its id, with the checks that prove it", left, places[0].ref.Page, places[0].ref.item())
 	case problem != "":
 		// The row names nothing, which is a finding of 25.1.
-	case n != nil && g.now.says(n.Ref) == said:
-		// The same words stood on another page or under another number already.
 	case n != nil && !g.another(n.Ref, r.Ref):
 		g.newWords(old, r, n.Ref)
 	default:
-		lost("was proven on main and %s, and its item, %q, is gone. If the item has new words, keep the id, with checks that prove them. If it was dropped, a maintainer has to accept that", left, firstWords(said))
+		lost("was proven on main and %s, and its item, %q, is gone. %s", left, firstWords(said), advice)
 	}
 }
 
