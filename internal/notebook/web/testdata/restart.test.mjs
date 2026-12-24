@@ -120,8 +120,12 @@ test('a notebook over its quota opens read-only and becomes editable when it get
   assert.equal(app.statusEl.textContent, 'Read only');
   assert.equal(app.historyBtn.hidden, false);
   assert.equal(app.historyBtn.classList.contains('priv-only'), false, 'the style sheet hides priv-only outside editing');
-  assert.match(document.querySelector('#announce').textContent, /^Read only\. This notebook is over its disk quota/);
-  assert.equal(app.banners.querySelector('[role=status]'), null, 'a banner that renders again is not announced again');
+  const announced = document.querySelector('#announce');
+  assert.match(announced.textContent, /^Read only\. This notebook is over its disk quota/);
+  announced.textContent = '';
+  socket().recv({ type: 'presence', editors: [] });
+  assert.equal(announced.textContent, '', 'a later render does not announce it again');
+  assert.equal(app.banners.querySelector('[role=status]'), null, 'a banner that renders again is no live region');
   close(socket);
   assertReadOnly(app);
   assert.equal(app.statusEl.textContent, 'Disconnected');
@@ -130,6 +134,7 @@ test('a notebook over its quota opens read-only and becomes editable when it get
   assert.equal(hello.session, undefined);
   assert.deepEqual(hello.pending, { count: 0 });
   socket().recv(welcome());
+  assert.equal(announced.textContent, '');
   assert.equal(app.banners.textContent, '');
   assert.equal(app.newPageBtn.hidden, false);
   type(app, timers);
