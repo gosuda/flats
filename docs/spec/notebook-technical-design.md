@@ -568,8 +568,12 @@ within the bound. Result compaction never removes
 content from a canonical delta or limits the size of a legal duplication.
 
 Browser receipt storage reserves space before admitting an action so a quota
-refusal can itself be durable. If that reserve is unavailable, admission
-returns a retryable error and does not consume the action number.
+refusal can itself be durable. If the disk quota has no room for that
+reserve, admission returns `unavailable` with reason `receipt_headroom`,
+which is retryable, and does not consume the action number. A refusal whose
+receipt was reserved is stored without a new measurement: pages that the
+refused action spilled into the WAL stay there until the commit and must not
+count against its receipt.
 Outbox backpressure similarly refuses new admission rather than discarding
 committed edits. A successful live write with failed host import returns
 `revision:null`, `revision_pending:true`, and a warning. It never says that
@@ -629,10 +633,17 @@ is empty ([rules 38–40](notebook.md#disconnection-and-reconnection)).
 
 The UI shows `Saved` only after durable confirmation of every local action.
 It shows `Saving` while connected with pending work, and `Disconnected`
-when the connection is absent. Typing changes flush within 200 ms, except
-while composing. Disconnection preserves existing work but does not enable
-new offline actions. Retry delay starts at one second, doubles to 30 seconds,
-and stops at session expiry or a permanent error.
+when the connection is absent. After two `receipt_headroom` refusals in a row
+it shows `Not saved` instead of `Saving` until the host answers otherwise; a
+reconnect does not reset the count. A notice then says that the disk quota
+has no room and offers the unconfirmed text for copying and the actions for
+download. The actions stay pending and are sent again as usual. Once the
+reserve fits, each action is accepted or refused on its own.
+
+Typing changes flush within 200 ms, except while composing. Disconnection
+preserves existing work but does not enable new offline actions. Retry delay
+starts at one second, doubles to 30 seconds, and stops at session expiry or a
+permanent error.
 
 A `fatal` frame ends the connection and carries only a code. A refusal ends
 the connection when it refuses the session, the delivery of deltas or a
@@ -922,7 +933,8 @@ Browser directory measurements have a 60-second lifetime and refresh every
 45 seconds outside the writer. Missing or expired measurements return a
 retryable unavailable result, never zero usage. Agent writes take a fresh
 measurement under the flat lock before queue admission. Upload reservations
-are atomic and included in both measurements and late checks.
+are atomic and included in both measurements and late checks. A stored
+refusal has no late check, because its receipt was reserved (section 8).
 Retention, sweep, settings, and reload trigger remeasurement.
 
 WAL truncation is nonblocking after commits and ticks. While truncation is
@@ -1489,7 +1501,7 @@ checked upload and inserts its image block in one browser action.
 | `conflict` | Global or item guard failed, stale agent reference, expired content read or result mapping, reused op id with different content, or stale conversion preview. Read again or confirm the refreshed preview; an expired mapping cannot recover a temporary-name correlation |
 | `notebook_capacity` with reason `item_limit` | Current-item excess would increase. Includes the scoped item id, limit, current value, and proposed value |
 | `notebook_capacity` with reason `disk_quota` | Edit cannot fit or flat is already over quota. Raise quota or free storage through existing retention and settings operations |
-| `unavailable` | No current measurement, stopped instance, writer or outbox backpressure, read spill admission pressure, capture below its progress floor, or transient storage failure. Queued agent readers receive a retry hint. Retry only when explicitly marked retryable |
+| `unavailable` | No current measurement, stopped instance, writer or outbox backpressure, read spill admission pressure, capture below its progress floor, no room in the disk quota for the receipt of a browser refusal, or transient storage failure. Queued agent readers receive a retry hint. Retry only when explicitly marked retryable |
 | `not_found` | Missing notebook, retained revision, historical asset, or selected page. Do not return an empty successful historical read |
 | `forbidden` | Public write, presence, history, unknown access, or failed origin admission. Never retry through a less restricted route |
 | `no_revisions` | Existing shared revision condition, unchanged |

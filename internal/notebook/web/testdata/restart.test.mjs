@@ -249,6 +249,87 @@ for (const [field, original] of [['text', para('original')], ['caption', image]]
   });
 }
 
+const refuse = (socket, n, reason) => socket().recv({ type: 'reject', n, code: 'unavailable', retry: true, detail: { reason, message: '' } });
+
+test('an edit without room in the disk quota says that it is not saved until the host takes it', async () => {
+  const { app, socket, timers } = await startApp(content);
+  const announced = document.querySelector('#announce');
+  type(app, timers);
+  const [first] = socket().frames('action');
+  announced.textContent = '';
+  refuse(socket, '1', 'receipt_headroom');
+  assert.equal(app.statusEl.textContent, 'Saving…', 'one refusal may be a short overrun');
+  assert.equal(app.banners.textContent, '');
+  timers.advance(1000);
+  refuse(socket, '1', 'receipt_headroom');
+  assert.equal(app.statusEl.textContent, 'Not saved');
+  assert.match(app.banners.textContent, /no room left in its disk quota\. Raise the quota or free space\. This page keeps 1 unsaved edit and tries again/);
+  assert.match(announced.textContent, /^Not saved\. This notebook has no room left/);
+  announced.textContent = '';
+  const unsent = app.banners.querySelector('textarea.unsent');
+  timers.advance(2000);
+  refuse(socket, '1', 'receipt_headroom');
+  socket().recv({ type: 'presence', editors: [] });
+  assert.equal(app.banners.querySelector('textarea.unsent'), unsent, 'a selection in the unsaved text survives');
+
+  app.closeRun();
+  type(app, timers);
+  timers.advance(4000);
+  refuse(socket, '1', 'receipt_headroom');
+  assert.equal(announced.textContent, '', 'a later refusal does not announce it again');
+  assert.match(app.banners.textContent, /2 unsaved edits/);
+  assert.equal(app.banners.querySelector('textarea.unsent').textContent, 'unsaved original\n\nunsaved unsaved original');
+  assert.deepEqual(app.banners.querySelectorAll('button').map((b) => b.textContent), [' Copy unsaved text', ' Download']);
+  assert.equal(app.editableOf(bid('x')).textContent, 'unsaved unsaved original', 'the edits stay on screen');
+  assert.equal(app.editableOf(bid('x')).getAttribute('contenteditable'), 'true');
+
+  timers.advance(8000);
+  assert.deepEqual(socket().frames('action'), [first, first, first, first, first], 'the same edit is sent again');
+  socket().recv({ type: 'ack', n: '1', seq: '11' });
+  assert.equal(app.statusEl.textContent, 'Saving…', 'the next edit has not been refused');
+  assert.equal(app.banners.textContent, '');
+  socket().recv({ type: 'ack', n: '2', seq: '12' });
+  assert.equal(app.statusEl.textContent, 'Saved');
+});
+
+test('the unsaved state survives a reconnect of the same session', async () => {
+  const { app, socket, timers } = await startApp(content);
+  type(app, timers);
+  refuse(socket, '1', 'receipt_headroom');
+  timers.advance(1000);
+  refuse(socket, '1', 'receipt_headroom');
+  close(socket);
+  assert.equal(app.statusEl.textContent, 'Disconnected · 1 unsaved edit');
+  assert.match(app.banners.textContent, /^Reconnecting/);
+  timers.advance(1000);
+  assert.deepEqual(socket().open().pending, { count: 1, first_n: '1' });
+  socket().recv(welcome());
+  assert.equal(app.statusEl.textContent, 'Not saved');
+  socket().recv({ type: 'ack', n: '1', seq: '11' });
+  assert.equal(app.statusEl.textContent, 'Saved');
+});
+
+test('only two refusals in a row for lack of room say that the edit is not saved', async () => {
+  const { app, socket, timers } = await startApp(content);
+  type(app, timers);
+  for (const [reason, status] of [
+    ['measurement', 'Saving…'], ['storage', 'Saving…'], ['receipt_headroom', 'Saving…'],
+    ['outbox_backpressure', 'Saving…'], ['receipt_headroom', 'Saving…'], ['receipt_headroom', 'Not saved'],
+    ['measurement', 'Saving…'], ['receipt_headroom', 'Saving…'],
+  ]) {
+    refuse(socket, '1', reason);
+    assert.equal(app.statusEl.textContent, status, reason);
+    assert.equal(app.banners.textContent === '', status === 'Saving…', reason);
+    timers.advance(30000);
+  }
+  refuse(socket, '1', 'receipt_headroom');
+  assert.equal(app.statusEl.textContent, 'Not saved');
+  app.closeRun();
+  type(app, timers);
+  socket().recv({ type: 'reject', n: '1', code: 'invalid', retry: false, detail: { reason: 'content', message: '' } });
+  assert.equal(app.statusEl.textContent, 'Saving…', 'the next edit has not been refused');
+});
+
 for (const code of ['deleted', 'renamed']) {
   test(`a ${code} notebook still stops the tab without reconnecting`, async () => {
     const { app, socket, timers } = await startApp(content);
