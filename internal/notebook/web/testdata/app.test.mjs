@@ -331,7 +331,7 @@ test('stopped editing offers the unconfirmed text to copy', async () => {
   const { app, socket, timers } = await startApp(twoPages);
   beforeinput(caretAt(app, 'x', 0), 'insertText', 'Z');
   timers.advance(200);
-  socket().recv({ t: 'reject', n: '1', code: 'expired', retry: false, detail: {} });
+  socket().recv({ t: 'reject', n: '1', code: 'conflict', retry: false, detail: { reason: 'receipt_expired', message: '' } });
   assert.equal(app.statusEl.textContent, 'Editing stopped');
   const ta = app.banners.querySelector('textarea');
   assert.equal(ta.textContent, 'Zhello world');

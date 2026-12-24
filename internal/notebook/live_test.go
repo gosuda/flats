@@ -580,6 +580,26 @@ func TestLiveSnapshotRefusedByABusyWriter(t *testing.T) {
 	}
 }
 
+func TestLiveRefusedActionNamesTheExpiredSession(t *testing.T) {
+	f := newWriterFixture(t)
+	ws, _ := liveDial(t, f.in, "private", nil)
+	liveHelloSend(t, ws, f.session.Token, f.page.ID)
+	liveUntil(t, ws, "welcome")
+	for range 2 { // the tree and the page, before the clock ends their capture
+		liveUntil(t, ws, "snapshot")
+	}
+	f.clock.Add(24 * 3600)
+	sendLiveAction(t, ws, writerAction(f.page, "A day later"))
+	reject := liveUntil(t, ws, "reject")
+	var detail struct{ Reason string }
+	if err := json.Unmarshal(reject["detail"], &detail); err != nil {
+		t.Fatal(err)
+	}
+	if string(reject["n"]) != `"1"` || string(reject["code"]) != `"conflict"` || string(reject["retry"]) != "false" || detail.Reason != "session_expired" {
+		t.Fatalf("the refused action was answered with %s", mustLiveEnvelope("frame", reject))
+	}
+}
+
 func TestLiveErrorCode(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
