@@ -190,15 +190,28 @@ jobs:
       - name: Documentation links
         if: matrix.lane == 'other'
         run: make docs-check
+      # Records the results for scoreboard-evidence. It is built in a step of
+      # its own, so that no tests with a time budget run beside the compiler.
+      - name: Build the result recorder
+        run: go build -o "$RUNNER_TEMP/scoreboard" ./internal/scoreboard/cmd/scoreboard
       - name: Tests
         env:
           SHARDS: ${{ matrix.shards }}
         run: |
+          set -o pipefail
           failed=0
           for shard in $SHARDS; do
-            scripts/ci-test.sh "$shard" || failed=1
+            scripts/ci-test.sh "$shard" -json | "$RUNNER_TEMP/scoreboard" record -o "$RUNNER_TEMP/results/$shard.jsonl" || failed=1
           done
           exit "$failed"
+      - name: Keep the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: scoreboard.test.${{ matrix.lane }}
+          path: ${{ runner.temp }}/results
+          overwrite: true
+          retention-days: 7
 
   # NetBird is a separate module (./netbird) because its client needs replace
   # directives; go test ./... above does not reach it.
@@ -222,11 +235,22 @@ jobs:
         run: |
           go mod tidy
           git diff --exit-code -- go.mod go.sum
+      - name: Build the result recorder
+        run: go build -o "$RUNNER_TEMP/scoreboard" ./internal/scoreboard/cmd/scoreboard
       - name: Vet and test
         working-directory: netbird
         run: |
+          set -o pipefail
           go vet ./...
-          go test -race ./...
+          go test -race -json ./... | "$RUNNER_TEMP/scoreboard" record -o "$RUNNER_TEMP/results/netbird.jsonl"
+      - name: Keep the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: scoreboard.netbird
+          path: ${{ runner.temp }}/results
+          overwrite: true
+          retention-days: 7
       # The only release target no other job builds. The release workflow uses
       # the same CGO-free cross-build on Linux; the container job builds the
       # Linux archives with the same script.
@@ -258,11 +282,23 @@ jobs:
         with:
           cache-key: test-sheet
           save-build: "false"
+      - name: Build the result recorder
+        run: go build -o "$RUNNER_TEMP/scoreboard" ./internal/scoreboard/cmd/scoreboard
       - name: Sheet browser suites
         run: |
+          set -o pipefail
           CHROME=$(command -v google-chrome) || { echo "this runner image has no google-chrome" >&2; exit 1; }
           export CHROME
-          FLATS_SHEET_E2E=1 go test -count=1 -v -run '^TestBrowser' ./internal/sheet
+          FLATS_SHEET_E2E=1 go test -count=1 -v -json -run '^TestBrowser' ./internal/sheet |
+            "$RUNNER_TEMP/scoreboard" record -v -o "$RUNNER_TEMP/results/sheet-browser.jsonl"
+      - name: Keep the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: scoreboard.sheet-browser
+          path: ${{ runner.temp }}/results
+          overwrite: true
+          retention-days: 7
 
   # Main/manual verification retains every race lane on one runner.
   race:
@@ -295,13 +331,24 @@ jobs:
         with:
           cache-key: test-notebook-memory
           restore-fallback: test-other
+      - name: Build the result recorder
+        run: go build -o "$RUNNER_TEMP/scoreboard" ./internal/scoreboard/cmd/scoreboard
       - name: Large notebook memory tests
         run: |
+          set -o pipefail
           failed=0
           for group in reader markdown source; do
-            scripts/ci-memory.sh "$group" || failed=1
+            scripts/ci-memory.sh "$group" -json | "$RUNNER_TEMP/scoreboard" record -o "$RUNNER_TEMP/results/$group.jsonl" || failed=1
           done
           exit "$failed"
+      - name: Keep the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: scoreboard.notebook-memory
+          path: ${{ runner.temp }}/results
+          overwrite: true
+          retention-days: 7
 
   # Native Windows builds its own archive. Tests and service smoke remain
   # independent, and Linux failures cannot suppress the native regressions.
@@ -321,59 +368,70 @@ jobs:
           cache-key: windows
           module-scope: netbird
           save-modules: "true"
+      - name: Build the result recorder
+        run: go build -o "$RUNNER_TEMP/scoreboard.exe" ./internal/scoreboard/cmd/scoreboard
       - name: Build this attempt's Windows release archive
         id: archive
         run: FLATS_RELEASE_TARGETS="windows/amd64" scripts/build-release.sh v0.0.0-ci "$RUNNER_TEMP/dist"
       - name: Native path regressions on the system drive
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         # Short-name tests require the system drive's default temp directory.
-        run: go test -v -count=1 ./internal/site
+        run: go test -v -count=1 ./internal/site -json | "$RUNNER_TEMP/scoreboard.exe" record -v -o "$RUNNER_TEMP/results/site.jsonl"
       - name: Native configuration regressions
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         env:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
-        run: go test -v -count=1 ./internal/config
+        run: go test -v -count=1 ./internal/config -json | "$RUNNER_TEMP/scoreboard.exe" record -v -o "$RUNNER_TEMP/results/config.jsonl"
       - name: Native open-file storage regressions
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         env:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
-        run: go test -v -count=1 ./internal/core -run '^(TestDeleteWithAnOpenFileKeepsItsSlugReserved|TestRenameWithAnOpenFileRestartsTheStoppedWorker)$'
+        run: go test -v -count=1 ./internal/core -run '^(TestDeleteWithAnOpenFileKeepsItsSlugReserved|TestRenameWithAnOpenFileRestartsTheStoppedWorker)$' -json | "$RUNNER_TEMP/scoreboard.exe" record -v -o "$RUNNER_TEMP/results/core.jsonl"
       - name: Host backup package tests
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         env:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
-        run: go test -v -count=1 ./internal/backup
+        run: go test -v -count=1 ./internal/backup -json | "$RUNNER_TEMP/scoreboard.exe" record -v -o "$RUNNER_TEMP/results/backup.jsonl"
       - name: Host backup command tests
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         env:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
-        run: go test -v -count=1 ./internal/app ./internal/cli -run '^TestBackup'
+        run: go test -v -count=1 ./internal/app ./internal/cli -run '^TestBackup' -json | "$RUNNER_TEMP/scoreboard.exe" record -v -o "$RUNNER_TEMP/results/app-cli.jsonl"
       - name: Write lock of the host database
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         env:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
-        run: go test -v -count=1 ./internal/store -run '^(TestContentTxWaitsForTheWriteLockOfAnotherConnection|TestAutopilotSyncReadsWhileAnotherConnectionHoldsTheWriteLock)$'
+        run: go test -v -count=1 ./internal/store -run '^(TestContentTxWaitsForTheWriteLockOfAnotherConnection|TestAutopilotSyncReadsWhileAnotherConnectionHoldsTheWriteLock)$' -json | "$RUNNER_TEMP/scoreboard.exe" record -v -o "$RUNNER_TEMP/results/store.jsonl"
       - name: WebSocket connection regressions
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         env:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
-        run: go test -v -count=1 ./internal/wsconn
+        run: go test -v -count=1 ./internal/wsconn -json | "$RUNNER_TEMP/scoreboard.exe" record -v -o "$RUNNER_TEMP/results/wsconn.jsonl"
       - name: Runtime WebSocket close regressions
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         env:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
-        run: go test -v -count=1 ./internal/runtime -run '^(TestWsCloseDropsLaterMessagesAndKeepsItsCode|TestCloseFrameSurvivesTheWorkerProxy|TestJSMessagesAroundClose|TestHubShutdownEndsAtTheStopDeadline|TestWorkerStopWithSilentSocketsIsNotKilled|TestWorkerClosesItsSocketsAfterTheHTTPDrain|TestManagedDocsStopWithOpenWebSocket)$'
+        run: go test -v -count=1 ./internal/runtime -run '^(TestWsCloseDropsLaterMessagesAndKeepsItsCode|TestCloseFrameSurvivesTheWorkerProxy|TestJSMessagesAroundClose|TestHubShutdownEndsAtTheStopDeadline|TestWorkerStopWithSilentSocketsIsNotKilled|TestWorkerClosesItsSocketsAfterTheHTTPDrain|TestManagedDocsStopWithOpenWebSocket)$' -json | "$RUNNER_TEMP/scoreboard.exe" record -v -o "$RUNNER_TEMP/results/runtime.jsonl"
       - name: Install, crash, stop and uninstall the service
         if: ${{ !cancelled() && steps.archive.outcome == 'success' }}
-        shell: pwsh
-        run: scripts/install-smoke.ps1 "$env:RUNNER_TEMP\dist"
+        run: |
+          mkdir -p "$RUNNER_TEMP/results"
+          pwsh -NoProfile -File scripts/install-smoke.ps1 "$RUNNER_TEMP\dist" 2>&1 | tee "$RUNNER_TEMP/results/install-smoke.ps1.log"
+      - name: Keep the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: scoreboard.windows
+          path: ${{ runner.temp }}/results
+          overwrite: true
+          retention-days: 7
 
   # Native macOS: launchd service install smoke and its release archive.
   # The Linux install smoke runs in the container job, on its archives.
@@ -406,7 +464,18 @@ jobs:
           export FLATS_RELEASE_TARGETS
           scripts/build-release.sh v0.0.0-ci "$RUNNER_TEMP/dist"
       - name: Install, upgrade, crash and uninstall the service
-        run: scripts/install-smoke.sh "$RUNNER_TEMP/dist" v0.0.0-ci
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/results"
+          scripts/install-smoke.sh "$RUNNER_TEMP/dist" v0.0.0-ci 2>&1 | tee "$RUNNER_TEMP/results/install-smoke.sh.log"
+      - name: Keep the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: scoreboard.install-macos
+          path: ${{ runner.temp }}/results
+          overwrite: true
+          retention-days: 7
 
   container:
     needs: changes
@@ -442,7 +511,10 @@ jobs:
           echo "XDG_RUNTIME_DIR=$runtime" >> "$GITHUB_ENV"
       # install.sh picks the linux/amd64 archive of this job's build.
       - name: Install, upgrade, crash and uninstall the service
-        run: scripts/install-smoke.sh dist v0.0.0-ci
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/results"
+          scripts/install-smoke.sh dist v0.0.0-ci 2>&1 | tee "$RUNNER_TEMP/results/install-smoke.sh.log"
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Build the image for every release platform
         run: docker buildx build --platform linux/amd64,linux/arm64 .
@@ -451,11 +523,48 @@ jobs:
       - name: Validate Docker Compose configuration
         run: python3 scripts/compose-config-test.py
       - name: Exercise Docker Compose deployment
-        run: python3 scripts/compose-smoke.py flats:ci
+        run: |
+          set -o pipefail
+          python3 -u scripts/compose-smoke.py flats:ci 2>&1 | tee "$RUNNER_TEMP/results/compose-smoke.py.log"
       - name: Bootstrap, deploy, restart and stop a container
         run: |
+          set -o pipefail
           tar -xzf dist/flats_linux_amd64.tar.gz -C "$RUNNER_TEMP" flats
-          scripts/container-smoke.sh flats:ci v0.0.0-ci "$RUNNER_TEMP/flats"
+          scripts/container-smoke.sh flats:ci v0.0.0-ci "$RUNNER_TEMP/flats" 2>&1 | tee "$RUNNER_TEMP/results/container-smoke.sh.log"
+      - name: Keep the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: scoreboard.container
+          path: ${{ runner.temp }}/results
+          overwrite: true
+          retention-days: 7
+
+  # Whether the automatic checks that docs/scoreboard/ names ran in the jobs
+  # above and passed (rule 25 of docs/spec/feature-scoreboard.md).
+  scoreboard-evidence:
+    needs: [changes, docs-web, test, netbird, sheet-browser, windows, install-macos, container, notebook-memory]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.full != 'false') }}
+    runs-on: depot-ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/setup-go
+        with:
+          cache-key: test-other
+          save-build: "false"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: scoreboard.*
+          path: ${{ runner.temp }}/results
+      - name: Checks of the feature scoreboard
+        env:
+          JOBS: ${{ toJSON(needs) }}
+          LANES: ${{ github.event_name == 'pull_request' && 'pr' || 'main' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/results"
+          printf '%s\n' "$JOBS" >"$RUNNER_TEMP/results/jobs.json"
+          go run ./internal/scoreboard/cmd/scoreboard evidence -lanes "$LANES" "$RUNNER_TEMP/results"
 
   # Reuse this exact main tip's root-module verification. The called workflow
   # keeps the original push range and fully verifies every unproven commit.
