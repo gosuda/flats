@@ -140,7 +140,10 @@ func (g *gate) proof(old, f *Feature, r *Requirement) {
 		panic(err) // a requirement was read from JSON
 	}
 	if i := slices.IndexFunc(f.Requirements, func(n Requirement) bool { return n.ID == r.ID }); i >= 0 {
-		if n := &f.Requirements[i]; r.proven() && !n.proven() {
+		n := &f.Requirements[i]
+		if r.proven() && !samePromise(r.Ref, n.Ref) {
+			g.find(ruleProof, old, r.ID, "was proven on main and its row now names another promise. Put the original promise back with the checks that prove it", string(was))
+		} else if r.proven() && !n.proven() {
 			why := n.Missing
 			if n.NotBuilt != "" {
 				why = `it is "not_built" now`
@@ -149,34 +152,101 @@ func (g *gate) proof(old, f *Feature, r *Requirement) {
 		}
 		return
 	}
-	key, stated := g.stated(r.Ref)
-	if !stated {
+	stated := g.stated(r.Ref)
+	if len(stated) == 0 {
 		return
 	}
 	switch {
-	case r.proven() && !g.provenElsewhere(key):
+	case r.proven() && !slices.ContainsFunc(stated, func(it statedItem) bool {
+		return g.provenElsewhere(it.key)
+	}):
 		g.find(ruleProof, old, r.ID, fmt.Sprintf("was proven on main and left the rows, but %s still states %s. Put it back with the checks that prove it", r.Page, r.item()), string(was))
-	case !r.proven() && len(g.now.rows[key]) == 0 && !g.now.excused.cover(key, r.Under):
+	case !r.proven() && !slices.ContainsFunc(stated, func(it statedItem) bool {
+		return len(g.now.rows[it.key]) > 0 || g.now.excused.cover(it.key, it.under)
+	}):
 		g.find(ruleProof, old, r.ID, fmt.Sprintf("left the rows and is not on the unscored list, but %s still states %s", r.Page, r.item()), string(was))
 	}
 }
 
-// stated finds an item of main on the merged page by its words, also under
-// another number.
-func (g *gate) stated(r Ref) (itemKey, bool) {
-	if key, problem := g.now.resolve(r); problem == "" {
-		return key, true
-	}
-	p := g.now.page(r.Page)
-	if p == nil || r.Criterion != "" {
-		return itemKey{}, false
-	}
-	for _, it := range p.rules {
-		if r.Rule != "" && p.scored() && strings.HasPrefix(it.text, r.Starts) {
-			return itemKey{"rule", r.Page, it.line}, true
+// samePromise reports whether two references name the same promise. Numbers,
+// headings and criterion labels can move without making it another promise;
+// its kind, page and opening words cannot.
+func samePromise(a, b Ref) bool {
+	kind := func(r Ref) string {
+		switch {
+		case r.Criterion != "":
+			return "criterion"
+		case r.Rule != "":
+			return "rule"
+		default:
+			return "statement"
 		}
 	}
-	return itemKey{}, false
+	return kind(a) == kind(b) && a.Page == b.Page && a.Starts == b.Starts
+}
+
+type statedItem struct {
+	key   itemKey
+	under string
+}
+
+// stated finds every item of main that the merged page still states by the
+// same words, also under another number or a renamed heading or criterion.
+func (g *gate) stated(r Ref) []statedItem {
+	p := g.now.page(r.Page)
+	if p == nil {
+		return nil
+	}
+	if key, problem := g.now.resolve(r); problem == "" {
+		return []statedItem{{key, itemUnder(p, key)}}
+	}
+	var hits []statedItem
+	add := func(kind string, it item) {
+		if strings.HasPrefix(it.text, r.Starts) {
+			hits = append(hits, statedItem{itemKey{kind, r.Page, it.line}, it.under})
+		}
+	}
+	switch {
+	case r.Criterion != "":
+		if p.scored() {
+			for _, it := range p.criteria {
+				add("criterion", it)
+			}
+		}
+	case r.Rule != "":
+		if p.scored() {
+			for _, it := range p.rules {
+				add("rule", it)
+			}
+		}
+	default:
+		for _, items := range p.statements {
+			for _, it := range items {
+				add("statement", it)
+			}
+		}
+	}
+	return hits
+}
+
+func itemUnder(p *page, key itemKey) string {
+	var items []item
+	switch key.kind {
+	case "criterion":
+		items = p.criteria
+	case "rule":
+		items = p.rules
+	default:
+		for _, statements := range p.statements {
+			items = append(items, statements...)
+		}
+	}
+	for _, it := range items {
+		if it.line == key.line {
+			return it.under
+		}
+	}
+	return ""
 }
 
 // provenElsewhere reports whether another requirement proves the item.

@@ -133,6 +133,9 @@ func (g *GateReport) findingLines() string {
 const secondRule = `
   {"id": "keeps-more", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "2", "starts": "A note keeps", "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]},`
 
+const originalRuleMissing = `
+  {"id": "opens-original", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "A note opens", "missing": "No check."},`
+
 func TestGate(t *testing.T) {
 	const notes = "docs/scoreboard/features/notebook.json: notebook.notes"
 	const store = "docs/scoreboard/features/platform.json: platform.store"
@@ -174,6 +177,14 @@ func TestGate(t *testing.T) {
 `, `"requirements": [` + secondRule + "\n"},
 			},
 			want: `25.4 ` + notes + `/opens-at-once: was proven on main and is not any more: No check. Name checks that cover the whole rule`,
+		},
+		"a proof id reused for another rule": {
+			edits: edits{
+				{notesRow, `"rule": "1", "starts": "A note opens"`, `"rule": "2", "starts": "A note keeps"`},
+				{notesRow, `"requirements": [
+`, `"requirements": [` + originalRuleMissing + "\n"},
+			},
+			want: `25.4 ` + notes + `/opens-at-once: was proven on main and its row now names another promise. Put the original promise back with the checks that prove it`,
 		},
 		"a proof that left the rows": {
 			edits: edits{
@@ -303,6 +314,70 @@ func TestGate(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGateRenamedProofItems(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a renamed criterion", func(t *testing.T) {
+		base := gateFiles(t)
+		edit(t, base, notesRow, `"missing": "No check measures it."`, `"checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]`)
+		r := pullRequest(t, base, func(files map[string]string) {
+			edit(t, files, specPage, `| Speed |`, `| Quick |`)
+			edit(t, files, notesRow, `{"id": "opens-in-time", "page": "docs/spec/notes.md", "criterion": "Speed", "starts": "A note opens within",
+       "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]}`,
+				`{"id": "opens-quickly", "page": "docs/spec/notes.md", "criterion": "Quick", "starts": "A note opens within", "missing": "No check measures it."}`)
+		})
+		want := `25.4 docs/scoreboard/features/notebook.json: notebook.notes/opens-in-time: was proven on main and left the rows, but docs/spec/notes.md still states criterion "Speed". Put it back with the checks that prove it`
+		if got := r.gate("").findingLines(); got != want {
+			t.Errorf("findings:\n%s\nwant:\n%s", got, want)
+		}
+	})
+
+	t.Run("a renamed contract heading", func(t *testing.T) {
+		r := pullRequest(t, gateFiles(t), func(files map[string]string) {
+			edit(t, files, contract, `## Files`, `## Stored files`)
+			edit(t, files, unscored, `"under": "Files"`, `"under": "Stored files"`)
+			edit(t, files, storeRow, `{"id": "keeps-files", "page": "docs/contract.md", "under": "Files", "starts": "A flat keeps",
+       "checks": [{"node": "internal/notes/web/testdata/app.test.mjs", "tests": ["opens a note"], "via": {"go": "./internal/notes", "test": "TestWeb"}}]}`,
+				`{"id": "keeps-files-renamed", "page": "docs/contract.md", "under": "Stored files", "starts": "A flat keeps", "missing": "No check."}`)
+		})
+		want := `25.4 docs/scoreboard/features/platform.json: platform.store/keeps-files: was proven on main and left the rows, but docs/contract.md still states the statement "A flat keeps" under "Files". Put it back with the checks that prove it`
+		if got := r.gate("").findingLines(); got != want {
+			t.Errorf("findings:\n%s\nwant:\n%s", got, want)
+		}
+	})
+
+	t.Run("a renamed unscored contract heading", func(t *testing.T) {
+		base := gateFiles(t)
+		edit(t, base, storeRow, `"checks": [{"node": "internal/notes/web/testdata/app.test.mjs", "tests": ["opens a note"], "via": {"go": "./internal/notes", "test": "TestWeb"}}]`, `"missing": "No check."`)
+		r := pullRequest(t, base, func(files map[string]string) {
+			edit(t, files, contract, `## Files`, `## Stored files`)
+			edit(t, files, unscored, `{"page": "docs/contract.md", "under": "Files", "starts": "Names are lower", "reason": "A naming convention, not a feature."}`, `{"page": "docs/contract.md", "under": "Stored files", "reason": "A contract statement, not a feature."}`)
+			edit(t, files, storeRow, `,
+      {"id": "keeps-files", "page": "docs/contract.md", "under": "Files", "starts": "A flat keeps",
+       "missing": "No check."}`, ``)
+		})
+		if got := r.gate("").findingLines(); got != "" {
+			t.Errorf("findings:\n%s", got)
+		}
+	})
+
+	t.Run("a duplicated contract statement", func(t *testing.T) {
+		r := pullRequest(t, gateFiles(t), func(files map[string]string) {
+			edit(t, files, contract, `## Files`, `## Stored files`)
+			edit(t, files, contract, `- Names are lower case.`, "- Names are lower case.\n\n## More files\n\nA flat keeps its files.")
+			edit(t, files, unscored, `"under": "Files"`, `"under": "Stored files"`)
+			edit(t, files, storeRow, `{"id": "keeps-files", "page": "docs/contract.md", "under": "Files", "starts": "A flat keeps",
+       "checks": [{"node": "internal/notes/web/testdata/app.test.mjs", "tests": ["opens a note"], "via": {"go": "./internal/notes", "test": "TestWeb"}}]}`,
+				`{"id": "keeps-files-renamed", "page": "docs/contract.md", "under": "Stored files", "starts": "A flat keeps", "missing": "No check."},
+      {"id": "keeps-more-files", "page": "docs/contract.md", "under": "More files", "starts": "A flat keeps", "missing": "No check."}`)
+		})
+		want := `25.4 docs/scoreboard/features/platform.json: platform.store/keeps-files: was proven on main and left the rows, but docs/contract.md still states the statement "A flat keeps" under "Files". Put it back with the checks that prove it`
+		if got := r.gate("").findingLines(); got != want {
+			t.Errorf("findings:\n%s\nwant:\n%s", got, want)
+		}
+	})
 }
 
 func TestChangedFeatures(t *testing.T) {
