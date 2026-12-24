@@ -58,7 +58,7 @@ func Gate(root, main, head, accepted string) (*GateReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	g := &gate{main: rows, before: &inspector{tree: mainTree, pages: map[string]*page{}}, now: now, unread: map[string]bool{}, taken: map[string]bool{}}
+	g := &gate{main: rows, before: &inspector{tree: mainTree, pages: map[string]*page{}}, now: now, unread: map[string]bool{}, taken: map[*Requirement]bool{}}
 	for _, f := range unreadable {
 		if err := g.unreadable(f); err != nil {
 			return nil, err
@@ -100,10 +100,9 @@ type gate struct {
 	before   *inspector  // the pages of main, and nothing else of it
 	now      *inspector
 	impact   *Impact
-	unread   map[string]bool // files of main that cannot be read
-	texts    map[string]bool // what the items of main say, for stoodOnMain
-	taken    map[string]bool // requirements that stand in for a lost proof
-	reworded []string        // lines about proven items with new words
+	unread   map[string]bool       // files of main that cannot be read
+	taken    map[*Requirement]bool // requirements that came from another feature
+	reworded []string              // lines about proven items with new words
 	findings []Finding
 }
 
@@ -138,7 +137,7 @@ func (g *gate) compare() {
 			f = &Feature{ID: old.ID, table: old.table}
 		}
 		for i := range old.Requirements {
-			g.proof(old, f, &old.Requirements[i])
+			g.proof(old, &old.Requirements[i])
 		}
 		for i := range old.Speed {
 			g.worse(old, f, &old.Speed[i])
@@ -167,8 +166,9 @@ func (g *gate) compare() {
 	}
 }
 
-// proof checks that a requirement of main is not lost (25.4).
-func (g *gate) proof(old, f *Feature, r *Requirement) {
+// proof checks that a requirement of main is not lost (25.4). It keeps its id
+// for good, so the one with its id has to go on with the same item.
+func (g *gate) proof(old *Feature, r *Requirement) {
 	was, err := json.Marshal(r)
 	if err != nil {
 		panic(err) // a requirement was read from JSON
@@ -176,44 +176,61 @@ func (g *gate) proof(old, f *Feature, r *Requirement) {
 	lost := func(format string, args ...any) {
 		g.find(ruleProof, old, r.ID, fmt.Sprintf(format, args...), string(was))
 	}
-	var now *Requirement
-	left := "left the rows"
-	if i := slices.IndexFunc(f.Requirements, func(n Requirement) bool { return n.ID == r.ID }); i >= 0 {
-		now, left = &f.Requirements[i], "names another item now"
-	}
-	if now != nil && r.proven() && !now.proven() {
-		why := now.Missing
-		if now.NotBuilt != "" {
-			why = `it is "not_built" now`
-		}
-		lost("was proven on main and is not any more: %s Name checks that cover the whole rule", sentence(why))
-		return
-	}
-
 	said := g.before.says(r.Ref)
 	places := g.stated(r.Ref, said)
 	if !r.proven() {
 		if len(places) > 0 && !slices.ContainsFunc(places, func(p askedItem) bool {
 			return len(g.now.rows[p.key]) > 0 || g.now.excused.cover(p.key, p.ref.Under)
 		}) {
-			lost("%s and is not on the unscored list, but %s still states %s", left, places[0].ref.Page, places[0].ref.item())
+			lost("is in no row and not on the unscored list any more, but %s still states %s", places[0].ref.Page, places[0].ref.item())
 		}
 		return
 	}
-	switch i := g.proved(places, old, r); {
-	case i >= 0:
-		if places[i].text != said {
-			g.newWords(old, r, places[i].ref)
+	n := g.goesOn(old, r, said)
+	left, key, problem := "left the rows", itemKey{}, ""
+	if n != nil {
+		if !n.proven() {
+			why := n.Missing
+			if n.NotBuilt != "" {
+				why = `it is "not_built" now`
+			}
+			lost("was proven on main and is not any more: %s Name checks that cover the whole rule", sentence(why))
+			return
 		}
-	case len(places) > 0:
-		lost("was proven on main and %s, but %s still states %s. Put it back with the checks that prove it", left, places[0].ref.Page, places[0].ref.item())
-	case now != nil && !g.stoodOnMain(now.Ref, said):
-		if g.now.says(now.Ref) != said {
-			g.newWords(old, r, now.Ref)
-		}
-	default:
-		lost("was proven on main and %s, and no page says %q any more. If the item has new words, keep the id, with checks that prove them. If it was dropped, a maintainer has to accept that", left, firstWords(said))
+		left = "names another item now"
+		key, problem = g.now.resolve(n.Ref)
 	}
+	switch i := slices.IndexFunc(places, func(p askedItem) bool { return p.key == key }); {
+	case i >= 0 && (places[i].text == said || said == ""):
+		// It names the same item. Without a text, main did not hold the item.
+	case i < 0 && len(places) > 0:
+		lost("was proven on main and %s, but %s still states %s. Put it back under its id, with the checks that prove it", left, places[0].ref.Page, places[0].ref.item())
+	case problem != "":
+		// The row names nothing, which is a finding of 25.1.
+	case n != nil && g.now.says(n.Ref) == said:
+		// The same words stood on another page or under another number already.
+	case n != nil && !g.another(n.Ref, r.Ref):
+		g.newWords(old, r, n.Ref)
+	default:
+		lost("was proven on main and %s, and its item, %q, is gone. If the item has new words, keep the id, with checks that prove them. If it was dropped, a maintainer has to accept that", left, firstWords(said))
+	}
+}
+
+// goesOn finds the requirement with the id of r, which is one of the feature
+// old. It may have moved to a feature that did not have the id on main, with
+// the words of its item unchanged.
+func (g *gate) goesOn(old *Feature, r *Requirement, said string) *Requirement {
+	if n := g.now.features[old.ID].requirement(r.ID); n != nil {
+		return n
+	}
+	for _, f := range g.now.board.Features {
+		n := f.requirement(r.ID)
+		if n != nil && !g.taken[n] && g.main.feature(f.ID).requirement(r.ID) == nil && g.now.says(n.Ref) == said {
+			g.taken[n] = true
+			return n
+		}
+	}
+	return nil
 }
 
 // newWords notes a proven item that does not say the same as on main.
@@ -221,18 +238,17 @@ func (g *gate) newWords(f *Feature, r *Requirement, now Ref) {
 	g.reworded = append(g.reworded, fmt.Sprintf("- `%s/%s`: %s\n", f.ID, r.ID, escape(now.quoted())))
 }
 
-// stated finds an item of main on the merged pages. The same words on its page
-// come first, under any number, name or heading. Next comes its old place,
-// where an item with the same first words may go on in another way. Last come
-// the same words on a page that did not say them on main, also when that page
-// is not scored.
+// stated finds an item of main on the merged pages: at its place with the same
+// words, or where its words moved to on the page, or at its place with the same
+// first words, or where its words moved to on another page. That page may be
+// one that is not scored.
 func (g *gate) stated(r Ref, said string) []askedItem {
 	key, problem := g.now.resolve(r)
 	there := askedItem{key, r, g.now.says(r)}
 	if problem == "" && there.text == said {
 		return []askedItem{there}
 	}
-	if found := g.now.saying(r.Page, r, said); len(found) > 0 {
+	if found := g.moved(r.Page, r, said); len(found) > 0 {
 		return found
 	}
 	if problem == "" {
@@ -240,11 +256,53 @@ func (g *gate) stated(r Ref, said string) []askedItem {
 	}
 	var out []askedItem
 	for _, name := range g.now.tree.match("**.md") {
-		if len(g.before.saying(name, r, said)) == 0 {
-			out = append(out, g.now.saying(name, r, said)...)
-		}
+		out = append(out, g.moved(name, r, said)...)
 	}
 	return out
+}
+
+// moved finds the items of a merged page that say what the item r of main
+// said. An item that said the same on main already, at the same place, is
+// another one.
+func (g *gate) moved(name string, r Ref, said string) []askedItem {
+	others := map[Ref]bool{}
+	if said != "" {
+		for _, it := range g.before.saying(name, r, said) {
+			others[it.ref.place()] = it.ref.place() != r.place()
+		}
+	}
+	return slices.DeleteFunc(g.now.saying(name, r, said), func(it askedItem) bool { return others[it.ref.place()] })
+}
+
+// another reports whether the item that now names stood on main already, as
+// another one than r names there. That is so when main said its words, when a
+// requirement goes on with it that named another item there, and when it has
+// the place of an item of main that went on nowhere else.
+func (g *gate) another(now, r Ref) bool {
+	for _, name := range g.before.tree.match("**.md") {
+		if len(g.before.saying(name, now, g.now.says(now))) > 0 {
+			return true
+		}
+	}
+	key, _ := g.now.resolve(now)
+	own, _ := g.before.resolve(r)
+	there, _ := g.before.resolve(now)
+	stays := there != own && there != itemKey{} && len(g.now.saying(now.Page, now, g.before.text(there, now))) == 0
+	for _, f := range g.main.Features {
+		for _, m := range f.Requirements {
+			n := g.now.features[f.ID].requirement(m.ID)
+			was, _ := g.before.resolve(m.Ref)
+			if n == nil || was == own {
+				continue
+			}
+			is, _ := g.now.resolve(n.Ref)
+			if is == key {
+				return true
+			}
+			stays = stays && was != there
+		}
+	}
+	return stays
 }
 
 // says is the text of the item that a reference names, or "" when it names
@@ -254,7 +312,12 @@ func (c *inspector) says(r Ref) string {
 	if problem != "" {
 		return ""
 	}
-	_, items := c.page(r.Page).like(r)
+	return c.text(key, r)
+}
+
+// text is what the item with the key says, which is of the kind that r names.
+func (c *inspector) text(key itemKey, r Ref) string {
+	_, items := c.page(key.page).like(r)
 	return items[slices.IndexFunc(items, func(it item) bool { return it.line == key.line })].text
 }
 
@@ -288,60 +351,6 @@ func (p *page) like(r Ref) (kind string, items []item) {
 		items = append(items, p.statements[under]...)
 	}
 	return "statement", items
-}
-
-// proved finds the first place that r, a requirement of the feature old, still
-// proves, or else one that another requirement proves in its place. It is -1
-// when there is none. A requirement that was proven on main already takes no
-// other's place: it covered its own part of the item there, or another item.
-// Any other one takes the place of one lost proof only, because each feature
-// proved its own part.
-func (g *gate) proved(places []askedItem, old *Feature, r *Requirement) int {
-	at, name := -1, ""
-	for i, p := range places {
-		for _, id := range g.now.rows[p.key] {
-			for _, n := range g.now.features[id].Requirements {
-				if k, _ := g.now.resolve(n.Ref); k != p.key || !n.proven() {
-					continue
-				}
-				if id == old.ID && n.ID == r.ID {
-					return i
-				}
-				if other := id + "/" + n.ID; at < 0 && !g.provenOnMain(id, n.ID) && !g.taken[other] {
-					at, name = i, other
-				}
-			}
-		}
-	}
-	if at >= 0 {
-		g.taken[name] = true
-	}
-	return at
-}
-
-func (g *gate) provenOnMain(feature, id string) bool {
-	f := g.main.feature(feature)
-	return f != nil && slices.ContainsFunc(f.Requirements, func(r Requirement) bool { return r.ID == id && r.proven() })
-}
-
-// stoodOnMain reports whether a page of main that has rows already said what
-// r names in the merge, as another item than the one that said the text.
-func (g *gate) stoodOnMain(r Ref, said string) bool {
-	if g.texts == nil {
-		g.texts = map[string]bool{}
-		for _, f := range g.main.Features {
-			for _, old := range f.Requirements {
-				if p := g.before.page(old.Page); p != nil {
-					_, items := p.like(old.Ref)
-					for _, it := range items {
-						g.texts[it.text] = true
-					}
-				}
-			}
-		}
-	}
-	text := g.now.says(r)
-	return text != said && g.texts[text]
 }
 
 // worse checks an action of main against rule 19 (25.6).

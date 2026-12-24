@@ -54,6 +54,20 @@ type Feature struct {
 	table string // the file of rows that holds it
 }
 
+// requirement finds a requirement by its id. A feature that does not exist
+// has none.
+func (f *Feature) requirement(id string) *Requirement {
+	if f == nil {
+		return nil
+	}
+	for i := range f.Requirements {
+		if f.Requirements[i].ID == id {
+			return &f.Requirements[i]
+		}
+	}
+	return nil
+}
+
 func (f *Feature) file() string { return featuresDir + f.table + ".json" }
 
 // Ref names a rule, a success criterion or a statement of a page.
@@ -63,6 +77,12 @@ type Ref struct {
 	Rule      string `json:"rule"`
 	Criterion string `json:"criterion"`
 	Starts    string `json:"starts"`
+}
+
+// place is where a reference looks, whatever stands there.
+func (r Ref) place() Ref {
+	r.Starts = ""
+	return r
 }
 
 func (r Ref) String() string { return r.item() + " of " + r.Page }

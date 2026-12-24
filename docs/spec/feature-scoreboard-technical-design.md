@@ -76,21 +76,27 @@ The texts in this example are invented.
   the score; its value has to occur in the page's "Current state" and be at
   least four words long, so that it says something about the requirement.
 - A requirement keeps its `id` for good. The gate compares ids and items, not
-  counts, so a new proof cannot hide a lost one (25.4). For each proven
-  requirement of `main` it looks for the item on the merged pages: first for the
-  same words on its page, then for its old place with the same first words, then
-  for the same words on a page that did not have them. The words are the text
-  that `starts` is compared with, to the end of its first paragraph. The item it
-  finds has to be proven, by the same requirement or by one that was not proven
-  on `main`. When it finds none, the requirement with the same id has to be
-  proven and has to name an item that `main` did not have. Everything else is a
-  finding, because only a reader can tell a rule that was dropped from one that
-  was rewritten. The report lists each proven requirement whose words changed.
+  counts, so a new proof cannot hide a lost one (25.4). A proven requirement of
+  `main` has to be there in the merge under its id, proven, and has to name the
+  same item. It may move to a feature that did not have the id, when the words
+  of the item stay the same. A new id for a proven requirement is a finding;
+  putting the old one back clears it.
+- The gate looks for the item on the merged pages: at its place (page, heading
+  and number) with the same words, then where those words moved to on the page,
+  then at its place with the same first words, then where the words moved to on
+  another page. The words are the text that `starts` is compared with, to the
+  end of its first paragraph. When the requirement names an item with other
+  words, the old item was dropped or rewritten. It counts as rewritten when
+  `main` did not have the named item as another one: `main` did not say its
+  words, no requirement that named another item goes on with it, and it does not
+  have the place of another item that went on nowhere else. The report lists
+  each proven requirement whose words changed. A dropped rule whose id and
+  checks go to a new rule looks the same as a rewritten one, so the reviewer
+  compares those lines. Making one rule out of two proven ones drops one of
+  them, so it needs an acceptance.
 - The same rule may be a requirement of several features. Each row then names
   the checks for its own part, so the proof of one does not replace that of
-  another, and one new proof replaces one lost proof only. The gate tells them
-  apart by their ids. It cannot see that a requirement which was proven on
-  `main` got a new id, so that one counts as new.
+  another.
 - A row without `speed` has `no_speed` with the reason, and `scored_by` with the
   features that measure its speed, if there are any (rule 27). An action without
   `scenario` has `not_measured` with the reason.

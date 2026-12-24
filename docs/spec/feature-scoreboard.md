@@ -181,15 +181,13 @@ host.
        that does not exist;
     2. the generated tables or the map do not match the rows and results;
     3. a check named by any row failed, was skipped or did not run;
-    4. a requirement that was proven on `main` is not proven any more; or it
-       left the rows or names another item, and no other requirement proves its
-       item in its place. Only one that is new or was not proven on `main` can
-       do that, and only for one lost requirement. When the item has new words,
-       its requirement keeps the id and needs checks that prove them. Dropping a
-       proven item needs an acceptance (rule 31). A requirement that was never
-       proven may move to the unscored list, but may not leave both while a page
-       still states its item. Rows on `main` that cannot be read fall under this
-       rule, too;
+    4. a requirement that was proven on `main` is not proven any more, left the
+       rows or names another item. It keeps its id for good, also when its item
+       moves or gets new words, or when it moves to another feature. New words
+       need checks that prove them. Dropping a proven item needs an acceptance
+       (rule 31). A requirement that was never proven may move to the unscored
+       list, but may not leave both while a page still states its item. Rows on
+       `main` that cannot be read fall under this rule, too;
     5. a measured action of a changed feature has a scenario but no speed
        comparison that belongs to the pull request's present content. An action
        that its row marks "not measured", on `main` and in the merge, needs
