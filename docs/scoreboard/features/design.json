@@ -823,14 +823,9 @@
       ],
       "links": [
         {
-          "to": "platform.approvals",
-          "kind": "calls",
-          "file": "internal/core/service.go"
-        },
-        {
           "to": "platform.lifecycle",
           "kind": "calls",
-          "file": "internal/core/service.go"
+          "file": "internal/core/design.go"
         },
         {
           "to": "platform.console",

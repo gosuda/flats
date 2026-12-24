@@ -445,12 +445,7 @@
         {
           "to": "platform.lifecycle",
           "kind": "calls",
-          "file": "internal/api/api.go"
-        },
-        {
-          "to": "platform.mcp",
-          "kind": "calls",
-          "file": "internal/mcpx/tools.go"
+          "file": "internal/cli/pack.go"
         },
         {
           "to": "platform.cli",
@@ -704,14 +699,9 @@
       ],
       "links": [
         {
-          "to": "platform.mcp",
-          "kind": "calls",
-          "file": "internal/mcpx/tools.go"
-        },
-        {
           "to": "site.upload",
           "kind": "calls",
-          "file": "internal/mcpx/tools.go"
+          "file": "internal/bundle/lint.go"
         }
       ]
     },
@@ -967,17 +957,12 @@
         {
           "to": "platform.mcp",
           "kind": "calls",
-          "file": "internal/mcpx/tools.go"
+          "file": "internal/mcpx/page.go"
         },
         {
           "to": "site.static",
           "kind": "calls",
           "file": "internal/core/service.go"
-        },
-        {
-          "to": "platform.approvals",
-          "kind": "calls",
-          "file": "internal/core/lifecycle.go"
         },
         {
           "to": "platform.console",
@@ -1028,11 +1013,6 @@
           "to": "site.save-warnings",
           "kind": "calls",
           "file": "internal/bundle/pagelint.go"
-        },
-        {
-          "to": "platform.mcp",
-          "kind": "calls",
-          "file": "internal/mcpx/tools.go"
         }
       ]
     },
@@ -1241,19 +1221,9 @@
           "file": "internal/core/service.go"
         },
         {
-          "to": "platform.approvals",
-          "kind": "calls",
-          "file": "internal/core/lifecycle.go"
-        },
-        {
           "to": "site.runtime-engine",
           "kind": "calls",
           "file": "internal/runtime/js.go"
-        },
-        {
-          "to": "docs.idle-sleep",
-          "kind": "calls",
-          "file": "internal/runtime/docs_lifecycle.go"
         },
         {
           "to": "platform.sign-in",
@@ -1264,6 +1234,21 @@
           "to": "platform.config",
           "kind": "calls",
           "file": "internal/app/serve.go"
+        },
+        {
+          "to": "site.runtime-fetch",
+          "kind": "calls",
+          "file": "internal/runtime/worker.go"
+        },
+        {
+          "to": "platform.websocket",
+          "kind": "calls",
+          "file": "internal/runtime/ws.go"
+        },
+        {
+          "to": "site.runtime-usage",
+          "kind": "calls",
+          "file": "internal/runtime/worker.go"
         }
       ]
     },
@@ -1628,7 +1613,7 @@
         {
           "to": "site.runtime",
           "kind": "calls",
-          "file": "internal/runtime/js.go"
+          "file": "internal/runtime/host.go"
         },
         {
           "to": "platform.lifecycle",
@@ -1645,7 +1630,11 @@
         "internal/egress/client.go",
         "internal/core/network.go",
         "internal/runtime/prelude.js",
-        "internal/runtime/host.go"
+        "internal/runtime/host.go",
+        "internal/store/network.go",
+        "internal/api/network.go",
+        "internal/mcpx/network.go",
+        "internal/cli/network.go"
       ],
       "requirements": [
         {
@@ -2035,18 +2024,7 @@
           "not_measured": "The scenarios of this area are not written yet."
         }
       ],
-      "links": [
-        {
-          "to": "site.runtime",
-          "kind": "calls",
-          "file": "internal/runtime/worker.go"
-        },
-        {
-          "to": "platform.cli",
-          "kind": "calls",
-          "file": "internal/cli/network.go"
-        }
-      ]
+      "links": []
     },
     {
       "id": "site.runtime-injected-secrets",
@@ -2361,6 +2339,12 @@
               "tests": [
                 "TestSecretSetInjected"
               ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestInjectedSecretCapture"
+              ]
             }
           ]
         },
@@ -2581,7 +2565,8 @@
                 "TestStoredBindingsThatRefuseTheActivation"
               ]
             }
-          ]
+          ],
+          "missing": "No check that the refusal tells to set the secret again after removing it; only the `flats secret rm` command is asserted."
         },
         {
           "id": "worker-gets-list-apart",
@@ -2887,7 +2872,7 @@
         {
           "to": "site.runtime-fetch",
           "kind": "calls",
-          "file": "internal/runtime/worker.go"
+          "file": "internal/egress/inject.go"
         }
       ]
     },
@@ -3156,6 +3141,11 @@
           "to": "docs.guest-limits",
           "kind": "shares-protocol",
           "file": "internal/runtime/ws.go"
+        },
+        {
+          "to": "site.runtime",
+          "kind": "calls",
+          "file": "internal/runtime/ws.go"
         }
       ]
     },
@@ -3200,7 +3190,7 @@
         {
           "to": "site.runtime",
           "kind": "calls",
-          "file": "internal/runtime/worker.go"
+          "file": "internal/runtime/wasi.go"
         }
       ]
     },
@@ -3863,11 +3853,6 @@
       ],
       "links": [
         {
-          "to": "site.runtime",
-          "kind": "calls",
-          "file": "internal/runtime/js.go"
-        },
-        {
           "to": "site.runtime-wasi",
           "kind": "calls",
           "file": "internal/qjs/shell.go"
@@ -3920,6 +3905,11 @@
           "to": "docs.idle-sleep",
           "kind": "calls",
           "file": "internal/runtime/docs_lifecycle.go"
+        },
+        {
+          "to": "site.runtime",
+          "kind": "calls",
+          "file": "internal/runtime/ws.go"
         }
       ]
     },

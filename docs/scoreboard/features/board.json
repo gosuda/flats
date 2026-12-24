@@ -196,7 +196,7 @@
         {
           "to": "board.live-updates",
           "kind": "calls",
-          "file": "internal/board/board.go"
+          "file": "internal/board/web/app.js"
         }
       ]
     },
@@ -260,7 +260,7 @@
               "go": "./internal/board/engine",
               "tests": [
                 "TestSemanticOps",
-                "TestAgentCalls/locked targets need an earlier unlock",
+                "TestAgentCalls/locked_targets_need_an_earlier_unlock",
                 "TestUndoRedo"
               ]
             },
@@ -469,7 +469,7 @@
         {
           "to": "board.limits-quota",
           "kind": "calls",
-          "file": "internal/board/image.go"
+          "file": "internal/board/engine/apply.go"
         }
       ]
     },
@@ -581,7 +581,8 @@
                 "TestReferenceModel"
               ]
             }
-          ]
+          ],
+          "missing": "No check that a connector end, a style other than color, stacking order, frame membership or image alt text is kept or overwritten as one whole value when edits of it meet."
         },
         {
           "id": "different-groups-all-apply",
@@ -595,7 +596,7 @@
               "tests": [
                 "TestReferenceModel",
                 "TestScreensServerAndReference",
-                "TestCounterexamples/two people moving a frame at once"
+                "TestCounterexamples/two_people_moving_a_frame_at_once"
               ]
             }
           ]
@@ -641,8 +642,8 @@
             {
               "go": "./internal/board/engine",
               "tests": [
-                "TestCounterexamples/a late operation on an element revived after deletion",
-                "TestCounterexamples/edits to elements that stayed alive after a rollback"
+                "TestCounterexamples/a_late_operation_on_an_element_revived_after_deletion",
+                "TestCounterexamples/edits_to_elements_that_stayed_alive_after_a_rollback"
               ]
             },
             {
@@ -917,7 +918,8 @@
                 "test": "TestWebClient"
               }
             }
-          ]
+          ],
+          "missing": "No check reconnects a person to the board server after another person edited meanwhile and reads that change from the catch-up deltas."
         },
         {
           "id": "export-unsendable-edits",
@@ -963,6 +965,12 @@
               "go": "./internal/board",
               "tests": [
                 "TestReconnectResendsWithoutDuplicates"
+              ]
+            },
+            {
+              "go": "./internal/board/engine",
+              "tests": [
+                "TestCounterexamples/both_resent_after_a_reconnect"
               ]
             }
           ]
@@ -1012,7 +1020,7 @@
               "tests": [
                 "TestUndoRedo",
                 "TestCounterexamples",
-                "TestReviewRound2Counterexamples/undo cleanup does not pass a stale membership guard",
+                "TestReviewRound2Counterexamples/undo_cleanup_does_not_pass_a_stale_membership_guard",
                 "TestRollbackDetails",
                 "TestRandomUndoRedo",
                 "TestRandomUndoTwoEditors"
@@ -1291,7 +1299,7 @@
             {
               "go": "./internal/board/engine",
               "tests": [
-                "TestCounterexamples/edits to elements that stayed alive after a rollback",
+                "TestCounterexamples/edits_to_elements_that_stayed_alive_after_a_rollback",
                 "TestRollbackDetails",
                 "TestAuthorshipOnlyRollback"
               ]
@@ -1383,6 +1391,12 @@
               "tests": [
                 "TestOutboxImportAndBoundaries",
                 "TestRollbackIntoOverQuotaThenEditsRefused"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestBoardImportFailures"
               ]
             }
           ]
@@ -1515,11 +1529,6 @@
           "to": "platform.store",
           "kind": "shares-store",
           "file": "internal/store/board.go"
-        },
-        {
-          "to": "platform.mcp",
-          "kind": "calls",
-          "file": "internal/mcpx/design.go"
         }
       ]
     },
@@ -1624,7 +1633,8 @@
                 "TestPublicPastOnlyAndHeldAssets"
               ]
             }
-          ]
+          ],
+          "missing": "No check that a view-only visitor never receives the viewer list or a Private editor's sent selection."
         },
         {
           "id": "withdrawal-closes-connections",
@@ -1688,7 +1698,8 @@
                 "test": "TestWebClient"
               }
             }
-          ]
+          ],
+          "missing": "No check pins the one-minute hold: the test shortens it and only finds a just-closed number still held, so a hold of a few seconds would pass."
         }
       ],
       "speed": [
@@ -1722,11 +1733,6 @@
           "to": "platform.visibility",
           "kind": "shares-protocol",
           "file": "internal/board/board.go"
-        },
-        {
-          "to": "platform.approvals",
-          "kind": "calls",
-          "file": "internal/core/lifecycle.go"
         },
         {
           "to": "platform.websocket",
@@ -1861,7 +1867,8 @@
                 "TestKillSwitchEpoch"
               ]
             }
-          ]
+          ],
+          "missing": "No check that the stored level is already view when the running board is told, so applying it to the board before it is durable would pass."
         },
         {
           "id": "pinned-safe-point",
@@ -1885,7 +1892,8 @@
                 "TestSafePoint"
               ]
             }
-          ]
+          ],
+          "missing": "No check that re-enabling re-pins an unchanged safe point that was unpinned after Stop, or that the safe point can be unpinned once the flat is Private."
         },
         {
           "id": "required-quotas-for-editing",
@@ -2060,7 +2068,8 @@
                 "TestGuestSeesMemberWithoutNick"
               ]
             }
-          ]
+          ],
+          "missing": "No check that a guest-made element's creator key reaches other guests only as the kind guest (a leaked \"guest:\" key would pass), or that guests receive a member's selection with the cursor."
         },
         {
           "id": "server-issued-guest-keys",
@@ -2092,7 +2101,8 @@
                 "TestGuestRevive"
               ]
             }
-          ]
+          ],
+          "missing": "No check that a guest cannot bring back an element another guest deleted; only a member's deletion is tried."
         },
         {
           "id": "guest-editing-actions",
@@ -2127,7 +2137,8 @@
                 "TestGuestIdentityEveryFrame"
               ]
             }
-          ]
+          ],
+          "missing": "No check tries to open or roll back a revision on the Public route while the level is edit, when guests exist; both are refused in tests only without guest editing."
         },
         {
           "id": "no-new-guest-images",
@@ -2158,7 +2169,8 @@
                 "TestPublicLevelDecidesGuests",
                 "TestKillSwitchEpoch",
                 "TestGuestBoundary",
-                "TestOriginMismatchOnEveryRoute"
+                "TestOriginMismatchOnEveryRoute",
+                "TestPublicProjectionAndRefusals"
               ]
             },
             {
@@ -2262,7 +2274,18 @@
             {
               "node": "internal/board/web/testdata/app.test.mjs",
               "tests": [
-                "arriving at an editable board opens the popup; a remembered name only fills it"
+                "arriving at an editable board opens the popup; a remembered name only fills it",
+                "View only keeps the tab a viewer until the level becomes edit again"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/board/web/testdata/guest.test.mjs",
+              "tests": [
+                "the popup decisions: arrival, View only, a newer access_epoch, a reconnect with the same epoch"
               ],
               "via": {
                 "go": "./internal/board",
@@ -2359,11 +2382,6 @@
       ],
       "links": [
         {
-          "to": "platform.approvals",
-          "kind": "calls",
-          "file": "internal/core/lifecycle.go"
-        },
-        {
           "to": "platform.visibility",
           "kind": "shares-protocol",
           "file": "internal/core/contenttype.go"
@@ -2382,6 +2400,11 @@
           "to": "board.history",
           "kind": "calls",
           "file": "internal/core/publicedit.go"
+        },
+        {
+          "to": "board.guest-limits",
+          "kind": "calls",
+          "file": "internal/board/publicaccess.go"
         }
       ]
     },
@@ -2410,7 +2433,8 @@
                 "TestGuestLimits"
               ]
             }
-          ]
+          ],
+          "missing": "No check sends the refused batch from a Private editor to show that the limits of a guest are the lower ones."
         },
         {
           "id": "board-connection-limits",
@@ -2588,7 +2612,7 @@
               "go": "./internal/board/engine",
               "tests": [
                 "TestLimits",
-                "TestAgentCalls/guards and atomicity"
+                "TestAgentCalls/guards_and_atomicity"
               ]
             }
           ],
@@ -2618,7 +2642,8 @@
                 "test": "TestWebClient"
               }
             }
-          ]
+          ],
+          "missing": "No check that an edit which fits on its own but not with the room its later revision needs is refused; each tried batch is already larger than the free space."
         },
         {
           "id": "agent-and-import-quota",
@@ -2701,11 +2726,6 @@
           "to": "platform.config",
           "kind": "calls",
           "file": "internal/core/board.go"
-        },
-        {
-          "to": "platform.config",
-          "kind": "calls",
-          "file": "internal/core/settings.go"
         }
       ]
     },
@@ -2734,7 +2754,8 @@
             {
               "go": "./internal/board/engine",
               "tests": [
-                "TestAgentCalls/guards and atomicity"
+                "TestAgentCalls/guards_and_atomicity",
+                "TestReferenceModel"
               ]
             },
             {
@@ -2825,7 +2846,8 @@
             {
               "go": "./internal/board/engine",
               "tests": [
-                "TestAgentCalls"
+                "TestAgentCalls",
+                "TestReferenceModel"
               ]
             },
             {
@@ -2846,9 +2868,9 @@
             {
               "go": "./internal/board/engine",
               "tests": [
-                "TestAgentCalls/refs, defaults, layout and membership",
-                "TestAgentCalls/guards and atomicity",
-                "TestAgentCalls/locked targets need an earlier unlock"
+                "TestAgentCalls/refs,_defaults,_layout_and_membership",
+                "TestAgentCalls/guards_and_atomicity",
+                "TestAgentCalls/locked_targets_need_an_earlier_unlock"
               ]
             }
           ]
@@ -2935,7 +2957,7 @@
         {
           "to": "platform.cli",
           "kind": "calls",
-          "file": "internal/cli/cli.go"
+          "file": "internal/cli/board.go"
         },
         {
           "to": "board.history",
@@ -2988,7 +3010,8 @@
                 "TestBoardCommands"
               ]
             }
-          ]
+          ],
+          "missing": "No check imports into a board with elements without choosing replace and finds its earlier elements still there."
         },
         {
           "id": "png-and-data-file",
@@ -3285,22 +3308,12 @@
         {
           "to": "platform.lifecycle",
           "kind": "calls",
-          "file": "internal/core/service.go"
-        },
-        {
-          "to": "platform.approvals",
-          "kind": "calls",
-          "file": "internal/core/lifecycle.go"
+          "file": "internal/core/board.go"
         },
         {
           "to": "platform.console",
           "kind": "shares-ui",
           "file": "internal/console/static/assets/js/list.js"
-        },
-        {
-          "to": "platform.metrics",
-          "kind": "calls",
-          "file": "internal/core/metrics.go"
         }
       ]
     }

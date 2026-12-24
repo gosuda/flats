@@ -160,7 +160,7 @@
               ]
             }
           ],
-          "missing": "No check sees View mode keep the socket writable, or a route stop, slug rename or preview close cut the open connections of a document."
+          "missing": "No check sees View mode keep the socket writable, or a route stop or preview close cut the open connections of a document."
         },
         {
           "id": "binary-fields-canonical-base64",
@@ -347,7 +347,8 @@
                 "TestCompactionAndActivationOverlap"
               ]
             }
-          ]
+          ],
+          "missing": "No check resends an id after another edit has surely committed later and asserts the ACK still carries the first, older seq."
         },
         {
           "id": "awareness-relay-and-removal",
@@ -1219,7 +1220,7 @@
         {
           "to": "site.runtime",
           "kind": "calls",
-          "file": "internal/core/service.go"
+          "file": "internal/core/document.go"
         },
         {
           "to": "platform.lifecycle",
@@ -2656,11 +2657,6 @@
       ],
       "links": [
         {
-          "to": "platform.visibility",
-          "kind": "calls",
-          "file": "internal/core/lifecycle.go"
-        },
-        {
           "to": "docs.collaboration",
           "kind": "shares-protocol",
           "file": "internal/apps/docs/_web/src/server.js"
@@ -3375,24 +3371,9 @@
       ],
       "links": [
         {
-          "to": "platform.approvals",
-          "kind": "calls",
-          "file": "internal/core/lifecycle.go"
-        },
-        {
-          "to": "platform.visibility",
-          "kind": "calls",
-          "file": "internal/core/lifecycle.go"
-        },
-        {
           "to": "platform.console",
           "kind": "shares-ui",
           "file": "internal/console/testdata/ui_test.mjs"
-        },
-        {
-          "to": "platform.mcp",
-          "kind": "calls",
-          "file": "internal/mcpx/tools.go"
         },
         {
           "to": "platform.revisions",
@@ -3403,6 +3384,11 @@
           "to": "platform.config",
           "kind": "calls",
           "file": "internal/core/publicedit.go"
+        },
+        {
+          "to": "docs.guest-limits",
+          "kind": "calls",
+          "file": "internal/apps/docs/_web/src/server.js"
         }
       ]
     },
@@ -4085,7 +4071,7 @@
             {
               "go": "./internal/apps/docs",
               "tests": [
-                "TestHostPastedImageRefusals/in the way"
+                "TestHostPastedImageRefusals/in_the_way"
               ]
             }
           ],
@@ -4116,7 +4102,7 @@
             {
               "go": "./internal/apps/docs",
               "tests": [
-                "TestHostPastedImageRefusals/not an accepted image"
+                "TestHostPastedImageRefusals/not_an_accepted_image"
               ]
             }
           ],
@@ -4180,7 +4166,7 @@
             {
               "go": "./internal/apps/docs",
               "tests": [
-                "TestHostPastedImageRefusals/not from the page"
+                "TestHostPastedImageRefusals/not_from_the_page"
               ]
             }
           ]
@@ -4731,8 +4717,8 @@
             {
               "go": "./internal/core",
               "tests": [
-                "TestDocsIdlePreparationRevokesBeforeRecoveryAndBudget/capacity sync",
-                "TestDocsIdlePreparationRevokesBeforeRecoveryAndBudget/import backlog"
+                "TestDocsIdlePreparationRevokesBeforeRecoveryAndBudget/capacity_sync",
+                "TestDocsIdlePreparationRevokesBeforeRecoveryAndBudget/import_backlog"
               ]
             }
           ],
@@ -4882,7 +4868,7 @@
         {
           "to": "site.runtime-cold-start",
           "kind": "calls",
-          "file": "internal/runtime/manager.go"
+          "file": "internal/runtime/docs_lifecycle.go"
         },
         {
           "to": "docs.idle-sleep",
@@ -4934,7 +4920,7 @@
         {
           "to": "platform.config",
           "kind": "calls",
-          "file": "internal/core/settings.go"
+          "file": "internal/core/docsrev.go"
         },
         {
           "to": "platform.revisions",
@@ -5224,7 +5210,8 @@
                 "TestContentTypeManifest"
               ]
             }
-          ]
+          ],
+          "missing": "No check applies the UTF-8, size or count limits to a .markdown file; only .md files are tried."
         },
         {
           "id": "entry-document-default",

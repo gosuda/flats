@@ -23,7 +23,7 @@ not replace the criterion of a spec that names other conditions.
 | [Agents write designs](#agents-write-designs) | 0% (0 of 3) | not measured | | [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions), [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention) |
 | [Public read-only view and sandbox](#public-read-only-view-and-sandbox) | 0% (0 of 1) | not measured | | [Full-window view and prototype play](#full-window-view-and-prototype-play), [Private addresses: Local, Tailscale, NetBird, reverse proxy](shared-platform.md#private-addresses-local-tailscale-netbird-reverse-proxy), [Private, Public and public instance mode](shared-platform.md#private-public-and-public-instance-mode) |
 | [Export and print](#export-and-print) | 0% (0 of 2) | not measured | | [Tweaks](#tweaks) |
-| [Creating and managing a design](#creating-and-managing-a-design) | 0% (0 of 5) | not measured | | [Operator approvals](shared-platform.md#operator-approvals), [Host backup and verify](shared-platform.md#host-backup-and-verify), [Operator console](shared-platform.md#operator-console), [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) |
+| [Creating and managing a design](#creating-and-managing-a-design) | 0% (0 of 5) | not measured | | [Host backup and verify](shared-platform.md#host-backup-and-verify), [Operator console](shared-platform.md#operator-console), [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) |
 
 ### Canvas: view, pan and zoom
 
@@ -183,20 +183,20 @@ Not proven:
 | [Opening a board](#opening-a-board) | 0% (0 of 2) | not measured | | [Live updates](#live-updates) |
 | [Drawing and arranging elements](#drawing-and-arranging-elements) | 0% (0 of 9) | not measured | | [Keyboard and screen reader use](#keyboard-and-screen-reader-use), [Several people editing at once](#several-people-editing-at-once), [Disk quota and size limits](#disk-quota-and-size-limits) |
 | [Editing text in place](#editing-text-in-place) | 0% (0 of 2) | not measured | | [Several people editing at once](#several-people-editing-at-once) |
-| [Several people editing at once](#several-people-editing-at-once) | 85% (6 of 7) | no speed score | | [Drawing and arranging elements](#drawing-and-arranging-elements), [Live updates](#live-updates), [Save status and reconnection](#save-status-and-reconnection), [Editing text in place](#editing-text-in-place), [Personal undo and redo](#personal-undo-and-redo), [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) |
+| [Several people editing at once](#several-people-editing-at-once) | 71% (5 of 7) | no speed score | | [Drawing and arranging elements](#drawing-and-arranging-elements), [Live updates](#live-updates), [Save status and reconnection](#save-status-and-reconnection), [Editing text in place](#editing-text-in-place), [Personal undo and redo](#personal-undo-and-redo), [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) |
 | [Live updates](#live-updates) | 0% (0 of 4) | not measured | | [Several people editing at once](#several-people-editing-at-once), [Opening a board](#opening-a-board), [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) |
-| [Save status and reconnection](#save-status-and-reconnection) | 66% (4 of 6) | not measured | | [Several people editing at once](#several-people-editing-at-once), [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) |
+| [Save status and reconnection](#save-status-and-reconnection) | 50% (3 of 6) | not measured | | [Several people editing at once](#several-people-editing-at-once), [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) |
 | [Personal undo and redo](#personal-undo-and-redo) | 0% (0 of 1) | not measured | | [Several people editing at once](#several-people-editing-at-once), [Revisions, rollback and element recovery](#revisions-rollback-and-element-recovery) |
 | [Who is here](#who-is-here) | 0% (0 of 5) | not measured | | [Canvas: pan, zoom, find, theme](#canvas-pan-zoom-find-theme), [Private addresses: Local, Tailscale, NetBird, reverse proxy](shared-platform.md#private-addresses-local-tailscale-netbird-reverse-proxy), [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) |
 | [Send to agent](#send-to-agent) | 50% (1 of 2) | not measured | | [Agents read and write boards](#agents-read-and-write-boards), [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) |
 | [Revisions, rollback and element recovery](#revisions-rollback-and-element-recovery) | 36% (4 of 11) | not measured | | [Agents read and write boards](#agents-read-and-write-boards), [Crash safety and backup](#crash-safety-and-backup), [Anyone can edit (guests)](#anyone-can-edit-guests), [Personal undo and redo](#personal-undo-and-redo), [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions), [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention), [Host database and data directory](shared-platform.md#host-database-and-data-directory) |
 | [Crash safety and backup](#crash-safety-and-backup) | 0% (0 of 2) | no speed score | | [Revisions, rollback and element recovery](#revisions-rollback-and-element-recovery), [Host backup and verify](shared-platform.md#host-backup-and-verify), [Host database and data directory](shared-platform.md#host-database-and-data-directory) |
-| [Public board, view only](#public-board-view-only) | 75% (3 of 4) | not measured | | [Operator approvals](shared-platform.md#operator-approvals), [Private, Public and public instance mode](shared-platform.md#private-public-and-public-instance-mode), [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) |
-| [Anyone can edit (guests)](#anyone-can-edit-guests) | 35% (10 of 28) | not measured | | [Revisions, rollback and element recovery](#revisions-rollback-and-element-recovery), [Operator approvals](shared-platform.md#operator-approvals), [Operator console](shared-platform.md#operator-console), [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention), [Private, Public and public instance mode](shared-platform.md#private-public-and-public-instance-mode) |
-| [Limits on guests](#limits-on-guests) | 14% (1 of 7) | not measured | | [Disk quota and size limits](#disk-quota-and-size-limits), [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention), [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) |
-| [Disk quota and size limits](#disk-quota-and-size-limits) | 42% (3 of 7) | no speed score | | [Drawing and arranging elements](#drawing-and-arranging-elements), [Limits on guests](#limits-on-guests), [Host configuration and reload](shared-platform.md#host-configuration-and-reload) |
+| [Public board, view only](#public-board-view-only) | 25% (1 of 4) | not measured | | [Operator approvals](shared-platform.md#operator-approvals), [Private, Public and public instance mode](shared-platform.md#private-public-and-public-instance-mode), [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) |
+| [Anyone can edit (guests)](#anyone-can-edit-guests) | 17% (5 of 28) | not measured | | [Limits on guests](#limits-on-guests), [Revisions, rollback and element recovery](#revisions-rollback-and-element-recovery), [Operator approvals](shared-platform.md#operator-approvals), [Operator console](shared-platform.md#operator-console), [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention), [Private, Public and public instance mode](shared-platform.md#private-public-and-public-instance-mode) |
+| [Limits on guests](#limits-on-guests) | 0% (0 of 7) | not measured | | [Disk quota and size limits](#disk-quota-and-size-limits), [Anyone can edit (guests)](#anyone-can-edit-guests), [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention), [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) |
+| [Disk quota and size limits](#disk-quota-and-size-limits) | 28% (2 of 7) | no speed score | | [Drawing and arranging elements](#drawing-and-arranging-elements), [Limits on guests](#limits-on-guests), [Host configuration and reload](shared-platform.md#host-configuration-and-reload) |
 | [Agents read and write boards](#agents-read-and-write-boards) | 54% (6 of 11) | not measured | | [PNG export and data file](#png-export-and-data-file), [Revisions, rollback and element recovery](#revisions-rollback-and-element-recovery), [Send to agent](#send-to-agent), [Command line](shared-platform.md#command-line), [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) |
-| [PNG export and data file](#png-export-and-data-file) | 50% (3 of 6) | not measured | | [Agents read and write boards](#agents-read-and-write-boards), [Canvas: pan, zoom, find, theme](#canvas-pan-zoom-find-theme) |
+| [PNG export and data file](#png-export-and-data-file) | 33% (2 of 6) | not measured | | [Agents read and write boards](#agents-read-and-write-boards), [Canvas: pan, zoom, find, theme](#canvas-pan-zoom-find-theme) |
 | [Keyboard and screen reader use](#keyboard-and-screen-reader-use) | 0% (0 of 1) | not measured | | [Drawing and arranging elements](#drawing-and-arranging-elements) |
 | [Creating and managing a board](#creating-and-managing-a-board) | 0% (0 of 4) | not measured | | [Operator approvals](shared-platform.md#operator-approvals), [Operator console](shared-platform.md#operator-console), [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews), [Host metrics and flat usage](shared-platform.md#host-metrics-and-flat-usage) |
 
@@ -271,6 +271,7 @@ No speed score: no edit is lost; the speed is scored under live updates. Its spe
 
 Not proven:
 
+- [docs/spec/board.md](../spec/board.md), rule 27 under "Concurrency rules", "Property groups. Values that only make": No check that a connector end, a style other than color, stacking order, frame membership or image alt text is kept or overwritten as one whole value when edits of it meet.
 - [docs/spec/board.md](../spec/board.md), rule 34 under "Concurrency rules", "Reported results. For a person's action,": No check covers that one result tells applied, ignored and refused parts of an action apart.
 
 ### Live updates
@@ -298,6 +299,7 @@ Not proven:
 
 Not proven:
 
+- [docs/spec/board.md](../spec/board.md), rule 38 under "Disconnection and reconnection", "On reconnection, the browser receives other": No check reconnects a person to the board server after another person edited meanwhile and reads that change from the catch-up deltas.
 - [docs/spec/board.md](../spec/board.md), rule 39 under "Disconnection and reconnection", "If, after a disconnection, the server": No check covers a private editor whose edits can no longer be accepted: editing stopping, the explanation and the export action.
 - [docs/spec/board.md](../spec/board.md), rule 40 under "Disconnection and reconnection", "When a person tries to close": No check covers the browser warning or the offered export when a tab with unconfirmed edits closes.
 
@@ -383,7 +385,9 @@ Not proven:
 
 Not proven:
 
+- [docs/spec/board.md](../spec/board.md), rule 52 under "Lifecycle and access", "Public boundary. A Public route receives": No check that a view-only visitor never receives the viewer list or a Private editor's sent selection.
 - [docs/spec/board.md](../spec/board.md), rule 53 under "Lifecycle and access", "Withdrawing Public access. When a board": No check closes a public connection because the board is renamed or deleted or its public route alone stops.
+- [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 9 under "Joining the board", "View only: never ask. A visitor": No check pins the one-minute hold: the test shortens it and only finds a just-closed number still held, so a hold of a few seconds would pass.
 
 ### Anyone can edit (guests)
 
@@ -399,14 +403,19 @@ Not proven:
 - [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 1 under "Access levels", "Two stored values. Visibility stays private": No check migrates a board that is already Public; the migration test uses a flat that is not a board.
 - [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 3 under "Access levels", "The confirmation says what it grants.": No check reads that the confirmation says anyone can add, change and delete everything and that History can restore it.
 - [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 4 under "Access levels", "Reading the state. get\_flat, list\_flats, the": No check reads public\_access from list\_flats or the status responses.
+- [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 5 under "Access levels", "Stop guest editing. The Share dialog": No check that the stored level is already view when the running board is told, so applying it to the board before it is durable would pass.
+- [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 6 under "Access levels", "Safe point, pinned and protected. When": No check that re-enabling re-pins an unchanged safe point that was unpinned after Stop, or that the safe point can be unpinned once the flat is Private.
 - [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 6a under "Access levels", "Required quotas. The level cannot be": No check reads that the confirmation states the quota requirement and names the setting to change.
 - [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 7 under "Access levels", "Boards only. Websites, pages, documents and": No check shows that the Share dialog and settings of a website, page or design leave out the edit choice.
 - [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 8 under "Joining the board", "Anyone can edit: ask for a": No check covers a guest changing the remembered name.
 - [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 11 under "Joining the board", "One popup, shown over the live": No check covers Join to edit in the top bar or that the popup lies over the live view.
 - [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 13 under "Joining the board", "The guest badge. The board draws": No check covers the badge on cursors, in the participant list or in is editing marks, or a stale presence.
 - [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 14 under "The guest projection", "A third projection. Guests are neither": No check scans a guest undo notice or shows that the guest projection passes only allow-listed fields.
+- [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 15 under "The guest projection", "Identity in it. Every author or": No check that a guest-made element's creator key reaches other guests only as the kind guest (a leaked "guest:" key would pass), or that guests receive a member's selection with the cursor.
 - [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 16 under "The guest projection", "Guest keys are issued by the": No check has a guest send another editor's key and confirms that it cannot undo that editor's edits.
+- [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 16a under "What a guest can and cannot do", "No earlier content. A guest receives": No check that a guest cannot bring back an element another guest deleted; only a member's deletion is tried.
 - [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 17 under "What a guest can and cannot do", "Can. Everything in Editing in the": No check runs the listed editing actions one by one as a guest, such as lock, unlock, style, ordering, find and PNG export.
+- [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 18 under "What a guest can and cannot do", "Cannot. History (list, open, pin, roll": No check tries to open or roll back a revision on the Public route while the level is edit, when guests exist; both are refused in tests only without guest editing.
 - [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 21 under "What a guest can and cannot do", "A lock is not a permission.": No check has a guest unlock a locked element.
 - [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 29 under "Withdrawing and downgrading", "To view only. The access level": No check shows that the stored view level applies after a host restart or that many guests reconnect without a burst of snapshots.
 - [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 30 under "Withdrawing and downgrading", "To Private or when the route": No check switches a board with a connected guest to Private and confirms the local export and that the guest's content stays.
@@ -424,6 +433,7 @@ Not proven:
 
 Not proven:
 
+- [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 22 under "Limits against abuse", "Per-guest limits. Each guest connection has": No check sends the refused batch from a Private editor to show that the limits of a guest are the lower ones.
 - [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 23 under "Limits against abuse", "Per-board connection limits. A board has": No check fills the guest connections and confirms that a private editor and the operator still connect.
 - [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 24 under "Limits against abuse", "Reserved room. Private editors keep room": No check shows that a guest flood leaves a private editor's undo history, receipts and session records in place.
 - [docs/spec/board-public-edit.md](../spec/board-public-edit.md), rule 25 under "Limits against abuse", "One revision group for guests, on": No check shows that an agent write or a replacing import closes the guest group, or that MCP output marks guest names as guest-supplied.
@@ -440,6 +450,7 @@ No speed score: A refusal; its time is part of the edit it refuses. Its speed is
 Not proven:
 
 - [docs/spec/board.md](../spec/board.md), rule 7 under "Content", "Limits. Limits apply to the current": No check covers the asset count limit, the 10,000 element default, or a rollback to a revision that is over a lowered limit.
+- [docs/spec/board.md](../spec/board.md), rule 56 under "Disk quota", "The host checks a person's edit": No check that an edit which fits on its own but not with the room its later revision needs is refused; each tried batch is already larger than the free space.
 - [docs/spec/board.md](../spec/board.md), rule 58 under "Disk quota", "The host never deletes history automatically": No check fills the disk quota and then confirms that every revision is still there.
 - [docs/spec/board.md](../spec/board.md), rule 59 under "Disk quota", "A revision rollback is never refused": No check covers edits resuming after revisions are freed by lowering the revision quota or unpinning.
 - [docs/spec/board.md](../spec/board.md), rule 72 under "Export, import and safety", "Operation limits. Pen points, operations per": No check covers the limits on operations per call, layout targets or export result size.
@@ -472,6 +483,7 @@ Not proven:
 
 Not proven:
 
+- [docs/spec/board.md](../spec/board.md), rule 64 under "Agents", "Import. import\_board imports a Flats board": No check imports into a board with elements without choosing replace and finds its earlier elements still there.
 - [docs/spec/board.md](../spec/board.md), rule 67 under "Export, import and safety", "Export (B1). The whole board, one": No CI check covers PNG export of the board, a frame or a selection, or reading a data file of an earlier format version.
 - [docs/spec/board.md](../spec/board.md), rule 70 under "Export, import and safety", "Import files. The host checks the": No check imports a file that breaks a limit or a rule into an existing board and confirms that nothing changed.
 - [docs/spec/board.md](../spec/board.md), rule 71 under "Export, import and safety", "No outside requests. The board screen,": No check covers export results and imports making no requests, or element text never running as script or HTML.

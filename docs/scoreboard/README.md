@@ -20,8 +20,8 @@ not replace the criterion of a spec that names other conditions.
 | Area | Features | Proven requirements | Every target met | A target missed | Not fully measured | No speed score |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | [Notebook](notebook.md) | 20 | 13 of 70 | 0 | 0 | 16 | 4 |
-| [Sheet](sheet.md) | 20 | 18 of 92 | 0 | 0 | 17 | 3 |
-| [Design and Board](design-and-board.md) | 31 | 42 of 148 | 0 | 0 | 28 | 3 |
-| [Documents](documents.md) | 20 | 22 of 220 | 0 | 0 | 16 | 4 |
-| [Websites and pages](websites-and-pages.md) | 19 | 18 of 170 | 0 | 0 | 9 | 10 |
-| [Shared platform](shared-platform.md) | 20 | 190 of 785 | 0 | 0 | 8 | 12 |
+| [Sheet](sheet.md) | 20 | 16 of 92 | 0 | 0 | 17 | 3 |
+| [Design and Board](design-and-board.md) | 31 | 30 of 148 | 0 | 0 | 28 | 3 |
+| [Documents](documents.md) | 20 | 20 of 220 | 0 | 0 | 16 | 4 |
+| [Websites and pages](websites-and-pages.md) | 19 | 17 of 170 | 0 | 0 | 9 | 10 |
+| [Shared platform](shared-platform.md) | 20 | 151 of 785 | 0 | 0 | 8 | 12 |

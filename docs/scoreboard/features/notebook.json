@@ -752,7 +752,7 @@
         {
           "to": "notebook.databases",
           "kind": "calls",
-          "file": "internal/notebook/database.go"
+          "file": "internal/notebook/query.go"
         }
       ]
     },
@@ -1230,11 +1230,6 @@
           "file": "internal/notebook/live.go"
         },
         {
-          "to": "platform.lifecycle",
-          "kind": "calls",
-          "file": "internal/core/board.go"
-        },
-        {
           "to": "notebook.live-editing",
           "kind": "calls",
           "file": "internal/notebook/receipts.go"
@@ -1293,12 +1288,12 @@
         {
           "to": "notebook.live-editing",
           "kind": "calls",
-          "file": "internal/notebook/edit.go"
+          "file": "internal/notebook/undo.go"
         },
         {
           "to": "notebook.limits-quota",
           "kind": "calls",
-          "file": "internal/notebook/writer.go"
+          "file": "internal/notebook/undo.go"
         }
       ]
     },
@@ -1493,11 +1488,6 @@
           "file": "internal/core/notebook_backend.go"
         },
         {
-          "to": "platform.mcp",
-          "kind": "calls",
-          "file": "internal/mcpx/design.go"
-        },
-        {
           "to": "notebook.opening",
           "kind": "calls",
           "file": "internal/notebook/history.go"
@@ -1658,12 +1648,12 @@
         {
           "to": "platform.config",
           "kind": "calls",
-          "file": "internal/core/settings.go"
+          "file": "internal/core/notebook_backend.go"
         },
         {
           "to": "notebook.images",
           "kind": "calls",
-          "file": "internal/core/design.go"
+          "file": "internal/core/notebook_import.go"
         }
       ]
     },
@@ -1826,7 +1816,7 @@
         {
           "to": "notebook.history",
           "kind": "calls",
-          "file": "internal/mcpx/design.go"
+          "file": "internal/core/notebook_calls.go"
         }
       ]
     },
@@ -1939,7 +1929,7 @@
         {
           "to": "notebook.markdown",
           "kind": "calls",
-          "file": "internal/notebook/edit_markdown.go"
+          "file": "internal/notebook/edit.go"
         },
         {
           "to": "notebook.images",
@@ -2152,11 +2142,6 @@
       ],
       "links": [
         {
-          "to": "platform.visibility",
-          "kind": "calls",
-          "file": "internal/core/route_epoch.go"
-        },
-        {
           "to": "platform.network-public",
           "kind": "shares-protocol",
           "file": "internal/core/publicedit.go"
@@ -2283,6 +2268,12 @@
                 "TestNotebookHostVersionRefusals",
                 "TestNotebookRefusedFirstWriteCleanup"
               ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestEveryMCPToolPreservesPendingApproval/update_notebook"
+              ]
             }
           ]
         },
@@ -2390,16 +2381,6 @@
           "file": "internal/console/static/assets/js/list.js"
         },
         {
-          "to": "platform.metrics",
-          "kind": "calls",
-          "file": "internal/metrics/collector.go"
-        },
-        {
-          "to": "platform.mcp",
-          "kind": "calls",
-          "file": "internal/mcpx/tools.go"
-        },
-        {
           "to": "notebook.store-safety",
           "kind": "calls",
           "file": "internal/notebook/instance.go"
@@ -2459,11 +2440,6 @@
           "to": "platform.websocket",
           "kind": "calls",
           "file": "internal/notebook/live.go"
-        },
-        {
-          "to": "platform.lifecycle",
-          "kind": "calls",
-          "file": "internal/core/service.go"
         },
         {
           "to": "notebook.views",

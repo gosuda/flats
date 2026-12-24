@@ -25,14 +25,18 @@ flowchart LR
   area_documents["Documents"]
   area_websites_and_pages["Websites and pages"]
   area_shared_platform["Shared platform"]
-  area_notebook -->|30| area_shared_platform
-  area_sheet -->|24| area_shared_platform
-  area_design_and_board -->|39| area_shared_platform
+  area_notebook -->|24| area_shared_platform
+  area_sheet -->|19| area_shared_platform
+  area_design_and_board -->|32| area_shared_platform
   area_documents -->|9| area_websites_and_pages
-  area_documents -->|26| area_shared_platform
-  area_websites_and_pages -->|4| area_documents
-  area_websites_and_pages -->|24| area_shared_platform
-  area_shared_platform -->|4| area_websites_and_pages
+  area_documents -->|22| area_shared_platform
+  area_websites_and_pages -->|3| area_documents
+  area_websites_and_pages -->|19| area_shared_platform
+  area_shared_platform -->|6| area_notebook
+  area_shared_platform -->|3| area_sheet
+  area_shared_platform -->|5| area_design_and_board
+  area_shared_platform -->|4| area_documents
+  area_shared_platform -->|9| area_websites_and_pages
 ```
 
 ## Notebook
@@ -132,11 +136,11 @@ flowchart LR
   sheet_clipboard_fill --> sheet_formulas
   sheet_clipboard_fill --> sheet_limits
   sheet_clipboard_fill --> sheet_undo
+  sheet_csv_export --> sheet_formats
   sheet_csv_export --> sheet_formulas
   sheet_csv_export -.- sheet_agent_tools
   sheet_find -.- sheet_accessibility
   sheet_find -.- sheet_grid_viewing
-  sheet_formats --> sheet_csv_export
   sheet_formats --> sheet_undo
   sheet_grid_viewing -.- sheet_accessibility
   sheet_grid_viewing -.- sheet_formats
@@ -204,6 +208,7 @@ flowchart LR
   board_live_updates -.- board_concurrent_editing
   board_open --> board_live_updates
   board_presence --> board_canvas_view
+  board_public_edit --> board_guest_limits
   board_public_edit --> board_history
   board_reconnect --> board_concurrent_editing
   board_send_to_agent -.- board_agent_api
@@ -234,6 +239,7 @@ flowchart LR
   docs_revisions["Document history and restore"]
   docs_history_panel["History panel"]
   docs_public_view["Public read-only documents"]
+  docs_public_edit["Public documents anyone can edit"]
   docs_guest_limits["Guest limits and reserved room"]
   docs_image_paste["Paste images"]
   docs_idle_sleep["Sleep when unused"]
@@ -251,11 +257,12 @@ flowchart LR
   docs_idle_sleep --> docs_revisions
   docs_image_paste --> docs_save
   docs_image_paste -.- docs_revisions
+  docs_public_edit --> docs_guest_limits
   docs_public_view -.- docs_collaboration
   docs_rendering -.- docs_diagrams
 ```
 
-No links inside this area: Durable edits, Presence and remote carets, Public documents anyone can edit, Attachments and app files, Size and time limits.
+No links inside this area: Durable edits, Presence and remote carets, Attachments and app files, Size and time limits.
 
 ## Websites and pages
 
@@ -272,31 +279,34 @@ flowchart LR
   site_runtime_fetch["Outbound requests from server apps"]
   site_runtime_injected_secrets["Injected secrets"]
   site_runtime_env["Environment settings for server apps"]
+  site_runtime_websocket["WebSockets for server apps"]
   site_runtime_wasi["WASI programs"]
   site_runtime_limits["Sandbox and limits"]
   site_runtime_cold_start["Fast start"]
   site_runtime_engine["Guarded JavaScript engine"]
+  site_runtime_recovery["Crash recovery and clean stop"]
+  site_runtime_usage["App usage"]
   site_runtime_reference["Runtime reference and types"]
   site_page_warnings --> site_save_warnings
   site_pages --> site_static
   site_runtime --> site_runtime_engine
+  site_runtime --> site_runtime_fetch
+  site_runtime --> site_runtime_usage
   site_runtime_cold_start --> site_runtime_engine
   site_runtime_db --> site_runtime
-  site_runtime_engine --> site_runtime
   site_runtime_engine --> site_runtime_wasi
   site_runtime_env --> site_runtime
-  site_runtime_fetch --> site_runtime
   site_runtime_files --> site_runtime
   site_runtime_injected_secrets --> site_runtime_fetch
   site_runtime_limits --> site_runtime
   site_runtime_limits --> site_runtime_engine
+  site_runtime_recovery --> site_runtime
   site_runtime_reference -.- site_runtime
   site_runtime_wasi --> site_runtime
+  site_runtime_websocket --> site_runtime
   site_save_warnings --> site_upload
   site_static -.- site_upload
 ```
-
-No links inside this area: WebSockets for server apps, Crash recovery and clean stop, App usage.
 
 ## Shared platform
 
@@ -323,19 +333,18 @@ flowchart LR
   platform_websocket["WebSocket connections and closing"]
   platform_store["Host database and data directory"]
   platform_agent_setup --> platform_cli
-  platform_agent_setup --> platform_install_update
   platform_agent_setup -.- platform_console
   platform_agent_setup -.- platform_mcp
   platform_approvals --> platform_audit_webhook
   platform_approvals --> platform_autopilot
   platform_approvals --> platform_lifecycle
+  platform_approvals --> platform_network_public
   platform_approvals --> platform_sign_in
   platform_approvals --> platform_visibility
   platform_approvals -.- platform_console
   platform_approvals -.- platform_network_public
   platform_approvals -.- platform_store
   platform_audit_webhook --> platform_approvals
-  platform_audit_webhook --> platform_sign_in
   platform_audit_webhook -.- platform_lifecycle
   platform_audit_webhook -.- platform_secrets
   platform_audit_webhook -.- platform_store
@@ -358,6 +367,7 @@ flowchart LR
   platform_cli --> platform_install_update
   platform_cli --> platform_lifecycle
   platform_cli --> platform_secrets
+  platform_cli --> platform_sign_in
   platform_cli -.- platform_mcp
   platform_config --> platform_install_update
   platform_config --> platform_metrics
@@ -371,9 +381,12 @@ flowchart LR
   platform_console -.- platform_approvals
   platform_console -.- platform_autopilot
   platform_console -.- platform_config
+  platform_console -.- platform_lifecycle
   platform_console -.- platform_metrics
+  platform_console -.- platform_revisions
   platform_console -.- platform_secrets
   platform_console -.- platform_sign_in
+  platform_console -.- platform_visibility
   platform_install_update --> platform_agent_setup
   platform_install_update --> platform_cli
   platform_install_update --> platform_config
@@ -405,17 +418,13 @@ flowchart LR
   platform_metrics -.- platform_store
   platform_network_private --> platform_config
   platform_network_private --> platform_console
-  platform_network_private --> platform_lifecycle
   platform_network_private --> platform_network_public
   platform_network_private -.- platform_approvals
   platform_network_private -.- platform_secrets
   platform_network_private -.- platform_store
-  platform_network_public --> platform_approvals
   platform_network_public --> platform_config
-  platform_network_public --> platform_lifecycle
   platform_network_public --> platform_network_private
   platform_network_public --> platform_sign_in
-  platform_network_public --> platform_visibility
   platform_network_public -.- platform_secrets
   platform_revisions --> platform_config
   platform_revisions --> platform_visibility
@@ -464,57 +473,46 @@ flowchart LR
 | --- | --- | --- | --- |
 | [Live editing by several people and agents](notebook.md#live-editing-by-several-people-and-agents) | [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) | calls | `internal/notebook/live.go` |
 | [Saved state, resend and reconnection](notebook.md#saved-state-resend-and-reconnection) | [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) | calls | `internal/notebook/live.go` |
-| [Saved state, resend and reconnection](notebook.md#saved-state-resend-and-reconnection) | [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) | calls | `internal/core/board.go` |
 | [Presence and agent activity](notebook.md#presence-and-agent-activity) | [Private addresses: Local, Tailscale, NetBird, reverse proxy](shared-platform.md#private-addresses-local-tailscale-netbird-reverse-proxy) | shares-protocol | `internal/notebook/live.go` |
 | [Presence and agent activity](notebook.md#presence-and-agent-activity) | [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) | calls | `internal/notebook/live.go` |
 | [History, recovery and rollback](notebook.md#history-recovery-and-rollback) | [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention) | calls | `internal/core/notebook_backend.go` |
-| [History, recovery and rollback](notebook.md#history-recovery-and-rollback) | [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | calls | `internal/mcpx/design.go` |
 | [Automatic revisions](notebook.md#automatic-revisions) | [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention) | shares-store | `internal/core/notebook_import.go` |
 | [Automatic revisions](notebook.md#automatic-revisions) | [Host database and data directory](shared-platform.md#host-database-and-data-directory) | shares-store | `internal/store/migrate.go` |
-| [Automatic revisions](notebook.md#automatic-revisions) | [Host configuration and reload](shared-platform.md#host-configuration-and-reload) | calls | `internal/core/settings.go` |
+| [Automatic revisions](notebook.md#automatic-revisions) | [Host configuration and reload](shared-platform.md#host-configuration-and-reload) | calls | `internal/core/notebook_backend.go` |
 | [Images and assets](notebook.md#images-and-assets) | [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention) | shares-store | `internal/core/notebook_backend.go` |
 | [Images and assets](notebook.md#images-and-assets) | [Host configuration and reload](shared-platform.md#host-configuration-and-reload) | calls | `internal/core/notebook_backend.go` |
 | [Structured reads by agents](notebook.md#structured-reads-by-agents) | [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | calls | `internal/mcpx/notebook.go` |
 | [Structured reads by agents](notebook.md#structured-reads-by-agents) | [Command line](shared-platform.md#command-line) | calls | `internal/cli/notebook.go` |
 | [Atomic writes by agents](notebook.md#atomic-writes-by-agents) | [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | calls | `internal/mcpx/notebook.go` |
 | [Atomic writes by agents](notebook.md#atomic-writes-by-agents) | [Command line](shared-platform.md#command-line) | calls | `internal/cli/notebook.go` |
-| [Read-only Public notebook](notebook.md#read-only-public-notebook) | [Private, Public and public instance mode](shared-platform.md#private-public-and-public-instance-mode) | calls | `internal/core/route_epoch.go` |
 | [Read-only Public notebook](notebook.md#read-only-public-notebook) | [Public links: Funnel, Portal, zrok, Cloudflare quick tunnel](shared-platform.md#public-links-funnel-portal-zrok-cloudflare-quick-tunnel) | shares-protocol | `internal/core/publicedit.go` |
 | [Read-only Public notebook](notebook.md#read-only-public-notebook) | [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) | calls | `internal/notebook/live.go` |
 | [Limits and disk quota](notebook.md#limits-and-disk-quota) | [Host configuration and reload](shared-platform.md#host-configuration-and-reload) | calls | `internal/core/notebook_backend.go` |
 | [Create, run and administer a notebook](notebook.md#create-run-and-administer-a-notebook) | [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) | calls | `internal/core/notebook.go` |
 | [Create, run and administer a notebook](notebook.md#create-run-and-administer-a-notebook) | [Host database and data directory](shared-platform.md#host-database-and-data-directory) | shares-store | `internal/core/notebook.go` |
 | [Create, run and administer a notebook](notebook.md#create-run-and-administer-a-notebook) | [Operator console](shared-platform.md#operator-console) | shares-ui | `internal/console/static/assets/js/list.js` |
-| [Create, run and administer a notebook](notebook.md#create-run-and-administer-a-notebook) | [Host metrics and flat usage](shared-platform.md#host-metrics-and-flat-usage) | calls | `internal/metrics/collector.go` |
-| [Create, run and administer a notebook](notebook.md#create-run-and-administer-a-notebook) | [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | calls | `internal/mcpx/tools.go` |
 | [Opening and reading large notebooks](notebook.md#opening-and-reading-large-notebooks) | [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) | calls | `internal/notebook/live.go` |
-| [Opening and reading large notebooks](notebook.md#opening-and-reading-large-notebooks) | [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) | calls | `internal/core/service.go` |
 | [Store guards and backup](notebook.md#store-guards-and-backup) | [Host backup and verify](shared-platform.md#host-backup-and-verify) | calls | `internal/backup/outbox.go` |
 | [Store guards and backup](notebook.md#store-guards-and-backup) | [Host database and data directory](shared-platform.md#host-database-and-data-directory) | shares-store | `internal/core/notebook.go` |
 | [Store guards and backup](notebook.md#store-guards-and-backup) | [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention) | shares-store | `internal/notebook/outbox.go` |
 | [Grid viewing and navigation](sheet.md#grid-viewing-and-navigation) | [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) | shares-protocol | `internal/sheet/live.go` |
-| [Formulas and functions](sheet.md#formulas-and-functions) | [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | calls | `internal/mcpx/sheet_schema.go` |
-| [Recalculation and calculation date](sheet.md#recalculation-and-calculation-date) | [Host metrics and flat usage](shared-platform.md#host-metrics-and-flat-usage) | calls | `internal/core/sheet_metrics.go` |
+| [Recalculation and calculation date](sheet.md#recalculation-and-calculation-date) | [Host metrics and flat usage](shared-platform.md#host-metrics-and-flat-usage) | calls | `internal/sheet/recalc.go` |
 | [Live co-editing](sheet.md#live-co-editing) | [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) | shares-protocol | `internal/sheet/live.go` |
 | [Presence and agent activity](sheet.md#presence-and-agent-activity) | [Private addresses: Local, Tailscale, NetBird, reverse proxy](shared-platform.md#private-addresses-local-tailscale-netbird-reverse-proxy) | shares-protocol | `internal/sheet/live.go` |
 | [Presence and agent activity](sheet.md#presence-and-agent-activity) | [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) | shares-protocol | `internal/sheet/live.go` |
 | [Saving, reconnection and durability](sheet.md#saving-reconnection-and-durability) | [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) | shares-protocol | `internal/sheet/live.go` |
 | [Saving, reconnection and durability](sheet.md#saving-reconnection-and-durability) | [Host database and data directory](shared-platform.md#host-database-and-data-directory) | shares-store | `internal/core/sheet_import.go` |
 | [Agent and command line access](sheet.md#agent-and-command-line-access) | [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | shares-protocol | `internal/mcpx/tools.go` |
-| [Agent and command line access](sheet.md#agent-and-command-line-access) | [Command line](shared-platform.md#command-line) | calls | `internal/cli/cli.go` |
-| [Agent and command line access](sheet.md#agent-and-command-line-access) | [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) | calls | `internal/mcpx/tools.go` |
+| [Agent and command line access](sheet.md#agent-and-command-line-access) | [Command line](shared-platform.md#command-line) | calls | `internal/cli/sheet.go` |
+| [Agent and command line access](sheet.md#agent-and-command-line-access) | [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) | calls | `internal/core/sheet_calls.go` |
 | [Revision history, rollback and tab recovery](sheet.md#revision-history-rollback-and-tab-recovery) | [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention) | shares-store | `internal/core/sheet_backend.go` |
-| [Revision history, rollback and tab recovery](sheet.md#revision-history-rollback-and-tab-recovery) | [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention) | calls | `internal/core/design.go` |
+| [Revision history, rollback and tab recovery](sheet.md#revision-history-rollback-and-tab-recovery) | [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention) | calls | `internal/core/sheet_backend.go` |
 | [Revision history, rollback and tab recovery](sheet.md#revision-history-rollback-and-tab-recovery) | [Host database and data directory](shared-platform.md#host-database-and-data-directory) | shares-store | `internal/store/sheet.go` |
-| [Public read-only view](sheet.md#public-read-only-view) | [Private, Public and public instance mode](shared-platform.md#private-public-and-public-instance-mode) | calls | `internal/core/route_epoch.go` |
-| [Public read-only view](sheet.md#public-read-only-view) | [Private, Public and public instance mode](shared-platform.md#private-public-and-public-instance-mode) | calls | `internal/core/publicedit.go` |
 | [CSV import and export](sheet.md#csv-import-and-export) | [Command line](shared-platform.md#command-line) | calls | `internal/cli/sheet.go` |
-| [Sheet on the host](sheet.md#sheet-on-the-host) | [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) | calls | `internal/core/service.go` |
-| [Sheet on the host](sheet.md#sheet-on-the-host) | [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) | calls | `internal/core/notebook.go` |
+| [Sheet on the host](sheet.md#sheet-on-the-host) | [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) | calls | `internal/core/sheet.go` |
 | [Sheet on the host](sheet.md#sheet-on-the-host) | [Host backup and verify](shared-platform.md#host-backup-and-verify) | calls | `internal/backup/verify.go` |
-| [Sheet on the host](sheet.md#sheet-on-the-host) | [Host metrics and flat usage](shared-platform.md#host-metrics-and-flat-usage) | calls | `internal/metrics/collector.go` |
 | [Sheet on the host](sheet.md#sheet-on-the-host) | [Host database and data directory](shared-platform.md#host-database-and-data-directory) | shares-store | `internal/store/migrate.go` |
-| [Sheet on the host](sheet.md#sheet-on-the-host) | [Host configuration and reload](shared-platform.md#host-configuration-and-reload) | calls | `internal/core/settings.go` |
+| [Sheet on the host](sheet.md#sheet-on-the-host) | [Host configuration and reload](shared-platform.md#host-configuration-and-reload) | calls | `internal/sheet/quota.go` |
 | [Sheet on the host](sheet.md#sheet-on-the-host) | [Operator console](shared-platform.md#operator-console) | shares-ui | `internal/console/static/assets/js/list.js` |
 | [Canvas: view, pan and zoom](design-and-board.md#canvas-view-pan-and-zoom) | [Operator console](shared-platform.md#operator-console) | shares-ui | `internal/console/static/assets/js/list.js` |
 | [Revisions and rollback](design-and-board.md#revisions-and-rollback) | [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention) | shares-store | `internal/core/design.go` |
@@ -523,8 +521,7 @@ flowchart LR
 | [Agents write designs](design-and-board.md#agents-write-designs) | [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention) | shares-store | `internal/core/design.go` |
 | [Public read-only view and sandbox](design-and-board.md#public-read-only-view-and-sandbox) | [Private, Public and public instance mode](shared-platform.md#private-public-and-public-instance-mode) | shares-protocol | `internal/design/handler.go` |
 | [Public read-only view and sandbox](design-and-board.md#public-read-only-view-and-sandbox) | [Private addresses: Local, Tailscale, NetBird, reverse proxy](shared-platform.md#private-addresses-local-tailscale-netbird-reverse-proxy) | shares-protocol | `internal/design/handler.go` |
-| [Creating and managing a design](design-and-board.md#creating-and-managing-a-design) | [Operator approvals](shared-platform.md#operator-approvals) | calls | `internal/core/service.go` |
-| [Creating and managing a design](design-and-board.md#creating-and-managing-a-design) | [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) | calls | `internal/core/service.go` |
+| [Creating and managing a design](design-and-board.md#creating-and-managing-a-design) | [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) | calls | `internal/core/design.go` |
 | [Creating and managing a design](design-and-board.md#creating-and-managing-a-design) | [Operator console](shared-platform.md#operator-console) | shares-ui | `internal/console/static/assets/js/list.js` |
 | [Creating and managing a design](design-and-board.md#creating-and-managing-a-design) | [Host backup and verify](shared-platform.md#host-backup-and-verify) | shares-store | `internal/backup/layout.go` |
 | [Several people editing at once](design-and-board.md#several-people-editing-at-once) | [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) | calls | `internal/board/ws.go` |
@@ -535,26 +532,20 @@ flowchart LR
 | [Send to agent](design-and-board.md#send-to-agent) | [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | calls | `internal/mcpx/board.go` |
 | [Revisions, rollback and element recovery](design-and-board.md#revisions-rollback-and-element-recovery) | [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention) | shares-store | `internal/core/board.go` |
 | [Revisions, rollback and element recovery](design-and-board.md#revisions-rollback-and-element-recovery) | [Host database and data directory](shared-platform.md#host-database-and-data-directory) | shares-store | `internal/store/board.go` |
-| [Revisions, rollback and element recovery](design-and-board.md#revisions-rollback-and-element-recovery) | [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | calls | `internal/mcpx/design.go` |
 | [Crash safety and backup](design-and-board.md#crash-safety-and-backup) | [Host backup and verify](shared-platform.md#host-backup-and-verify) | shares-store | `internal/backup/layout.go` |
 | [Crash safety and backup](design-and-board.md#crash-safety-and-backup) | [Host database and data directory](shared-platform.md#host-database-and-data-directory) | shares-store | `internal/core/board.go` |
 | [Public board, view only](design-and-board.md#public-board-view-only) | [Private, Public and public instance mode](shared-platform.md#private-public-and-public-instance-mode) | shares-protocol | `internal/board/board.go` |
-| [Public board, view only](design-and-board.md#public-board-view-only) | [Operator approvals](shared-platform.md#operator-approvals) | calls | `internal/core/lifecycle.go` |
 | [Public board, view only](design-and-board.md#public-board-view-only) | [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) | calls | `internal/board/ws.go` |
-| [Anyone can edit (guests)](design-and-board.md#anyone-can-edit-guests) | [Operator approvals](shared-platform.md#operator-approvals) | calls | `internal/core/lifecycle.go` |
 | [Anyone can edit (guests)](design-and-board.md#anyone-can-edit-guests) | [Private, Public and public instance mode](shared-platform.md#private-public-and-public-instance-mode) | shares-protocol | `internal/core/contenttype.go` |
 | [Anyone can edit (guests)](design-and-board.md#anyone-can-edit-guests) | [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention) | calls | `internal/core/publicedit.go` |
 | [Anyone can edit (guests)](design-and-board.md#anyone-can-edit-guests) | [Operator console](shared-platform.md#operator-console) | shares-ui | `internal/console/static/assets/js/dom.js` |
 | [Limits on guests](design-and-board.md#limits-on-guests) | [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention) | shares-store | `internal/core/board.go` |
 | [Limits on guests](design-and-board.md#limits-on-guests) | [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) | calls | `internal/board/ws.go` |
 | [Disk quota and size limits](design-and-board.md#disk-quota-and-size-limits) | [Host configuration and reload](shared-platform.md#host-configuration-and-reload) | calls | `internal/core/board.go` |
-| [Disk quota and size limits](design-and-board.md#disk-quota-and-size-limits) | [Host configuration and reload](shared-platform.md#host-configuration-and-reload) | calls | `internal/core/settings.go` |
 | [Agents read and write boards](design-and-board.md#agents-read-and-write-boards) | [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | calls | `internal/mcpx/board.go` |
-| [Agents read and write boards](design-and-board.md#agents-read-and-write-boards) | [Command line](shared-platform.md#command-line) | calls | `internal/cli/cli.go` |
-| [Creating and managing a board](design-and-board.md#creating-and-managing-a-board) | [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) | calls | `internal/core/service.go` |
-| [Creating and managing a board](design-and-board.md#creating-and-managing-a-board) | [Operator approvals](shared-platform.md#operator-approvals) | calls | `internal/core/lifecycle.go` |
+| [Agents read and write boards](design-and-board.md#agents-read-and-write-boards) | [Command line](shared-platform.md#command-line) | calls | `internal/cli/board.go` |
+| [Creating and managing a board](design-and-board.md#creating-and-managing-a-board) | [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) | calls | `internal/core/board.go` |
 | [Creating and managing a board](design-and-board.md#creating-and-managing-a-board) | [Operator console](shared-platform.md#operator-console) | shares-ui | `internal/console/static/assets/js/list.js` |
-| [Creating and managing a board](design-and-board.md#creating-and-managing-a-board) | [Host metrics and flat usage](shared-platform.md#host-metrics-and-flat-usage) | calls | `internal/core/metrics.go` |
 | [Real-time co-editing](documents.md#real-time-co-editing) | [Server flats](websites-and-pages.md#server-flats) | calls | `internal/apps/docs/_web/src/server.js` |
 | [Real-time co-editing](documents.md#real-time-co-editing) | [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) | shares-protocol | `internal/runtime/ws.go` |
 | [Durable edits](documents.md#durable-edits) | [Server flats](websites-and-pages.md#server-flats) | calls | `internal/apps/docs/_web/src/server.js` |
@@ -564,7 +555,7 @@ flowchart LR
 | [Save a document](documents.md#save-a-document) | [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | calls | `internal/mcpx/document.go` |
 | [Save a document](documents.md#save-a-document) | [Command line](shared-platform.md#command-line) | calls | `internal/cli/commands.go` |
 | [Save a document](documents.md#save-a-document) | [Upload a build](websites-and-pages.md#upload-a-build) | calls | `internal/core/document.go` |
-| [Save a document](documents.md#save-a-document) | [Server flats](websites-and-pages.md#server-flats) | calls | `internal/core/service.go` |
+| [Save a document](documents.md#save-a-document) | [Server flats](websites-and-pages.md#server-flats) | calls | `internal/core/document.go` |
 | [Save a document](documents.md#save-a-document) | [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) | shares-store | `internal/core/service.go` |
 | [Agent live edits](documents.md#agent-live-edits) | [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | calls | `internal/mcpx/document.go` |
 | [Agent live edits](documents.md#agent-live-edits) | [Operator console](shared-platform.md#operator-console) | shares-store | `internal/core/document.go` |
@@ -572,11 +563,7 @@ flowchart LR
 | [Document history and restore](documents.md#document-history-and-restore) | [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention) | shares-store | `internal/core/docsrev.go` |
 | [Document history and restore](documents.md#document-history-and-restore) | [Host backup and verify](shared-platform.md#host-backup-and-verify) | shares-store | `internal/backup/outbox.go` |
 | [History panel](documents.md#history-panel) | [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention) | shares-store | `internal/core/docsroutes.go` |
-| [Public read-only documents](documents.md#public-read-only-documents) | [Private, Public and public instance mode](shared-platform.md#private-public-and-public-instance-mode) | calls | `internal/core/lifecycle.go` |
-| [Public documents anyone can edit](documents.md#public-documents-anyone-can-edit) | [Operator approvals](shared-platform.md#operator-approvals) | calls | `internal/core/lifecycle.go` |
-| [Public documents anyone can edit](documents.md#public-documents-anyone-can-edit) | [Private, Public and public instance mode](shared-platform.md#private-public-and-public-instance-mode) | calls | `internal/core/lifecycle.go` |
 | [Public documents anyone can edit](documents.md#public-documents-anyone-can-edit) | [Operator console](shared-platform.md#operator-console) | shares-ui | `internal/console/testdata/ui_test.mjs` |
-| [Public documents anyone can edit](documents.md#public-documents-anyone-can-edit) | [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | calls | `internal/mcpx/tools.go` |
 | [Public documents anyone can edit](documents.md#public-documents-anyone-can-edit) | [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention) | shares-store | `internal/core/publicedit.go` |
 | [Public documents anyone can edit](documents.md#public-documents-anyone-can-edit) | [Host configuration and reload](shared-platform.md#host-configuration-and-reload) | calls | `internal/core/publicedit.go` |
 | [Guest limits and reserved room](documents.md#guest-limits-and-reserved-room) | [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) | calls | `internal/runtime/ws.go` |
@@ -585,30 +572,24 @@ flowchart LR
 | [Attachments and app files](documents.md#attachments-and-app-files) | [Static websites](websites-and-pages.md#static-websites) | calls | `internal/core/contenttype.go` |
 | [Sleep when unused](documents.md#sleep-when-unused) | [Server flats](websites-and-pages.md#server-flats) | calls | `internal/runtime/docs_lifecycle.go` |
 | [Sleep when unused](documents.md#sleep-when-unused) | [Host metrics and flat usage](shared-platform.md#host-metrics-and-flat-usage) | shares-store | `internal/core/metrics.go` |
-| [Fast wake](documents.md#fast-wake) | [Fast start](websites-and-pages.md#fast-start) | calls | `internal/runtime/manager.go` |
-| [Disk quota for live edits](documents.md#disk-quota-for-live-edits) | [Host configuration and reload](shared-platform.md#host-configuration-and-reload) | calls | `internal/core/settings.go` |
+| [Fast wake](documents.md#fast-wake) | [Fast start](websites-and-pages.md#fast-start) | calls | `internal/runtime/docs_lifecycle.go` |
+| [Disk quota for live edits](documents.md#disk-quota-for-live-edits) | [Host configuration and reload](shared-platform.md#host-configuration-and-reload) | calls | `internal/core/docsrev.go` |
 | [Disk quota for live edits](documents.md#disk-quota-for-live-edits) | [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention) | shares-store | `internal/core/docsrev.go` |
 | [Size and time limits](documents.md#size-and-time-limits) | [Server flats](websites-and-pages.md#server-flats) | shares-protocol | `internal/apps/docs/_web/src/client-edits.js` |
 | [Size and time limits](documents.md#size-and-time-limits) | [Upload a build](websites-and-pages.md#upload-a-build) | calls | `internal/core/document.go` |
 | [Static websites](websites-and-pages.md#static-websites) | [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) | calls | `internal/core/service.go` |
-| [Upload a build](websites-and-pages.md#upload-a-build) | [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) | calls | `internal/api/api.go` |
-| [Upload a build](websites-and-pages.md#upload-a-build) | [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | calls | `internal/mcpx/tools.go` |
+| [Upload a build](websites-and-pages.md#upload-a-build) | [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) | calls | `internal/cli/pack.go` |
 | [Upload a build](websites-and-pages.md#upload-a-build) | [Command line](shared-platform.md#command-line) | calls | `internal/cli/pack.go` |
 | [Upload a build](websites-and-pages.md#upload-a-build) | [Host configuration and reload](shared-platform.md#host-configuration-and-reload) | calls | `internal/api/api.go` |
-| [Save warnings](websites-and-pages.md#save-warnings) | [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | calls | `internal/mcpx/tools.go` |
 | [HTML pages](websites-and-pages.md#html-pages) | [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) | calls | `internal/core/page.go` |
-| [HTML pages](websites-and-pages.md#html-pages) | [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | calls | `internal/mcpx/tools.go` |
-| [HTML pages](websites-and-pages.md#html-pages) | [Operator approvals](shared-platform.md#operator-approvals) | calls | `internal/core/lifecycle.go` |
+| [HTML pages](websites-and-pages.md#html-pages) | [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | calls | `internal/mcpx/page.go` |
 | [HTML pages](websites-and-pages.md#html-pages) | [Operator console](shared-platform.md#operator-console) | shares-ui | `internal/console/static/assets/js/list.js` |
-| [Page data warnings and guidance](websites-and-pages.md#page-data-warnings-and-guidance) | [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | calls | `internal/mcpx/tools.go` |
 | [Server flats](websites-and-pages.md#server-flats) | [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) | calls | `internal/core/service.go` |
-| [Server flats](websites-and-pages.md#server-flats) | [Operator approvals](shared-platform.md#operator-approvals) | calls | `internal/core/lifecycle.go` |
-| [Server flats](websites-and-pages.md#server-flats) | [Sleep when unused](documents.md#sleep-when-unused) | calls | `internal/runtime/docs_lifecycle.go` |
 | [Server flats](websites-and-pages.md#server-flats) | [Portal sign-in, client tokens and operator sign-in](shared-platform.md#portal-sign-in-client-tokens-and-operator-sign-in) | shares-protocol | `internal/core/signin_route.go` |
 | [Server flats](websites-and-pages.md#server-flats) | [Host configuration and reload](shared-platform.md#host-configuration-and-reload) | calls | `internal/app/serve.go` |
+| [Server flats](websites-and-pages.md#server-flats) | [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) | calls | `internal/runtime/ws.go` |
 | [SQLite database for server apps](websites-and-pages.md#sqlite-database-for-server-apps) | [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) | shares-store | `internal/core/service.go` |
 | [File storage for server apps](websites-and-pages.md#file-storage-for-server-apps) | [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) | shares-store | `internal/core/data.go` |
-| [Outbound requests from server apps](websites-and-pages.md#outbound-requests-from-server-apps) | [Command line](shared-platform.md#command-line) | calls | `internal/cli/network.go` |
 | [Injected secrets](websites-and-pages.md#injected-secrets) | [Secrets, operator keys and the host key](shared-platform.md#secrets-operator-keys-and-the-host-key) | shares-store | `internal/core/env.go` |
 | [Environment settings for server apps](websites-and-pages.md#environment-settings-for-server-apps) | [Secrets, operator keys and the host key](shared-platform.md#secrets-operator-keys-and-the-host-key) | shares-store | `internal/core/env.go` |
 | [WebSockets for server apps](websites-and-pages.md#websockets-for-server-apps) | [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) | calls | `internal/runtime/ws.go` |
@@ -619,6 +600,29 @@ flowchart LR
 | [App usage](websites-and-pages.md#app-usage) | [Host metrics and flat usage](shared-platform.md#host-metrics-and-flat-usage) | calls | `internal/runtime/manager.go` |
 | [Runtime reference and types](websites-and-pages.md#runtime-reference-and-types) | [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | calls | `internal/mcpx/reference.go` |
 | [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) | [Server flats](websites-and-pages.md#server-flats) | calls | `internal/core/service.go` |
+| [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) | [Saved state, resend and reconnection](notebook.md#saved-state-resend-and-reconnection) | calls | `internal/core/board.go` |
+| [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews) | [Opening and reading large notebooks](notebook.md#opening-and-reading-large-notebooks) | calls | `internal/core/service.go` |
+| [Operator approvals](shared-platform.md#operator-approvals) | [Server flats](websites-and-pages.md#server-flats) | calls | `internal/core/lifecycle.go` |
+| [Operator approvals](shared-platform.md#operator-approvals) | [Public documents anyone can edit](documents.md#public-documents-anyone-can-edit) | calls | `internal/core/lifecycle.go` |
+| [Operator approvals](shared-platform.md#operator-approvals) | [Public board, view only](design-and-board.md#public-board-view-only) | calls | `internal/core/lifecycle.go` |
+| [Operator approvals](shared-platform.md#operator-approvals) | [Anyone can edit (guests)](design-and-board.md#anyone-can-edit-guests) | calls | `internal/core/lifecycle.go` |
+| [Operator approvals](shared-platform.md#operator-approvals) | [Creating and managing a board](design-and-board.md#creating-and-managing-a-board) | calls | `internal/core/lifecycle.go` |
+| [Private, Public and public instance mode](shared-platform.md#private-public-and-public-instance-mode) | [Public read-only view](sheet.md#public-read-only-view) | calls | `internal/core/route_epoch.go` |
+| [Private, Public and public instance mode](shared-platform.md#private-public-and-public-instance-mode) | [Public read-only documents](documents.md#public-read-only-documents) | calls | `internal/core/lifecycle.go` |
+| [Private, Public and public instance mode](shared-platform.md#private-public-and-public-instance-mode) | [Public documents anyone can edit](documents.md#public-documents-anyone-can-edit) | calls | `internal/core/lifecycle.go` |
+| [Private, Public and public instance mode](shared-platform.md#private-public-and-public-instance-mode) | [Read-only Public notebook](notebook.md#read-only-public-notebook) | calls | `internal/core/route_epoch.go` |
 | [Secrets, operator keys and the host key](shared-platform.md#secrets-operator-keys-and-the-host-key) | [Server flats](websites-and-pages.md#server-flats) | calls | `internal/core/env.go` |
-| [Host metrics and flat usage](shared-platform.md#host-metrics-and-flat-usage) | [Server flats](websites-and-pages.md#server-flats) | calls | `internal/core/service.go` |
-| [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) | [Server flats](websites-and-pages.md#server-flats) | calls | `internal/runtime/ws.go` |
+| [Host backup and verify](shared-platform.md#host-backup-and-verify) | [SQLite database for server apps](websites-and-pages.md#sqlite-database-for-server-apps) | shares-store | `internal/backup/layout.go` |
+| [Host metrics and flat usage](shared-platform.md#host-metrics-and-flat-usage) | [Server flats](websites-and-pages.md#server-flats) | calls | `internal/core/metrics.go` |
+| [Host metrics and flat usage](shared-platform.md#host-metrics-and-flat-usage) | [Sheet on the host](sheet.md#sheet-on-the-host) | calls | `internal/metrics/collector.go` |
+| [Host metrics and flat usage](shared-platform.md#host-metrics-and-flat-usage) | [Creating and managing a board](design-and-board.md#creating-and-managing-a-board) | calls | `internal/core/metrics.go` |
+| [Host metrics and flat usage](shared-platform.md#host-metrics-and-flat-usage) | [Create, run and administer a notebook](notebook.md#create-run-and-administer-a-notebook) | calls | `internal/metrics/collector.go` |
+| [Command line](shared-platform.md#command-line) | [Outbound requests from server apps](websites-and-pages.md#outbound-requests-from-server-apps) | calls | `internal/cli/network.go` |
+| [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | [Formulas and functions](sheet.md#formulas-and-functions) | calls | `internal/mcpx/sheet_schema.go` |
+| [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | [Upload a build](websites-and-pages.md#upload-a-build) | calls | `internal/mcpx/tools.go` |
+| [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | [Save warnings](websites-and-pages.md#save-warnings) | calls | `internal/mcpx/tools.go` |
+| [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | [Page data warnings and guidance](websites-and-pages.md#page-data-warnings-and-guidance) | calls | `internal/mcpx/tools.go` |
+| [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | [Public documents anyone can edit](documents.md#public-documents-anyone-can-edit) | calls | `internal/mcpx/tools.go` |
+| [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | [Revisions, rollback and element recovery](design-and-board.md#revisions-rollback-and-element-recovery) | calls | `internal/mcpx/design.go` |
+| [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | [History, recovery and rollback](notebook.md#history-recovery-and-rollback) | calls | `internal/mcpx/design.go` |
+| [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions) | [Create, run and administer a notebook](notebook.md#create-run-and-administer-a-notebook) | calls | `internal/mcpx/tools.go` |

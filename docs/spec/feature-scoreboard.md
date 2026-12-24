@@ -121,8 +121,9 @@ host.
 
 ### Targets
 
-18. A target comes from the feature's own spec when it states one. Otherwise
-    the kind of action decides:
+18. A target comes from the feature's own spec when it states one, or else from
+    the limit that a test or a gate of the feature already holds. Otherwise the
+    kind of action decides:
 
     | Kind of action | Target |
     | --- | --- |

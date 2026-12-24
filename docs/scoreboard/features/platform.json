@@ -89,7 +89,8 @@
                 "TestMCPDeployZeroRejectedAndPublishSavesVersionThenDeployActivates"
               ]
             }
-          ]
+          ],
+          "missing": "No check sends a version request with a wrong content hash or an old revision, or reads the content hash frozen in the approval."
         },
         {
           "id": "deploy-is-separate-approval",
@@ -102,6 +103,12 @@
               "go": "./internal/mcpx",
               "tests": [
                 "TestMCPDeployZeroRejectedAndPublishSavesVersionThenDeployActivates"
+              ]
+            },
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestDraftRejectsDeployQueryWithoutSaving"
               ]
             }
           ]
@@ -360,6 +367,16 @@
           "to": "platform.sign-in",
           "kind": "calls",
           "file": "internal/core/lifecycle.go"
+        },
+        {
+          "to": "notebook.reconnect",
+          "kind": "calls",
+          "file": "internal/core/board.go"
+        },
+        {
+          "to": "notebook.opening",
+          "kind": "calls",
+          "file": "internal/core/service.go"
         }
       ]
     },
@@ -509,7 +526,8 @@
                 "job": "docs-web"
               }
             }
-          ]
+          ],
+          "missing": "No check has two people editing before an agent write, rollback or overwrite and sees one revision that credits both."
         },
         {
           "id": "revision-covers-whole-flat",
@@ -571,7 +589,8 @@
             {
               "go": "./internal/apps/docs",
               "tests": [
-                "TestHostDocumentRevisions"
+                "TestHostDocumentRevisions",
+                "TestConflictPrivacyAndRollbackStorageBudgets"
               ]
             }
           ]
@@ -923,7 +942,8 @@
                 "TestConsoleUI"
               ]
             }
-          ]
+          ],
+          "missing": "No check has an agent lower a board from \"anyone can edit\" to view only and sees an approval link with the level unchanged until the operator approves."
         },
         {
           "id": "edit-needs-stated-approval",
@@ -1127,7 +1147,7 @@
         {
           "to": "platform.sign-in",
           "kind": "calls",
-          "file": "internal/core/signin.go"
+          "file": "internal/core/lifecycle.go"
         },
         {
           "to": "platform.audit-webhook",
@@ -1152,6 +1172,36 @@
         {
           "to": "platform.network-public",
           "kind": "shares-store",
+          "file": "internal/core/lifecycle.go"
+        },
+        {
+          "to": "site.runtime",
+          "kind": "calls",
+          "file": "internal/core/lifecycle.go"
+        },
+        {
+          "to": "docs.public-edit",
+          "kind": "calls",
+          "file": "internal/core/lifecycle.go"
+        },
+        {
+          "to": "board.public-view",
+          "kind": "calls",
+          "file": "internal/core/lifecycle.go"
+        },
+        {
+          "to": "board.public-edit",
+          "kind": "calls",
+          "file": "internal/core/lifecycle.go"
+        },
+        {
+          "to": "board.lifecycle",
+          "kind": "calls",
+          "file": "internal/core/lifecycle.go"
+        },
+        {
+          "to": "platform.network-public",
+          "kind": "calls",
           "file": "internal/core/lifecycle.go"
         }
       ]
@@ -1292,7 +1342,8 @@
                 "TestAutopilotNeeds",
                 "TestAutopilotNeedsRawVisibility",
                 "TestDecideAsAgentRefusesUnclassified",
-                "TestAutopilotCannotDecideSignIn"
+                "TestAutopilotCannotDecideSignIn",
+                "TestDecideAsAgentRefusals"
               ]
             },
             {
@@ -1733,7 +1784,8 @@
               "go": "./internal/core",
               "tests": [
                 "TestAgentDecisionStatusRules",
-                "TestAgentDecisionResumesAfterRestart"
+                "TestAgentDecisionResumesAfterRestart",
+                "TestAgentDeciderRecords"
               ]
             }
           ]
@@ -1836,7 +1888,7 @@
         {
           "to": "platform.sign-in",
           "kind": "calls",
-          "file": "internal/core/service.go"
+          "file": "internal/mcpx/autopilot.go"
         }
       ]
     },
@@ -1936,7 +1988,8 @@
                 "TestConsoleExperiments"
               ]
             }
-          ]
+          ],
+          "missing": "No check reads that the dialog says the lost history view covers documents, designs and boards."
         },
         {
           "id": "public-instance-turn-off-immediate",
@@ -2562,7 +2615,8 @@
                 "TestPublishedSaveCLI"
               ]
             }
-          ]
+          ],
+          "missing": "No check reads the notice beside the public link in MCP list_flats for a public flat that also has a private link."
         },
         {
           "id": "mode-keeps-network-settings",
@@ -2623,6 +2677,26 @@
           "to": "platform.mcp",
           "kind": "shares-protocol",
           "file": "internal/mcpx/public_instance.go"
+        },
+        {
+          "to": "sheet.public-view",
+          "kind": "calls",
+          "file": "internal/core/route_epoch.go"
+        },
+        {
+          "to": "docs.public-view",
+          "kind": "calls",
+          "file": "internal/core/lifecycle.go"
+        },
+        {
+          "to": "docs.public-edit",
+          "kind": "calls",
+          "file": "internal/core/lifecycle.go"
+        },
+        {
+          "to": "notebook.public-view",
+          "kind": "calls",
+          "file": "internal/core/route_epoch.go"
         }
       ]
     },
@@ -2647,12 +2721,7 @@
         "netbird/netbird.go",
         "netbird/state.go",
         "internal/core/expose.go",
-        "internal/core/network.go",
         "internal/core/console_names.go",
-        "internal/store/network.go",
-        "internal/api/network.go",
-        "internal/mcpx/network.go",
-        "internal/cli/network.go",
         "internal/app/consoledomains.go",
         "internal/app/netbird.go",
         "internal/app/providers.go",
@@ -2891,7 +2960,8 @@
                 "TestConsoleUI"
               ]
             }
-          ]
+          ],
+          "missing": "No check declares two external origins and sees links and discovery documents use the second one for a request that arrives on it."
         },
         {
           "id": "reload-reconciles-console-domains",
@@ -3039,7 +3109,8 @@
             {
               "go": "./internal/config",
               "tests": [
-                "TestProxyKeys"
+                "TestProxyKeys",
+                "TestSetUnset"
               ]
             }
           ]
@@ -3463,7 +3534,8 @@
                 "TestProxyServesPrivateRoutes",
                 "TestNetbirdSkipsPreviews",
                 "TestPublicProviderGrantLeavesDraftPreviews",
-                "TestProxyPublicServesPublicFlatsOnly"
+                "TestProxyPublicServesPublicFlatsOnly",
+                "TestRoutesCarryArrivalProvider"
               ]
             }
           ]
@@ -3820,11 +3892,6 @@
           "file": "internal/app/consoledomains.go"
         },
         {
-          "to": "platform.lifecycle",
-          "kind": "calls",
-          "file": "internal/core/rename.go"
-        },
-        {
           "to": "platform.network-public",
           "kind": "calls",
           "file": "internal/expose/provider/manager.go"
@@ -3938,7 +4005,8 @@
             {
               "go": "./internal/core",
               "tests": [
-                "TestRequireAuthReloadDoesTheVisit"
+                "TestRequireAuthReloadDoesTheVisit",
+                "TestRequireAuthStopsAServedFlatAndOpensItAgain"
               ]
             },
             {
@@ -4448,11 +4516,6 @@
           "file": "internal/expose/portal/signin.go"
         },
         {
-          "to": "platform.visibility",
-          "kind": "calls",
-          "file": "internal/core/lifecycle.go"
-        },
-        {
           "to": "platform.network-private",
           "kind": "calls",
           "file": "internal/expose/provider/manager.go"
@@ -4460,22 +4523,12 @@
         {
           "to": "platform.config",
           "kind": "calls",
-          "file": "internal/app/serve.go"
+          "file": "internal/app/providers.go"
         },
         {
           "to": "platform.secrets",
           "kind": "shares-store",
           "file": "internal/core/hostkeys.go"
-        },
-        {
-          "to": "platform.approvals",
-          "kind": "calls",
-          "file": "internal/core/lifecycle.go"
-        },
-        {
-          "to": "platform.lifecycle",
-          "kind": "calls",
-          "file": "internal/core/rename.go"
         }
       ]
     },
@@ -5028,7 +5081,8 @@
             {
               "go": "./internal/core",
               "tests": [
-                "TestClientTokenCommands"
+                "TestClientTokenCommands",
+                "TestClientTokenHash"
               ]
             }
           ]
@@ -5077,7 +5131,8 @@
                 "TestReadTokenServer"
               ]
             }
-          ]
+          ],
+          "missing": "No check reads an MCP resource with a read token; the test only lists the resources."
         },
         {
           "id": "read-token-write-refused",
@@ -5635,7 +5690,9 @@
             {
               "go": "./internal/core",
               "tests": [
-                "TestSignInRequestNormalizesAndFreezes"
+                "TestSignInRequestNormalizesAndFreezes",
+                "TestSignInRequestRefusals",
+                "TestSignInRefusesOtherPublicProviders"
               ]
             },
             {
@@ -5773,7 +5830,8 @@
                 "TestSignInRefusesOtherPublicProviders"
               ]
             }
-          ]
+          ],
+          "missing": "No check reads that the refusal of a visibility change to Public says to revoke the provider under Networks."
         },
         {
           "id": "grant-and-setting-atomic",
@@ -6121,7 +6179,8 @@
                 "TestSignInRequestCancelledAfterTheCommit"
               ]
             }
-          ]
+          ],
+          "missing": "No check reads the flat event of a client secret set or removal, so none fails if the event is lost when the client drops the request."
         },
         {
           "id": "secret-set-any-time",
@@ -6835,7 +6894,8 @@
                 "TestConsoleUI"
               ]
             }
-          ]
+          ],
+          "missing": "No check reads the console row of an OpenID Connect sign-in with no stored client secret, which must say that none is stored."
         },
         {
           "id": "sign-in-approval-page",
@@ -7375,7 +7435,8 @@
               "go": "./internal/core",
               "tests": [
                 "TestDefaultKeyFileKeepsTheOldBehavior",
-                "TestConfiguredKeyThatIsNotAKey"
+                "TestConfiguredKeyThatIsNotAKey",
+                "TestConcurrentFirstStartKeyPublication"
               ]
             }
           ]
@@ -7722,7 +7783,8 @@
             {
               "go": "./internal/app",
               "tests": [
-                "TestSecretKeyBackupAndRestore"
+                "TestSecretKeyBackupAndRestore",
+                "TestRecoveryCopiesUseAgesDefault"
               ]
             }
           ]
@@ -7747,7 +7809,8 @@
                 "TestRestoreKeyWithNoSealedValues"
               ]
             }
-          ]
+          ],
+          "missing": "No check runs `restore-key` with a key that opens some of the sealed values and not all, so a command that refuses only when none opens would pass."
         },
         {
           "id": "restore-key-atomic-create",
@@ -7879,7 +7942,8 @@
                 "TestAFailedLaterAuditWriteRollsBackTheWholeTransaction"
               ]
             }
-          ]
+          ],
+          "missing": "No check runs `reset` over the secrets of two flats and reads the events of each, so a reset that adds the event to only one affected flat would pass."
         },
         {
           "id": "reset-keeps-recovery-copy",
@@ -8106,7 +8170,9 @@
               "tests": [
                 "TestRotateKeyAsksBeforeItWrites",
                 "TestRotateKeyStateB",
-                "TestRotateKeyStateC"
+                "TestRotateKeyStateC",
+                "TestRotateKeyStateD",
+                "TestRotateKeyOutStatesGAndH"
               ]
             }
           ]
@@ -8407,7 +8473,8 @@
             {
               "go": "./internal/app",
               "tests": [
-                "TestStartNamesTheKeyIDOfAMissingKey"
+                "TestStartNamesTheKeyIDOfAMissingKey",
+                "TestRotateKeyStateC"
               ]
             }
           ]
@@ -9013,7 +9080,7 @@
         {
           "to": "platform.config",
           "kind": "calls",
-          "file": "internal/app/serve.go"
+          "file": "internal/app/secretkeycmd.go"
         },
         {
           "to": "platform.network-private",
@@ -9283,7 +9350,8 @@
                 "TestSweepKeepsTheAuditRows"
               ]
             }
-          ]
+          ],
+          "missing": "No check pins the limits exactly: the data test builds its input from `MaxAuditData`, so a limit above 4 KiB would pass, and no actor of exactly 512 bytes is tried."
         },
         {
           "id": "secret-set-event",
@@ -9393,10 +9461,12 @@
               "go": "./internal/app",
               "tests": [
                 "TestBackupKeyAppendsItsEventBesideTheHost",
-                "TestRotateKeyMakesTheRecoveryCopyCurrent"
+                "TestRotateKeyMakesTheRecoveryCopyCurrent",
+                "TestRotateKeyFailuresOfStep4"
               ]
             }
-          ]
+          ],
+          "missing": "No check makes the --out write of backup-key fail after the first copy is written and sees key.backup record out false."
         },
         {
           "id": "key-restore-event",
@@ -10039,7 +10109,8 @@
               "go": "./internal/webhook",
               "tests": [
                 "TestDeliveryOutcomes",
-                "TestAttemptHeadersAndSignature"
+                "TestAttemptHeadersAndSignature",
+                "TestDefaultsAreTheNumbersOfTheSpec"
               ]
             }
           ]
@@ -10371,7 +10442,7 @@
         {
           "to": "platform.approvals",
           "kind": "calls",
-          "file": "internal/core/lifecycle.go"
+          "file": "internal/core/webhook.go"
         },
         {
           "to": "platform.visibility",
@@ -10387,11 +10458,6 @@
           "to": "platform.secrets",
           "kind": "shares-store",
           "file": "internal/app/webhook.go"
-        },
-        {
-          "to": "platform.sign-in",
-          "kind": "calls",
-          "file": "internal/core/signin_route.go"
         },
         {
           "to": "platform.lifecycle",
@@ -11424,7 +11490,12 @@
         {
           "to": "platform.cli",
           "kind": "calls",
-          "file": "internal/clihooks/clihooks.go"
+          "file": "internal/app/backupcmd.go"
+        },
+        {
+          "to": "site.runtime-db",
+          "kind": "shares-store",
+          "file": "internal/backup/layout.go"
         }
       ]
     },
@@ -11750,7 +11821,7 @@
         {
           "to": "site.runtime",
           "kind": "calls",
-          "file": "internal/core/service.go"
+          "file": "internal/core/metrics.go"
         },
         {
           "to": "platform.store",
@@ -11760,7 +11831,7 @@
         {
           "to": "platform.config",
           "kind": "calls",
-          "file": "internal/app/serve.go"
+          "file": "internal/app/metrics.go"
         },
         {
           "to": "platform.network-private",
@@ -11786,6 +11857,21 @@
           "to": "platform.approvals",
           "kind": "shares-store",
           "file": "internal/core/metrics.go"
+        },
+        {
+          "to": "sheet.host-lifecycle",
+          "kind": "calls",
+          "file": "internal/metrics/collector.go"
+        },
+        {
+          "to": "board.lifecycle",
+          "kind": "calls",
+          "file": "internal/core/metrics.go"
+        },
+        {
+          "to": "notebook.lifecycle",
+          "kind": "calls",
+          "file": "internal/metrics/collector.go"
         }
       ]
     },
@@ -12299,7 +12385,8 @@
                 "TestConsoleListDelete"
               ]
             }
-          ]
+          ],
+          "missing": "No check asserts that the Delete flat… button is in the section headed Danger zone; the Settings test finds the button anywhere on the page."
         },
         {
           "id": "settings-api-restart-fields",
@@ -12454,7 +12541,7 @@
         {
           "to": "platform.network-private",
           "kind": "calls",
-          "file": "internal/app/consoledomains.go"
+          "file": "internal/api/api.go"
         },
         {
           "to": "platform.metrics",
@@ -12465,6 +12552,21 @@
           "to": "platform.agent-setup",
           "kind": "shares-ui",
           "file": "internal/console/static/assets/js/settings.js"
+        },
+        {
+          "to": "platform.lifecycle",
+          "kind": "shares-ui",
+          "file": "internal/console/static/assets/js/api.js"
+        },
+        {
+          "to": "platform.revisions",
+          "kind": "shares-ui",
+          "file": "internal/console/static/assets/js/api.js"
+        },
+        {
+          "to": "platform.visibility",
+          "kind": "shares-ui",
+          "file": "internal/console/static/assets/js/share.js"
         }
       ]
     },
@@ -12595,7 +12697,8 @@
               "go": "./internal/app",
               "tests": [
                 "TestRotateKeySealsEveryValueUnderANewKey",
-                "TestRotateKeyOutStatesGAndH"
+                "TestRotateKeyOutStatesGAndH",
+                "TestRotateKeyMakesTheRecoveryCopyCurrent"
               ]
             }
           ]
@@ -13368,6 +13471,16 @@
           "to": "platform.secrets",
           "kind": "calls",
           "file": "internal/cli/commands.go"
+        },
+        {
+          "to": "site.runtime-fetch",
+          "kind": "calls",
+          "file": "internal/cli/network.go"
+        },
+        {
+          "to": "platform.sign-in",
+          "kind": "calls",
+          "file": "internal/cli/cli.go"
         }
       ]
     },
@@ -13418,7 +13531,8 @@
                 "TestLLMsTxt"
               ]
             }
-          ]
+          ],
+          "missing": "No check asserts that the Antigravity line is in the Streamable HTTP connection list; the test accepts it anywhere in llms.txt."
         },
         {
           "id": "tool-names-follow-model",
@@ -13770,6 +13884,46 @@
           "to": "platform.install-update",
           "kind": "calls",
           "file": "internal/mcpx/client.go"
+        },
+        {
+          "to": "sheet.formulas",
+          "kind": "calls",
+          "file": "internal/mcpx/sheet_schema.go"
+        },
+        {
+          "to": "site.upload",
+          "kind": "calls",
+          "file": "internal/mcpx/tools.go"
+        },
+        {
+          "to": "site.save-warnings",
+          "kind": "calls",
+          "file": "internal/mcpx/tools.go"
+        },
+        {
+          "to": "site.page-warnings",
+          "kind": "calls",
+          "file": "internal/mcpx/tools.go"
+        },
+        {
+          "to": "docs.public-edit",
+          "kind": "calls",
+          "file": "internal/mcpx/tools.go"
+        },
+        {
+          "to": "board.history",
+          "kind": "calls",
+          "file": "internal/mcpx/design.go"
+        },
+        {
+          "to": "notebook.history",
+          "kind": "calls",
+          "file": "internal/mcpx/design.go"
+        },
+        {
+          "to": "notebook.lifecycle",
+          "kind": "calls",
+          "file": "internal/mcpx/tools.go"
         }
       ]
     },
@@ -14234,11 +14388,6 @@
           "to": "platform.console",
           "kind": "shares-ui",
           "file": "internal/console/static/assets/js/settings.js"
-        },
-        {
-          "to": "platform.install-update",
-          "kind": "calls",
-          "file": "internal/clientstate/clientstate.go"
         }
       ]
     },
@@ -14695,7 +14844,8 @@
                 "TestClientTools"
               ]
             }
-          ]
+          ],
+          "missing": "No check reports a CLI version with no contract revision, or cli_present or bootstrap_present true with no revision, and sees the status stay unknown."
         },
         {
           "id": "compatibility-by-contract-revision",
@@ -15098,7 +15248,7 @@
     {
       "id": "platform.config",
       "name": "Host configuration and reload",
-      "what": "Change host settings in the console, with flats config or by editing config.json, reload it with SIGHUP, and see what waits for a restart.",
+      "what": "Change host settings in the console, with flats config or by editing config.json, reload it with SIGHUP, see what waits for a restart, and convert the flags and files of an older installation to config.json.",
       "paths": [
         "internal/config/config.go",
         "internal/config/datadir_unix.go",
@@ -15250,6 +15400,7 @@
             {
               "go": "./internal/config",
               "tests": [
+                "TestConsoleAddrMigration",
                 "TestConsoleAddrMigrationRejectsConflictsAndInvalidValues",
                 "TestConsoleAddrCanonicalKey",
                 "TestConsoleAddrMigrationPersistence",
@@ -15326,6 +15477,12 @@
               "go": "./internal/console",
               "tests": [
                 "TestConsoleUI"
+              ]
+            },
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestConfigShowValidateSetUnset"
               ]
             }
           ]
@@ -15637,6 +15794,247 @@
           ]
         },
         {
+          "id": "first-start-migrates-config",
+          "page": "docs/configuration.md",
+          "under": "Moving an existing installation",
+          "starts": "The first start of a new",
+          "checks": [
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestLegacyUpgradeEndToEnd",
+                "TestConfigMigrateCommand"
+              ]
+            }
+          ],
+          "missing": "No test compares the configuration that `flats config migrate --dry-run` prints with the config.json that the migration then writes."
+        },
+        {
+          "id": "migrate-keeps-address-flags",
+          "page": "docs/configuration.md",
+          "under": "Moving an existing installation",
+          "starts": "--listen, --local-addr, --runtime when given.",
+          "checks": [
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestLegacyPlanSettings"
+              ]
+            }
+          ],
+          "missing": "No test passes --runtime to the legacy conversion and checks that the written config.json holds it."
+        },
+        {
+          "id": "migrate-console-host-names",
+          "page": "docs/configuration.md",
+          "under": "Moving an existing installation",
+          "starts": "tailscale.console_hosts: the --console-host name (default flats)",
+          "checks": [
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestLegacyPlanSettings"
+              ]
+            }
+          ],
+          "missing": "No test converts a host whose Tailscale private backend comes from network-provider.json without --network and expects console host flats, or gives a --console-host that is invalid only because it has uppercase letters."
+        },
+        {
+          "id": "migrate-network-grants",
+          "page": "docs/configuration.md",
+          "under": "Moving an existing installation",
+          "starts": "network.permitted: the grants in network-provider.json plus",
+          "checks": [
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestLegacyUpgradeEndToEnd",
+                "TestLegacyFreshStartInitializes",
+                "TestLegacyFlagsMustMatchConfig"
+              ]
+            }
+          ],
+          "missing": "No test converts a host with --network tailscale, or with --permit alone, and checks that the grant is added to network.permitted beside those of network-provider.json."
+        },
+        {
+          "id": "migrate-private-backend",
+          "page": "docs/configuration.md",
+          "under": "Moving an existing installation",
+          "starts": "network.private_backend by the old rule.",
+          "checks": [
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestLegacyUpgradeEndToEnd"
+              ]
+            }
+          ],
+          "missing": "No test converts a host whose old rule gives the tailscale backend and checks network.private_backend."
+        },
+        {
+          "id": "migrate-stored-settings",
+          "page": "docs/configuration.md",
+          "under": "Moving an existing installation",
+          "starts": "The system and Portal settings from",
+          "checks": [
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestLegacyPlanSettings",
+                "TestConfigMigrateCommand",
+                "TestLegacyUpgradeEndToEnd"
+              ]
+            }
+          ],
+          "missing": "No test checks that the log of a start that migrates lists an ignored stored value; the tests count the plan notes and read the dry-run output only."
+        },
+        {
+          "id": "migrate-credential-files",
+          "page": "docs/configuration.md",
+          "under": "Moving an existing installation",
+          "starts": "--operator-credential-file (kept but ignored) as a",
+          "checks": [
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestLegacyUpgradeEndToEnd",
+                "TestLegacyFreshStartInitializes",
+                "TestEnsureConfigForInstall"
+              ]
+            }
+          ],
+          "missing": "No test migrates with --authkey-file while flats.db already holds a different Tailscale key and checks that the stored key stays."
+        },
+        {
+          "id": "migrate-private-choice",
+          "page": "docs/configuration.md",
+          "under": "Moving an existing installation",
+          "starts": "Pre-lifecycle flats waiting for the one-time",
+          "checks": [
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestLegacyTailscaleDefaultUpgradeRequiresExplicitChoiceBeforeNetworking",
+                "TestNonHistoricalHostLaterTailscaleDoesNotOptInLegacyFlats",
+                "TestLegacyUpgradeUndecidableWritesNothing"
+              ]
+            }
+          ],
+          "missing": "The tests match only the words \"explicit upgrade choice\"; none checks that the refusal tells the operator to pass --network tailscale or --network local."
+        },
+        {
+          "id": "migrate-steps-and-binding",
+          "page": "docs/configuration.md",
+          "under": "Moving an existing installation",
+          "starts": "Steps: back up and migrate flats.db",
+          "checks": [
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestLegacyUpgradeEndToEnd",
+                "TestLegacyUpgradeResumesAfterInterruption"
+              ]
+            }
+          ],
+          "missing": "No test changes the settings table or puts network-provider.json back after the migration and checks that neither is read again."
+        },
+        {
+          "id": "resume-before-any-write",
+          "page": "docs/configuration.md",
+          "under": "Moving an existing installation",
+          "starts": "nothing written | starts over",
+          "checks": [
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestConfigMigrateCommand",
+                "TestLegacyUpgradeEndToEnd"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "resume-after-database-step",
+          "page": "docs/configuration.md",
+          "under": "Moving an existing installation",
+          "starts": "the database step | starts over;",
+          "checks": [
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestLegacyUpgradeResumesAfterInterruption"
+              ]
+            }
+          ],
+          "missing": "No test compares the permissions of the flats in flats.db before and after the database step runs a second time."
+        },
+        {
+          "id": "resume-after-config-write",
+          "page": "docs/configuration.md",
+          "under": "Moving an existing installation",
+          "starts": "writing config.json | reuses its instance_id",
+          "checks": [
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestLegacyUpgradeResumesAfterInterruption"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "resume-after-binding",
+          "page": "docs/configuration.md",
+          "under": "Moving an existing installation",
+          "starts": "the binding | done",
+          "checks": [
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestLegacyUpgradeResumesAfterInterruption"
+              ]
+            }
+          ],
+          "missing": "No test checks that the start after an interruption behind the host binding leaves config.json and the binding as they were."
+        },
+        {
+          "id": "old-service-flags-compared",
+          "page": "docs/configuration.md",
+          "under": "Moving an existing installation",
+          "starts": "Until the service is reinstalled, it",
+          "checks": [
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestLegacyUpgradeEndToEnd",
+                "TestLegacyFlagsMustMatchConfig"
+              ]
+            },
+            {
+              "go": "./internal/cli",
+              "tests": [
+                "TestInstallStopsRunningService"
+              ]
+            }
+          ],
+          "missing": "No test checks the warning that a start with matching legacy flags logs, or that the installer prints the `flats install` command after an upgrade."
+        },
+        {
+          "id": "return-to-older-release",
+          "page": "docs/configuration.md",
+          "under": "Moving an existing installation",
+          "starts": "To go back to an older",
+          "checks": [
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestLegacyUpgradeEndToEnd"
+              ]
+            }
+          ],
+          "missing": "No test puts the database backup and the archived network-provider.json back and starts an older release on them."
+        },
+        {
           "id": "operator-values-in-config",
           "page": "docs/configuration.md",
           "under": "Where data lives",
@@ -15783,7 +16181,7 @@
         {
           "to": "platform.install-update",
           "kind": "calls",
-          "file": "internal/cli/cli.go"
+          "file": "internal/app/configcmd.go"
         }
       ]
     },
@@ -16068,11 +16466,6 @@
       ],
       "links": [
         {
-          "to": "site.runtime",
-          "kind": "calls",
-          "file": "internal/runtime/ws.go"
-        },
-        {
           "to": "platform.visibility",
           "kind": "calls",
           "file": "internal/core/private_links.go"
@@ -16080,7 +16473,7 @@
         {
           "to": "platform.network-private",
           "kind": "calls",
-          "file": "internal/expose/local/local.go"
+          "file": "internal/core/private_links.go"
         }
       ]
     },
@@ -16276,247 +16669,6 @@
           "missing": "No check shows that a write-capable transaction that only reads waits for another process, and only the import transaction is tested."
         },
         {
-          "id": "first-start-migrates-config",
-          "page": "docs/configuration.md",
-          "under": "Moving an existing installation",
-          "starts": "The first start of a new",
-          "checks": [
-            {
-              "go": "./internal/app",
-              "tests": [
-                "TestLegacyUpgradeEndToEnd",
-                "TestConfigMigrateCommand"
-              ]
-            }
-          ],
-          "missing": "No test compares the configuration that `flats config migrate --dry-run` prints with the config.json that the migration then writes."
-        },
-        {
-          "id": "migrate-keeps-address-flags",
-          "page": "docs/configuration.md",
-          "under": "Moving an existing installation",
-          "starts": "--listen, --local-addr, --runtime when given.",
-          "checks": [
-            {
-              "go": "./internal/app",
-              "tests": [
-                "TestLegacyPlanSettings"
-              ]
-            }
-          ],
-          "missing": "No test passes --runtime to the legacy conversion and checks that the written config.json holds it."
-        },
-        {
-          "id": "migrate-console-host-names",
-          "page": "docs/configuration.md",
-          "under": "Moving an existing installation",
-          "starts": "tailscale.console_hosts: the --console-host name (default flats)",
-          "checks": [
-            {
-              "go": "./internal/app",
-              "tests": [
-                "TestLegacyPlanSettings"
-              ]
-            }
-          ],
-          "missing": "No test converts a host whose Tailscale private backend comes from network-provider.json without --network and expects console host flats, or gives a --console-host that is invalid only because it has uppercase letters."
-        },
-        {
-          "id": "migrate-network-grants",
-          "page": "docs/configuration.md",
-          "under": "Moving an existing installation",
-          "starts": "network.permitted: the grants in network-provider.json plus",
-          "checks": [
-            {
-              "go": "./internal/app",
-              "tests": [
-                "TestLegacyUpgradeEndToEnd",
-                "TestLegacyFreshStartInitializes",
-                "TestLegacyFlagsMustMatchConfig"
-              ]
-            }
-          ],
-          "missing": "No test converts a host with --network tailscale, or with --permit alone, and checks that the grant is added to network.permitted beside those of network-provider.json."
-        },
-        {
-          "id": "migrate-private-backend",
-          "page": "docs/configuration.md",
-          "under": "Moving an existing installation",
-          "starts": "network.private_backend by the old rule.",
-          "checks": [
-            {
-              "go": "./internal/app",
-              "tests": [
-                "TestLegacyUpgradeEndToEnd"
-              ]
-            }
-          ],
-          "missing": "No test converts a host whose old rule gives the tailscale backend and checks network.private_backend."
-        },
-        {
-          "id": "migrate-stored-settings",
-          "page": "docs/configuration.md",
-          "under": "Moving an existing installation",
-          "starts": "The system and Portal settings from",
-          "checks": [
-            {
-              "go": "./internal/app",
-              "tests": [
-                "TestLegacyPlanSettings",
-                "TestConfigMigrateCommand",
-                "TestLegacyUpgradeEndToEnd"
-              ]
-            }
-          ],
-          "missing": "No test checks that the log of a start that migrates lists an ignored stored value; the tests count the plan notes and read the dry-run output only."
-        },
-        {
-          "id": "migrate-credential-files",
-          "page": "docs/configuration.md",
-          "under": "Moving an existing installation",
-          "starts": "--operator-credential-file (kept but ignored) as a",
-          "checks": [
-            {
-              "go": "./internal/app",
-              "tests": [
-                "TestLegacyUpgradeEndToEnd",
-                "TestLegacyFreshStartInitializes",
-                "TestEnsureConfigForInstall"
-              ]
-            }
-          ],
-          "missing": "No test migrates with --authkey-file while flats.db already holds a different Tailscale key and checks that the stored key stays."
-        },
-        {
-          "id": "migrate-private-choice",
-          "page": "docs/configuration.md",
-          "under": "Moving an existing installation",
-          "starts": "Pre-lifecycle flats waiting for the one-time",
-          "checks": [
-            {
-              "go": "./internal/app",
-              "tests": [
-                "TestLegacyTailscaleDefaultUpgradeRequiresExplicitChoiceBeforeNetworking",
-                "TestNonHistoricalHostLaterTailscaleDoesNotOptInLegacyFlats",
-                "TestLegacyUpgradeUndecidableWritesNothing"
-              ]
-            }
-          ],
-          "missing": "The tests match only the words \"explicit upgrade choice\"; none checks that the refusal tells the operator to pass --network tailscale or --network local."
-        },
-        {
-          "id": "migrate-steps-and-binding",
-          "page": "docs/configuration.md",
-          "under": "Moving an existing installation",
-          "starts": "Steps: back up and migrate flats.db",
-          "checks": [
-            {
-              "go": "./internal/app",
-              "tests": [
-                "TestLegacyUpgradeEndToEnd",
-                "TestLegacyUpgradeResumesAfterInterruption"
-              ]
-            }
-          ],
-          "missing": "No test changes the settings table or puts network-provider.json back after the migration and checks that neither is read again."
-        },
-        {
-          "id": "resume-before-any-write",
-          "page": "docs/configuration.md",
-          "under": "Moving an existing installation",
-          "starts": "nothing written | starts over",
-          "checks": [
-            {
-              "go": "./internal/app",
-              "tests": [
-                "TestConfigMigrateCommand",
-                "TestLegacyUpgradeEndToEnd"
-              ]
-            }
-          ]
-        },
-        {
-          "id": "resume-after-database-step",
-          "page": "docs/configuration.md",
-          "under": "Moving an existing installation",
-          "starts": "the database step | starts over;",
-          "checks": [
-            {
-              "go": "./internal/app",
-              "tests": [
-                "TestLegacyUpgradeResumesAfterInterruption"
-              ]
-            }
-          ],
-          "missing": "No test compares the permissions of the flats in flats.db before and after the database step runs a second time."
-        },
-        {
-          "id": "resume-after-config-write",
-          "page": "docs/configuration.md",
-          "under": "Moving an existing installation",
-          "starts": "writing config.json | reuses its instance_id",
-          "checks": [
-            {
-              "go": "./internal/app",
-              "tests": [
-                "TestLegacyUpgradeResumesAfterInterruption"
-              ]
-            }
-          ]
-        },
-        {
-          "id": "resume-after-binding",
-          "page": "docs/configuration.md",
-          "under": "Moving an existing installation",
-          "starts": "the binding | done",
-          "checks": [
-            {
-              "go": "./internal/app",
-              "tests": [
-                "TestLegacyUpgradeResumesAfterInterruption"
-              ]
-            }
-          ],
-          "missing": "No test checks that the start after an interruption behind the host binding leaves config.json and the binding as they were."
-        },
-        {
-          "id": "old-service-flags-compared",
-          "page": "docs/configuration.md",
-          "under": "Moving an existing installation",
-          "starts": "Until the service is reinstalled, it",
-          "checks": [
-            {
-              "go": "./internal/app",
-              "tests": [
-                "TestLegacyUpgradeEndToEnd",
-                "TestLegacyFlagsMustMatchConfig"
-              ]
-            },
-            {
-              "go": "./internal/cli",
-              "tests": [
-                "TestInstallStopsRunningService"
-              ]
-            }
-          ],
-          "missing": "No test checks the warning that a start with matching legacy flags logs, or that the installer prints the `flats install` command after an upgrade."
-        },
-        {
-          "id": "return-to-older-release",
-          "page": "docs/configuration.md",
-          "under": "Moving an existing installation",
-          "starts": "To go back to an older",
-          "checks": [
-            {
-              "go": "./internal/app",
-              "tests": [
-                "TestLegacyUpgradeEndToEnd"
-              ]
-            }
-          ],
-          "missing": "No test puts the database backup and the archived network-provider.json back and starts an older release on them."
-        },
-        {
           "id": "runtime-state-in-database",
           "page": "docs/configuration.md",
           "under": "Where data lives",
@@ -16635,7 +16787,8 @@
                 "TestHostBinding"
               ]
             }
-          ]
+          ],
+          "missing": "No check fails when this content moves to another step number, so a database that an older release left between the two steps would miss it."
         },
         {
           "id": "step-environment-variables",
@@ -16650,7 +16803,8 @@
                 "TestEnvMigrationPreservesSecrets"
               ]
             }
-          ]
+          ],
+          "missing": "No check fails when this content moves to another step number, so a database that an older release left between the two steps would miss it."
         },
         {
           "id": "step-network-permissions",
@@ -16665,7 +16819,8 @@
                 "TestNetworkPolicyMigrationLifecycle"
               ]
             }
-          ]
+          ],
+          "missing": "No check fails when this content moves to another step number, so a database that an older release left between the two steps would miss it."
         },
         {
           "id": "step-runtime-generation",
@@ -16681,7 +16836,8 @@
                 "TestMigrationNinePreservesReleasedAndDocsSchemas"
               ]
             }
-          ]
+          ],
+          "missing": "No check fails when this content moves to another step number, so a database that an older release left between the two steps would miss it."
         },
         {
           "id": "step-portal-listing",
@@ -16696,7 +16852,8 @@
                 "TestPortalListing"
               ]
             }
-          ]
+          ],
+          "missing": "No check fails when this content moves to another step number, so a database that an older release left between the two steps would miss it."
         },
         {
           "id": "step-content-revisions",
@@ -16712,7 +16869,8 @@
                 "TestBoardRevisionRows"
               ]
             }
-          ]
+          ],
+          "missing": "No check fails when this content moves to another step number, so a database that an older release left between the two steps would miss it."
         },
         {
           "id": "step-document-import-cursor",
@@ -16749,7 +16907,8 @@
                 "TestConsoleNodes"
               ]
             }
-          ]
+          ],
+          "missing": "No check fails when this content moves to another step number, so a database that an older release left between the two steps would miss it."
         },
         {
           "id": "step-console-nodes-network",
@@ -16801,7 +16960,8 @@
                 "TestHistoricalFixturesMigrateToLatest"
               ]
             }
-          ]
+          ],
+          "missing": "No check fails when this content moves to another step number, so a database that an older release left between the two steps would miss it."
         },
         {
           "id": "step-flat-usage",
@@ -16816,7 +16976,8 @@
                 "TestMigrationAddsUsageDays"
               ]
             }
-          ]
+          ],
+          "missing": "No check fails when this content moves to another step number, so a database that an older release left between the two steps would miss it."
         },
         {
           "id": "step-board-imports",
@@ -16831,7 +16992,8 @@
                 "TestBoardRevisionRows"
               ]
             }
-          ]
+          ],
+          "missing": "No check fails when this content moves to another step number, so a database that an older release left between the two steps would miss it."
         },
         {
           "id": "step-public-access-level",
@@ -16846,7 +17008,8 @@
                 "TestMigrationPublicAccess"
               ]
             }
-          ]
+          ],
+          "missing": "No check fails when this content moves to another step number, so a database that an older release left between the two steps would miss it."
         },
         {
           "id": "step-document-guest-lines",
@@ -16861,7 +17024,8 @@
                 "TestRevisionGuestLines"
               ]
             }
-          ]
+          ],
+          "missing": "No check fails when this content moves to another step number, so a database that an older release left between the two steps would miss it."
         },
         {
           "id": "step-autopilot-settings",
@@ -16877,7 +17041,8 @@
                 "TestMigrationPublicInstance"
               ]
             }
-          ]
+          ],
+          "missing": "No check fails when this content moves to another step number, so a database that an older release left between the two steps would miss it."
         },
         {
           "id": "step-public-instance-settings",
@@ -16908,7 +17073,8 @@
                 "TestPublicInstanceCreationMarkMigrationAndLifetime"
               ]
             }
-          ]
+          ],
+          "missing": "No check fails when this content moves to another step number, so a database that an older release left between the two steps would miss it."
         },
         {
           "id": "step-notebook-imports",
@@ -16925,7 +17091,8 @@
                 "TestNotebookMigrationRollsBack"
               ]
             }
-          ]
+          ],
+          "missing": "No check fails when this content moves to another step number, so a database that an older release left between the two steps would miss it."
         },
         {
           "id": "step-audit-log",
@@ -16940,7 +17107,8 @@
                 "TestMigrationFromVersion24AddsTheAuditLog"
               ]
             }
-          ]
+          ],
+          "missing": "No check fails when this content moves to another step number, so a database that an older release left between the two steps would miss it."
         },
         {
           "id": "step-webhook-support",
@@ -16955,7 +17123,8 @@
                 "TestMigrationFromVersion25AddsTheWebhookSupport"
               ]
             }
-          ]
+          ],
+          "missing": "No check fails when this content moves to another step number, so a database that an older release left between the two steps would miss it."
         },
         {
           "id": "step-sealed-key-ids",
@@ -16970,7 +17139,8 @@
                 "TestMigrationFromVersion26AddsTheLabels"
               ]
             }
-          ]
+          ],
+          "missing": "No check fails when this content moves to another step number, so a database that an older release left between the two steps would miss it."
         },
         {
           "id": "step-injected-secret-binding",
@@ -16985,7 +17155,8 @@
                 "TestMigrationFromVersion27KeepsSecretsReadable"
               ]
             }
-          ]
+          ],
+          "missing": "No check fails when this content moves to another step number, so a database that an older release left between the two steps would miss it."
         },
         {
           "id": "step-portal-sign-in",
@@ -17000,7 +17171,8 @@
                 "TestMigrationFromVersion28AddsSignIn"
               ]
             }
-          ]
+          ],
+          "missing": "No check fails when this content moves to another step number, so a database that an older release left between the two steps would miss it."
         },
         {
           "id": "step-sheet-imports",
@@ -17015,7 +17187,8 @@
                 "TestSheetMigrationFromSchema27"
               ]
             }
-          ]
+          ],
+          "missing": "No check fails when this content moves to another step number, so a database that an older release left between the two steps would miss it."
         },
         {
           "id": "step-built-in-auth",
@@ -17030,7 +17203,8 @@
                 "TestMigrationFromVersion30AddsAuthentication"
               ]
             }
-          ]
+          ],
+          "missing": "No check fails when this content moves to another step number, so a database that an older release left between the two steps would miss it."
         },
         {
           "id": "newer-database-refused-untouched",

@@ -662,11 +662,6 @@
           "to": "sheet.undo",
           "kind": "calls",
           "file": "internal/sheet/writer.go"
-        },
-        {
-          "to": "sheet.csv-export",
-          "kind": "calls",
-          "file": "internal/sheet/csv.go"
         }
       ]
     },
@@ -722,7 +717,7 @@
               ]
             }
           ],
-          "missing": "No check names every error kind of the table with its cause or asserts that each cell on a reference cycle shows #CYCLE!."
+          "missing": "No check pins a reference cycle by example: only the random state-machine test compares #CYCLE!, and it does not require that a cycle occurs."
         },
         {
           "id": "function-reference-table",
@@ -776,13 +771,7 @@
       "scored_by": [
         "sheet.recalculation"
       ],
-      "links": [
-        {
-          "to": "platform.mcp",
-          "kind": "calls",
-          "file": "internal/mcpx/sheet_schema.go"
-        }
-      ]
+      "links": []
     },
     {
       "id": "sheet.recalculation",
@@ -878,7 +867,7 @@
         {
           "to": "platform.metrics",
           "kind": "calls",
-          "file": "internal/core/sheet_metrics.go"
+          "file": "internal/sheet/recalc.go"
         }
       ]
     },
@@ -1233,7 +1222,7 @@
         {
           "to": "sheet.limits",
           "kind": "calls",
-          "file": "internal/sheet/writer.go"
+          "file": "internal/sheet/ops_people.go"
         }
       ]
     },
@@ -1563,7 +1552,8 @@
                 "TestConcurrentEditorsWithStructure"
               ]
             }
-          ]
+          ],
+          "missing": "No check sends an edit that was made before a column was inserted or deleted; the named tests insert, delete and sort rows only."
         },
         {
           "id": "deletion-wins",
@@ -2177,7 +2167,7 @@
         {
           "to": "sheet.host-lifecycle",
           "kind": "calls",
-          "file": "internal/sheet/writer.go"
+          "file": "internal/sheet/limits.go"
         }
       ]
     },
@@ -2368,12 +2358,12 @@
         {
           "to": "platform.cli",
           "kind": "calls",
-          "file": "internal/cli/cli.go"
+          "file": "internal/cli/sheet.go"
         },
         {
           "to": "platform.lifecycle",
           "kind": "calls",
-          "file": "internal/mcpx/tools.go"
+          "file": "internal/core/sheet_calls.go"
         },
         {
           "to": "sheet.history",
@@ -2440,7 +2430,8 @@
                 "TestSheetRevisionsRollbackAndPin"
               ]
             }
-          ]
+          ],
+          "missing": "No check that pin_revision through MCP on a sheet takes effect without approval; the test only sees that the call is not an error."
         },
         {
           "id": "one-revision-per-group",
@@ -2641,7 +2632,7 @@
         {
           "to": "platform.revisions",
           "kind": "calls",
-          "file": "internal/core/design.go"
+          "file": "internal/core/sheet_backend.go"
         },
         {
           "to": "platform.store",
@@ -2803,16 +2794,6 @@
       ],
       "links": [
         {
-          "to": "platform.visibility",
-          "kind": "calls",
-          "file": "internal/core/route_epoch.go"
-        },
-        {
-          "to": "platform.visibility",
-          "kind": "calls",
-          "file": "internal/core/publicedit.go"
-        },
-        {
           "to": "sheet.csv-export",
           "kind": "calls",
           "file": "internal/sheet/http.go"
@@ -2918,6 +2899,11 @@
           "to": "platform.cli",
           "kind": "calls",
           "file": "internal/cli/sheet.go"
+        },
+        {
+          "to": "sheet.formats",
+          "kind": "calls",
+          "file": "internal/sheet/csv.go"
         }
       ]
     },
@@ -3131,22 +3117,12 @@
         {
           "to": "platform.lifecycle",
           "kind": "calls",
-          "file": "internal/core/service.go"
-        },
-        {
-          "to": "platform.lifecycle",
-          "kind": "calls",
-          "file": "internal/core/notebook.go"
+          "file": "internal/core/sheet.go"
         },
         {
           "to": "platform.backup",
           "kind": "calls",
           "file": "internal/backup/verify.go"
-        },
-        {
-          "to": "platform.metrics",
-          "kind": "calls",
-          "file": "internal/metrics/collector.go"
         },
         {
           "to": "platform.store",
@@ -3156,7 +3132,7 @@
         {
           "to": "platform.config",
           "kind": "calls",
-          "file": "internal/core/settings.go"
+          "file": "internal/sheet/quota.go"
         },
         {
           "to": "platform.console",
