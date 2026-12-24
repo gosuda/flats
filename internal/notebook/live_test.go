@@ -556,6 +556,30 @@ func TestLiveRefusedActionKeepsTheConnection(t *testing.T) {
 	}
 }
 
+func TestLiveSnapshotRefusedByABusyWriter(t *testing.T) {
+	f := newWriterFixture(t)
+	ws, _ := liveDial(t, f.in, "private", nil)
+	liveHelloSend(t, ws, f.session.Token, f.page.ID)
+	liveUntil(t, ws, "welcome")
+	for range 2 { // the tree and the page
+		liveUntil(t, ws, "snapshot")
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	queue := func(barrier func() error) {
+		f.in.queue <- &writerWork{ctx: context.Background(), done: make(chan error, 1), barrier: barrier}
+	}
+	queue(func() error { close(entered); <-release; return nil })
+	await(t, entered, "the writer did not start the work that blocks it")
+	for range cap(f.in.queue) {
+		queue(func() error { return nil })
+	}
+	liveSend(t, ws, liveWatch{Type: "watch", Generation: 2, Page: f.page.ID, Databases: []ID{}, Pending: []liveScope{}})
+	if fatal := liveUntil(t, ws, "fatal"); string(fatal["code"]) != `"unavailable"` {
+		t.Fatalf("a snapshot refused by a busy writer ended with %s, want unavailable", fatal)
+	}
+}
+
 func TestLiveErrorCode(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
