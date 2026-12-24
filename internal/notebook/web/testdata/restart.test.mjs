@@ -266,10 +266,15 @@ test('an edit without room in the disk quota says that it is not saved until the
   assert.match(app.banners.textContent, /no room left in its disk quota\. Raise the quota or free space\. This page keeps 1 unsaved edit and tries again/);
   assert.match(announced.textContent, /^Not saved\. This notebook has no room left/);
   announced.textContent = '';
+  const unsent = app.banners.querySelector('textarea.unsent');
+  timers.advance(2000);
+  refuse(socket, '1', 'receipt_headroom');
+  socket().recv({ type: 'presence', editors: [] });
+  assert.equal(app.banners.querySelector('textarea.unsent'), unsent, 'a selection in the unsaved text survives');
 
   app.closeRun();
   type(app, timers);
-  timers.advance(2000);
+  timers.advance(4000);
   refuse(socket, '1', 'receipt_headroom');
   assert.equal(announced.textContent, '', 'a later refusal does not announce it again');
   assert.match(app.banners.textContent, /2 unsaved edits/);
@@ -278,8 +283,8 @@ test('an edit without room in the disk quota says that it is not saved until the
   assert.equal(app.editableOf(bid('x')).textContent, 'unsaved unsaved original', 'the edits stay on screen');
   assert.equal(app.editableOf(bid('x')).getAttribute('contenteditable'), 'true');
 
-  timers.advance(4000);
-  assert.deepEqual(socket().frames('action'), [first, first, first, first], 'the same edit is sent again');
+  timers.advance(8000);
+  assert.deepEqual(socket().frames('action'), [first, first, first, first, first], 'the same edit is sent again');
   socket().recv({ type: 'ack', n: '1', seq: '11' });
   assert.equal(app.statusEl.textContent, 'Saving…', 'the next edit has not been refused');
   assert.equal(app.banners.textContent, '');

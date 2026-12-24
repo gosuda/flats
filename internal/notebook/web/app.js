@@ -572,6 +572,10 @@ export class App {
           h('button', { type: 'button', class: 'btn', onclick: () => this.#copyUnsent([text]) }, 'Copy'),
           h('button', { type: 'button', class: 'btn', onclick: () => { this.notices = this.notices.filter((x) => x !== nt); this.render(); } }, 'Dismiss'))));
     }
+    // Presence and every resend come here. A banner that stays the same keeps
+    // its nodes, and with them the focus and a selection in the unsaved text.
+    const shown = this.banners.children;
+    if (out.length === shown.length && out.every((b, i) => b.isEqualNode(shown[i]))) return;
     replace(this.banners, out);
   }
 

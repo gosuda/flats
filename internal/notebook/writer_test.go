@@ -22,9 +22,16 @@ type writerBackend struct {
 	other      atomic.Int64
 	ready      atomic.Int64
 	measureErr atomic.Bool
+
+	unlimitedOnce atomic.Bool
 }
 
-func (b *writerBackend) Limits() Limits { return Limits{DiskQuota: b.quota.Load()} }
+func (b *writerBackend) Limits() Limits {
+	if b.unlimitedOnce.CompareAndSwap(true, false) {
+		return Limits{}
+	}
+	return Limits{DiskQuota: b.quota.Load()}
+}
 func (b *writerBackend) MeasureOther(context.Context) (int64, error) {
 	if b.measureErr.Load() {
 		return 0, fmt.Errorf("measurement unavailable")
