@@ -10,7 +10,9 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
 )
 
 // memoryJob runs on main only (docs/spec/feature-scoreboard.md, rule 10).
@@ -154,6 +156,29 @@ func (l *lane) read(dir string) error {
 // worst orders the results of a test.
 var worst = []string{failed, unfinished, skipped, passed}
 
+// goTestOutputName applies the rewriting the testing package applies to each
+// subtest name before it appears in test output. Rows use the names written in
+// source, while recorded results use their printable whitespace-free form.
+func goTestOutputName(name string) string {
+	parts := strings.Split(name, "/")
+	for i, part := range parts {
+		var b strings.Builder
+		for _, r := range part {
+			switch {
+			case unicode.IsSpace(r):
+				b.WriteByte('_')
+			case !strconv.IsPrint(r):
+				quoted := strconv.QuoteRune(r)
+				b.WriteString(quoted[1 : len(quoted)-1])
+			default:
+				b.WriteRune(r)
+			}
+		}
+		parts[i] = b.String()
+	}
+	return strings.Join(parts, "/")
+}
+
 // howToFix ends a message about a check that CI did not see pass.
 const howToFix = `. Make a CI job run it, name another check, or say what is "missing"`
 
@@ -190,6 +215,14 @@ func (e *evidence) judgeTests(pkg string, tests []string, skips map[string]strin
 // judgeTest looks for one run in which the test and its subtests passed
 // without a skip that the check does not list, and for a failure in any.
 func (e *evidence) judgeTest(pkg, test string, skips map[string]string, job string) string {
+	test = goTestOutputName(test)
+	if len(skips) > 0 {
+		rewritten := make(map[string]string, len(skips))
+		for name, reason := range skips {
+			rewritten[goTestOutputName(name)] = reason
+		}
+		skips = rewritten
+	}
 	clean := false
 	var broke, skippedIn, partly []string
 	for _, l := range e.lanes {
