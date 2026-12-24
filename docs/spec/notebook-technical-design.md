@@ -1084,7 +1084,8 @@ The editor then reconciles the remote tree. It suppresses duplicate final
 `input` submission. If deletion, revival, or reset removed that target, the
 composed text remains copyable and can be inserted as a new paragraph in a
 surviving page. No stale write reaches the revived item
-([rule 19](notebook.md#editing-in-the-browser)).
+([rule 19](notebook.md#editing-in-the-browser)). If the page became read-only
+or stopped during the composition, the same notice keeps the composed text.
 
 Every block-content write carries `base_v` for overwrite detection, not as
 a guard. A displaced writer's tab keeps its local rich text and receives an

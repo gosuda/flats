@@ -183,6 +183,31 @@ test('an edit typed before a read-only welcome comes back, and the next session 
   assert.equal(socket().frames('action')[0].n, '1');
 });
 
+for (const [name, end] of [
+  ['a read-only welcome', (socket) => socket().recv(readOnly)],
+  ['a stop', (socket) => socket().recv({ type: 'fatal', code: 'deleted' })],
+]) {
+  test(`text composed across ${name} stays copyable`, async () => {
+    const { app, socket, timers } = await startApp(content);
+    close(socket);
+    timers.advance(1000);
+    socket().open();
+    const el = app.editableOf(bid('x'));
+    fire(el, 'compositionstart');
+    el.textContent = 'original 한글';
+    end(socket);
+    assert.equal(el.textContent, 'original 한글', 'the composing text stays in place');
+    fire(el, 'compositionend', { data: '한글' });
+    timers.advance(200);
+    const notice = app.banners.querySelector('[data-notice]');
+    assert.match(notice.textContent, /was not saved.*original 한글/);
+    assert.doesNotMatch(notice.textContent, /Keep my text/);
+    assert.equal(app.editableOf(bid('x')).textContent, 'original');
+    assert.equal(app.store.pending.size, 0);
+    assert.deepEqual(socket().frames('action'), []);
+  });
+}
+
 for (const code of ['deleted', 'renamed']) {
   test(`a ${code} notebook still stops the tab without reconnecting`, async () => {
     const { app, socket, timers } = await startApp(content);
