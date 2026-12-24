@@ -323,14 +323,25 @@ enable_linger() {
 	fi
 }
 
+# restart_service restarts the service. It fails when the user has stopped the
+# service since the installer first looked.
 restart_service() {
+	service_active || return 1
 	if [ "$os" = darwin ]; then
-		launchctl kickstart -k "gui/$(id -u)/dev.flats.serve" >/dev/null ||
-			die "could not restart the launchd agent; reinstall it with: $binary install -- <serve flags>"
-	else
-		{ systemctl --user daemon-reload && systemctl --user restart flats.service; } ||
-			die "could not restart flats.service; see: systemctl --user status flats"
+		err=$(launchctl kickstart -k "gui/$(id -u)/dev.flats.serve" 2>&1) && return 0
+		# launchd keeps a stopped agent in its list until the process has
+		# ended, and refuses to restart it.
+		i=0
+		while service_active; do
+			[ $i -lt 30 ] ||
+				die "could not restart the launchd agent${err:+ ($err)}; reinstall it with: $binary install -- <serve flags>"
+			sleep 1
+			i=$((i + 1))
+		done
+		return 1
 	fi
+	{ systemctl --user daemon-reload && systemctl --user restart flats.service; } ||
+		die "could not restart flats.service; see: systemctl --user status flats"
 }
 
 # service_active succeeds when the service is loaded (macOS) or active or
@@ -546,15 +557,15 @@ main() {
 	staged=
 	say "installed $binary: $new_version"
 
+	if [ "$mode" = restart ]; then
+		say "restarting the existing Flats service"
+		restart_service || mode=replace
+	fi
 	case "$mode" in
 	replace)
 		if [ -n "$service_uses_binary" ]; then
 			warn "the Flats service is installed but stopped; it uses the new binary once started"
 		fi
-		;;
-	restart)
-		say "restarting the existing Flats service"
-		restart_service
 		;;
 	install)
 		say "installing the Flats service"
