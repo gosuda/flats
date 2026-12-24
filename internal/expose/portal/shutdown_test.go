@@ -58,6 +58,10 @@ func awaitShutdown(t *testing.T, done <-chan struct{}) {
 	}
 }
 
+// allowShutdown ends the short shutdown limit of a test. The stops that must
+// time out are over, and the next one must have the time to finish.
+func allowShutdown(n *Net) { n.cfg.ShutdownTimeout = 30 * time.Second }
+
 func TestPortalStopEntryBounded(t *testing.T) {
 	for _, stage := range []string{"HTTP drain", "exposure close", "listener pump"} {
 		t.Run(stage, func(t *testing.T) {
@@ -376,6 +380,7 @@ func TestPortalStopResumesIncompleteTeardown(t *testing.T) {
 			}
 			awaitShutdown(t, exp.finished)
 			awaitShutdown(t, e.ln.pumped)
+			allowShutdown(n)
 			if err := n.Stop(e.slug); err != nil {
 				t.Fatalf("retry after %s recovered: %v", stage, err)
 			}
@@ -423,6 +428,7 @@ func TestPortalStopWaitsForRequestsOutlivingHTTPShutdown(t *testing.T) {
 	close(release)
 	awaitShutdown(t, served)
 	awaitShutdown(t, exp.finished)
+	allowShutdown(n)
 	if err := n.Stop(e.slug); err != nil {
 		t.Fatalf("Stop after the request finished = %v", err)
 	}
@@ -494,8 +500,11 @@ func TestPortalLeaseExpiryCountsFromCloseReturn(t *testing.T) {
 		t.Fatalf("Stop with a blocked Close = %v", err)
 	}
 	close(exp.closeGate)
-	awaitShutdown(t, exp.finished)
+	// The lease time starts when the result of Close is recorded, which is
+	// after exp.finished.
+	waitFor(t, func() bool { return len(e.closeResult) == 1 })
 	time.Sleep(n.leaseTTL)
+	allowShutdown(n)
 	if err := n.Stop(e.slug); err != nil {
 		t.Fatalf("retry after the lease expired = %v", err)
 	}
