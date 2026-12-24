@@ -57,6 +57,7 @@ func TestNotes(t *testing.T) {}
 func TestWeb(t *testing.T)   {}
 func TestPart(t *testing.T) {
 	t.Run("runs", func(t *testing.T) {})
+	t.Run("white space", func(t *testing.T) {})
 	t.Run("may skip", func(t *testing.T) { t.Skip("no browser") })
 }
 func TestElsewhere(t *testing.T) {
@@ -134,8 +135,10 @@ func TestEvidence(t *testing.T) {
 	}{
 		"passes":                        {check: goCheck("TestNotes", "")},
 		"a subtest":                     {check: goCheck("TestPart/runs", "")},
+		"a spaced subtest":              {check: goCheck("TestPart/white space", "")},
 		"an unlisted skip":              {check: goCheck("TestPart", ""), want: at + "TestPart of ./internal/notes skipped TestPart/may_skip in test.other" + fix + `, or list the subtest under "skips" with a reason`},
 		"a listed skip":                 {check: goCheck("TestPart", `, "skips": {"TestPart/may_skip": "The browser suite covers it."}`)},
+		"a spaced listed skip":          {check: goCheck("TestPart", `, "skips": {"TestPart/may skip": "The browser suite covers it."}`)},
 		"skipped here, passed there":    {check: goCheck("TestElsewhere", "")},
 		"named job passed":              {check: goCheck("TestElsewhere", `, "job": "windows"`)},
 		"named job skipped":             {check: goCheck("TestElsewhere", `, "job": "test"`), want: at + "TestElsewhere of ./internal/notes was skipped in test.other" + fix},

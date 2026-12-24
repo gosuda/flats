@@ -156,7 +156,6 @@ func TestRowFindings(t *testing.T) {
 		"unknown test": {
 			change: replacement{notesRow, `"tests": ["TestNotes"]`, `"tests": ["helper", "TestGone/case", "TestNotes/two words"]`},
 			want: []string{
-				`docs/scoreboard/features/notebook.json: notebook.notes/opens-at-once: "TestNotes/two words" has a space; go test reports the name of a subtest with underscores`,
 				`docs/scoreboard/features/notebook.json: notebook.notes/opens-at-once: ./internal/notes has no test TestGone`,
 				`docs/scoreboard/features/notebook.json: notebook.notes/opens-at-once: ./internal/notes has no test helper`,
 			},

@@ -222,6 +222,34 @@ func TestGate(t *testing.T) {
 				{storeRow, `{"id": "keeps-files", "page": "docs/contract.md", "under": "Files",`, `{"id": "stores-files", "page": "docs/contract.md", "under": "Storage",`},
 			},
 		},
+		"a gap whose section is renamed and unscored": {
+			main: edits{{storeRow, `"checks": [{"node": "internal/notes/web/testdata/app.test.mjs", "tests": ["opens a note"], "via": {"go": "./internal/notes", "test": "TestWeb"}}]`, `"missing": "No check."`}},
+			edits: edits{
+				{contractPage, "## Files", "## Stored files"},
+				{unscored, `{"page": "docs/contract.md", "under": "Files", "starts": "Names are lower", "reason": "A naming convention, not a feature."}`, `{"page": "docs/contract.md", "under": "Stored files", "reason": "A contract statement, not a feature."}`},
+				{storeRow, `,
+      {"id": "keeps-files", "page": "docs/contract.md", "under": "Files", "starts": "A flat keeps",
+       "missing": "No check."}`, ``},
+			},
+		},
+		"a proof whose statement now stands twice": {
+			edits: edits{
+				{contractPage, "## Files", "## Stored files"},
+				{contractPage, "- Names are lower case.", "- Names are lower case.\n\n## More files\n\nA flat keeps its files."},
+				{unscored, `"under": "Files"`, `"under": "Stored files"`},
+				{storeRow, `{"id": "keeps-files", "page": "docs/contract.md", "under": "Files", "starts": "A flat keeps",`, `{"id": "stores-files", "page": "docs/contract.md", "under": "Stored files", "starts": "A flat keeps", "missing": "No check."},
+      {"id": "stores-more-files", "page": "docs/contract.md", "under": "More files", "starts": "A flat keeps", "missing": "No check.",`},
+			},
+			want: `25.4 ` + store + `/keeps-files: was proven on main and left the rows, but docs/contract.md still states the statement "A flat keeps its files." under "More files". Put it back with the checks that prove it`,
+		},
+		"a longer quote, because another statement begins alike": {
+			edits: edits{
+				{contractPage, "- Names are lower case.", "- Names are lower case.\n- A flat keeps its name."},
+				{storeRow, `"starts": "A flat keeps",`, `"starts": "A flat keeps its files",`},
+				{storeRow, `{"id": "keeps-files",`, `{"id": "keeps-name", "page": "docs/contract.md", "under": "Files", "starts": "A flat keeps its name", "missing": "No check."},
+      {"id": "keeps-files",`},
+			},
+		},
 		"a proof on a renamed page": {
 			add:  map[string]string{"docs/storage.md": fixtureFiles()[contractPage]},
 			drop: []string{contractPage},

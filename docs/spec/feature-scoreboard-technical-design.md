@@ -144,7 +144,7 @@ statements.
 
 | Form | Means | How the scoreboard sees that it ran |
 | --- | --- | --- |
-| `{"go": pkg, "tests": [...]}` | Go tests, or subtests written as `TestX/case`, with underscores for spaces as `go test` reports them | A pass event in the recorded results. A skipped subtest of a named test fails, unless the check lists it under `skips` with a reason |
+| `{"go": pkg, "tests": [...]}` | Go tests, or subtests written as `TestX/case`, with their spaces or with the underscores that `go test` reports for them | A pass event in the recorded results. A skipped subtest of a named test fails, unless the check lists it under `skips` with a reason |
 | `{"node": file, "tests": [...], "via": {"go": pkg, "test": name}}` | Node cases that a Go test starts | The Go test has a pass event, the file holds each case, and the file cannot skip |
 | `{"node": file, "tests": [...], "via": {"job": "docs-web"}}` | Node cases of the document editor | That job passed, the file matches the `node --test` pattern in `package.json`, holds each case and cannot skip |
 | `{"script": file, "prints": [...], "job": name}` | Steps of a shell or Python check that a CI job runs | The job passed, and its recorded output holds each line of `prints`, in this order |

@@ -9,7 +9,6 @@ import (
 	"path"
 	"regexp"
 	"strings"
-	"unicode"
 )
 
 // webJob is the job that runs the Node tests of the document editor, and
@@ -133,12 +132,8 @@ func (f *forms) goTest(pkg, name string) []string {
 	if err != nil {
 		return []string{err.Error()}
 	}
-	top, _, _ := strings.Cut(name, "/")
-	switch {
-	case !tests[top]:
+	if top, _, _ := strings.Cut(name, "/"); !tests[top] {
 		return []string{fmt.Sprintf("%s has no test %s", pkg, top)}
-	case strings.ContainsFunc(name, unicode.IsSpace):
-		return []string{fmt.Sprintf("%q has a space; go test reports the name of a subtest with underscores", name)}
 	}
 	return nil
 }
