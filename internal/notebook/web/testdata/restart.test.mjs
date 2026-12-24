@@ -102,23 +102,6 @@ for (const response of ['new session', 'session_expired']) {
   });
 }
 
-for (const [reason, text] of [
-  ['session_expired', /server no longer knows this tab/],
-  ['receipt_expired', /no longer has the receipt of an earlier edit/],
-  ['action_conflict', /conflicts with what the server recorded/],
-]) {
-  test(`an edit refused as ${reason} stops the connected tab and says why`, async () => {
-    const { app, socket, timers } = await startApp(content);
-    type(app, timers);
-    socket().recv({ type: 'reject', n: '1', code: 'conflict', retry: false, detail: { reason, message: '' } });
-    timers.advance(120000);
-    assert.equal(FakeSocket.all.length, 1);
-    assert.equal(app.statusEl.textContent, 'Editing stopped');
-    assert.match(app.banners.textContent, text);
-    assert.equal(app.banners.querySelector('textarea').textContent, 'unsaved original');
-  });
-}
-
 test('a session refused for the disk quota names the quota and does not reconnect', async () => {
   const { app, socket, timers } = await startApp({ access: null });
   socket().open();
@@ -137,5 +120,22 @@ for (const code of ['deleted', 'renamed']) {
     assert.equal(FakeSocket.all.length, 1);
     assert.equal(app.statusEl.textContent, 'Editing stopped');
     assert.match(app.banners.textContent, new RegExp(code));
+  });
+}
+
+for (const [reason, text] of [
+  ['session_expired', /server no longer knows this tab/],
+  ['receipt_expired', /no longer has the receipt of an earlier edit/],
+  ['action_conflict', /conflicts with what the server recorded/],
+]) {
+  test(`an edit refused as ${reason} stops the connected tab and says why`, async () => {
+    const { app, socket, timers } = await startApp(content);
+    type(app, timers);
+    socket().recv({ type: 'reject', n: '1', code: 'conflict', retry: false, detail: { reason, message: '' } });
+    timers.advance(120000);
+    assert.equal(FakeSocket.all.length, 1);
+    assert.equal(app.statusEl.textContent, 'Editing stopped');
+    assert.match(app.banners.textContent, text);
+    assert.equal(app.banners.querySelector('textarea').textContent, 'unsaved original');
   });
 }
