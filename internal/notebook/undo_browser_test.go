@@ -214,6 +214,10 @@ func TestUpdateWritesOneBlockTwice(t *testing.T) {
 	if err != nil || result.Applied != 2 {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
+	var order string
+	if err := f.in.readers.QueryRowContext(t.Context(), `SELECT group_concat(json_extract(i.data,'$.content.text[0].text'),',' ORDER BY b.position) FROM blocks b JOIN items i ON i.id=b.id WHERE i.alive=1`).Scan(&order); err != nil || order != "b,edited" {
+		t.Fatalf("blocks=%q err=%v", order, err)
+	}
 }
 
 func TestUndoBrowserEmptyAndLaterEdits(t *testing.T) {

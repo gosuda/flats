@@ -802,11 +802,7 @@ func (r *modelRun) executeStep(step modelStep) string {
 		if err := r.f.s.close(); err != nil {
 			r.t.Fatal(err)
 		}
-		s, _, err := openStore(path)
-		if err != nil {
-			r.t.Fatal(err)
-		}
-		r.f.s = s
+		r.f.s = openTrackedStore(r.t, path)
 		return ""
 	}
 	r.f.seq = step.Seq - 1

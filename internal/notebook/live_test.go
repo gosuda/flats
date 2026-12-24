@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -463,6 +464,97 @@ func TestLiveCrossPageMoveUsesCommittedLocations(t *testing.T) {
 		if !found {
 			t.Fatalf("move absent: %s", delta)
 		}
+	}
+}
+
+// A block that crosses several pages in one update left only its first page.
+func TestLiveSeveralMovesKeepTheFirstPage(t *testing.T) {
+	f := newWriterFixture(t)
+	first := Target{Ref: &f.page}
+	content := Content{Kind: Paragraph, Text: []Run{{Text: "Moved", Marks: []Mark{}}}}
+	setup := liveReadUpdate(t, f, "setup",
+		CreatePageOp{CreateFields: CreateFields{Ref: "second"}, Title: "Second"},
+		CreatePageOp{CreateFields: CreateFields{Ref: "third"}, Title: "Third"},
+		CreateBlockOp{CreateFields: CreateFields{Ref: "gone"}, Place: Placement{Page: first}, Content: content},
+		CreateBlockOp{CreateFields: CreateFields{Ref: "back"}, Place: Placement{Page: first}, Content: content})
+	second, third := setup.Refs["second"].Ref, setup.Refs["third"].Ref
+	gone, back := setup.Refs["gone"].Ref, setup.Refs["back"].Ref
+	tabs := map[ID]*wsconn.Conn{}
+	for _, page := range []ID{f.page.ID, second.ID, third.ID} {
+		ws, _ := liveDial(t, f.in, "private", nil)
+		liveHelloSend(t, ws, f.session.Token, page)
+		liveUntil(t, ws, "welcome")
+		liveUntil(t, ws, "snapshot")
+		tabs[page] = ws
+	}
+	move := func(block Ref, page Target) Operation {
+		return MoveBlocksOp{Blocks: []Target{{Ref: &block}}, Place: Placement{Page: page}}
+	}
+	liveReadUpdate(t, f, "moves",
+		move(gone, Target{Ref: &second}), move(gone, Target{Ref: &third}),
+		move(back, Target{Ref: &second}), move(back, first))
+	type change struct {
+		Page    ID
+		Deleted bool
+	}
+	want := map[ID]map[ID]change{
+		f.page.ID: {gone.ID: {Deleted: true}, back.ID: {Page: f.page.ID}},
+		second.ID: {},
+		third.ID:  {gone.ID: {Page: third.ID}},
+	}
+	for page, ws := range tabs {
+		var changes []struct {
+			Ref     Ref  `json:"ref"`
+			Deleted bool `json:"deleted"`
+			Page    ID   `json:"page"`
+		}
+		if err := json.Unmarshal(liveUntil(t, ws, "delta")["changes"], &changes); err != nil {
+			t.Fatal(err)
+		}
+		got := map[ID]change{}
+		for _, c := range changes {
+			got[c.Ref.ID] = change{c.Page, c.Deleted}
+		}
+		if !maps.Equal(got, want[page]) {
+			t.Errorf("tab on %s: got %v, want %v", page, got, want[page])
+		}
+	}
+}
+
+// Each update and each action starts with the page its block is on now.
+func TestLiveMovesInTurnStartFromTheCurrentPage(t *testing.T) {
+	f := newWriterFixture(t)
+	setup := liveReadUpdate(t, f, "setup",
+		CreatePageOp{CreateFields: CreateFields{Ref: "second"}, Title: "Second"},
+		CreatePageOp{CreateFields: CreateFields{Ref: "third"}, Title: "Third"},
+		CreateBlockOp{CreateFields: CreateFields{Ref: "block"}, Place: Placement{Page: Target{Ref: &f.page}}, Content: Content{Kind: Paragraph, Text: []Run{}}})
+	second, third, block := setup.Refs["second"].Ref, setup.Refs["third"].Ref, setup.Refs["block"].Ref
+	from := f.page.ID
+	for i, step := range []struct {
+		page   Ref
+		action Sequence
+	}{{page: second}, {page: third}, {page: second, action: 1}, {page: f.page, action: 2}, {page: third}} {
+		name := fmt.Sprintf("move-%d", i)
+		move := MoveBlocksOp{Blocks: []Target{{Ref: &block}}, Place: Placement{Page: Target{Ref: &step.page}}}
+		if step.action != 0 {
+			undoBrowserSubmit(t, f, Action{N: step.action, ActionID: name, Ops: []Operation{move}})
+		} else {
+			liveReadUpdate(t, f, name, move)
+		}
+		var effects string
+		if err := f.in.readers.QueryRowContext(t.Context(), `SELECT effects FROM deltas ORDER BY seq DESC LIMIT 1`).Scan(&effects); err != nil {
+			t.Fatal(err)
+		}
+		var delta struct {
+			Locations map[ID]deltaLocation `json:"locations"`
+		}
+		if err := json.Unmarshal([]byte(effects), &delta); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := delta.Locations[block.ID], (deltaLocation{PreviousPage: from, Page: step.page.ID}); got != want {
+			t.Fatalf("%s: got %+v, want %+v", name, got, want)
+		}
+		from = step.page.ID
 	}
 }
 
