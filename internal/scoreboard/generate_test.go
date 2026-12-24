@@ -24,7 +24,7 @@ features are linked.
 A low correctness score does not say that a feature is broken. It says that no
 automatic check shows all of what its spec promises; the page of the area lists
 what is missing for each requirement. "No requirements listed" means that the row
-of the feature names none yet, so nothing is scored.
+of the feature names none yet, so its correctness has no score.
 
 ` + conditionsNote + `
 | Area | Features | Proven requirements | Every target met | A target missed | Not fully measured | No speed score |

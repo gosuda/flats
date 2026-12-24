@@ -186,9 +186,10 @@ comment or in other data is no case. The file cannot skip when it holds no
 
 - as a member of `test`, `it`, `describe`, `suite`, or of a test context named
   `t`, `ctx` or `context`, called or handed on under another name;
-- as an option after the title of a case or a group, when the title is a string
-  and the option stands before any inner object. Options of a group have to be
-  written out there;
+- as an option after the title of a case or a group, when the title is one
+  string literal and the option stands before any inner object. A group with
+  such a title may not take its options from a name or a spread. Options that a
+  call or another expression returns are not seen;
 - as a name taken out of `node:test` or `test`.
 
 The same words elsewhere, such as the block kind `todo`, mean nothing. Reading

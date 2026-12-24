@@ -203,11 +203,11 @@ host.
 26. Checks run for the whole repository, so linked features are always
     included. The report names the changed and the linked features, their
     scores before and after, and the hand-run checks that exist for them, so
-    that the reviewer knows what else to look at. It also names each proven
-    requirement whose item has other words in its first paragraph than on
-    `main`, so that the reviewer can compare them with the checks. Changes
-    further down in an item, such as in a list below it, are for the reviewer to
-    notice.
+    that the reviewer knows what else to look at. It also names each requirement
+    that was proven on `main` and whose item has other words in its first
+    paragraph now, so that the reviewer can compare them with the checks.
+    Changes further down in an item, such as in a list below it, are for the
+    reviewer to notice.
 27. Speed comparisons are needed for changed features only, not for linked
     ones. A row without a speed score can name the features that measure its
     speed, such as concurrent editing, which is measured under live updates.
@@ -339,7 +339,7 @@ host.
 | Coverage | Every shipped file has an owner or a reason, and every rule, criterion and statement of rule 5 is in a row or has a reason. |
 | Honest checks | For each form of check that counts, a named check that is removed or made to skip fails the run that should have shown it. For a Node test this means a case that left its file, or one of the usual ways to skip a case in it (rule 9). |
 | Missing row | A pull request that adds a shipped file without an owner fails, and the message names the file and the features that own its neighbours. |
-| Lost proof | A pull request that loses the proof of one requirement and adds another proven one fails, also when it changes the words, the number or the page of the item. |
+| Lost proof | A pull request that loses the proof of one item and adds a proof of another item fails, also when it changes the words, the number or the page of the item. |
 | Slower | A pull request in which an action became slower by the amount of rule 42 fails. The same pull request without the slowdown passes. |
 | No way around | Marking the action "not measured", removing it, its scenario, its owner or the feature named for its speed, raising its target, changing its statistic, or changing a file after measuring fails without an acceptance. |
 | Acceptance | An accepted finding passes. It fails again after one more finding, after a change of the content it was given for, and after another change of the target. An acceptance from someone without write access, from an app, or from a person whose access cannot be looked up does nothing. |
