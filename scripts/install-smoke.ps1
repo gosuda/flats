@@ -237,9 +237,6 @@ if ($LASTEXITCODE -ne 0) { Fail 'the client binary does not run from -Dir' }
 if (Test-TaskExists) { Fail '-NoService installed a task' }
 if ((Get-UserPath) -cne $pathBefore) { Fail '-NoPath changed the Path' }
 
-Step 'temporary probe'
-Fail 'probe of the exit status through tee'
-
 Write-Host "`ninstall-smoke: PASS"
 # A last schtasks query for a missing task leaves 1 in $LASTEXITCODE, and CI reads that.
 exit 0
