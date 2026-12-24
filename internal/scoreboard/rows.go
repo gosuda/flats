@@ -221,6 +221,10 @@ func loadRows(t *Tree, otherVersion bool) (*Scoreboard, []Finding, error) {
 				unreadable(name, `"features" holds null in place of a feature`)
 				ok = false
 			}
+			if what := incomplete(file.Features); ok && otherVersion && what != "" {
+				unreadable(name, what)
+				ok = false
+			}
 			if !ok {
 				continue
 			}
@@ -258,6 +262,32 @@ func loadRows(t *Tree, otherVersion bool) (*Scoreboard, []Finding, error) {
 		}
 	}
 	return s, findings, nil
+}
+
+// incomplete names something that every row says and one of these does not, so
+// that a field which had another name is not taken for nothing.
+func incomplete(features []*Feature) string {
+	for _, f := range features {
+		switch {
+		case f == nil:
+			continue
+		case f.Requirements == nil:
+			return f.ID + ` has no "requirements"`
+		case len(f.Speed) == 0 && f.NoSpeed == "":
+			return f.ID + ` has neither "speed" nor "no_speed"`
+		}
+		for _, r := range f.Requirements {
+			if len(r.Checks) == 0 && r.Missing == "" && r.NotBuilt == "" {
+				return fmt.Sprintf(`%s/%s has none of "checks", "missing" and "not_built"`, f.ID, r.ID)
+			}
+		}
+		for _, a := range f.Speed {
+			if a.Scenario == "" && a.NotMeasured == "" {
+				return fmt.Sprintf(`%s/%s has neither "scenario" nor "not_measured"`, f.ID, a.ID)
+			}
+		}
+	}
+	return ""
 }
 
 // decode reads one JSON value and refuses trailing data, and unknown fields

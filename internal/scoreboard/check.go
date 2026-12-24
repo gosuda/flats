@@ -128,6 +128,9 @@ func (c *inspector) feature(f *Feature) {
 			c.rowFinding(f, "", `"paths" has %s, which matches no file; remove it`, p)
 		}
 	}
+	if f.Requirements == nil {
+		c.rowFinding(f, "", `needs "requirements"`)
+	}
 	seen := map[string]bool{}
 	for i := range f.Requirements {
 		r := &f.Requirements[i]
@@ -514,8 +517,9 @@ const maxNeighbours = 6
 
 // askedItem is an item of a page that rule 5 asks for.
 type askedItem struct {
-	key itemKey
-	ref Ref
+	key  itemKey
+	ref  Ref
+	text string
 }
 
 func newAskedItem(kind, page string, it item) askedItem {
@@ -526,7 +530,7 @@ func newAskedItem(kind, page string, it item) askedItem {
 	case "criterion":
 		ref.Under, ref.Criterion = "", it.number
 	}
-	return askedItem{itemKey{kind, page, it.line}, ref}
+	return askedItem{itemKey{kind, page, it.line}, ref, it.text}
 }
 
 // asked lists every rule, criterion and statement that has to be in a row or

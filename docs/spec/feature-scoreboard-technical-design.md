@@ -75,15 +75,20 @@ The texts in this example are invented.
   requirement with `missing` is not proven. One with `not_built` is left out of
   the score; its value has to occur in the page's "Current state" and be at
   least four words long, so that it says something about the requirement.
-- A requirement keeps its `id` for good. The gate compares ids and page
-  references, not counts, so a new proof cannot hide a lost one (25.4). It finds
-  an item that moved to another number, name, heading or page by its first
-  words, also on a page that is not scored any more. When no page states them,
-  the rule was dropped, rewritten or turned back into an open question. The spec
-  may change so, and only a reader can tell which it was. That fails nothing,
-  but the report names each such proof.
+- A requirement keeps its `id` for good. The gate compares ids and items, not
+  counts, so a new proof cannot hide a lost one (25.4). For each proven
+  requirement of `main` it looks for the item on the merged pages: first for the
+  same words on its page, then for its old place with the same first words, then
+  for the same words on a page that did not have them. The words are the text
+  that `starts` is compared with, to the end of its first paragraph. The item it
+  finds has to be proven, by the same requirement or by one that was not proven
+  on `main`. When it finds none, the requirement with the same id has to be
+  proven and has to name an item that `main` did not have. Everything else is a
+  finding, because only a reader can tell a rule that was dropped from one that
+  was rewritten. The report lists each proven requirement whose words changed.
 - The same rule may be a requirement of several features. Each row then names
-  the checks for its own part.
+  the checks for its own part, so the proof of one does not replace that of
+  another.
 - A row without `speed` has `no_speed` with the reason, and `scored_by` with the
   features that measure its speed, if there are any (rule 27). An action without
   `scenario` has `not_measured` with the reason.
@@ -107,11 +112,13 @@ in one run, sorted by file.
 
 The rows on `main` may have been written for another version of the tool. In
 them `gate` ignores fields that it does not know, so a pull request can remove
-one. A field that gets another name or meaning reads as missing there, and what
-follows from that shows as findings of 25.4 or 25.6. A file on `main` that
-cannot be read at all is one finding of 25.4, for the content that the pull
-request gives it. A maintainer can accept these, so rows that broke on `main`
-can be repaired.
+one. A file on `main` that cannot be read is one finding of 25.4, for the
+content that the pull request gives it. So is a file with a row that lacks what
+every row has: `requirements`, `speed` or `no_speed`, one of `checks`, `missing`
+and `not_built`, and one of `scenario` and `not_measured`. The field may have
+got another name since. A maintainer can accept these, so rows that broke on
+`main` can be repaired. A new name for a field that a row may leave out, such as
+`scored_by`, shows only in the notice about changes of the tool (rule 33).
 
 ### Rules and criteria of a page
 
@@ -265,12 +272,14 @@ criterion  <page> <first cell> <line>
 statement  <page> <headings> <line>
 ```
 
-The output of `record` differs from that of `go test` in two ways, because
-`go test -json` reports a subtest when it ends. A failed subtest stands with its
+The output of `record` differs from that of `go test` in three ways. Because
+`go test -json` reports a subtest when it ends, a failed subtest stands with its
 log before its parent, not indented below it, and with `-v` the result of a
 subtest stands where it ended. The last line of a failed run, a single `FAIL`,
-is missing. The panic of a timeout with its stacks and the report of a data race
-are printed for a package that fails, whatever test they are reported under.
+is missing. When a test runs more than once, as with `-count=2`, its last result
+decides whether its logs are printed. CI runs every test once. The panic of a
+timeout with its stacks and the report of a data race are printed for a package
+that fails, whatever test they are reported under.
 
 `make scoreboard` runs `generate`. `make docs-check` also runs
 `scoreboard check`, so the documentation job of spec-only pull requests covers
@@ -345,7 +354,8 @@ checks name give none either: they are what is judged.
 Before `gate`, a step runs `accepted`. It reads the comments of the pull request
 through the API and keeps only lines that match `/scoreboard accept ` and 32
 hexadecimal digits, with the login and the account type of the author. Such a
-line counts wherever it stands, also in a quoted code block. For accounts of
+line counts anywhere in a comment, also in a fenced code block, but only when
+nothing stands before the command, not even a space. For accounts of
 type `User` it asks the API for that login's permission on the repository, and
 writes the codes of people with `write`, `maintain` or `admin` to the file for
 `-accepted`. After any error in this step the file holds no code, and the report
@@ -531,8 +541,9 @@ index of the specs asks.
 | --- | --- |
 | Row validation | Table tests with one broken row for each rejection |
 | Scores | Expected scores worked out by hand for rows with proven, partly proven, not built and unproven requirements, and for actions at, below, above and far from their target, unmeasured and partly measured |
-| Messages and report | The expected text for each finding, compared as a whole |
-| Each part of rule 25 | A test repository made in a temporary directory, with one commit for each case, and `gate` run on it: missing owner, missing rule, the same number under another heading, stale page, proof swapped for another, a contract page section that no row names any more, scenario removed, target raised, statistic changed, owner changed to a feature without a scenario, a feature taken out of `scored_by`, a comparison for only one of two actions, a measured action marked `not_measured`, an action that already was `not_measured` at `main` and needs no comparison, file changed after measuring, action renamed without old times, new feature without proof, new action whose trial failed |
+| Messages and report | The expected text for each finding, compared as a whole; the notice for each place that judges a pull request |
+| Output of the recorder | Recorded `go test -json` output of a timeout and of a data race, next to what `go test` prints for them |
+| Each part of rule 25 | A test repository made in a temporary directory, with one commit for each case, and `gate` run on it: missing owner, missing rule, the same number under another heading, stale page, proof swapped for another, a contract page section that no row names any more, a proven rule that was dropped, reworded, renumbered or moved to another page, with and without its proof, rows of `main` that cannot be read or that have a field under another name, scenario removed, target raised, statistic changed, owner changed to a feature without a scenario, a feature taken out of `scored_by`, a comparison for only one of two actions, a measured action marked `not_measured`, an action that already was `not_measured` at `main` and needs no comparison, file changed after measuring, action renamed without old times, new feature without proof, new action whose trial failed |
 | Changed features | The same repository: a source and its generated file, the generated file alone, a package lock file with the generated file, a unit test of the editor with the recorded hash, the same change after measuring, a shared helper of the scenarios, a generator of reference data, a feature that is scored by another |
 | Acceptance | The same repository: accepted finding; the same after one more finding, after more changes to an unmeasured feature, after a second raise of the target, and after the action of an accepted raise is also marked `not_measured`; a code for a finding that cannot be accepted. The permission filter has a test with recorded API answers for a writer, a reader, an app and an error, and with a pull request from a fork. In the draft pull request, the workflow's own token looks up the access of the author once, and the answer replaces the recorded one of the writer, with an invented login |
 | Forms of check | For each form that counts, one removed and one skipped check, on real `go test -json` output and real script output; a test skipped in one job and passed in another, with and without `job`; a job that failed, and one that was skipped with and without a right to be; a script that CI only checks for syntax; a test that runs large on `main` and small on a pull request |

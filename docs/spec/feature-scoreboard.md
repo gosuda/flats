@@ -83,10 +83,14 @@ host.
    of the page's "Current state" that say so, and the check looks for them.
 8. The correctness score is the number of proven requirements divided by the
    number of requirements, in percent, rounded down. The table shows both
-   counts, and the area page lists what is not proven and why.
+   counts, and the area page lists what is not proven and why. A feature whose
+   row holds no requirement shows "no requirements listed" instead of a score.
 9. A check counts only when CI runs it without a person and the scoreboard can
    see that it ran and passed. A check that a person starts by hand proves
-   nothing here. Neither does a check whose skipping nobody would notice.
+   nothing here. Neither does a check whose skipping nobody would notice. For a
+   Node test, the scoreboard sees that its file ran and passed, and reads in the
+   source that it holds the case and no skip. Code around a case that keeps it
+   from running is for the reviewer to notice.
 10. On a pull request, a named check fails the pull request when it failed in
     any job, or when no job ran it without skipping it. A row marks a check that
     proves something only in one job, or that CI runs only on `main`. Then only
@@ -132,7 +136,7 @@ host.
     | Opening | 1.5 s or less with a warm cache, 3 s or less with a cold one |
     | Your own action shows its result | p95 of 200 ms or less |
     | Someone else's change shows on your screen | p95 of 200 ms or less |
-    | An occasional larger action, such as a rollback | p95 of 1 s or less |
+    | An occasional larger action, such as restoring an old revision | p95 of 1 s or less |
     | Exporting or importing a whole reference file | 3 s or less |
     | One small read or write by an agent, the API or the CLI | p95 of 200 ms or less |
     | Unsaved edits are saved after the connection is back | 1 s or less from the new connection |
@@ -141,8 +145,11 @@ host.
     Where a spec states a time without a statistic, the statistic is that of its
     kind in this table, or the median when the kind names none. When the spec
     sets a limit that has to hold every time, the statistic is the maximum,
-    whatever the kind. One list of all measured actions,
-    their statistics and targets is part of the rows.
+    whatever the kind. A limit from a test or a gate keeps the statistic that
+    the test applies, which is the maximum when every single run has to meet it.
+    Such a limit can be looser than the table. A spec that states a time
+    replaces it. One list of all measured actions, their statistics and targets
+    is part of the rows.
 
 19. Raising a target, changing a statistic, removing a measured action or its
     scenario, marking an action "not measured" that was measured before, or
@@ -172,9 +179,13 @@ host.
        that does not exist;
     2. the generated tables or the map do not match the rows and results;
     3. a check named by any row failed, was skipped or did not run;
-    4. a requirement that was proven no longer is, or left the rows although
-       its page still states it. One that was never proven may move to the
-       unscored list, but may not leave both;
+    4. a requirement that was proven no longer is, left the rows, or stands for
+       another item than before. When the item has new words, its requirement
+       keeps the id and needs checks that prove them. Dropping a proven item
+       needs an acceptance (rule 31). A requirement that was never proven may
+       move to the unscored list, but may not leave both while a page still
+       states its item. Rows on `main` that cannot be read fall under this
+       rule, too;
     5. a measured action of a changed feature has a scenario but no speed
        comparison that belongs to the pull request's present content. An action
        that its row marks "not measured", on `main` and in the merge, needs
@@ -188,9 +199,9 @@ host.
 26. Checks run for the whole repository, so linked features are always
     included. The report names the changed and the linked features, their
     scores before and after, and the hand-run checks that exist for them, so
-    that the reviewer knows what else to look at. It also names each
-    requirement that was proven on `main` and whose rule its page does not state
-    with the same first words any more.
+    that the reviewer knows what else to look at. It also names each proven
+    requirement whose item has other words than on `main`, so that the reviewer
+    can compare them with the checks.
 27. Speed comparisons are needed for changed features only, not for linked
     ones. A row without a speed score can name the features that measure its
     speed, such as concurrent editing, which is measured under live updates.
@@ -320,9 +331,9 @@ host.
 | Criterion | Target |
 | --- | --- |
 | Coverage | Every shipped file has an owner or a reason, and every rule, criterion and statement of rule 5 is in a row or has a reason. |
-| Honest checks | For each form of check that counts, a named check that is removed or made to skip fails the run that should have shown it. |
+| Honest checks | For each form of check that counts, a named check that is removed or made to skip fails the run that should have shown it. For a Node test this means a case that left its file, or a skip of the Node test runner in it (rule 9). |
 | Missing row | A pull request that adds a shipped file without an owner fails, and the message names the file and the features that own its neighbours. |
-| Lost proof | A pull request that loses the proof of one requirement and adds another proven one fails. |
+| Lost proof | A pull request that loses the proof of one requirement and adds another proven one fails, also when it changes the words, the number or the page of the item. |
 | Slower | A pull request in which an action became slower by the amount of rule 42 fails. The same pull request without the slowdown passes. |
 | No way around | Marking the action "not measured", removing it, its scenario, its owner or the feature named for its speed, raising its target, changing its statistic, or changing a file after measuring fails without an acceptance. |
 | Acceptance | An accepted finding passes. It fails again after one more finding, after a change of the content it was given for, and after another change of the target. An acceptance from someone without write access, from an app, or from a person whose access cannot be looked up does nothing. |
