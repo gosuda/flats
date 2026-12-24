@@ -175,7 +175,7 @@ func TestPagesWithTimes(t *testing.T) {
 		},
 		"docs/scoreboard/notebook.md": {
 			"| [Notes](#notes) | 50% (1 of 2) | 80% | Open a note: 250 ms, target 200 ms | [Search \\| find](#search--find), [Store](shared-platform.md#store) |\n",
-			"| [Search \\| find](#search--find) | not built | no speed score | | [Notes](#notes) |\n",
+			"| [Search \\| find](#search--find) | no requirements listed | no speed score | | [Notes](#notes) |\n",
 			"| Open a note | p95 of 200 ms | 250 ms (2027-01-05, `0123456`) | 80% |\n",
 			"| Save a note | median of 16.7 ms | 10.3 ms (2026-12-31, `abcdef0`, older source) | 100% |\n",
 			"\"A note opens within\": Neither \\<slug\\> nor `a|b_c` nor 2 \\* 3 \\| 4.\n",

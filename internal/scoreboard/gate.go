@@ -171,16 +171,9 @@ func (g *gate) proof(old, f *Feature, r *Requirement) {
 		panic(err) // a requirement was read from JSON
 	}
 	left, now := "left the rows", "The requirement left the rows."
-	if i := slices.IndexFunc(f.Requirements, func(n Requirement) bool { return n.ID == r.ID }); i >= 0 {
-		if n := &f.Requirements[i]; r.proven() && !n.proven() {
-			why := n.Missing
-			if n.NotBuilt != "" {
-				why = `it is "not_built" now`
-			}
-			g.find(ruleProof, old, r.ID, fmt.Sprintf("was proven on main and is not any more: %s Name checks that cover the whole rule", sentence(why)), string(was))
-			return
-		}
-		left, now = "names another item now", fmt.Sprintf("The requirement stands for %s now.", f.Requirements[i].quoted())
+	index := slices.IndexFunc(f.Requirements, func(n Requirement) bool { return n.ID == r.ID })
+	if index >= 0 {
+		left, now = "names another item now", fmt.Sprintf("The requirement stands for %s now.", f.Requirements[index].quoted())
 	}
 	places := g.stated(r.Ref)
 	if len(places) == 0 {
@@ -188,6 +181,16 @@ func (g *gate) proof(old, f *Feature, r *Requirement) {
 			g.gone = append(g.gone, fmt.Sprintf("- `%s/%s`: %s\n", old.ID, r.ID, escape(r.quoted()+". "+now)))
 		}
 		return
+	}
+	if index >= 0 {
+		if n := &f.Requirements[index]; r.proven() && !n.proven() {
+			why := n.Missing
+			if n.NotBuilt != "" {
+				why = `it is "not_built" now`
+			}
+			g.find(ruleProof, old, r.ID, fmt.Sprintf("was proven on main and is not any more: %s Name checks that cover the whole rule", sentence(why)), string(was))
+			return
+		}
 	}
 	if slices.ContainsFunc(places, func(p askedItem) bool {
 		if r.proven() {

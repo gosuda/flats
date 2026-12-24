@@ -7,10 +7,13 @@ import (
 )
 
 // correctnessScore counts the requirements of a feature that are built.
-type correctnessScore struct{ proven, stated int }
+type correctnessScore struct {
+	proven, stated int
+	empty          bool
+}
 
 func correctness(f *Feature) correctnessScore {
-	var s correctnessScore
+	s := correctnessScore{empty: len(f.Requirements) == 0}
 	for i := range f.Requirements {
 		r := &f.Requirements[i]
 		if r.NotBuilt != "" {
@@ -25,6 +28,9 @@ func correctness(f *Feature) correctnessScore {
 }
 
 func (s correctnessScore) String() string {
+	if s.empty {
+		return "no requirements listed"
+	}
 	if s.stated == 0 {
 		return "not built"
 	}

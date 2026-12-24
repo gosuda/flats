@@ -24,6 +24,7 @@ func TestCorrectnessScore(t *testing.T) {
 		"a part does not count":            {[]Requirement{partly}, "0% (0 of 1)"},
 		"not built is left out":            {[]Requirement{proven, notBuilt, unproven}, "50% (1 of 2)"},
 		"nothing is built":                 {[]Requirement{notBuilt}, "not built"},
+		"no requirements are listed":       {nil, "no requirements listed"},
 		"199 of 200 is not rounded to 100": {append(slices.Repeat([]Requirement{proven}, 199), unproven), "99% (199 of 200)"},
 	} {
 		if got := correctness(&Feature{Requirements: c.requirements}).String(); got != c.want {

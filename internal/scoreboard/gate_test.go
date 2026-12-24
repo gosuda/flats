@@ -443,6 +443,10 @@ func TestProofsWhoseRuleIsGone(t *testing.T) {
 			[][3]string{{specPage, rule, "1. Every note opens at once."}, {notesRow, proven, `{"id": "opens-soon", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "Every note opens", "missing": "No check."},`}},
 			gone + "The requirement left the rows.",
 		},
+		"new words with the same id and no proof": {
+			[][3]string{{specPage, rule, "1. Every note opens at once."}, {notesRow, proven, `{"id": "opens-at-once", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "Every note opens", "missing": "No check."},`}},
+			gone + `The requirement stands for rule 1 under "Behavior" of docs/spec/notes.md, "Every note opens" now.`,
+		},
 		"back to an open question": {
 			[][3]string{{specPage, rule + "\n", ""}, {specPage, "## Current state", "## Open questions\n\n" + rule + "\n\n## Current state"}, {notesRow, proven, ""}},
 			gone + "The requirement left the rows.",
