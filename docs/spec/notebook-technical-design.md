@@ -623,6 +623,16 @@ while composing. Disconnection preserves existing work but does not enable
 new offline actions. Retry delay starts at one second, doubles to 30 seconds,
 and stops at session expiry or a permanent error.
 
+A `fatal` frame ends the connection and carries only a code. A refusal of
+category `unavailable` ([section 17](#17-refusal-categories-and-surface-parity))
+ends it with the code `unavailable`, whatever its reason, and the browser
+connects again after the retry delay with its session, page and pending
+actions. A person who opens a new notebook before its first directory
+measurement ends therefore sees `Disconnected` and then the notebook, not a
+stopped editor. The reason stays out of the frame, because the browser stops
+editing at every other code, except at `session_expired` with no pending
+action, where it starts a new session.
+
 ## 10. Personal undo and redo
 
 Undo belongs to one tab, not a shared revision. Adjacent typing flushes in
@@ -1006,9 +1016,9 @@ at a time within the queue cap and yield to live deltas. A slow hydration
 does not reserve the full snapshot or accumulate a queue of later deltas.
 
 Private send queues are 4 MiB and Public queues are 1 MiB, including in-flight bytes, acks, snapshots, and presence.
-A lagging connection gets one resync attempt, then closes if it remains
-behind. Admission is 64 Private and 256 Public connections per notebook;
-a socket counts until its close has ended ([WebSocket closing
+A lagging connection gets one resync attempt, then ends with `fatal`
+`unavailable` if it remains behind. Admission is 64 Private and 256 Public
+connections per notebook; a socket counts until its close has ended ([WebSocket closing
 handshake](websocket-close.md), item 8).
 Public snapshot starts are limited to eight per second with a ten-second
 rate-limit wait. Each connection keeps at most one pending start; a newer
