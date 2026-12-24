@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -145,6 +147,54 @@ func TestWriterRefusalReserveIncludesSQLGrowth(t *testing.T) {
 	if err != nil || ack.Summary.Refused != 500 {
 		t.Fatalf("minimum admitted reserve %d failed to commit refusal: %+v %v", minimum, ack.Summary, err)
 	}
+}
+
+// The pages that a large edit spills into the write-ahead log stay there after
+// its rollback, until the commit that stores the refusal.
+func TestWriterRefusesEditLargerThanFreeSpace(t *testing.T) {
+	f := newWriterFixture(t)
+	if err := f.in.write(t.Context(), func(tx *sql.Tx) error {
+		f.b.quota.Store(writerQuotaEstimate(t, f.in, tx, 0, 0) + 1<<20)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a := Action{N: 1, ActionID: "paste", Ops: make([]Operation, 400)}
+	for i := range a.Ops {
+		id, err := NewID(PageKind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.Ops[i] = CreatePageOp{CreateFields: CreateFields{Ref: "p" + strconv.Itoa(i), ProposedID: &id}, Title: strings.Repeat("x", MaxTitleCodePoints)}
+	}
+	ack, err := f.in.SubmitAction(t.Context(), f.session.Token, 1, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ack.Summary.Refused != len(a.Ops) || ack.Results[0].Reason != "disk_quota" {
+		t.Fatalf("ack=%+v", ack.Summary)
+	}
+	replay, err := f.in.SubmitAction(t.Context(), f.session.Token, 1, a)
+	if err != nil || !reflect.DeepEqual(ack, replay) {
+		t.Fatalf("replay=%+v %v", replay.Summary, err)
+	}
+	small := writerAction(f.page, "Small")
+	small.N = 2
+	if ack, err = f.in.SubmitAction(t.Context(), f.session.Token, 2, small); err != nil || ack.Summary.Applied != 1 {
+		t.Fatalf("small edit after the refusal: %+v %v", ack.Summary, err)
+	}
+}
+
+func TestWriterReserveStorageFailureIsNotTheQuota(t *testing.T) {
+	f := newWriterFixture(t)
+	f.b.quota.Store(1 << 30)
+	r := &actionRequest{session: contentHash([]byte(f.session.Token)), n: 1, action: writerAction(f.page, "Title")}
+	writerReason(t, f.in.write(t.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(t.Context(), `CREATE TRIGGER broken BEFORE INSERT ON receipts BEGIN SELECT RAISE(ABORT, 'broken'); END`); err != nil {
+			t.Error(err)
+		}
+		return f.in.receiptReserve(t.Context(), tx, 0, r, 2)
+	}), "storage", true)
 }
 
 func TestWriterRefusalsPreserveSavedRevisionReservation(t *testing.T) {
