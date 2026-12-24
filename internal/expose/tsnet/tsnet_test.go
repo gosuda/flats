@@ -890,8 +890,9 @@ func TestWarmRetriesUntilCertificate(t *testing.T) {
 // Regression (real-tailnet gate): a node whose teardown hangs must not block
 // Stop (and with it a deploy or delete) indefinitely.
 func TestStopIsBounded(t *testing.T) {
-	defer func(d time.Duration) { stopWait = d }(stopWait)
+	oldWait := stopWait
 	stopWait = 100 * time.Millisecond
+	defer func() { stopWait = oldWait }()
 	n, err := New(Config{Dir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -914,6 +915,8 @@ func TestStopIsBounded(t *testing.T) {
 		t.Errorf("stuck node still served: %+v", n.Status().Hosts)
 	}
 	close(stuck)
+	// The short wait is for the stuck node. Close must have the time to finish.
+	stopWait = oldWait
 	if err := n.Close(); err != nil {
 		t.Errorf("Close after the node finished: %v", err)
 	}
@@ -1019,6 +1022,9 @@ func TestStopPrivateRetainsUnconfirmedRetirement(t *testing.T) {
 		t.Fatal("retry forgot unconfirmed retirement")
 	}
 	close(runDone)
+	// The short wait is for the held backend. The calls below must have the
+	// time to finish.
+	stopWait = oldWait
 	n.mu.Lock()
 	pending := n.retiring["held"]
 	n.mu.Unlock()
