@@ -346,10 +346,7 @@ func copyTestItems(records []itemRecord) []Item {
 
 func copyTestTransaction(t *testing.T, run func(*edit) error) {
 	t.Helper()
-	store, _, err := openStore(filepath.Join(t.TempDir(), dbName))
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTrackedStore(t, filepath.Join(t.TempDir(), dbName))
 	t.Cleanup(func() {
 		if err := store.close(); err != nil {
 			t.Error(err)
