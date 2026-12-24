@@ -1,0 +1,504 @@
+# Feature scoreboard technical design
+
+Status: partly implemented
+
+How the [feature scoreboard](feature-scoreboard.md) is built. Rule numbers
+refer to that page.
+
+## Files
+
+| Path | Holds | Written by |
+| --- | --- | --- |
+| `docs/scoreboard/features/<table>.json` | Rows: `notebook`, `sheet`, `design`, `board`, `docs`, `site`, `platform` | people and agents |
+| `docs/scoreboard/unscored.json` | Shipped files, pages, sections, rules and statements without a row, each with a reason | people and agents |
+| `docs/scoreboard/generated.json` | Generated shipped files: their sources, and the features that stand for them (rule 30) | people and agents |
+| `docs/scoreboard/reference.json` | Chip, core count and memory of the reference machine | maintainer |
+| `docs/scoreboard/results/<feature id>.json` | Last reference times and last comparison of one feature | the tool |
+| `docs/scoreboard/README.md`, one page for each area, `map.md` | Tables and map | the tool |
+| `internal/scoreboard`, `internal/scoreboard/cmd/scoreboard` | Rows, scores, checks, measuring, page generation | |
+| `scripts/scoreboard/<table>/` | Scenarios | |
+| `scripts/lib/` | Helpers that scenarios share with each other and with `scripts/board-perf` | |
+| `benchdata/` in the package of an app, with `cmd/benchdata` | Generator of its reference data, as Board has one today | |
+
+One result file for each feature keeps pull requests apart: two of them
+conflict only when both changed the same feature, and then the merged source
+has to be measured again anyway. The generated area pages can conflict more
+often; running the generator resolves that.
+
+`cmd/flats` and `netbird/cmd/flats` do not import `internal/scoreboard`. The
+package uses the standard library and `internal/doccheck`, and adds no module to
+`go.mod`.
+
+## Rows
+
+```json
+{
+  "id": "notebook.databases",
+  "name": "Inline databases",
+  "what": "A person or agent keeps typed rows in a table inside a page.",
+  "paths": ["internal/notebook/db*.go"],
+  "requirements": [
+    {
+      "id": "property-types",
+      "page": "docs/spec/notebook.md", "under": "Databases", "rule": "24", "starts": "Every property has",
+      "checks": [{"go": "./internal/notebook", "tests": ["TestDatabaseValues"]}]
+    },
+    {
+      "id": "keyboard",
+      "page": "docs/spec/notebook.md", "under": "Databases", "rule": "31", "starts": "The keyboard alone",
+      "checks": [{"go": "./internal/notebook", "tests": ["TestWebClient"]}],
+      "missing": "No check moves between cells with the keyboard."
+    }
+  ],
+  "speed": [
+    {
+      "id": "change-cell",
+      "action": "Change a cell",
+      "statistic": "p95",
+      "target_ms": 200,
+      "source": "docs/spec/feature-scoreboard.md",
+      "scenario": "scripts/scoreboard/notebook/change-cell.mjs",
+      "data": "internal/notebook/benchdata"
+    }
+  ],
+  "links": [{"to": "platform.revisions", "kind": "calls", "file": "internal/notebook/revisions.go"}]
+}
+```
+
+The texts in this example are invented.
+
+- A requirement has `page` and `starts`, and one of `under` with `rule`,
+  `criterion`, or `under` alone for a statement of a contract page. `under` is
+  the path of headings below the page title, such as `Behavior > Records`.
+  `starts` is compared with the text of the rule or statement after Markdown
+  marks are removed; the text of a table row is its cells joined by ` | `. A
+  requirement with `missing` is not proven. One with `not_built` is left out of
+  the score; its value has to occur in the page's "Current state".
+- A requirement keeps its `id` for good. The gate compares ids and page
+  references, not counts, so a new proof cannot hide a lost one (25.4).
+- The same rule may be a requirement of several features. Each row then names
+  the checks for its own part.
+- A row without `speed` has `no_speed` with the reason, and `scored_by` with the
+  features that measure its speed, if there are any (rule 27). An action without
+  `scenario` has `not_measured` with the reason.
+- `statistic` is `p95`, `median` or `max`. The score applies it to all samples
+  of the five reference runs together.
+- `data` names the generator of the scenario's reference data, when it has one.
+  Both sides of a comparison get the same data, made by the pull request's
+  generator.
+- An entry of `unscored.json` has a `reason` and one of: `path`; `page`; `page`
+  and `under`, for a whole section; or a single rule, criterion or statement,
+  named as in a requirement and with `starts` too, so that a renumbered page
+  cannot move an exemption to another rule.
+
+`Load` rejects unknown fields, duplicate ids, a glob that matches nothing, an
+unknown rule, test, file or link target, words that do not match the page, a
+row with neither `speed` nor `no_speed`, a requirement with neither `checks` nor
+`missing` nor `not_built`, and a scenario that imports a file outside
+`scripts/scoreboard/` and `scripts/lib/`. It reports every problem in one run,
+sorted by file.
+
+### Rules and criteria of a page
+
+The rules of a page are its top-level numbered list items (`12.`, `21a.`)
+outside code blocks, named by the headings above them and their number. No page
+repeats a number under one heading; `check` fails when one does. The criteria
+are the rows of the table under "Success criteria", named by their first cell.
+
+At `56cbfb0`, the 38 pages of rule 5 hold 1,260 such items outside "Open
+questions", and 66 criteria. Two groups go on the unscored list. The 50 rules of
+[the development workflow](dev-workflow.md) describe no Flats feature and are
+listed as one page. 27 sections with 112 items only explain or plan, as rule 5
+says, and are listed one by one: principles, decisions, terms, users and
+scenarios, verification, changes to other specs, documentation notes and one
+list of pull requests. `check -list` prints all items; the numbers follow when
+the entries of `unscored.json` are taken away.
+1,098 rules and 66 criteria remain. The spec page of the scoreboard itself
+becomes `partly implemented` with the first delivery and is listed as a page
+from then on; this page is exempt as a technical design.
+
+A statement of a contract page is one paragraph, one top-level list item with
+everything nested in it, or one table row without the header, outside code
+blocks and directly under the named heading. Subsections are sections of their
+own. `check` looks at every section that a row or an entry of the unscored list
+names. The 24 features without a spec page start with 38 sections that hold 337
+statements.
+
+### Forms of check
+
+| Form | Means | How the scoreboard sees that it ran |
+| --- | --- | --- |
+| `{"go": pkg, "tests": [...]}` | Go tests, or subtests written as `TestX/case` | A pass event in the recorded results. A skipped subtest of a named test fails, unless the check lists it under `skips` with a reason |
+| `{"node": file, "tests": [...], "via": {"go": pkg, "test": name}}` | Node cases that a Go test starts | The Go test has a pass event, the file holds each title, and the file cannot skip |
+| `{"node": file, "tests": [...], "via": {"job": "docs-web"}}` | Node cases of the document editor | That job passed, the file matches the `node --test` pattern in `package.json`, holds each title and cannot skip |
+| `{"script": file, "prints": [...], "job": name}` | Steps of a shell or Python check that a CI job runs | The job passed, and its recorded output holds each line of `prints`, in this order |
+| `{"manual": command, "tests": [...]}` | A hand-run suite | It cannot, so it never proves anything (rule 9). The report lists it (rule 26) |
+
+`go` names the directory of a package. Its import path in the results follows
+from the `go.mod` above it, so tests of the `netbird` module are found too.
+
+A Go check may name a `job`. Then only the results of that job count for it.
+Without `job`, one job is enough in which the test and all its subtests passed
+without a skip that the check does not list. The browser suites of the sheet,
+for example, skip in one job and run in another. A failure in any job still
+fails the check. A test that proves something about one system therefore names
+the job of that system. Windows tests name `windows`; the large notebook memory
+cases name `notebook-memory`, which runs on `main` only, and a pull request that
+runs the small size of the same test proves nothing for them.
+
+The smoke scripts already print a heading before each step and one line at the
+end, and stop at the first failure. A check names the heading of its step and
+the next line that is printed after it, so a step that was removed, or a branch
+that was not taken, leaves the line out. A script that CI only checks for syntax
+has no recorded output.
+
+"Cannot skip" is decided by reading the file: it holds no `skip`, `todo` or
+`only` of the Node test runner. Two files hold one today
+(`internal/board/web/testdata/geom.test.mjs` and
+`internal/sheet/web/testdata/structure.test.mjs`). Their cases count only when
+the Go test that starts them checks the condition itself, or they stay
+unproven.
+
+Go test names are found by parsing the `_test.go` files with `go/parser`, so
+the check needs no build and sees tests behind build tags.
+
+### Shipped files
+
+The set is found without a build, for all release platforms:
+
+- For each of the five platforms in `scripts/build-release.sh`, imports are
+  followed from `cmd/flats` and `netbird/cmd/flats` to every package of the
+  repository with `go/build`'s `ImportDir`, without cgo as in the release
+  builds. It applies build tags and file name suffixes and lists the embed
+  patterns. The `.go` files that a platform
+  compiles are shipped. A test compares the platform list with the script.
+- So is every tracked file that an embed pattern of such a package matches,
+  wherever the package lies. This covers `internal/qjs/qjs.wasm`, the topics
+  under `docs/agent/`, the deploy skill under `plugins/` and the client bundles.
+  `internal/doccheck` already matches embed patterns with files; it exports that
+  function for this use.
+- So are the sources that `generated.json` lists for a generated file, without
+  their tests. An entry has `files`, `sources`, `pins`, `records` and
+  `stands_for`. `pins` are the files that fix its dependencies and its build.
+  `records` are files among `files` that hold only a hash of the inputs:
+  `internal/apps/docs/dist/BUILD-INPUTS.sha256`, which also changes when only a
+  unit test of the editor does. The features of `stands_for` own the files and
+  the pins. There are two entries:
+
+  | Files | Sources | Pins |
+  | --- | --- | --- |
+  | `internal/apps/docs/dist/**` | `internal/apps/docs/_web/src/**`, `internal/design/web/wheel.js` | `package.json`, `package-lock.json` and `build.mjs` of `internal/apps/docs/_web/` |
+  | `internal/qjs/qjs.wasm` | `internal/qjs/qjswasm/*` | `scripts/build-qjs-wasm.sh`, which names the upstream commit |
+
+  A pull request changes the features of `stands_for` when it changes a pin, or
+  the files without a source (rule 30). A change of `records` alone does not
+  count.
+
+At `56cbfb0` these are 687 files. 657 have an owner in the rows. 5 are pins and
+bundles that `stands_for` covers. 25 are guide texts under `docs/agent/` that
+change no behavior of a feature. The patterns `docs/agent/*.md` and
+`docs/agent/topics/*.md` put them on the unscored list. A script, a type file or
+a reference beside them needs an owner.
+
+`paths` of a row may also match files that are not shipped, such as
+`install.sh`. Rules 4 and 25 look at the shipped ones. An owner wins over a
+pattern on the unscored list, and a pattern there that matches no file without
+an owner fails.
+
+## Command
+
+`go run ./internal/scoreboard/cmd/scoreboard <command>`:
+
+| Command | Does | Exit |
+| --- | --- | --- |
+| `check [-list]` | 25.1 and 25.2 for the working tree; `-list` prints every shipped file, rule, criterion and statement it found, before the unscored list is applied | 0, 1 with findings, 2 on error |
+| `generate` | Writes the pages | 0, 2 |
+| `affected -base REF` | Lists changed and linked features and the comparisons still needed | 0, 2 |
+| `record [-v] -o FILE` | Reads `go test -json` on standard input, prints what `go test` would print, or `go test -v` with `-v`, writes one line for each test and subtest | 0, 2 |
+| `evidence -lanes pr\|main DIR` | 25.3 from the recorded results and the results of the jobs | 0, 1, 2 |
+| `accepted -o FILE` | Reads the event and the token of GitHub Actions and writes the codes that people with write access commented, one on each line. Lines that start with `# ` are notes for the report, such as why nothing could be read | 0, 2 only when the file cannot be written. The job then ends without a report, and nothing is accepted |
+| `gate -main REF -head REF [-accepted FILE]` | 25.1, 25.2, 25.4 to 25.8 and the report | 0, 1, 2 |
+| `measure [-base REF] [-all] [feature ...]` | Runs scenarios and writes result files. Without features it takes the comparisons that `affected` still lists, and with `-all` every scenario that has none for the same `content`. A call that stopped can therefore go on where it ended. Without `-base` the old side is the merge base with `origin/main`; before a release it is the tag of the previous one | 0, 1 when an action became slower, 2 |
+| `trial SCENARIO` | Rule 42 | 0, 1, 2 |
+
+`check -list` prints one item on each line. The fields are separated by tabs,
+headings and cells are written as in the source of the page, the last field of
+an item of a page is the line it starts on, and the lines are sorted by bytes:
+
+```text
+file       <path>
+rule       <page> <headings> <number> <line>
+criterion  <page> <first cell> <line>
+statement  <page> <headings> <line>
+```
+
+`make scoreboard` runs `generate`. `make docs-check` also runs
+`scoreboard check`, so the documentation job of spec-only pull requests covers
+25.1 and 25.2. A Go test runs the same check, as `doccheck` does.
+
+## CI
+
+### Recorded results
+
+The steps that run Go tests in the jobs `test`, `sheet-browser`, `netbird` and
+`windows` add `-json` and pipe the output into `scoreboard record` under
+`pipefail`, so a failing test still fails the job. `scripts/ci-test.sh` already
+passes extra arguments on and does not change, because the release and
+commit-image workflows run it on older source. `notebook-memory` records too,
+on `main` only. Each of these jobs builds the `scoreboard` binary in a step
+before its tests, so that compiling it does not disturb tests with a time
+budget. The steps that run a smoke script (`container`, `install-macos`,
+`windows`) copy its output to a file with `tee`, also under `pipefail`. The
+smoke step of `windows` changes from `shell: pwsh` to the job's bash and starts
+the script with `pwsh -NoProfile -File`, which returns the script's exit status
+and writes `Write-Host` lines to standard output.
+
+Each job uploads one small artifact for each lane, named
+`scoreboard.<job>.<lane>` or `scoreboard.<job>`, with `overwrite: true`, so that
+a lane that runs again replaces its earlier files. It holds one `.jsonl` file
+for each run of `go test` and one `<script>.log` for each smoke script.
+
+`scoreboard-evidence` in `ci.yml` runs under the condition of the full test
+jobs. It needs `changes` and every job that records, that a `script` check names
+or that a Node check runs in: `docs-web`, `test`, `netbird`, `sheet-browser`,
+`windows`, `install-macos`, `container` and `notebook-memory`. It downloads the
+files, writes the results of these jobs (`toJSON(needs)`) to `jobs.json` beside
+them and runs `evidence`. That fails when a job did not succeed, with two
+exceptions: the result of `changes` does not matter, and `notebook-memory` may
+be skipped on a pull request, where it never runs. `evidence` runs with
+`-lanes pr` on a pull request and with `-lanes main` on every other event.
+
+Two tests pin the shape of `ci.yml` and change with it:
+`scripts/test_ci_changes.py` lets a job other than those with a condition of
+their own need only `changes`, and `scripts/test_ci_shards.py` knows every step
+of the `test` job that reads the matrix. `scoreboard-evidence` joins the first
+group with a test of its own condition and its list of jobs. The upload step is
+classified as a step of every lane. Both files also read the `go test` commands
+of the `windows` job, which keep their package lists and `-run` patterns and
+gain `-json` and the pipe.
+
+### The gate
+
+`scoreboard.yml` is a new workflow on `pull_request`, with `contents: read`,
+`pull-requests: read` and no secrets. It is separate from `ci.yml` so that an
+acceptance does not repeat the test suite. A newer push to the same pull request
+replaces its running job, as in `ci.yml`.
+
+It checks out the merge of the pull request into `main`, which is what
+`pull_request` checks out by default, with full history. The tool therefore
+exists even when the branch is older than the scoreboard. `gate` compares the
+rows at `main` (the first parent) with those of the merge for 25.1, 25.2, 25.4
+and 25.6 to 25.8. Which files the pull request changes is the difference between
+its merge base and its head (the second parent). A `main` without
+`docs/scoreboard/` (the first pull request) has no earlier rows.
+
+The report goes to the job summary. It starts with a notice when the pull
+request changes `internal/scoreboard/`, `scripts/scoreboard/`, `scripts/lib/`,
+a `data` directory, `docs/scoreboard/unscored.json`,
+`docs/scoreboard/generated.json` or either workflow (rule 33).
+
+Before `gate`, a step runs `accepted`. It reads the comments of the pull request
+through the API and keeps only lines that match `/scoreboard accept ` and 32
+hexadecimal digits, with the login and the account type of the author. For
+accounts of type `User` it asks the API for that login's permission on the
+repository, and writes the codes of people with `write`, `maintain` or `admin`
+to the file for `-accepted`. After any error in this step the file holds no
+code, and the report says so. On a pull request from a fork the step asks
+nothing, and the report says so. No comment text reaches a shell or the report.
+Reading comments when the job runs, not from the event, makes a repeated run see
+the present state.
+
+The code is the first 32 digits (128 bits) of the SHA-256 of the sorted
+findings, each with the rule, the feature, the requirement or action, and:
+
+| Finding | Also in the code |
+| --- | --- |
+| 25.4 lost proof | The old requirement as it stands in the row at `main` |
+| 25.5 comparison missing or out of date | `content` of the pull request |
+| 25.6 slower | `content` and the recorded pairs |
+| 25.6 worse row (rule 19) | Old and new target, statistic, scenario, `not_measured` and `scored_by` |
+| 25.8 action without times | `content` and the reason in the row |
+
+## Results
+
+```json
+{
+  "feature": "notebook.databases",
+  "actions": {
+    "change-cell": {
+      "reference": {
+        "built_on": "<commit of main>", "source": "sha256:...", "date": "2027-01-05",
+        "environment": {"chip": "...", "cores": 14, "memory_gb": 36, "os": "...", "browser": "...", "display_hz": 120, "power": "ac", "load": [1.9, 2.3]},
+        "samples_ms": [[40.8, 41.2], [43.0, 40.9]]
+      },
+      "comparison": {
+        "content": "sha256:...", "environment": {},
+        "pairs_ms": [[40.8, 41.0]], "old_scenario": false
+      }
+    }
+  }
+}
+```
+
+- Every action has its own `reference` and `comparison`, because a call can end
+  after some of them. An action that was not measured again keeps its old
+  values, date and commit, and its `source` still decides the mark "older
+  source". The gate looks at each action too: one without a comparison for the
+  present `content` is a finding of 25.5, whatever the others have.
+- `content` is the SHA-256 of the sorted list of path, old blob and new blob of
+  every shipped file, every file under `scripts/scoreboard/` and `scripts/lib/`,
+  and every file under a `data` directory that the pull request changes, without
+  the `records` of `generated.json`. `gate` recomputes it from Git.
+- `source` is the SHA-256 of the sorted list of path and blob of the files the
+  feature owns. It decides the mark "older source".
+- `built_on` is the commit of `main` that the measured source is based on. The
+  pull request's own commits disappear when it is squashed.
+- No score and no verdict is stored. `generate` applies the statistic to
+  `samples_ms`, which holds every sample of the five runs, rounded to 0.1 ms.
+  `gate` applies rule 35 to `pairs_ms`. For an action of rule 40, `samples_ms`
+  holds what the display showed and `pairs_ms` the work of the main thread.
+- `measure` appends pairs when `content` is unchanged (rule 38) and starts a
+  new list when it changed.
+- When the pull request is measured on the reference machine, the new side also
+  becomes the action's `reference`, once the branch is based on a commit of
+  `main`.
+
+## Measuring
+
+`measure` needs Go, Node 22 or later and, for scenarios that use a page,
+Google Chrome.
+
+1. It refuses when the one-minute load is above half the core count, on
+   battery power, or when a shipped file or scenario is changed but not
+   committed.
+2. It exports both commits into temporary directories with `git archive` and
+   builds `./cmd/flats` for each. Building can occupy every core, so it then
+   waits until the load is below the limit of step 1 again. After five minutes
+   it gives up without a result.
+3. For each scenario it starts one host for each side with `--network local`
+   and its own absolute `--data`, `--listen` and `--local-addr` on free loopback
+   ports. `flats serve` uses the installed host's data without `--data`, so the
+   runner builds the command line in one place, and a test asserts that all four
+   flags are there and that the data directory lies under the temporary
+   directory.
+4. The scenario prepares its reference data once for each side through the
+   public API and warms up. The runner then alternates the sides, and the side
+   that goes first alternates too. Before each pair it repeats the checks of
+   step 1 on load and power. When one fails, the call stops. The pairs of this
+   scenario are dropped, and the results already written for others stay.
+5. It computes the number of each run, applies rule 35, measures the five
+   further pairs when needed, writes the results of the scenario's actions and
+   stops both hosts. After the last scenario it removes the directories.
+
+A scenario is a Node module that exports `prepare(host)` and `run(host)`; `run`
+returns the times of one run in milliseconds for each action that names this
+scenario. It sees only a base address and drives the binary from outside: HTTP,
+WebSocket, the CLI or a page in Chrome. The same script therefore measures old
+and new code, and a change inside the code cannot change what is measured. A
+scenario that needs an approval gives it on its own temporary host, by the
+console request that `scripts/approval-gate.sh` sends.
+
+### Slowing a side on purpose
+
+The trial needs no slower product code. The slowed side runs the same build,
+and the runner puts a delay where the action waits: a loopback proxy that holds
+each answer, for HTTP and WebSocket actions; a busy loop in the page, added
+before its own scripts run, for each key press or frame. The size is that of
+rule 42, taken from the median of the undisturbed runs of the same trial. An
+action of several requests would be delayed several times, so the runner first
+measures the slowdown it reaches and scales the delay. A scenario with several
+actions runs its slowed pairs once for each of them, with the delay sized for
+that action, and only that action is judged on them. The 20 undisturbed pairs
+serve all. An action that does not pass keeps `scenario` in its row and gets
+`not_measured` with the reason, and `run` leaves it out. The gate asks for no
+comparison of an action that is `not_measured` at `main` and in the merge. One
+that was measured at `main` and is `not_measured` in the merge got worse (rule
+19).
+
+A sound scenario passes the trial nearly always when its runs vary by about 5%,
+and only about half the time at 10% (simulation during the design review). A
+scenario that varies more needs more samples in each run.
+
+### Frames and key presses
+
+The time between frames comes from animation-frame timestamps in a window,
+because headless Chrome paces its own frames. `display_hz` is part of the
+result, and below 100 Hz the tool records no reference value. The work for each
+frame is the main thread's task time during the run, from Chrome's performance
+counters, divided by the number of frames. It leaves out painting on other
+threads; the report says so. The trial of the first Board scenario decides
+whether this number is steady enough. If it is not, frame actions stay "not
+measured" until a design change is reviewed. Typing is measured the same way:
+the time from the key press to the next frame that shows the character, and the
+task time between the two for the comparison.
+
+## Generated pages
+
+- `README.md`: how to read the scores and their conditions (rule 17), then one
+  line for each area with the number of features, proven and stated
+  requirements, features that meet every target, features that miss one,
+  features not fully measured, and features without a speed score. A feature that
+  misses a target counts as missed, also when other actions are not measured.
+- Area pages: a table with feature, correctness, speed, the slowest action
+  with its time and target, and links; then for each feature the requirements
+  that are not proven. Design and Board share a page with two tables.
+- `map.md`: a Mermaid graph of the areas with the number of links, one graph
+  for each area, and a table of links between areas.
+
+Pages hold no generation date, so the same input always gives the same bytes.
+
+## Delivery
+
+1. Rows for all areas, pages, map, every command except `measure` and `trial`,
+   the gate without 25.5 and the slower part of 25.6, both CI jobs, and the
+   workflow instructions that tell agents to add the row first.
+2. `measure`, `trial`, results, the rest of the gate, and the scenarios of
+   Websites and pages and of the Shared platform actions that need no browser.
+3. Scenarios of Board. They use the generator in `internal/board/benchdata`.
+   Page helpers of `scripts/board-perf/lib.mjs` that they need move to
+   `scripts/lib/`, and `board-perf` imports them from there. The measuring code
+   is written anew, because `board-perf` prints a report on one host and does
+   not return the times of one run.
+4. Scenarios of Notebook.
+5. Scenarios of Sheet.
+6. Scenarios of Design, Documents and the operator console.
+
+Between these deliveries, an action whose area has no scenarios yet says so in
+`not_measured`. The rows of the first pull request have no earlier rows to be
+compared with; after it, a new action without times needs an acceptance (25.8).
+The speed rules apply to a feature from the moment it, or a feature it names
+under `scored_by`, has a scenario. `scored_by` is read from the row at `main`
+and from the merged one, and the features of both count.
+
+Each delivery updates the "Current state" of the spec page. The first one sets
+the status of both pages to `partly implemented`. Deliveries 3 to 6 each add a
+section to this page on their scenarios: what each one does, its reference data,
+its samples for each run and how it is slowed for the trial. The last one sets
+the spec page to `implemented`, moves what this page says about files, formats
+and measuring to `docs/internal/scoreboard.md`, and removes this page, as the
+index of the specs asks.
+
+## Verification
+
+| What | How |
+| --- | --- |
+| Row validation | Table tests with one broken row for each rejection |
+| Scores | Expected scores worked out by hand for rows with proven, partly proven, not built and unproven requirements, and for actions at, below, above and far from their target, unmeasured and partly measured |
+| Messages and report | The expected text for each finding, compared as a whole |
+| Each part of rule 25 | A test repository made in a temporary directory, with one commit for each case, and `gate` run on it: missing owner, missing rule, the same number under another heading, stale page, proof swapped for another, a contract page section that no row names any more, scenario removed, target raised, statistic changed, owner changed to a feature without a scenario, a feature taken out of `scored_by`, a comparison for only one of two actions, a measured action marked `not_measured`, an action that already was `not_measured` at `main` and needs no comparison, file changed after measuring, action renamed without old times, new feature without proof, new action whose trial failed |
+| Changed features | The same repository: a source and its generated file, the generated file alone, a package lock file with the generated file, a unit test of the editor with the recorded hash, the same change after measuring, a shared helper of the scenarios, a generator of reference data, a feature that is scored by another |
+| Acceptance | The same repository: accepted finding; the same after one more finding, after more changes to an unmeasured feature, after a second raise of the target, and after the action of an accepted raise is also marked `not_measured`; a code for a finding that cannot be accepted. The permission filter has a test with recorded API answers for a writer, a reader, an app and an error, and with a pull request from a fork. In the draft pull request, the workflow's own token looks up the access of the author once, and the answer replaces the recorded one of the writer, with an invented login |
+| Forms of check | For each form that counts, one removed and one skipped check, on real `go test -json` output and real script output; a test skipped in one job and passed in another, with and without `job`; a job that failed, and one that was skipped with and without a right to be; a script that CI only checks for syntax; a test that runs large on `main` and small on a pull request |
+| Failing jobs stay red, and a lane that runs again replaces its results | Commits in the draft pull request that skip and then break one test of `internal/config`, which runs on Linux and on Windows, and break one step of the Windows smoke script, on purpose; undone by revert commits before review |
+| Windows smoke output | The recorded file of the draft pull request holds the `==` lines and the final `PASS` line |
+| Older branches | `gate` on a merge whose second parent predates `docs/scoreboard/` |
+| Old build with the old scenario (rule 39) | A new scenario that the old build cannot run: the old side is measured with the old scenario, the result says so, and an action that existed before still fails without times for the old side |
+| Refusal (rule 41) | The runner with recorded load and power readings: busy at the start, on battery at the start, still busy five minutes after the builds, and busy before the third pair of the second of two scenarios. Only the first scenario of the last case writes a result |
+| The tool's own load | On the reference machine, a comparison of two scenarios that starts with an empty Go build cache ends with results, in the task report |
+| Private data | A run whose user name, host name, home directory and temporary path are planted as marker words. The result files hold no marker, and no field outside the fixed list of the section "Results" |
+| Rule 35 | Table tests with recorded pairs at 1%, 8% and 50% of the target, ties, one slow outlier, a missing side, and five pairs added to five |
+| From measuring to the gate | In a temporary clone that is never pushed: one commit that changes the code of a request without slowing it, and a second one that adds a wait of the size of rule 42 to it. `measure` and `gate` run on each. The first passes. The second fails with 25.6 for that action |
+| Scenarios | The trial of rule 42, with its raw times in the task report. Table tests with recorded pairs of a scenario of two actions, of which one passes |
+| Cost | The time of the comparison that the success criterion names, in the task report |
+| Pages | `generate` twice gives the same bytes; a feature of which one action was measured again later shows two dates; `make docs-verify` |
+| Rows match the specs and the tests | An independent reviewer samples every table: from the spec rule to the row, and from the row to the test |

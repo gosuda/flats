@@ -1,0 +1,247 @@
+package scoreboard
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"path"
+	"strings"
+)
+
+const (
+	dataDir       = "docs/scoreboard/"
+	featuresDir   = dataDir + "features/"
+	unscoredFile  = dataDir + "unscored.json"
+	generatedFile = dataDir + "generated.json"
+	resultsDir    = dataDir + "results/"
+	ciFile        = ".github/workflows/ci.yml"
+)
+
+// table is one file of rows. Its name is the first part of the ids in it.
+type table struct{ name, title string }
+
+// area is one page of the scoreboard.
+type area struct {
+	name   string
+	page   string // file name of its page
+	tables []table
+}
+
+var areas = []area{
+	{"Notebook", "notebook.md", []table{{"notebook", "Notebook"}}},
+	{"Sheet", "sheet.md", []table{{"sheet", "Sheet"}}},
+	{"Design and Board", "design-and-board.md", []table{{"design", "Design"}, {"board", "Board"}}},
+	{"Documents", "documents.md", []table{{"docs", "Documents"}}},
+	{"Websites and pages", "websites-and-pages.md", []table{{"site", "Websites and pages"}}},
+	{"Shared platform", "shared-platform.md", []table{{"platform", "Shared platform"}}},
+}
+
+// Feature is a row.
+type Feature struct {
+	ID           string        `json:"id"`
+	Name         string        `json:"name"`
+	What         string        `json:"what"`
+	Paths        []string      `json:"paths"`
+	Requirements []Requirement `json:"requirements"`
+	Speed        []Action      `json:"speed"`
+	NoSpeed      string        `json:"no_speed"`
+	ScoredBy     []string      `json:"scored_by"`
+	Links        []Link        `json:"links"`
+
+	table string // the file of rows that holds it
+}
+
+func (f *Feature) file() string { return featuresDir + f.table + ".json" }
+
+// Ref names a rule, a success criterion or a statement of a page.
+type Ref struct {
+	Page      string `json:"page"`
+	Under     string `json:"under"`
+	Rule      string `json:"rule"`
+	Criterion string `json:"criterion"`
+	Starts    string `json:"starts"`
+}
+
+func (r Ref) String() string { return r.item() + " of " + r.Page }
+
+func (r Ref) item() string {
+	switch {
+	case r.Criterion != "":
+		return fmt.Sprintf("criterion %q", r.Criterion)
+	case r.Rule != "":
+		return fmt.Sprintf("rule %s under %q", r.Rule, r.Under)
+	case r.Starts != "":
+		return fmt.Sprintf("the statement %q under %q", r.Starts, r.Under)
+	}
+	return fmt.Sprintf("the section %q", r.Under)
+}
+
+// Requirement is one promise of a spec and the checks that prove it.
+type Requirement struct {
+	ID string `json:"id"`
+	Ref
+	Checks   []Check `json:"checks"`
+	Missing  string  `json:"missing"`
+	NotBuilt string  `json:"not_built"`
+}
+
+func (r *Requirement) proven() bool {
+	return len(r.Checks) > 0 && r.Missing == "" && r.NotBuilt == ""
+}
+
+// Check names automatic checks, or a suite that a person starts.
+type Check struct {
+	Go     string            `json:"go,omitempty"`
+	Node   string            `json:"node,omitempty"`
+	Script string            `json:"script,omitempty"`
+	Manual string            `json:"manual,omitempty"`
+	Tests  []string          `json:"tests,omitempty"`
+	Skips  map[string]string `json:"skips,omitempty"`
+	Prints []string          `json:"prints,omitempty"`
+	Via    *Via              `json:"via,omitempty"`
+	Job    string            `json:"job,omitempty"`
+}
+
+// Via says what starts a Node test file: a Go test or a CI job.
+type Via struct {
+	Go   string `json:"go,omitempty"`
+	Test string `json:"test,omitempty"`
+	Job  string `json:"job,omitempty"`
+}
+
+// Action is something a person or agent waits for.
+type Action struct {
+	ID          string  `json:"id"`
+	Action      string  `json:"action"`
+	Statistic   string  `json:"statistic"`
+	TargetMS    float64 `json:"target_ms"`
+	Source      string  `json:"source"`
+	Scenario    string  `json:"scenario"`
+	Data        string  `json:"data"`
+	NotMeasured string  `json:"not_measured"`
+}
+
+// Link says that a feature uses another one.
+type Link struct {
+	To   string `json:"to"`
+	Kind string `json:"kind"`
+	File string `json:"file"`
+}
+
+// Unscored is a file, page, section or item without a row.
+type Unscored struct {
+	Path string `json:"path"`
+	Ref
+	Reason string `json:"reason"`
+}
+
+func (u Unscored) String() string {
+	switch {
+	case u.Path != "":
+		return u.Path
+	case u.Ref == Ref{Page: u.Page}:
+		return u.Page
+	}
+	return u.Ref.String()
+}
+
+// Scoreboard is the content of docs/scoreboard/ without the pages.
+type Scoreboard struct {
+	Features  []*Feature
+	Unscored  []Unscored
+	Generated []Generated
+	Results   map[string]*Result // by feature
+}
+
+func (s *Scoreboard) feature(id string) *Feature {
+	for _, f := range s.Features {
+		if f.ID == id {
+			return f
+		}
+	}
+	return nil
+}
+
+// errNoScoreboard says that a tree has no rows, as every commit before the
+// scoreboard.
+var errNoScoreboard = errors.New(featuresDir + " has no rows")
+
+// load reads the scoreboard of a tree. Files that cannot be decoded are
+// findings, so that one run reports all of them.
+func load(t *Tree) (*Scoreboard, []Finding, error) {
+	s := &Scoreboard{Results: map[string]*Result{}}
+	var findings []Finding
+	read := func(name string, into any) error {
+		b, err := t.Read(name)
+		if err != nil {
+			return err
+		}
+		if err := decode(b, into); err != nil {
+			findings = append(findings, Finding{Rule: ruleRows, File: name, Message: err.Error()})
+		}
+		return nil
+	}
+	for _, a := range areas {
+		for _, tab := range a.tables {
+			name := featuresDir + tab.name + ".json"
+			if !t.Has(name) {
+				continue
+			}
+			var file struct {
+				Features []*Feature `json:"features"`
+			}
+			if err := read(name, &file); err != nil {
+				return nil, nil, err
+			}
+			for _, f := range file.Features {
+				f.table = tab.name
+			}
+			s.Features = append(s.Features, file.Features...)
+		}
+	}
+	if len(s.Features) == 0 && len(findings) == 0 {
+		return nil, nil, errNoScoreboard
+	}
+	var unscored struct {
+		Unscored []Unscored `json:"unscored"`
+	}
+	var generated struct {
+		Generated []Generated `json:"generated"`
+	}
+	if err := errors.Join(read(unscoredFile, &unscored), read(generatedFile, &generated)); err != nil {
+		return nil, nil, err
+	}
+	s.Unscored, s.Generated = unscored.Unscored, generated.Generated
+	for _, name := range t.match(resultsDir + "*.json") {
+		r := &Result{}
+		if err := read(name, r); err != nil {
+			return nil, nil, err
+		}
+		s.Results[strings.TrimSuffix(path.Base(name), ".json")] = r
+	}
+	return s, findings, nil
+}
+
+// decode reads one JSON value and refuses unknown fields and trailing data.
+func decode(b []byte, into any) error {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if err := d.Decode(into); err != nil {
+		return err
+	}
+	if _, err := d.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("there is more after the JSON value")
+	}
+	return nil
+}
+
+// quoteJSON writes a string as JSON, without escaping "<", ">" and "&".
+func quoteJSON(s string) string {
+	var b strings.Builder
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	_ = e.Encode(s) // a string always encodes
+	return strings.TrimSuffix(b.String(), "\n")
+}

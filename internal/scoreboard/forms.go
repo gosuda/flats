@@ -1,0 +1,233 @@
+package scoreboard
+
+import (
+	"encoding/json"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path"
+	"regexp"
+	"strings"
+)
+
+// webJob is the job that runs the Node tests of the document editor, and
+// webPackage names them.
+const (
+	webJob     = "docs-web"
+	webPackage = "internal/apps/docs/_web/package.json"
+)
+
+// forms checks that what a check names exists.
+type forms struct {
+	tree  *Tree
+	jobs  map[string]string          // text of each job of ci.yml
+	web   string                     // pattern of the test files of webJob
+	tests map[string]map[string]bool // Go tests by package directory
+}
+
+func newForms(t *Tree) (*forms, error) {
+	f := &forms{tree: t, tests: map[string]map[string]bool{}}
+	ci, err := t.Read(ciFile)
+	if err != nil {
+		return nil, err
+	}
+	f.jobs = ciJobs(string(ci))
+	b, err := t.Read(webPackage)
+	if err != nil {
+		return nil, err
+	}
+	var web struct {
+		Scripts struct {
+			Test string `json:"test"`
+		} `json:"scripts"`
+	}
+	if err := json.Unmarshal(b, &web); err != nil {
+		return nil, fmt.Errorf("%s: %w", webPackage, err)
+	}
+	pattern, ok := strings.CutPrefix(web.Scripts.Test, "node --test ")
+	if !ok || strings.Contains(pattern, " ") {
+		return nil, fmt.Errorf(`%s: "test" is %q; the scoreboard reads only "node --test <pattern>"`, webPackage, web.Scripts.Test)
+	}
+	f.web = path.Join(path.Dir(webPackage), pattern)
+	return f, nil
+}
+
+var jobRE = regexp.MustCompile(`^  ([A-Za-z0-9_-]+):\s*$`)
+
+// ciJobs splits a workflow into the text of its jobs.
+func ciJobs(src string) map[string]string {
+	jobs := map[string]string{}
+	inJobs, name := false, ""
+	for line := range strings.Lines(src) {
+		switch m := jobRE.FindStringSubmatch(line); {
+		case strings.TrimSpace(line) == "jobs:":
+			inJobs = true
+		case inJobs && m != nil:
+			name = m[1]
+			jobs[name] = ""
+		case name != "":
+			jobs[name] += line
+		}
+	}
+	return jobs
+}
+
+// problems says what is wrong with a check.
+func (f *forms) problems(k Check) []string {
+	named := 0
+	for _, form := range []string{k.Go, k.Node, k.Script, k.Manual} {
+		if form != "" {
+			named++
+		}
+	}
+	if named != 1 {
+		return []string{`a check has exactly one of "go", "node", "script" and "manual"`}
+	}
+	var out []string
+	if k.Job != "" && !f.hasJob(k.Job) {
+		out = append(out, ciFile+" has no job "+k.Job)
+	}
+	switch {
+	case k.Go != "":
+		out = append(out, f.goProblems(k)...)
+	case k.Node != "":
+		out = append(out, f.nodeProblems(k)...)
+	case k.Script != "":
+		out = append(out, f.scriptProblems(k)...)
+	case len(k.Skips) > 0 || len(k.Prints) > 0 || k.Via != nil || k.Job != "":
+		out = append(out, `a manual check has only "tests"`)
+	}
+	return out
+}
+
+func (f *forms) hasJob(name string) bool {
+	_, ok := f.jobs[name]
+	return ok
+}
+
+func (f *forms) goProblems(k Check) []string {
+	if len(k.Prints) > 0 || k.Via != nil {
+		return []string{`a Go check has only "tests", "skips" and "job"`}
+	}
+	if len(k.Tests) == 0 {
+		return []string{k.Go + `: name its "tests"`}
+	}
+	var out []string
+	for _, name := range k.Tests {
+		out = append(out, f.goTest(k.Go, name)...)
+	}
+	for name, reason := range k.Skips {
+		if reason == "" {
+			out = append(out, fmt.Sprintf(`"skips" needs a reason for %s`, name))
+		}
+	}
+	return out
+}
+
+// goTest checks that the package has the test. The name of a subtest is only
+// known when it runs.
+func (f *forms) goTest(pkg, name string) []string {
+	tests, err := f.goTests(path.Clean(pkg))
+	if err != nil {
+		return []string{err.Error()}
+	}
+	if top, _, _ := strings.Cut(name, "/"); !tests[top] {
+		return []string{fmt.Sprintf("%s has no test %s", pkg, top)}
+	}
+	return nil
+}
+
+// goTests lists the tests of a package, also those behind build tags.
+func (f *forms) goTests(dir string) (map[string]bool, error) {
+	if tests, ok := f.tests[dir]; ok {
+		return tests, nil
+	}
+	tests := map[string]bool{}
+	for _, name := range f.tree.dirs[dir] {
+		if !strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		b, err := f.tree.Read(path.Join(dir, name))
+		if err != nil {
+			return nil, err
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path.Join(dir, name), b, parser.SkipObjectResolution)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range file.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "Test") {
+				tests[fn.Name.Name] = true
+			}
+		}
+	}
+	f.tests[dir] = tests
+	return tests, nil
+}
+
+var (
+	nodeSkipRE   = regexp.MustCompile(`\.(?:skip|todo|only)\s*\(|[{,]\s*(?:skip|todo|only)\s*[:,}]`)
+	jsEscapeRE   = regexp.MustCompile(`\\(.)`)
+	jsQuotes     = []string{"'", `"`, "`"}
+	viaProblem   = `"via" needs "go" and "test", or "job": "` + webJob + `"`
+	skipsProblem = ` uses skip, todo or only, so nobody would notice a skipped case. Name the Go test that starts it as a "go" check, or say what is "missing"`
+)
+
+func (f *forms) nodeProblems(k Check) []string {
+	if len(k.Skips) > 0 || len(k.Prints) > 0 || k.Job != "" {
+		return []string{`a Node check has only "tests" and "via"`}
+	}
+	b, err := f.tree.Read(k.Node)
+	if err != nil {
+		return []string{k.Node + " does not exist"}
+	}
+	var out []string
+	if nodeSkipRE.Match(b) {
+		out = append(out, k.Node+skipsProblem)
+	}
+	if len(k.Tests) == 0 {
+		out = append(out, k.Node+`: name its "tests"`)
+	}
+	src := jsEscapeRE.ReplaceAllString(string(b), "$1")
+	for _, title := range k.Tests {
+		if !hasTitle(src, title) {
+			out = append(out, fmt.Sprintf("%s has no test %q", k.Node, title))
+		}
+	}
+	switch v := k.Via; {
+	case v == nil:
+		out = append(out, viaProblem)
+	case v.Go != "" && v.Test != "" && v.Job == "":
+		out = append(out, f.goTest(v.Go, v.Test)...)
+	case v.Go != "" || v.Test != "" || v.Job != webJob:
+		out = append(out, viaProblem)
+	case !matchPattern(f.web, k.Node):
+		out = append(out, fmt.Sprintf("%s does not run %s; it runs %s", webJob, k.Node, f.web))
+	}
+	return out
+}
+
+// hasTitle reports whether the source holds the title as a string.
+func hasTitle(src, title string) bool {
+	for _, q := range jsQuotes {
+		if strings.Contains(src, q+title+q) {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *forms) scriptProblems(k Check) []string {
+	switch {
+	case len(k.Tests) > 0 || len(k.Skips) > 0 || k.Via != nil:
+		return []string{`a script check has only "prints" and "job"`}
+	case !f.tree.Has(k.Script):
+		return []string{k.Script + " does not exist"}
+	case k.Job == "" || len(k.Prints) == 0:
+		return []string{k.Script + `: name the "job" that runs it and the lines it "prints"`}
+	case f.hasJob(k.Job) && !strings.Contains(f.jobs[k.Job], k.Script):
+		return []string{fmt.Sprintf("the job %s does not run %s", k.Job, k.Script)}
+	}
+	return nil
+}

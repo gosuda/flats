@@ -1,0 +1,124 @@
+package scoreboard
+
+import (
+	"reflect"
+	"testing"
+)
+
+const samplePage = `# Sample
+
+Status: partly implemented
+
+## Principles
+
+1. Fast.
+
+## Behavior
+
+Intro text that
+runs over two lines.
+
+12. Undo reverts **only** your
+    own [changes](x.md).
+    - A nested point.
+
+    A second paragraph of the rule.
+21a. The ` + "`id`" + ` never *changes*.
+
+` + "```" + `
+13. Not a rule, this is code.
+` + "```" + `
+
+### Records
+
+12. The same number under another heading.
+
+| Field | Meaning |
+| --- | --- |
+| ` + "`a\\|b`" + ` | First |
+| c | Second |
+
+- An item
+  with a second line.
+- Another item
+
+## Success criteria
+
+| Criterion | Target |
+| --- | --- |
+| Fast ` + "`open`" + ` | Within 2 s |
+
+## Current state
+
+The records are **not built**
+yet.
+
+## Open questions
+
+1. Whether to do more.
+`
+
+func TestParsePage(t *testing.T) {
+	p := parsePage("docs/spec/sample.md", samplePage)
+	if p.status != "partly implemented" {
+		t.Errorf("status = %q", p.status)
+	}
+	if want := "The records are not built yet."; p.currentState != want {
+		t.Errorf("current state = %q, want %q", p.currentState, want)
+	}
+
+	wantRules := []item{
+		{under: "Principles", number: "1", line: 7, text: "Fast."},
+		{under: "Behavior", number: "12", line: 14, text: "Undo reverts only your own changes."},
+		{under: "Behavior", number: "21a", line: 19, text: "The id never changes."},
+		{under: "Behavior > Records", number: "12", line: 27, text: "The same number under another heading."},
+	}
+	if !reflect.DeepEqual(p.rules, wantRules) {
+		t.Errorf("rules:\n got %+v\nwant %+v", p.rules, wantRules)
+	}
+
+	wantCriteria := []item{{under: "Success criteria", number: "Fast `open`", line: 42, text: "Within 2 s"}}
+	if !reflect.DeepEqual(p.criteria, wantCriteria) {
+		t.Errorf("criteria:\n got %+v\nwant %+v", p.criteria, wantCriteria)
+	}
+
+	statements := map[string][]item{
+		"Behavior": {
+			{under: "Behavior", line: 11, text: "Intro text that runs over two lines."},
+			{under: "Behavior", line: 14, text: "Undo reverts only your own changes."},
+			{under: "Behavior", line: 19, text: "The id never changes."},
+		},
+		"Behavior > Records": {
+			{under: "Behavior > Records", line: 27, text: "The same number under another heading."},
+			{under: "Behavior > Records", line: 31, text: "a\\|b | First"},
+			{under: "Behavior > Records", line: 32, text: "c | Second"},
+			{under: "Behavior > Records", line: 34, text: "An item with a second line."},
+			{under: "Behavior > Records", line: 36, text: "Another item"},
+		},
+	}
+	for under, want := range statements {
+		if got := p.statements[under]; !reflect.DeepEqual(got, want) {
+			t.Errorf("statements under %q:\n got %+v\nwant %+v", under, got, want)
+		}
+	}
+	if p.headings["Behavior"] != 1 || p.headings["Nothing"] != 0 {
+		t.Errorf("headings = %v", p.headings)
+	}
+}
+
+func TestPlainText(t *testing.T) {
+	for in, want := range map[string]string{
+		"- **Bold** and `code`":            "Bold and code",
+		"3. A [link](https://x.test/a) .":  "A link .",
+		"![alt text](a.png) after":         "alt text after",
+		"2 * 3 stays, *this* goes":         "2 * 3 stays, this goes",
+		"files `*.md`  and   more":         "files *.md and more",
+		"`[a](b)` and `__x__` are code":    "[a](b) and __x__ are code",
+		"a*b*c keeps its stars":            "a*b*c keeps its stars",
+		"__init__ loses its underscores _": "init loses its underscores _",
+	} {
+		if got := plainText(in); got != want {
+			t.Errorf("plainText(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
