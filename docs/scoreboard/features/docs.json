@@ -4166,7 +4166,7 @@
             {
               "go": "./internal/apps/docs",
               "tests": [
-                "TestHostPastedImageRefusals/not_from_the_page"
+                "TestHostPastedImageRefusals"
               ]
             }
           ]

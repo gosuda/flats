@@ -14896,7 +14896,8 @@
                 "TestClientModeCompatibility"
               ]
             }
-          ]
+          ],
+          "missing": "No check reads that a result does not claim to have replaced instructions that are already loaded."
         },
         {
           "id": "server-serves-thin-skill",

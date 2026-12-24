@@ -1171,9 +1171,20 @@
                 "go": "./internal/notebook",
                 "test": "TestWebClient"
               }
+            },
+            {
+              "node": "internal/notebook/web/testdata/restart.test.mjs",
+              "tests": [
+                "${response} after a host close stops pending edits with a copy-out notice",
+                "an edit refused as ${reason} stops the connected tab and says why"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ],
-          "missing": "No check reconnects a tab with unconfirmed edits to a notebook that changed meanwhile and compares the merged result, or reads the reason shown when editing stops."
+          "missing": "No check reconnects a tab with unconfirmed edits to a notebook that other people changed meanwhile and compares the merged result."
         },
         {
           "id": "reconnect-applies-exactly-once",
@@ -1419,7 +1430,8 @@
             {
               "go": "./internal/notebook",
               "tests": [
-                "TestHistoryHTTPRoutesAndOrigin"
+                "TestHistoryHTTPRoutesAndOrigin",
+                "TestHistoryPublicAndOriginRefusal"
               ]
             },
             {
@@ -2201,7 +2213,8 @@
               "tests": [
                 "TestWriterQuotaRefusalReserveAndOverQuotaDeletion",
                 "TestWriterQuotaAdmission",
-                "TestLiveOverTheQuotaReadsWithoutASession"
+                "TestLiveOverTheQuotaReadsWithoutASession",
+                "TestHistoryRollbackClearsUndoAndPreservesSurvivors"
               ]
             },
             {
@@ -2223,7 +2236,8 @@
             {
               "node": "internal/notebook/web/testdata/restart.test.mjs",
               "tests": [
-                "a notebook over its quota opens read-only and becomes editable when it gets a session"
+                "a notebook over its quota opens read-only and becomes editable when it gets a session",
+                "an edit typed before a read-only welcome comes back, and the next session counts from 1"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -2231,7 +2245,7 @@
               }
             }
           ],
-          "missing": "No check shows the browser undoing an edit refused for disk quota; the undo of refused edits is checked with a structure refusal."
+          "missing": "No check reads the History of a notebook that is over its quota."
         }
       ],
       "no_speed": "A refusal; its time is part of the edit it refuses",

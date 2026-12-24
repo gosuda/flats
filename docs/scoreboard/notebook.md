@@ -125,7 +125,7 @@ Not proven:
 
 Not proven:
 
-- [docs/spec/notebook.md](../spec/notebook.md), rule 40 under "Disconnection and reconnection", "On reconnection the browser receives other": No check reconnects a tab with unconfirmed edits to a notebook that changed meanwhile and compares the merged result, or reads the reason shown when editing stops.
+- [docs/spec/notebook.md](../spec/notebook.md), rule 40 under "Disconnection and reconnection", "On reconnection the browser receives other": No check reconnects a tab with unconfirmed edits to a notebook that other people changed meanwhile and compares the merged result.
 - [docs/spec/notebook.md](../spec/notebook.md), criterion "Reconnection", "After disconnecting and reconnecting, each unconfirmed": No check disconnects a real browser from a real host with unconfirmed edits and sees each applied exactly once.
 
 ## Personal undo and redo
@@ -256,7 +256,7 @@ No speed score: A refusal; its time is part of the edit it refuses. Its speed is
 Not proven:
 
 - [docs/spec/notebook.md](../spec/notebook.md), rule 6 under "Content", "Limits. Limits apply to the current": No check reaches the pages-per-notebook or blocks-per-page limit, pins most of the listed numbers, or rolls back to a revision that is over a lowered limit.
-- [docs/spec/notebook.md](../spec/notebook.md), rule 58 under "Lifecycle and access", "Disk quota. A notebook follows the": No check shows the browser undoing an edit refused for disk quota; the undo of refused edits is checked with a structure refusal.
+- [docs/spec/notebook.md](../spec/notebook.md), rule 58 under "Lifecycle and access", "Disk quota. A notebook follows the": No check reads the History of a notebook that is over its quota.
 
 ## Create, run and administer a notebook
 
