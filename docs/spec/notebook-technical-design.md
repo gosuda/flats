@@ -623,15 +623,19 @@ while composing. Disconnection preserves existing work but does not enable
 new offline actions. Retry delay starts at one second, doubles to 30 seconds,
 and stops at session expiry or a permanent error.
 
-A `fatal` frame ends the connection and carries only a code. A refusal of
-category `unavailable` ([section 17](#17-refusal-categories-and-surface-parity))
-ends it with the code `unavailable`, whatever its reason, and the browser
-connects again after the retry delay with its session, page and pending
-actions. A person who opens a new notebook before its first directory
-measurement ends therefore sees `Disconnected` and then the notebook, not a
-stopped editor. The reason stays out of the frame, because the browser stops
-editing at every other code, except at `session_expired` with no pending
+A `fatal` frame ends the connection and carries only a code. A refusal ends
+the connection when it refuses the session, the delivery of deltas or a
+snapshot. If its category is `unavailable`
+([section 17](#17-refusal-categories-and-surface-parity)), the code is
+`unavailable`, whatever the reason, and the browser connects again after the
+retry delay with its session, page and pending actions. A person who opens a
+new notebook before its first directory measurement ends therefore sees
+`Disconnected` and then the notebook, not a stopped editor. At every other
+code the browser stops editing, except at `session_expired` with no pending
 action, where it starts a new session.
+
+A refused action does not end the connection. It gets a `reject` frame with
+its number, its category, its reason and whether the browser sends it again.
 
 ## 10. Personal undo and redo
 
