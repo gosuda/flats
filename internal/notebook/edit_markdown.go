@@ -165,6 +165,8 @@ func (e *edit) markdownToBlocks(op *MarkdownToBlocksOp) error {
 			return err
 		}
 	}
+	// Converted Markdown is one inverse component, including every database.
+	e.joinComponents()
 	e.result.MarkdownCreates = append(e.result.MarkdownCreates, creates...)
 	e.result.Warnings = append(e.result.Warnings, warnings...)
 	return nil

@@ -406,6 +406,37 @@ func TestEditMarkdownPastedTableShowsEveryColumn(t *testing.T) {
 	shown()
 }
 
+func TestEditMarkdownPasteIsUndoneWholeOrNotAtAll(t *testing.T) {
+	t.Parallel()
+	database, row := vocabID(DatabaseKind, 40), vocabID(RowKind, 40)
+	for name, edited := range map[string]bool{"untouched": false, "row edited by another person": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newUndoTestStore(t)
+			item := vocabID(BlockKind, 41)
+			f.execute("a", &MarkdownToBlocksOp{Place: Placement{Page: editTarget(f.record(vocabID(PageKind, 1)).Item.Ref)},
+				Markdown: "- item\n\n  | Name |\n  | --- |\n  | Alice |", ProposedIDs: []ProposedItem{
+					{Ref: "$md1", ProposedID: item}, {Ref: "$md2", ProposedID: database}, {Ref: "$md3", ProposedID: vocabID(BlockKind, 40)},
+					{Ref: "$md2.title", ProposedID: vocabID(PropertyKind, 40)}, {Ref: "$md2.view", ProposedID: vocabID(ViewKind, 40)},
+					{Ref: "$md4", ProposedID: row},
+				}})
+			if edited {
+				text := "Bob"
+				f.execute("b", &SetCellOp{Row: editTarget(f.record(row).Item.Ref), Cell: CellInput{Property: editTarget(f.record(vocabID(PropertyKind, 40)).Item.Ref), Value: CellInputValue{Text: &text}}})
+			}
+			summary := f.undo("a", false)
+			for _, id := range []ID{item, database, row} {
+				if f.record(id).Alive != edited {
+					t.Errorf("%s alive=%v", id, !edited)
+				}
+			}
+			if edited && summary.LaterEdits != 1 || !edited && summary.Skipped != 0 {
+				t.Fatalf("summary=%+v", summary)
+			}
+		})
+	}
+}
+
 func TestEditMarkdownBrowserCallWideNames(t *testing.T) {
 	t.Parallel()
 	f := newUndoTestStore(t)
