@@ -43,7 +43,9 @@ func TestWriterSessionsHashSecretsResumeAndExpire(t *testing.T) {
 
 func TestWriterStaleMeasurementDoesNotConsumeNumber(t *testing.T) {
 	f := newWriterFixture(t)
-	f.b.measureErr.Store(true)
+	// A pass holds the gate while it runs. The test holds it, so no pass can
+	// date a measurement after the clock moves.
+	f.in.measure.gate <- struct{}{}
 	f.clock.Add(int64(measureTTL/time.Second) + 1)
 	a := writerAction(f.page, "Retry same number")
 	_, err := f.in.SubmitAction(t.Context(), f.session.Token, 1, a)
@@ -51,7 +53,7 @@ func TestWriterStaleMeasurementDoesNotConsumeNumber(t *testing.T) {
 	if writerCount(t, f.in, "receipts") != 0 {
 		t.Fatal("retryable admission consumed n")
 	}
-	f.b.measureErr.Store(false)
+	<-f.in.measure.gate
 	if err := f.in.Remeasure(t.Context()); err != nil {
 		t.Fatal(err)
 	}

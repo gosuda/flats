@@ -102,6 +102,16 @@ for (const response of ['new session', 'session_expired']) {
   });
 }
 
+test('a session refused for the disk quota names the quota and does not reconnect', async () => {
+  const { app, socket, timers } = await startApp({ access: null });
+  socket().open();
+  socket().recv({ type: 'fatal', code: 'disk_quota' });
+  timers.advance(120000);
+  assert.equal(FakeSocket.all.length, 1);
+  assert.equal(app.statusEl.textContent, 'Editing stopped');
+  assert.match(app.banners.textContent, /over its disk quota/);
+});
+
 for (const code of ['deleted', 'renamed']) {
   test(`a ${code} notebook still stops the tab without reconnecting`, async () => {
     const { app, socket, timers } = await startApp(content);

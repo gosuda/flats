@@ -31,7 +31,7 @@ const STOPPED = {
   expired: 'The server no longer has the receipt of an earlier edit, so your unsaved edits cannot be sent safely.',
   conflict: 'An unsaved edit conflicts with what the server recorded, so editing stopped.',
   too_large: 'An edit is too large to send.',
-  quota: 'The notebook is over its disk quota, so the server cannot accept your edits.',
+  disk_quota: 'The notebook is over its disk quota, so the server cannot accept your edits.',
 };
 
 const pageTitleOf = (view, id) => { const p = view.get(id); return p ? p.title || 'Untitled' : 'another page'; };

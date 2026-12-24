@@ -632,7 +632,8 @@ retry delay with its session, page and pending actions. A person who opens a
 new notebook before its first directory measurement ends therefore sees
 `Disconnected` and then the notebook, not a stopped editor. At every other
 code the browser stops editing, except at `session_expired` with no pending
-action, where it starts a new session.
+action, where it starts a new session. The stopped page says in words what
+`session_expired` and `disk_quota` mean, and shows any other code as it is.
 
 A refused action does not end the connection. It gets a `reject` frame with
 its number, its category, its reason and whether the browser sends it again.
