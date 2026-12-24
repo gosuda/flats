@@ -42,6 +42,27 @@ test('hello carries the session, watermark and pending count for a resume', () =
   assert.equal(hello.page, pid('a'));
 });
 
+test('a first session refused for now connects again and hydrates without reload', () => {
+  const { store, net, ws, timers, events } = setup();
+  for (const delay of [1000, 2000]) {
+    assert.deepEqual(ws().open(), { type: 'hello', version: 1, pending: { count: 0 } });
+    const refused = ws();
+    refused.recv({ type: 'fatal', code: 'unavailable' });
+    assert.equal(net.stopped, null);
+    assert.equal(net.status, 'offline');
+    timers.advance(delay - 1);
+    assert.equal(ws(), refused);
+    timers.advance(1);
+    assert.notEqual(ws(), refused);
+  }
+  ws().open();
+  ws().recv(welcome());
+  ws().recv(tree('10', [page('a')], 1));
+  assert.ok(store.canonical.get(pid('a')));
+  assert.equal(net.status, 'saved');
+  assert.deepEqual(events, []);
+});
+
 for (const access of ['public', 'private']) {
   test(`a temporary ${access} snapshot refusal reconnects and hydrates without reload`, () => {
     const { store, net, ws, timers, events } = setup();

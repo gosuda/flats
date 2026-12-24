@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -491,7 +492,83 @@ func TestLiveQueueOverflowResyncThenClose(t *testing.T) {
 	liveUntil(t, ws, "snapshot")
 	add(3)
 	fatal := liveUntil(t, ws, "fatal")
-	if string(fatal["code"]) != `"live_backpressure"` {
+	if string(fatal["code"]) != `"unavailable"` {
 		t.Fatalf("second overflow %s", fatal)
+	}
+}
+
+// loseMeasurement leaves the instance without a directory measurement until the returned function is called.
+func (f writerFixture) loseMeasurement(t *testing.T) (measure func()) {
+	t.Helper()
+	f.b.measureErr.Store(true)
+	f.clock.Add(int64(measureTTL/time.Second) + 1)
+	return func() {
+		t.Helper()
+		f.b.measureErr.Store(false)
+		if err := f.in.Remeasure(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestLiveSessionWithoutMeasurementCanConnectAgain(t *testing.T) {
+	f := newWriterFixture(t)
+	measure := f.loseMeasurement(t)
+	refused, server := liveDial(t, f.in, "private", nil)
+	liveHelloSend(t, refused, "", f.page.ID)
+	if fatal := liveUntil(t, refused, "fatal"); string(fatal["code"]) != `"unavailable"` {
+		t.Fatalf("a session without a measurement ended with %s, want unavailable", fatal)
+	}
+	measure()
+	ws, err := liveConnect(t.Context(), server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ws.Close(1000, ""); <-ws.Done() })
+	liveHelloSend(t, ws, "", f.page.ID)
+	liveUntil(t, ws, "welcome")
+}
+
+func TestLiveRefusedActionKeepsTheConnection(t *testing.T) {
+	f := newWriterFixture(t)
+	// The clock moves before the connection, because a snapshot that is being read would expire.
+	measure := f.loseMeasurement(t)
+	ws, _ := liveDial(t, f.in, "private", nil)
+	liveHelloSend(t, ws, f.session.Token, f.page.ID)
+	liveUntil(t, ws, "welcome")
+	a := writerAction(f.page, "Sent twice")
+	sendLiveAction(t, ws, a)
+	reject := liveUntil(t, ws, "reject")
+	var detail struct{ Reason string }
+	if err := json.Unmarshal(reject["detail"], &detail); err != nil {
+		t.Fatal(err)
+	}
+	if string(reject["n"]) != `"1"` || string(reject["code"]) != `"unavailable"` || string(reject["retry"]) != "true" || detail.Reason != "measurement" {
+		t.Fatalf("the refused action was answered with %s", reject)
+	}
+	measure()
+	sendLiveAction(t, ws, a)
+	if ack := liveUntil(t, ws, "ack"); string(ack["n"]) != `"1"` {
+		t.Fatalf("the same action was answered with %s", ack)
+	}
+}
+
+func TestLiveErrorCode(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{unavailable("measurement"), "unavailable"},
+		{unavailable("writer_backpressure"), "unavailable"},
+		{fmt.Errorf("resume: %w", unavailable("stopped")), "unavailable"},
+		{unavailable(""), "unavailable"},
+		{errors.New("disk I/O error"), "unavailable"},
+		{&WriteError{Code: "conflict", Reason: "session_expired"}, "session_expired"},
+		{&WriteError{Code: "notebook_capacity", Reason: "disk_quota"}, "disk_quota"},
+		{&WriteError{Code: "forbidden"}, "forbidden"},
+	} {
+		if got := liveErrorCode(tc.err); got != tc.want {
+			t.Errorf("liveErrorCode(%v) = %q, want %q", tc.err, got, tc.want)
+		}
 	}
 }

@@ -418,15 +418,17 @@ func (c *liveConn) resumeCoverage(watermark Sequence) bool {
 	return count == uint64(c.seq-watermark)
 }
 
+// liveErrorCode returns the code of the fatal frame for err. The page connects again only at unavailable, so a
+// refusal of that category does not send its reason instead.
 func liveErrorCode(err error) string {
 	var e *WriteError
-	if errors.As(err, &e) {
-		if e.Reason != "" {
-			return e.Reason
-		}
+	switch {
+	case !errors.As(err, &e):
+		return "unavailable"
+	case e.Code == "unavailable" || e.Reason == "":
 		return e.Code
 	}
-	return "unavailable"
+	return e.Reason
 }
 func (c *liveConn) fatal(code string) {
 	_ = c.ws.Send(string(mustLiveEnvelope("fatal", map[string]any{"code": code})))
