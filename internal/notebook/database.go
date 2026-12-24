@@ -593,6 +593,10 @@ func (e *edit) createRow(op *CreateRowOp) error {
 		return err
 	}
 	e.component = row.Item.ID()
+	if database := e.changes[owner.Item.ID()]; database.Component != "" && database.Before == nil {
+		// Undo of a database created here removes its rows too.
+		e.component = database.Component
+	}
 	// Creation was recorded before the component identity was known.
 	change := e.changes[row.Item.ID()]
 	change.Component = e.component

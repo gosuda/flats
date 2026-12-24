@@ -381,19 +381,23 @@ func TestEditMarkdownPastedTableShowsEveryColumn(t *testing.T) {
 	database, view := vocabID(DatabaseKind, 40), vocabID(ViewKind, 40)
 	name, note, due := vocabID(PropertyKind, 40), vocabID(PropertyKind, 41), vocabID(PropertyKind, 42)
 	f.execute("a", &MarkdownToBlocksOp{Place: Placement{Page: editTarget(f.record(vocabID(PageKind, 1)).Item.Ref)},
-		Markdown: "| Name | Note | Due |\n| --- | --- | --- |", ProposedIDs: []ProposedItem{
+		Markdown: "| Name | Note | Due |\n| --- | --- | --- |\n| Alice | hello | today |\n| Bob | bye | Friday |", ProposedIDs: []ProposedItem{
 			{Ref: "$md1", ProposedID: database}, {Ref: "$md2", ProposedID: vocabID(BlockKind, 40)},
 			{Ref: "$md1.title", ProposedID: name}, {Ref: "$md1.view", ProposedID: view},
 			{Ref: "$md3", ProposedID: note}, {Ref: "$md4", ProposedID: due},
+			{Ref: "$md5", ProposedID: vocabID(RowKind, 40)}, {Ref: "$md6", ProposedID: vocabID(RowKind, 41)},
 		}})
 	shown := func() {
 		t.Helper()
+		if !f.record(vocabID(RowKind, 40)).Alive || !f.record(vocabID(RowKind, 41)).Alive {
+			t.Fatal("a row is missing")
+		}
 		if record := f.record(view); !record.Alive || !slices.Equal(record.Item.Data.(View).Definition.Display.Visible, []ID{name, note, due}) {
 			t.Fatalf("view=%+v", record)
 		}
 	}
 	shown()
-	if summary := f.undo("a", false); summary.Skipped != 0 || f.record(database).Alive || f.record(view).Alive {
+	if summary := f.undo("a", false); summary.Skipped != 0 || f.record(database).Alive || f.record(view).Alive || f.record(vocabID(RowKind, 40)).Alive {
 		t.Fatalf("undo left the table: applied=%d skipped=%d", summary.Applied, summary.Skipped)
 	}
 	if summary := f.undo("a", true); summary.Skipped != 0 {

@@ -685,7 +685,8 @@ structure, and includes the product's later-edit message.
 
 Undoing creation cannot cascade over later children added by another writer.
 The original subtree must match its stamps and have no outside descendants,
-or that component is skipped. Undoing duplication deletes exactly the copied
+or that component is skipped. A database and the rows created in the same
+action are one component, so undo of a pasted table removes all of it. Undoing duplication deletes exactly the copied
 ids recorded by that operation, never the sources or uncopied external link
 targets. The copy is one inverse
 component. Later edits to a copy or new outside descendants skip that component
