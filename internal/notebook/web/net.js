@@ -222,13 +222,14 @@ export class Net {
   #send(m) { if (this.ws) this.ws.send(JSON.stringify(m)); }
 
   #welcome(m) {
-    const resumed = this.session != null;
+    const pending = this.store.pending;
     if (m.session && m.session !== this.session) {
-      // The server no longer knows this tab's session, so unconfirmed
+      // The server no longer knows the session this tab had, so unconfirmed
       // actions cannot be replayed safely; never renumber them (rule 40).
-      if (resumed && this.store.pending.size) { this.stop('session_expired'); return; }
+      if (this.session != null && pending.size) { this.stop('session_expired'); return; }
       // A new session counts from 1, also after refusals without a session.
-      if (!this.store.pending.size) this.store.pending.nextN = 1n;
+      // Actions typed since the hello already count from 1.
+      if (!pending.size) pending.nextN = 1n;
     }
     this.open = true;
     this.access = m.access;

@@ -99,6 +99,7 @@ for (const response of ['new session', 'session_expired']) {
     assert.match(app.banners.textContent, /server no longer knows this tab/);
     assert.deepEqual(app.store.pending.actions.map((a) => a.n), [pending.n]);
     assert.deepEqual(socket().frames('action'), []);
+    assert.equal(app.historyBtn.hidden, true);
   });
 }
 
@@ -119,6 +120,8 @@ test('a notebook over its quota opens read-only and becomes editable when it get
   assert.equal(app.statusEl.textContent, 'Read only');
   assert.equal(app.historyBtn.hidden, false);
   assert.equal(app.historyBtn.classList.contains('priv-only'), false, 'the style sheet hides priv-only outside editing');
+  assert.match(document.querySelector('#announce').textContent, /^Read only\. This notebook is over its disk quota/);
+  assert.equal(app.banners.querySelector('[role=status]'), null, 'a banner that renders again is not announced again');
   close(socket);
   assertReadOnly(app);
   assert.equal(app.statusEl.textContent, 'Disconnected');
@@ -131,6 +134,23 @@ test('a notebook over its quota opens read-only and becomes editable when it get
   assert.equal(app.newPageBtn.hidden, false);
   type(app, timers);
   assert.equal(socket().frames('action')[0].n, '1');
+});
+
+test('edits typed between a hello and the welcome of a new session keep their numbers', async () => {
+  const { app, socket, timers } = await startApp(content);
+  close(socket);
+  timers.advance(1000);
+  socket().open();
+  socket().recv({ type: 'fatal', code: 'session_expired' });
+  timers.advance(2000);
+  assert.deepEqual(socket().open().pending, { count: 0 });
+  type(app, timers);
+  socket().recv(welcome('new-token'));
+  assert.equal(app.net.stopped, null);
+  app.closeRun();
+  type(app, timers);
+  socket().recv({ type: 'ack', n: '1', seq: '11' });
+  assert.deepEqual(socket().frames('action').map((a) => a.n), ['1', '2']);
 });
 
 test('an edit typed before a read-only welcome comes back, and the next session counts from 1', async () => {

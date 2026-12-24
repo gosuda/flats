@@ -33,6 +33,8 @@ const STOPPED = {
   too_large: 'An edit is too large to send.',
 };
 
+const READ_ONLY = 'This notebook is over its disk quota. You can read it, but not edit it. Raise the quota or free space, then reload this page to edit.';
+
 const pageTitleOf = (view, id) => { const p = view.get(id); return p ? p.title || 'Untitled' : 'another page'; };
 
 export class App {
@@ -245,6 +247,8 @@ export class App {
 
   #welcome(m) {
     document.body.classList.toggle('public', m.access !== 'private');
+    // Announced here and not by the banner, which every render inserts again.
+    if (m.read_only) announce(`Read only. ${READ_ONLY}`);
     if (this.page) this.net.presence({ page: this.page, edit: null });
     this.render();
   }
@@ -541,8 +545,7 @@ export class App {
           h('button', { type: 'button', class: 'btn', onclick: () => this.#downloadUnsent() }, icon('download'), ' Download')) : null,
         h('textarea', { class: 'unsent', 'aria-label': 'Unsaved text', readonly: '', rows: '3', hidden: !texts.length || null }, texts.join('\n\n'))));
     } else if (this.net.readOnly) {
-      out.push(h('div', { class: 'banner warn', role: 'status' }, icon('warn'),
-        h('div', {}, h('strong', {}, 'Read only. '), 'This notebook is over its disk quota. You can read it, but not edit it. Raise the quota or free space, then reload this page to edit.')));
+      out.push(h('div', { class: 'banner warn' }, icon('warn'), h('div', {}, h('strong', {}, 'Read only. '), READ_ONLY)));
     } else if (!this.net.open && n) {
       out.push(h('div', { class: 'banner warn', role: 'status' }, icon('warn'),
         h('div', {}, h('strong', {}, 'Reconnecting. '), `Your ${plural(n, 'unsaved edit')} stay on screen and are sent again when the connection is back. They are not saved yet.`)));

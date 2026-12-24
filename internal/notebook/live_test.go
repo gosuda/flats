@@ -604,6 +604,17 @@ func TestLiveOverTheQuotaReadsWithoutASession(t *testing.T) {
 	last.N = 3
 	sendLiveAction(t, ws, last)
 	refused(`"3"`) // the later parts of action 2 got no answer of their own
+	// The clock of the fixture stands still, so the rate gives out after 60 actions.
+	for n := Sequence(4); n <= 61; n++ {
+		last.N = n
+		sendLiveAction(t, ws, last)
+		if n <= 60 {
+			refused(fmt.Sprintf("%q", sequenceString(n)))
+		}
+	}
+	if limited := liveUntil(t, ws, "reject"); string(limited["code"]) != `"unavailable"` || string(limited["retry"]) != "true" {
+		t.Fatalf("action 61 at once was answered with %s", mustLiveEnvelope("frame", limited))
+	}
 	if after := stored(); after != before {
 		t.Fatalf("a tab over the quota changed what is stored from %s to %s", before, after)
 	}
