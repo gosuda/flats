@@ -497,11 +497,15 @@ func TestLiveQueueOverflowResyncThenClose(t *testing.T) {
 	}
 }
 
-// loseMeasurement leaves the instance without a directory measurement until the returned function is called.
+// loseMeasurement leaves the instance without a directory measurement until
+// the returned function is called. Its own failing pass waits for one that
+// still runs, so no earlier result can arrive later.
 func (f writerFixture) loseMeasurement(t *testing.T) (measure func()) {
 	t.Helper()
 	f.b.measureErr.Store(true)
-	f.clock.Add(int64(measureTTL/time.Second) + 1)
+	if err := f.in.Remeasure(t.Context()); err == nil {
+		t.Fatal("the measurement did not fail")
+	}
 	return func() {
 		t.Helper()
 		f.b.measureErr.Store(false)
@@ -531,11 +535,10 @@ func TestLiveSessionWithoutMeasurementCanConnectAgain(t *testing.T) {
 
 func TestLiveRefusedActionKeepsTheConnection(t *testing.T) {
 	f := newWriterFixture(t)
-	// The clock moves before the connection, because a snapshot that is being read would expire.
-	measure := f.loseMeasurement(t)
 	ws, _ := liveDial(t, f.in, "private", nil)
 	liveHelloSend(t, ws, f.session.Token, f.page.ID)
 	liveUntil(t, ws, "welcome")
+	measure := f.loseMeasurement(t)
 	a := writerAction(f.page, "Sent twice")
 	sendLiveAction(t, ws, a)
 	reject := liveUntil(t, ws, "reject")
