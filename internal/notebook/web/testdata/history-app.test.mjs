@@ -41,6 +41,26 @@ for (const exists of [false, true]) test(`History ${exists ? 'copies an existing
   assert.ok(t.app.history._existsNow(root.id), 'lookup follows canonical recovery');
 });
 
+test('restoring a page of a notebook over its quota names the quota', async () => {
+  const historical = page('old', { title: 'Earlier' });
+  const posts = [];
+  const t = await startApp({
+    readOnly: 'disk_quota',
+    pages: [page('a')],
+    fetch: async (url, init) => {
+      if (init.method === 'POST') posts.push(url);
+      return { ok: true, json: async () => (url.includes('?limit=') ? { revisions: [] } : { tree: [historical], complete: true }) };
+    },
+  });
+  t.app.historyBtn.click();
+  await settled();
+  await t.app.history._openRevision(2);
+  button(t.app.historyEl, 'Restore page').click();
+  await t.app.history._confirmRestore();
+  assert.deepEqual(posts, []);
+  assert.match(t.app.historyEl.querySelector('[role=alert]').textContent, /storage quota exceeded/);
+});
+
 test('Private overwrite attribution recovers retained text into a new block', async () => {
   const t = await startApp({ pages: [page('a')], blocks: [block('x', 'a', para('base'))] });
   const source = t.app.queue([{ op: 'set_block', block: { id: bid('x'), inc: '5' }, base_v: '5', content: para('mine') }]);

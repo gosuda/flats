@@ -350,6 +350,11 @@ export class Editor {
       this.app.render();
       return;
     }
+    if (r.op && !this.app.writable()) {
+      this.app.notice('This page stopped taking edits while you were writing, so your text was not saved.', r.op.content, c.block);
+      this.app.render();
+      return;
+    }
     if (r.op) {
       this.suppress = el ? { el, text } : null;
       this.app.typing(this.app.view().get(c.block), r.op.content, { baseV: c.baseV, composed: true });

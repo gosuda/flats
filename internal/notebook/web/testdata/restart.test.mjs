@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startApp, FakeSocket, page, block, para, caretAt } from './page.mjs';
+import { startApp, FakeSocket, page, block, para, run, bid, caretAt } from './page.mjs';
 import { fire } from './dom.mjs';
 
 const content = { pages: [page('a')], blocks: [block('x', 'a', para('original'))] };
@@ -99,18 +99,155 @@ for (const response of ['new session', 'session_expired']) {
     assert.match(app.banners.textContent, /server no longer knows this tab/);
     assert.deepEqual(app.store.pending.actions.map((a) => a.n), [pending.n]);
     assert.deepEqual(socket().frames('action'), []);
+    assert.equal(app.historyBtn.hidden, true);
   });
 }
 
-test('a session refused for the disk quota names the quota and does not reconnect', async () => {
-  const { app, socket, timers } = await startApp({ access: null });
-  socket().open();
-  socket().recv({ type: 'fatal', code: 'disk_quota' });
-  timers.advance(120000);
-  assert.equal(FakeSocket.all.length, 1);
-  assert.equal(app.statusEl.textContent, 'Editing stopped');
-  assert.match(app.banners.textContent, /over its disk quota/);
+const readOnly = { type: 'welcome', access: 'private', read_only: 'disk_quota' };
+
+function assertReadOnly(app) {
+  assert.equal(app.titleEl.textContent, 'Page a');
+  assert.equal(app.titleEl.getAttribute('contenteditable'), null);
+  assert.equal(app.editableOf(bid('x')).textContent, 'original');
+  assert.equal(app.editableOf(bid('x')).getAttribute('contenteditable'), null);
+  assert.equal(app.newPageBtn.hidden, true);
+  assert.match(app.banners.textContent, /over its disk quota.*can read it, but not edit it.*reload/);
+}
+
+test('a notebook over its quota opens read-only and becomes editable when it gets a session', async () => {
+  const { app, socket, timers } = await startApp({ ...content, readOnly: 'disk_quota' });
+  assertReadOnly(app);
+  assert.equal(app.statusEl.textContent, 'Read only');
+  assert.equal(app.historyBtn.hidden, false);
+  assert.equal(app.historyBtn.classList.contains('priv-only'), false, 'the style sheet hides priv-only outside editing');
+  const announced = document.querySelector('#announce');
+  assert.match(announced.textContent, /^Read only\. This notebook is over its disk quota/);
+  announced.textContent = '';
+  socket().recv({ type: 'presence', editors: [] });
+  assert.equal(announced.textContent, '', 'a later render does not announce it again');
+  assert.equal(app.banners.querySelector('[role=status]'), null, 'a banner that renders again is no live region');
+  close(socket);
+  assertReadOnly(app);
+  assert.equal(app.statusEl.textContent, 'Disconnected');
+  timers.advance(1000);
+  const hello = socket().open();
+  assert.equal(hello.session, undefined);
+  assert.deepEqual(hello.pending, { count: 0 });
+  socket().recv(welcome());
+  assert.equal(announced.textContent, '');
+  assert.equal(app.banners.textContent, '');
+  assert.equal(app.newPageBtn.hidden, false);
+  type(app, timers);
+  assert.equal(socket().frames('action')[0].n, '1');
 });
+
+test('edits typed between a hello and the welcome of a new session keep their numbers', async () => {
+  const { app, socket, timers } = await startApp(content);
+  close(socket);
+  timers.advance(1000);
+  socket().open();
+  socket().recv({ type: 'fatal', code: 'session_expired' });
+  timers.advance(2000);
+  assert.deepEqual(socket().open().pending, { count: 0 });
+  type(app, timers);
+  socket().recv(welcome('new-token'));
+  assert.equal(app.net.stopped, null);
+  app.closeRun();
+  type(app, timers);
+  socket().recv({ type: 'ack', n: '1', seq: '11' });
+  assert.deepEqual(socket().frames('action').map((a) => a.n), ['1', '2']);
+});
+
+test('an edit typed before a read-only welcome comes back, and the next session counts from 1', async () => {
+  const { app, socket, timers } = await startApp(content);
+  close(socket);
+  timers.advance(1000);
+  socket().open();
+  socket().recv({ type: 'fatal', code: 'session_expired' });
+  timers.advance(2000);
+  assert.deepEqual(socket().open().pending, { count: 0 });
+  type(app, timers);
+  assert.equal(app.store.pending.size, 1);
+  socket().recv(readOnly);
+  assert.equal(socket().frames('action')[0].n, '1');
+  socket().recv({ type: 'reject', n: '1', code: 'notebook_capacity', retry: false, detail: { reason: 'disk_quota', message: '' } });
+  assert.equal(app.net.stopped, null);
+  assert.equal(app.store.pending.size, 0);
+  assert.match(app.banners.querySelector('[data-notice]').textContent, /was refused.*unsaved original/);
+  assertReadOnly(app);
+  close(socket);
+  timers.advance(1000);
+  socket().open();
+  socket().recv(welcome('new-token'));
+  type(app, timers);
+  assert.equal(socket().frames('action')[0].n, '1');
+});
+
+// reconnectWithoutSession stops at the hello of a tab whose old session has
+// expired. The welcome is left to the caller.
+function reconnectWithoutSession(socket, timers) {
+  close(socket);
+  timers.advance(1000);
+  socket().open();
+  socket().recv({ type: 'fatal', code: 'session_expired' });
+  timers.advance(2000);
+  socket().open();
+}
+
+function compose(app, text, field, during) {
+  const el = app.editableOf(bid('x'), field);
+  fire(el, 'compositionstart');
+  el.textContent = text;
+  during();
+  assert.equal(el.textContent, text, 'the composing text stays in place');
+  fire(el, 'compositionend', { data: text });
+}
+
+for (const [name, end] of [
+  ['a read-only welcome', (socket) => socket().recv(readOnly)],
+  ['a stop', (socket) => socket().recv({ type: 'fatal', code: 'deleted' })],
+]) {
+  test(`text composed across ${name} stays copyable`, async () => {
+    const { app, socket, timers } = await startApp(content);
+    reconnectWithoutSession(socket, timers);
+    compose(app, 'original 한글', 'text', () => end(socket));
+    timers.advance(200);
+    const notice = app.banners.querySelector('[data-notice]');
+    assert.match(notice.textContent, /was not saved.*original 한글/);
+    assert.doesNotMatch(notice.textContent, /Keep my text/);
+    assert.equal(app.editableOf(bid('x')).textContent, 'original');
+    assert.equal(app.store.pending.size, 0);
+    assert.deepEqual(socket().frames('action'), []);
+  });
+}
+
+test('a composition that changed nothing leaves no notice on a read-only page', async () => {
+  const { app, socket, timers } = await startApp(content);
+  reconnectWithoutSession(socket, timers);
+  compose(app, 'original', 'text', () => socket().recv(readOnly));
+  assert.equal(app.banners.querySelector('[data-notice]'), null);
+});
+
+const image = { kind: 'image', asset: 'a'.repeat(64), alt: 'Photo', caption: [run('old')] };
+for (const [field, original] of [['text', para('original')], ['caption', image]]) {
+  test(`Keep my text saves a composed ${field} once the page is editable again`, async () => {
+    const { app, socket, timers } = await startApp({ pages: [page('a')], blocks: [block('x', 'a', original), block('y', 'a', para('last'))] });
+    reconnectWithoutSession(socket, timers);
+    compose(app, '한글', field, () => socket().recv(readOnly));
+    close(socket);
+    timers.advance(1000);
+    socket().open();
+    socket().recv(welcome('new-token'));
+    app.banners.querySelectorAll('button').find((b) => b.textContent === 'Keep my text').click();
+    const [action] = socket().frames('action');
+    assert.equal(action.n, '1');
+    assert.equal(action.ops.length, 1);
+    assert.equal(action.ops[0].op, 'create_block');
+    assert.deepEqual(action.ops[0].content, para('한글'));
+    assert.equal(action.ops[0].place.after.id, bid('x'));
+    assert.equal(app.editableOf(action.ops[0].proposed_id).textContent, '한글');
+  });
+}
 
 for (const code of ['deleted', 'renamed']) {
   test(`a ${code} notebook still stops the tab without reconnecting`, async () => {
@@ -120,5 +257,22 @@ for (const code of ['deleted', 'renamed']) {
     assert.equal(FakeSocket.all.length, 1);
     assert.equal(app.statusEl.textContent, 'Editing stopped');
     assert.match(app.banners.textContent, new RegExp(code));
+  });
+}
+
+for (const [reason, text] of [
+  ['session_expired', /server no longer knows this tab/],
+  ['receipt_expired', /no longer has the receipt of an earlier edit/],
+  ['action_conflict', /conflicts with what the server recorded/],
+]) {
+  test(`an edit refused as ${reason} stops the connected tab and says why`, async () => {
+    const { app, socket, timers } = await startApp(content);
+    type(app, timers);
+    socket().recv({ type: 'reject', n: '1', code: 'conflict', retry: false, detail: { reason, message: '' } });
+    timers.advance(120000);
+    assert.equal(FakeSocket.all.length, 1);
+    assert.equal(app.statusEl.textContent, 'Editing stopped');
+    assert.match(app.banners.textContent, text);
+    assert.equal(app.banners.querySelector('textarea').textContent, 'unsaved original');
   });
 }

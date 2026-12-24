@@ -626,7 +626,8 @@ take a fresh measurement under the flat lock; people's edits use one at most
 as zero usage. Retention, the sweep, quota settings and a config reload
 measure again. While the notebook is over quota every edit is refused, even
 one that shrinks it; a rollback is still applied. A refusal is
-`notebook_capacity` with reason `disk_quota`.
+`notebook_capacity` with reason `disk_quota`. A tab opened while the notebook
+is over quota gets no editing session and shows it read-only.
 
 ## Sheets
 

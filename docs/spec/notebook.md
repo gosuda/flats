@@ -603,7 +603,10 @@ unchanged.
     and refused if it does not fit; the optimistic display is undone. Agent
     writes get the same check. While a notebook is over its quota, every edit
     is refused, a deletion included, until the quota is raised or space is
-    freed.
+    freed. People can still open and read it, look through its History and
+    roll it back. A tab opened while the notebook is over its quota is
+    read-only and says why. Reloading the tab once there is room makes it
+    editable.
 59. **Console.** The console lists notebooks with their own label and icon
     and links to the notebook. It shows no versions, previews, database or
     server settings for a notebook.
