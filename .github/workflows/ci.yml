@@ -340,18 +340,24 @@ jobs:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
         run: go test -v -count=1 ./internal/core -run '^(TestDeleteWithAnOpenFileKeepsItsSlugReserved|TestRenameWithAnOpenFileRestartsTheStoppedWorker)$'
-      - name: Native backup junction regression
+      - name: Host backup package tests
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         env:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
-        run: go test -v -count=1 ./internal/backup -run '^TestAJunctionIsSkippedAndNotEntered$'
-      - name: Back up and restore a running Windows host
+        run: go test -v -count=1 ./internal/backup
+      - name: Host backup command tests
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         env:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
-        run: go test -v -count=1 ./internal/app -run '^TestBackupOfARunningHostRestoresToAWorkingHost$'
+        run: go test -v -count=1 ./internal/app ./internal/cli -run '^TestBackup'
+      - name: Write lock of the host database
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+        run: go test -v -count=1 ./internal/store -run '^(TestContentTxWaitsForTheWriteLockOfAnotherConnection|TestAutopilotSyncReadsWhileAnotherConnectionHoldsTheWriteLock)$'
       - name: WebSocket connection regressions
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         env:
