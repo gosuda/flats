@@ -62,7 +62,7 @@ Not proven:
 - [docs/spec/notebook.md](../spec/notebook.md), rule 19 under "Editing in the browser", "Writing. People type into blocks directly.": No check types with a real input method (Korean, including Safari), and the shortcut prefixes for level 2 and 3 headings, bulleted, numbered and quote blocks are not asserted.
 - [docs/spec/notebook.md](../spec/notebook.md), rule 20 under "Editing in the browser", "Block menu. Typing / in a": No check opens the menu with the + button, uses the handle to turn, move to another page, copy a link or delete, or drags a block into or out of a toggle or list.
 - [docs/spec/notebook.md](../spec/notebook.md), rule 21 under "Editing in the browser", "Selection. People select several blocks by": No check drags across several blocks in the browser and then moves them or turns them into another kind together.
-- [docs/spec/notebook.md](../spec/notebook.md), rule 22 under "Editing in the browser", "Paste. Pasting plain text inserts it": No check pastes an image in the browser and sees it uploaded as an image block, or pastes plain text into a block.
+- [docs/spec/notebook.md](../spec/notebook.md), rule 22 under "Editing in the browser", "Paste. Pasting plain text inserts it": No check pastes HTML or plain text into a block in the browser, or pastes an image there and sees it uploaded as an image block.
 - [docs/spec/notebook.md](../spec/notebook.md), criterion "Typing", "On the 1,000-block page, p95 of": No check measures key-to-screen time on the 1,000-block page.
 
 ## Inline databases
@@ -256,7 +256,7 @@ No speed score: A refusal; its time is part of the edit it refuses. Its speed is
 Not proven:
 
 - [docs/spec/notebook.md](../spec/notebook.md), rule 6 under "Content", "Limits. Limits apply to the current": No check reaches the pages-per-notebook or blocks-per-page limit, pins most of the listed numbers, or rolls back to a revision that is over a lowered limit.
-- [docs/spec/notebook.md](../spec/notebook.md), rule 58 under "Lifecycle and access", "Disk quota. A notebook follows the": No check reads the History of a notebook that is over its quota.
+- [docs/spec/notebook.md](../spec/notebook.md), rule 58 under "Lifecycle and access", "Disk quota. A notebook follows the": No check reads the History of a notebook that is over its quota, or rolls it back through the host then.
 
 ## Create, run and administer a notebook
 

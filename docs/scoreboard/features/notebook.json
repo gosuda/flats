@@ -368,7 +368,7 @@
               }
             }
           ],
-          "missing": "No check pastes an image in the browser and sees it uploaded as an image block, or pastes plain text into a block."
+          "missing": "No check pastes HTML or plain text into a block in the browser, or pastes an image there and sees it uploaded as an image block."
         },
         {
           "id": "typing-latency-long-page",
@@ -2218,7 +2218,8 @@
                 "TestLiveOverTheQuotaReadsWithoutASession",
                 "TestHistoryRollbackClearsUndoAndPreservesSurvivors",
                 "TestWriterRefusesEditLargerThanFreeSpace",
-                "TestWriterRefusalThatIsNotStoredKeepsItsNumber"
+                "TestWriterRefusalThatIsNotStoredKeepsItsNumber",
+                "TestWriterReserveStorageFailureIsNotTheQuota"
               ]
             },
             {
@@ -2250,7 +2251,7 @@
               }
             }
           ],
-          "missing": "No check reads the History of a notebook that is over its quota."
+          "missing": "No check reads the History of a notebook that is over its quota, or rolls it back through the host then."
         }
       ],
       "no_speed": "A refusal; its time is part of the edit it refuses",
