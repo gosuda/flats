@@ -8,6 +8,7 @@ import (
 	"go/token"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -168,26 +169,32 @@ func (f *forms) goTests(dir string) (map[string]bool, error) {
 
 var (
 	jsString   = `(?:'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|\x60(?:\\.|[^\x60\\])*\x60)`
+	jsClass    = `\[(?:\\.|[^\]\\\n])*\]`
 	nodeRunner = `\b(?:test|it|describe|suite)`
 	skipWord   = `\b(?:skip|todo|only)\b`
 	// nodeSkipRE finds what can leave a case out: test.skip or t.skip, called
-	// or handed on; an option of a case or of a group; options of a group that
-	// are written elsewhere; and a name that is taken out of the runner.
-	nodeSkipRE = regexp.MustCompile(`\b(?:test|it|describe|suite|t|ctx|context)\s*(?:\.\s*|\[\s*['"\x60])` + skipWord +
+	// or handed on; an option of a case or of a group; and a name that is taken
+	// out of the runner.
+	nodeSkipRE = regexp.MustCompile(`\b(?:test|it|describe|suite|t|ctx|context)\s*(?:\??\.\s*|(?:\?\.\s*)?\[\s*['"\x60])` + skipWord +
 		`|` + nodeRunner + `\s*\(\s*` + jsString + `\s*,\s*\{[^{}]*` + skipWord +
-		`|\b(?:describe|suite)\s*\(\s*` + jsString + `\s*,\s*(?:[\w$.]+\s*,|\{[^{}]*\.\.\.)` +
 		`|\{[^{}]*` + skipWord + `[^{}]*\}\s*(?:from|=)\s*(?:` + nodeRunner + `\b|[^\n;]*\bnode:test\b)`)
-	// jsCommentRE also finds strings, so that a sign of a comment in a string
-	// starts none.
-	jsCommentRE = regexp.MustCompile(`(?s)` + jsString + `|//[^\n]*|/\*.*?\*/`)
-	jsEscapeRE  = regexp.MustCompile(`(?s)\\(.)`)
+	// A group can leave out every case in it, so its title and its options have
+	// to be written out like those of a case.
+	nodeGroupRE = regexp.MustCompile(`\b(?:describe|suite)\s*\(`)
+	plainHeadRE = regexp.MustCompile(`^\s*` + jsString + afterTitle)
+	// jsCommentRE also finds strings and regular expressions, so that a sign of
+	// a comment in one of them starts none. A regular expression stands behind
+	// a sign that no value ends with.
+	jsCommentRE = regexp.MustCompile(`(?s)` + jsString + `|//[^\n]*|/\*.*?\*/` +
+		`|(?:[=(,:\[!&|?{};>]|\breturn\b)\s*/(?:\\.|` + jsClass + `|[^/\\\n\[*])(?:\\.|` + jsClass + `|[^/\\\n\[])*/`)
+	jsEscapeRE = regexp.MustCompile(`(?s)\\(.)`)
 	// Before the title of a case stands only its call, or a loop that repeats
 	// it. After the title comes the function, or options that are written out.
 	beforeTitle = `(?m)^[ \t]*(?:for \([^\n]*\) )?(?:await )?(?:test|it)\(\s*`
-	afterTitle  = `\s*,\s*(?:\{[^{}.\[]*\}\s*,\s*)?(?:async\b\s*)?(?:\(|function\b|\w+\s*=>)`
+	afterTitle  = `\s*,\s*(?:\{[^{}.\[]*\}\s*,\s*)?(?:async\b\s*)?(?:\([^()]*\)\s*=>|function\b|\w+\s*=>)`
 
 	viaProblem   = `"via" needs "go" and "test", or "job": "` + webJob + `"`
-	skipsProblem = ` uses skip, todo or only, so nobody would notice a skipped case. Name the Go test that starts it as a "go" check, or say what is "missing"`
+	skipsProblem = ` uses skip, todo or only, or has a group whose title and options are not written out, so nobody would notice a skipped case. Name the Go test that starts it as a "go" check, or say what is "missing"`
 )
 
 func (f *forms) nodeProblems(k Check) []string {
@@ -205,7 +212,9 @@ func (f *forms) nodeProblems(k Check) []string {
 		}
 		return s
 	})
-	if nodeSkipRE.MatchString(src) {
+	if nodeSkipRE.MatchString(src) || slices.ContainsFunc(nodeGroupRE.FindAllStringIndex(src, -1), func(at []int) bool {
+		return !plainHeadRE.MatchString(src[at[1]:])
+	}) {
 		out = append(out, k.Node+skipsProblem)
 	}
 	if len(k.Tests) == 0 {

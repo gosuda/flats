@@ -193,6 +193,7 @@ A paragraph.
    6. Six, after code.
 
 7. Seven.
+   -	A part, after a tab.
 
 ## More rules
 
