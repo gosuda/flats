@@ -637,6 +637,10 @@ action, where it starts a new session. The stopped page says in words what
 
 A refused action does not end the connection. It gets a `reject` frame with
 its number, its category, its reason and whether the browser sends it again.
+At a `conflict` the browser cannot send its pending actions safely, so it
+stops editing. The stopped page then explains the reason: `session_expired`,
+`receipt_expired` or, for any other reason, a conflict with what the server
+recorded.
 
 ## 10. Personal undo and redo
 
