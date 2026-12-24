@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -28,10 +29,11 @@ type testResult struct {
 
 // testEvent is a line of go test -json (go doc test2json).
 type testEvent struct {
-	Action  string
-	Package string
-	Test    string
-	Output  string
+	Action     string
+	Package    string
+	Test       string
+	Output     string
+	OutputType string
 }
 
 // Record reads the output of go test -json, prints what go test (or go test
@@ -65,12 +67,17 @@ func Record(in io.Reader, out, results io.Writer, verbose bool) error {
 type packageRun struct {
 	name    string
 	running map[string]bool
-	dropped map[string]bool // tests whose output go test does not show
-	lines   []outputLine    // not printed yet
+	results map[string]string // of the tests that ended
+	last    string            // the test that the printed lines belong to
+	lines   []outputLine      // not printed yet
 	ended   bool
 }
 
-type outputLine struct{ test, text string }
+// outputLine is a line that a test printed, or a part of a very long one.
+type outputLine struct {
+	test, text string
+	frame      bool // "=== RUN", "--- FAIL" and the like
+}
 
 type recorder struct {
 	out     *bufio.Writer
@@ -90,13 +97,13 @@ func (r *recorder) line(line string) error {
 	}
 	p := r.open[e.Package]
 	if p == nil {
-		p = &packageRun{name: e.Package, running: map[string]bool{}, dropped: map[string]bool{}}
+		p = &packageRun{name: e.Package, running: map[string]bool{}, results: map[string]string{}}
 		r.open[e.Package] = p
 		r.queue = append(r.queue, p)
 	}
 	switch e.Action {
 	case "output":
-		p.lines = append(p.lines, outputLine{e.Test, e.Output})
+		r.output(p, outputLine{e.Test, e.Output, e.OutputType == "frame"})
 	case "run":
 		p.running[e.Test] = true
 	case passed, failed, skipped:
@@ -104,12 +111,25 @@ func (r *recorder) line(line string) error {
 			return r.end(p, e.Action == passed || e.Action == skipped)
 		}
 		delete(p.running, e.Test)
-		p.dropped[e.Test] = e.Action != failed
+		p.results[e.Test] = e.Action
 		if err := r.results.Encode(testResult{e.Package, e.Test, e.Action}); err != nil {
 			return err
 		}
 	}
 	return r.flush()
+}
+
+// output keeps a line until it can be printed. go test -json leaves out the
+// lines "=== NAME" that say which test a line of go test -v belongs to when
+// tests run in parallel, so they are put back.
+func (r *recorder) output(p *packageRun, l outputLine) {
+	if r.verbose && l.test != "" {
+		if !l.frame && p.last != "" && p.last != l.test {
+			p.lines = append(p.lines, outputLine{l.test, "=== NAME  " + l.test + "\n", true})
+		}
+		p.last = l.test
+	}
+	p.lines = append(p.lines, l)
 }
 
 // end closes a package.
@@ -121,19 +141,58 @@ func (r *recorder) end(p *packageRun, ok bool) error {
 	}
 	p.ended = true
 	delete(r.open, p.name)
-	if !r.verbose {
-		p.lines = slices.DeleteFunc(p.lines, func(l outputLine) bool { return p.hidden(l, ok) })
+	switch {
+	case r.verbose:
+	case ok:
+		p.lines = slices.DeleteFunc(p.lines, func(l outputLine) bool {
+			return l.test != "" || !strings.HasPrefix(l.text, "ok ") && !strings.HasPrefix(l.text, "? ")
+		})
+	default:
+		p.lines = p.failures()
 	}
 	return r.flush()
 }
 
-// hidden reports whether go test without -v leaves a line out. It shows only
-// the summary of a package that passed, and only the failed tests of another.
-func (p *packageRun) hidden(l outputLine, ok bool) bool {
-	if ok {
-		return l.test != "" || !strings.HasPrefix(l.text, "ok ") && !strings.HasPrefix(l.text, "? ")
+// logRE matches the first line that t.Log or t.Error writes. Its other lines
+// are indented deeper.
+var logRE = regexp.MustCompile(`^ {4,}\S+\.go:\d+: `)
+
+// failures is what go test without -v prints for a package that failed. With
+// -json a test binary also reports the tests that passed and what they
+// logged, which has to go again. Everything else stays: a timeout, a data race
+// and a panic are reported under the test that printed last, which may well
+// have passed. The log of a failed test stands below its "--- FAIL" line.
+func (p *packageRun) failures() []outputLine {
+	var kept []outputLine
+	logs := map[string][]outputLine{}
+	var inLog, partial = map[string]bool{}, map[string]bool{} // by test
+	for _, l := range p.lines {
+		if !partial[l.test] {
+			inLog[l.test] = l.test != "" && !l.frame && (logRE.MatchString(l.text) || inLog[l.test] && strings.HasPrefix(l.text, "        "))
+		}
+		partial[l.test] = !strings.HasSuffix(l.text, "\n")
+		switch {
+		case l.test != "" && l.frame && !strings.HasPrefix(l.text, "--- FAIL"):
+		case !inLog[l.test]:
+			kept = append(kept, l)
+		case p.results[l.test] == failed:
+			logs[l.test] = append(logs[l.test], l)
+		case p.results[l.test] == "": // it never ended
+			kept = append(kept, l)
+		}
 	}
-	return p.dropped[l.test] || strings.HasPrefix(l.text, "=== ")
+	var out []outputLine
+	for _, l := range kept {
+		out = append(out, l)
+		if l.frame && l.test != "" {
+			out = append(out, logs[l.test]...)
+			delete(logs, l.test)
+		}
+	}
+	for _, test := range slices.Sorted(maps.Keys(logs)) { // failed without such a line
+		out = append(out, logs[test]...)
+	}
+	return out
 }
 
 // flush prints the packages at the head of the queue: as they run with -v,

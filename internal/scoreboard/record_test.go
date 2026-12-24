@@ -93,12 +93,12 @@ func TestRecord(t *testing.T) {
 			has: []string{
 				"not JSON\n",
 				"undefined: undefined\n",
-				"    a_test.go:15: broken\n--- FAIL: TestFail/bad (0.00s)\n--- FAIL: TestFail (0.00s)\nFAIL\nFAIL\texample.test/app/a\t0.00s\n",
+				"noise\n--- FAIL: TestFail/bad (0.00s)\n    a_test.go:15: broken\n--- FAIL: TestFail (0.00s)\nFAIL\nFAIL\texample.test/app/a\t0.00s\n",
 				"ok  \texample.test/app/b\t0.00s\n",
 				"FAIL\texample.test/app/c [build failed]\n",
 				"FAIL\texample.test/app/d\t0.00s\n",
 			},
-			not: []string{"=== RUN", "noise", "quiet", "hidden", "unseen", "--- PASS", "--- SKIP"},
+			not: []string{"=== RUN", "quiet", "hidden", "unseen", "--- PASS", "--- SKIP"},
 		},
 		{
 			verbose: true,
@@ -130,6 +130,93 @@ func TestRecord(t *testing.T) {
 			if strings.Contains(printed, not) {
 				t.Errorf("verbose %v: the output holds %q:\n%s", c.verbose, not, printed)
 			}
+		}
+	}
+}
+
+// TestRecordShowsWhatStoppedAPackage uses the recorded output of a test that
+// ran out of time and of a data race. go test -json reports both under a test
+// that had passed by then.
+func TestRecordShowsWhatStoppedAPackage(t *testing.T) {
+	for name, c := range map[string]struct{ has, not []string }{
+		"timeout": {
+			has: []string{
+				"panic: test timed out after 3s\n\trunning tests:\n\t\tTestHangs (3s)\n\ngoroutine ",
+				"example.test/rec/timeout.TestHangs(",
+				"\t/src/timeout/t_test.go:11 +0x",
+				"FAIL\texample.test/rec/timeout\t",
+			},
+			not: []string{"===", "---", "fine"},
+		},
+		"race": {
+			has: []string{
+				"==================\nWARNING: DATA RACE\nRead at 0x",
+				"  example.test/rec/race.TestRacy.func1()\n      /src/race/r_test.go:15 +0x",
+				"Previous write at 0x",
+				"--- FAIL: TestRacy (0.05s)\n    testing.go:1865: race detected during execution of test\nFAIL\nFAIL\t",
+			},
+			not: []string{"=== ", "--- PASS", "fine"},
+		},
+	} {
+		in, err := os.ReadFile(filepath.Join("testdata", name+".jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err := Record(bytes.NewReader(in), &out, &bytes.Buffer{}, false); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range c.has {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("%s: the output does not hold %q:\n%s", name, want, out.String())
+			}
+		}
+		for _, not := range c.not {
+			if strings.Contains(out.String(), not) {
+				t.Errorf("%s: the output holds %q:\n%s", name, not, out.String())
+			}
+		}
+	}
+}
+
+// TestRecordNamesTheTestOfEachLine covers tests that run at the same time.
+func TestRecordNamesTheTestOfEachLine(t *testing.T) {
+	const in = `{"Action":"run","Package":"x/a","Test":"TestA"}
+{"Action":"output","Package":"x/a","Test":"TestA","Output":"=== RUN   TestA\n","OutputType":"frame"}
+{"Action":"run","Package":"x/a","Test":"TestB"}
+{"Action":"output","Package":"x/a","Test":"TestB","Output":"=== RUN   TestB\n","OutputType":"frame"}
+{"Action":"run","Package":"x/a","Test":"TestC"}
+{"Action":"output","Package":"x/a","Test":"TestC","Output":"=== RUN   TestC\n","OutputType":"frame"}
+{"Action":"output","Package":"x/a","Test":"TestA","Output":"    a_test.go:9: got 1\n"}
+{"Action":"output","Package":"x/a","Test":"TestB","Output":"    a_test.go:9: got "}
+{"Action":"output","Package":"x/a","Test":"TestB","Output":"2\n"}
+{"Action":"output","Package":"x/a","Test":"TestC","Output":"    a_test.go:9: got 3\n"}
+{"Action":"output","Package":"x/a","Test":"TestC","Output":"        want 4\n"}
+{"Action":"output","Package":"x/a","Test":"TestB","Output":"        want 5\n","OutputType":"error-continue"}
+{"Action":"output","Package":"x/a","Test":"TestB","Output":"printed\n"}
+{"Action":"output","Package":"x/a","Test":"TestC","Output":"--- PASS: TestC (0.00s)\n","OutputType":"frame"}
+{"Action":"pass","Package":"x/a","Test":"TestC"}
+{"Action":"output","Package":"x/a","Test":"TestB","Output":"--- FAIL: TestB (0.00s)\n","OutputType":"frame"}
+{"Action":"fail","Package":"x/a","Test":"TestB"}
+{"Action":"output","Package":"x/a","Output":"FAIL\tx/a\t1s\n"}
+{"Action":"fail","Package":"x/a"}
+`
+	for _, c := range []struct {
+		verbose bool
+		want    string
+	}{
+		// TestA never ended, so its line stays where it was.
+		{false, "    a_test.go:9: got 1\nprinted\n--- FAIL: TestB (0.00s)\n    a_test.go:9: got 2\n        want 5\nFAIL\tx/a\t1s\n"},
+		{true, "=== RUN   TestA\n=== RUN   TestB\n=== RUN   TestC\n=== NAME  TestA\n    a_test.go:9: got 1\n=== NAME  TestB\n    a_test.go:9: got 2\n" +
+			"=== NAME  TestC\n    a_test.go:9: got 3\n        want 4\n=== NAME  TestB\n        want 5\nprinted\n" +
+			"--- PASS: TestC (0.00s)\n--- FAIL: TestB (0.00s)\nFAIL\tx/a\t1s\n"},
+	} {
+		var out bytes.Buffer
+		if err := Record(strings.NewReader(in), &out, &bytes.Buffer{}, c.verbose); err != nil {
+			t.Fatal(err)
+		}
+		if out.String() != c.want {
+			t.Errorf("verbose %v: output:\n%s\nwant:\n%s", c.verbose, out.String(), c.want)
 		}
 	}
 }
