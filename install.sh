@@ -560,7 +560,7 @@ main() {
 	say "installed $binary: $new_version"
 
 	if [ "$mode" = restart ] && ! restart_service; then
-		say "the service was stopped in the meantime and stays stopped"
+		say "the service was stopped and stays stopped"
 		mode=replace
 	fi
 	case "$mode" in

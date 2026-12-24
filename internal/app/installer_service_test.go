@@ -128,7 +128,7 @@ func TestInstallerUpgradesTheService(t *testing.T) {
 	const (
 		always  = 1000
 		stopped = "the Flats service is installed but stopped"
-		since   = "the service was stopped in the meantime"
+		since   = "the service was stopped and stays stopped"
 		restart = "restarting the existing Flats service"
 		start   = "Start the service:"
 		running = "Flats is running at"
@@ -142,17 +142,17 @@ func TestInstallerUpgradesTheService(t *testing.T) {
 		want            []string
 		not             []string
 	}{
-		{"macOS running", "Darwin", always, 0, "", false, []string{restart, running, "restarts: 1, waits of 1 s: 0"}, []string{stopped, since, start}},
-		{"macOS stopped before", "Darwin", 0, 113, "", false, []string{stopped, start, "restarts: 0, waits of 1 s: 0"}, []string{restart, since, running}},
-		{"macOS stopped during the download", "Darwin", 1, 113, "", false, []string{since, stopped, start, "restarts: 0, waits of 1 s: 0"}, []string{restart, running}},
-		{"macOS gone at the restart", "Darwin", 2, 113, "", false, []string{since, stopped, start, "restarts: 1, waits of 1 s: 0"}, []string{running, "refused"}},
-		{"macOS still stopping", "Darwin", 12, 37, "", false, []string{since, stopped, start, "restarts: 1, waits of 1 s: 10"}, []string{running, "refused"}},
-		{"macOS still stopping, another binary", "Darwin", 12, 37, "/opt/flats", false, []string{since, start, "restarts: 1, waits of 1 s: 10"}, []string{stopped, running}},
-		{"macOS refuses", "Darwin", always, 5, "", true, []string{"could not restart the launchd agent (exit status 5: refused with 5)", "restarts: 1, waits of 1 s: 30"}, []string{since, stopped, start, running}},
-		{"Linux running", "Linux", always, 0, "", false, []string{restart, running, "restarts: 1, waits of 1 s: 0"}, []string{stopped, since, start}},
-		{"Linux stopped before", "Linux", 0, 0, "", false, []string{stopped, start, "restarts: 0, waits of 1 s: 0"}, []string{restart, since, running}},
-		{"Linux stopped during the download", "Linux", 1, 0, "", false, []string{since, stopped, start, "restarts: 0, waits of 1 s: 0"}, []string{restart, running}},
-		{"Linux refuses", "Linux", always, 1, "", true, []string{"could not restart flats.service", "restarts: 1, waits of 1 s: 0"}, []string{since, stopped, start, running}},
+		{"macOS running", "Darwin", always, 0, "", false, []string{restart, running, "restarts: 1, waits of 1 s: 0\n"}, []string{stopped, since, start}},
+		{"macOS stopped before", "Darwin", 0, 113, "", false, []string{stopped, start, "restarts: 0, waits of 1 s: 0\n"}, []string{restart, since, running}},
+		{"macOS stopped during the download", "Darwin", 1, 113, "", false, []string{since, stopped, start, "restarts: 0, waits of 1 s: 0\n"}, []string{restart, running}},
+		{"macOS gone at the restart", "Darwin", 2, 113, "", false, []string{since, stopped, start, "restarts: 1, waits of 1 s: 0\n"}, []string{running, "refused"}},
+		{"macOS still stopping", "Darwin", 12, 37, "", false, []string{since, stopped, start, "restarts: 1, waits of 1 s: 10\n"}, []string{running, "refused"}},
+		{"macOS still stopping, another binary", "Darwin", 12, 37, "/opt/flats", false, []string{since, start, "restarts: 1, waits of 1 s: 10\n"}, []string{stopped, running}},
+		{"macOS refuses", "Darwin", always, 5, "", true, []string{"could not restart the launchd agent (exit status 5: refused with 5)", "restarts: 1, waits of 1 s: 30\n"}, []string{since, stopped, start, running}},
+		{"Linux running", "Linux", always, 0, "", false, []string{restart, running, "restarts: 1, waits of 1 s: 0\n"}, []string{stopped, since, start}},
+		{"Linux stopped before", "Linux", 0, 0, "", false, []string{stopped, start, "restarts: 0, waits of 1 s: 0\n"}, []string{restart, since, running}},
+		{"Linux stopped during the download", "Linux", 1, 0, "", false, []string{since, stopped, start, "restarts: 0, waits of 1 s: 0\n"}, []string{restart, running}},
+		{"Linux refuses", "Linux", always, 1, "", true, []string{"could not restart flats.service", "restarts: 1, waits of 1 s: 0\n"}, []string{since, stopped, start, running}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
