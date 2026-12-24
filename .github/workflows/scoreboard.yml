@@ -36,6 +36,15 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           "$RUNNER_TEMP/scoreboard" accepted -o "$RUNNER_TEMP/accepted"
+      # Temporary: whether the token of this workflow may look up who has write access.
+      - name: Look up the access of the author
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          curl -sS --fail-with-body -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$REPOSITORY/collaborators/$AUTHOR/permission" | jq '{permission, role_name}'
       - name: Judge the pull request
         run: |
           set -o pipefail

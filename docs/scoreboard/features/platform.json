@@ -15616,7 +15616,8 @@
             {
               "go": "./internal/config",
               "tests": [
-                "TestVersionQuotaMigrationPreservesNetbirdSettings"
+                "TestVersionQuotaMigrationPreservesNetbirdSettings",
+                "TestScoreboardProbe"
               ]
             }
           ]
