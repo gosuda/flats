@@ -26,9 +26,10 @@ export const RUN_IDLE_MS = 750; // a typing run closes after 750 ms idle
 export const NOTICES_MAX = 8;
 const RETAINED_MAX = 64;
 
+// Texts by reject reason or, for other stops, by code.
 const STOPPED = {
   session_expired: 'The server no longer knows this tab, so your unsaved edits cannot be sent.',
-  expired: 'The server no longer has the receipt of an earlier edit, so your unsaved edits cannot be sent safely.',
+  receipt_expired: 'The server no longer has the receipt of an earlier edit, so your unsaved edits cannot be sent safely.',
   conflict: 'An unsaved edit conflicts with what the server recorded, so editing stopped.',
   too_large: 'An edit is too large to send.',
   disk_quota: 'The notebook is over its disk quota, so the server cannot accept your edits.',
@@ -532,9 +533,9 @@ export class App {
     const n = this.store.pending.size;
     if (this.net.stopped) {
       const texts = this.store.unsentText();
-      const code = this.net.stopped.code;
+      const { code, detail } = this.net.stopped;
       out.push(h('div', { class: 'banner bad', role: 'alert' }, icon('bad'),
-        h('div', {}, h('strong', {}, 'Editing stopped. '), STOPPED[code] || `The server could not accept your edits (${code}).`, n ? ` ${plural(n, 'unsaved edit')} stay on this screen. Copy them before you reload.` : ''),
+        h('div', {}, h('strong', {}, 'Editing stopped. '), STOPPED[detail.reason] || STOPPED[code] || `The server could not accept your edits (${code}).`, n ? ` ${plural(n, 'unsaved edit')} stay on this screen. Copy them before you reload.` : ''),
         n ? h('div', { class: 'acts' },
           h('button', { type: 'button', class: 'btn primary', onclick: () => this.#copyUnsent(texts) }, icon('copy'), ' Copy unsaved text'),
           h('button', { type: 'button', class: 'btn', onclick: () => this.#downloadUnsent() }, icon('download'), ' Download')) : null,

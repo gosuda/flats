@@ -360,7 +360,7 @@ export class Net {
       this.h.status?.();
       return;
     }
-    if (m.code === 'expired' || m.code === 'conflict' || m.code === 'session') {
+    if (m.code === 'conflict') {
       this.stop(m.code, m.detail);
       return;
     }
