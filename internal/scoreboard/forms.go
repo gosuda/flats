@@ -203,9 +203,10 @@ func (f *forms) nodeProblems(k Check) []string {
 	}
 	var out []string
 	// A skip counts in a string, too: a sign that is misread as the start of one
-	// must not hide it.
-	all := strip(string(b), func(string) bool { return false })
-	code := strip(string(b), func(string) bool { return true })
+	// must not hide it. A group counts in a template string, which can hold code
+	// and has more than one line.
+	all := strip(string(b), func(string) bool { return false }, true)
+	code := strip(string(b), func(s string) bool { return s[0] != '`' }, true)
 	if nodeSkipRE.MatchString(all) || slices.ContainsFunc(nodeGroupRE.FindAllStringIndex(code, -1), func(at []int) bool {
 		return !plainGroupRE.MatchString(code[at[1]:])
 	}) {
@@ -215,7 +216,7 @@ func (f *forms) nodeProblems(k Check) []string {
 		out = append(out, k.Node+`: name its "tests"`)
 	}
 	// A string with lines of its own may hold what looks like a case.
-	src := strip(string(b), func(s string) bool { return strings.Contains(s, "\n") })
+	src := strip(string(b), func(s string) bool { return strings.Contains(s, "\n") }, false)
 	src = jsEscapeRE.ReplaceAllString(src, "$1")
 	for _, title := range k.Tests {
 		if !hasCase(src, title) {
@@ -238,7 +239,7 @@ func (f *forms) nodeProblems(k Check) []string {
 // strip takes the comments and regular expressions out of a source, and
 // empties the strings for which empty reports true. The scan is lexical, so a
 // quote or comment sign inside one kind of token starts no token of another.
-func strip(src string, empty func(s string) bool) string {
+func strip(src string, empty func(s string) bool, expressions bool) string {
 	var out bytes.Buffer
 	// shape is the punctuation stream with every string empty, even when the
 	// caller keeps a string in out. Context for a slash must not depend on
@@ -250,12 +251,12 @@ func strip(src string, empty func(s string) bool) string {
 			end := scanNodeString(src, at)
 			token := src[at:end]
 			if empty(token) {
-				if src[at] == '`' {
+				if expressions && src[at] == '`' {
 					out.WriteString(stripTemplateCode(token, empty))
 				} else {
 					out.WriteString("''")
 				}
-			} else if src[at] == '`' {
+			} else if expressions && src[at] == '`' {
 				out.WriteString(stripTemplateToken(token, empty))
 			} else {
 				out.WriteString(token)
@@ -330,7 +331,7 @@ func stripTemplateCode(token string, empty func(s string) bool) string {
 			if out.Len() > 0 {
 				out.WriteByte(' ')
 			}
-			out.WriteString(strip(token[i+2:end-1], empty))
+			out.WriteString(strip(token[i+2:end-1], empty, true))
 			i = end
 		default:
 			i++
@@ -372,9 +373,9 @@ func stripTemplateToken(token string, empty func(s string) bool) string {
 				i++
 				continue
 			}
-			out.WriteString("${")
-			out.WriteString(strip(token[i+2:end-1], empty))
-			out.WriteByte('}')
+			out.WriteByte(' ')
+			out.WriteString(strip(token[i+2:end-1], empty, true))
+			out.WriteByte(' ')
 			i = end
 		default:
 			out.WriteByte(token[i])
@@ -485,7 +486,9 @@ func jsRegexStart(src []byte, at int) bool {
 		return jsBlockBrace(src, at-1)
 	}
 	switch src[at-1] {
-	case '(', '[', '{', ',', ';', ':', '!', '&', '|', '?', '+', '-', '*', '/', '%', '^', '~', '<', '>', '=':
+	case '+', '-':
+		return at < 2 || src[at-2] != src[at-1]
+	case '(', '[', '{', ',', ';', ':', '!', '&', '|', '?', '*', '/', '%', '^', '~', '<', '>', '=':
 		return true
 	}
 	end := at
