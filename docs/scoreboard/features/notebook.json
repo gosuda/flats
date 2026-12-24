@@ -2200,7 +2200,8 @@
               "go": "./internal/notebook",
               "tests": [
                 "TestWriterQuotaRefusalReserveAndOverQuotaDeletion",
-                "TestWriterQuotaAdmission"
+                "TestWriterQuotaAdmission",
+                "TestLiveOverTheQuotaReadsWithoutASession"
               ]
             },
             {
@@ -2213,6 +2214,16 @@
               "node": "internal/notebook/web/testdata/app.test.mjs",
               "tests": [
                 "a failed unit discards its optimistic change and offers Keep my text"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/restart.test.mjs",
+              "tests": [
+                "a notebook over its quota opens read-only and becomes editable when it gets a session"
               ],
               "via": {
                 "go": "./internal/notebook",
