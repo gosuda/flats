@@ -493,15 +493,18 @@ export class History {
     }
     const active = document.activeElement;
     const keep = active && host.contains(active) ? active.getAttribute('data-key') : null;
+    const scrolled = host.querySelector('.history-body')?.scrollTop ?? 0;
     host.hidden = false;
+    const body = el('div', { class: 'history-body' }, this._view ? this._renderRevision(this._view) : this._renderList());
     const panel = el('section', { class: 'history', 'aria-label': 'History', 'aria-busy': this._busy || this._loading ? 'true' : 'false' },
       el('div', { class: 'history-head' },
         el('h2', {}, 'History'),
         button('×', () => this._close(), { class: 'icon history-close', 'aria-label': 'Close history', 'data-key': 'close' })),
       this._error ? el('p', { class: 'history-error', role: 'alert' }, this._error) : null,
       el('p', { class: 'history-status', role: 'status' }, this._status),
-      this._view ? this._renderRevision(this._view) : this._renderList());
+      body);
     host.replaceChildren(panel);
+    body.scrollTop = scrolled;
     const key = this._focusKey ?? keep;
     this._focusKey = null;
     if (key != null) {
@@ -536,7 +539,7 @@ export class History {
       else wrap.appendChild(el('p', { class: 'history-empty' }, 'No revisions yet.'));
       return wrap;
     }
-    const list = el('ol');
+    const list = el('ol', { role: 'list' });
     for (const rev of this._revisions) list.appendChild(this._renderRevisionRow(rev));
     wrap.appendChild(list);
     if (this._loading === 'more') wrap.appendChild(el('p', { class: 'history-loading' }, 'Loading…'));
@@ -550,7 +553,7 @@ export class History {
     const kind = KIND_LABELS[rev.kind] ?? String(rev.kind ?? '');
     const authors = Array.isArray(rev.authors) ? rev.authors.filter((a) => typeof a === 'string' && a !== '') : [];
     const pages = Array.isArray(rev.pages) ? rev.pages : [];
-    return el('li', { class: `history-revision${rev.pinned ? ' pinned' : ''}`, 'data-revision': n },
+    return el('li', { class: 'history-revision', 'data-revision': n },
       el('div', { class: 'history-revision-head' },
         el('span', { class: `history-kind kind-${cssToken(rev.kind)}` }, kind),
         el('span', { class: 'history-number' }, `Revision ${n}`),
@@ -558,8 +561,8 @@ export class History {
         rev.pinned ? el('span', { class: 'history-pinned' }, 'Pinned') : null),
       authors.length ? el('p', { class: 'history-authors' }, authors.join(', ')) : null,
       typeof rev.message === 'string' && rev.message !== '' ? el('p', {}, rev.message) : null,
-      pages.length ? el('ul', { class: 'history-changed', 'aria-label': 'Changed pages' },
-        pages.map((p) => el('li', { class: `change-${cssToken(p.change)}` },
+      pages.length ? el('ul', { class: 'history-changed', role: 'list', 'aria-label': 'Changed pages' },
+        pages.map((p) => el('li', {},
           el('span', { class: 'history-page-title' }, titleOf(p.title)),
           p.change ? el('span', { class: 'history-change' }, ` (${p.change})`) : null))) : null,
       el('div', { class: 'history-actions' },
@@ -591,7 +594,7 @@ export class History {
       const branch = (parent) => {
         const list = (kids.get(parent) ?? []).filter((p) => !seen.has(p.id));
         if (!list.length) return null;
-        return el('ul', { class: 'history-tree' }, list.map((p) => {
+        return el('ul', { class: 'history-tree', role: 'list' }, list.map((p) => {
           seen.add(p.id);
           return el('li', { 'data-page': p.id }, this._renderPageRow(p), branch(p.id));
         }));
@@ -644,9 +647,11 @@ export class History {
     const branch = (parent) => {
       const list = (kids.get(parent) ?? []).filter((b) => !seen.has(b.id));
       if (!list.length) return null;
-      return el('ul', { class: 'history-blocks' }, list.map((b) => {
+      let number = 0;
+      return el('ul', { class: 'history-blocks', role: 'list' }, list.map((b) => {
         seen.add(b.id);
-        return el('li', { class: `history-block block-${cssToken(b.content?.kind)}` }, this._renderBlock(b, databases, pageTitles), branch(b.id));
+        number = b.content?.kind === 'numbered' ? number + 1 : 0;
+        return el('li', { class: `history-block block-${cssToken(b.content?.kind)}` }, this._renderBlock(b, databases, pageTitles, number), branch(b.id));
       }));
     };
     box.appendChild(branch(null));
@@ -682,7 +687,7 @@ export class History {
     return box;
   }
 
-  _renderBlock(b, databases, pageTitles) {
+  _renderBlock(b, databases, pageTitles, number) {
     const c = b.content ?? {};
     const runs = Array.isArray(c.text) ? c.text.map((r) => r.text).join('') : '';
     switch (c.kind) {
@@ -709,6 +714,7 @@ export class History {
     if (text === '' && typeof c.target === 'string' && c.target !== '') {
       text = pageTitles.has(c.target) ? `Page: ${titleOf(pageTitles.get(c.target))}` : `Link: ${c.target}`;
     }
+    if (c.kind === 'numbered') text = `${number}. ${text}`;
     if (typeof c.checked === 'boolean') text = `${c.checked ? '[x]' : '[ ]'} ${text}`;
     return el('p', {}, text);
   }

@@ -551,10 +551,15 @@ test('the stylesheet styles every class the database views use', () => {
 test('the stylesheet styles every class of the History panel and shows it at phone width', () => {
   const css = readFileSync(new URL('../app.css', import.meta.url), 'utf8');
   const src = readFileSync(new URL('../history.js', import.meta.url), 'utf8');
-  const used = new Set(src.match(/\bhistory(-[a-z]+)*\b/g));
+  const used = new Set();
+  for (const m of src.matchAll(/class: ['`]([^'`]+)['`]/g)) for (const c of m[1].match(/\bhistory[\w-]*/g) || []) used.add(c);
+  assert.ok(used.size > 30);
   const styled = new Set([...css.matchAll(/\.([a-z][\w-]*)/g)].map((m) => m[1]));
   assert.deepEqual([...used].filter((c) => !styled.has(c)).sort(), []);
+  assert.match(css, /^\.history-body \{[^}]*overflow-y: auto/m);
+  assert.match(css, /^\.history-table \{[^}]*overflow-x: auto/m);
+  assert.ok(css.indexOf('\n.btn:disabled {') > css.indexOf('\n.btn.primary {'), 'a disabled primary button looks disabled');
   // The panel is also a .side, which phone width hides.
-  const phone = css.slice(css.indexOf('@media (max-width: 720px)'));
-  assert.match(phone, /\.hist:not\(\[hidden\]\) \{[^}]*display: flex/);
+  const start = css.indexOf('@media (max-width: 720px)');
+  assert.match(css.slice(start, css.indexOf('\n}', start)), /\.hist:not\(\[hidden\]\) \{ display: flex; position: fixed; inset: 0;/);
 });

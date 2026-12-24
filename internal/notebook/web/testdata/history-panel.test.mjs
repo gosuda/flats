@@ -221,6 +221,57 @@ test('opening a page previews its blocks read-only, nested and in order', async 
   assert.equal(preview.querySelectorAll('[contenteditable]').length, 0);
 });
 
+test('a preview numbers lists as the page does', async () => {
+  const block = (id, kind, position, parent = null) => ({ kind: 'block', id, page: 'p_plan', parent, position, content: { kind, text: [{ text: id }] } });
+  const { host, history } = setup([
+    { json: { revisions: [REV2] } },
+    { json: TREE },
+    { json: { revision: 2, page: [
+      { kind: 'page', id: 'p_plan', title: 'Plan', parent: null, position: 'a' },
+      block('one', 'numbered', 'a'), block('nested', 'numbered', 'a', 'one'), block('two', 'numbered', 'b'),
+      block('between', 'paragraph', 'c'), block('again', 'numbered', 'd'),
+    ], next: null, complete: true, warnings: [] } },
+  ]);
+  await openDatabasePage(history, host);
+  assert.deepEqual(host.querySelector('.history-preview').querySelectorAll('li').map((li) => li.querySelector('p').textContent),
+    ['1. one', '1. nested', '2. two', 'between', '1. again']);
+});
+
+test('the heading and messages stay outside the part that scrolls, which keeps its position', async () => {
+  const { host, history } = setup([
+    { json: { revisions: [{ ...REV3 }, REV2] } },
+    { json: { pinned: true } },
+  ]);
+  history.toggle(true);
+  await settle();
+  const body = host.querySelector('.history-body');
+  assert.deepEqual(['.history-head', '.history-status'].map((c) => body.querySelector(c)), [null, null]);
+  body.scrollTop = 340;
+  button(host, 'Pin revision 3').click();
+  await settle();
+  assert.match(host.querySelector('.history-status').textContent, /Pinned revision 3/);
+  assert.notEqual(host.querySelector('.history-body'), body, 'the panel was built anew');
+  assert.equal(host.querySelector('.history-body').scrollTop, 340);
+});
+
+// The stylesheet takes the markers away, and Safari then needs the role.
+test('lists without markers keep their list role', async () => {
+  const { host, history } = setup([
+    { json: { revisions: [REV3] } },
+    { json: TREE },
+    { json: DATABASE_PAGE },
+  ]);
+  history.toggle(true);
+  await settle();
+  const lists = () => [...host.querySelectorAll('ol'), ...host.querySelectorAll('ul')].map((l) => l.getAttribute('role'));
+  assert.deepEqual(lists(), ['list', 'list']);
+  button(host, 'Open revision 3').click();
+  await settle();
+  button(host, 'Open page Plan').click();
+  await settle();
+  assert.deepEqual(lists(), ['list', 'list', 'list']);
+});
+
 test('rollback needs inline confirmation, posts the revision and reloads the list', async () => {
   const body = { revision: 4, revision_pending: false };
   const { host, fetch, events, history } = setup([
@@ -560,6 +611,8 @@ test('historical database inspection reads every schema and row page without cur
     'Value before the current edit', 'Previously done', 'Checked', '1,234.5',
     deleted.cells.pr_title.value, 'Previously done', 'Checked', '1,234.5',
   ]);
+  const scroller = db.querySelector('.history-table');
+  assert.deepEqual(['role', 'aria-label', 'tabindex'].map((a) => scroller.getAttribute(a)), ['group', 'Tasks at revision 2', '0']);
   assert.equal(db.querySelectorAll('script').length, 0);
   assert.equal(db.querySelectorAll('input').length + db.querySelectorAll('textarea').length + db.querySelectorAll('[contenteditable]').length, 0);
   assert.ok(fetch.calls.every((c) => c.init.method === 'GET'));
