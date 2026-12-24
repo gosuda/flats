@@ -24,7 +24,7 @@ function el(tag, props = {}, ...kids) {
 }
 
 function button(text, onClick, props = {}) {
-  return el('button', { type: 'button', ...props, onClick }, text);
+  return el('button', { type: 'button', ...props, class: `btn ${props.class ?? ''}`.trim(), onClick }, text);
 }
 
 function cmpVal(a, b) {
@@ -497,7 +497,7 @@ export class History {
     const panel = el('section', { class: 'history', 'aria-label': 'History', 'aria-busy': this._busy || this._loading ? 'true' : 'false' },
       el('div', { class: 'history-head' },
         el('h2', {}, 'History'),
-        button('×', () => this._close(), { class: 'history-close', 'aria-label': 'Close history', 'data-key': 'close' })),
+        button('×', () => this._close(), { class: 'icon history-close', 'aria-label': 'Close history', 'data-key': 'close' })),
       this._error ? el('p', { class: 'history-error', role: 'alert' }, this._error) : null,
       el('p', { class: 'history-status', role: 'status' }, this._status),
       this._view ? this._renderRevision(this._view) : this._renderList());
@@ -513,8 +513,8 @@ export class History {
   _renderConfirm(text, onConfirm) {
     return el('div', { class: 'history-confirm', role: 'group', 'aria-label': 'Confirm' },
       el('p', {}, text),
-      button('Confirm', onConfirm, { class: 'history-confirm-yes', 'data-key': 'confirm', disabled: this._busy }),
-      button('Cancel', () => this._cancelConfirm(), { class: 'history-confirm-no', disabled: this._busy }));
+      button('Confirm', onConfirm, { class: 'primary', 'data-key': 'confirm', disabled: this._busy }),
+      button('Cancel', () => this._cancelConfirm(), { disabled: this._busy }));
   }
 
   _rollbackConfirm(n) {
@@ -526,7 +526,7 @@ export class History {
   }
 
   _renderList() {
-    const wrap = el('div', { class: 'history-list' });
+    const wrap = el('div');
     if (this._loading === 'list') {
       wrap.appendChild(el('p', { class: 'history-loading' }, 'Loading…'));
       return wrap;
@@ -536,7 +536,7 @@ export class History {
       else wrap.appendChild(el('p', { class: 'history-empty' }, 'No revisions yet.'));
       return wrap;
     }
-    const list = el('ol', { class: 'history-revisions' });
+    const list = el('ol');
     for (const rev of this._revisions) list.appendChild(this._renderRevisionRow(rev));
     wrap.appendChild(list);
     if (this._loading === 'more') wrap.appendChild(el('p', { class: 'history-loading' }, 'Loading…'));
@@ -557,7 +557,7 @@ export class History {
         el('time', { datetime: rev.created, title: rev.created }, relativeTime(rev.created, this._now())),
         rev.pinned ? el('span', { class: 'history-pinned' }, 'Pinned') : null),
       authors.length ? el('p', { class: 'history-authors' }, authors.join(', ')) : null,
-      typeof rev.message === 'string' && rev.message !== '' ? el('p', { class: 'history-message' }, rev.message) : null,
+      typeof rev.message === 'string' && rev.message !== '' ? el('p', {}, rev.message) : null,
       pages.length ? el('ul', { class: 'history-changed', 'aria-label': 'Changed pages' },
         pages.map((p) => el('li', { class: `change-${cssToken(p.change)}` },
           el('span', { class: 'history-page-title' }, titleOf(p.title)),
@@ -593,7 +593,7 @@ export class History {
         if (!list.length) return null;
         return el('ul', { class: 'history-tree' }, list.map((p) => {
           seen.add(p.id);
-          return el('li', { class: 'history-tree-page', 'data-page': p.id }, this._renderPageRow(p), branch(p.id));
+          return el('li', { 'data-page': p.id }, this._renderPageRow(p), branch(p.id));
         }));
       };
       wrap.appendChild(branch(null));
@@ -673,9 +673,11 @@ export class History {
     const views = db.records.filter((r) => r.kind === 'view' && r.database === db.id);
     if (views.length) box.appendChild(el('p', {}, `Saved views: ${views.map((v) => v.definition.name).join(', ')}`));
     const rows = db.records.filter((r) => r.kind === 'row' && r.database === db.id);
-    box.appendChild(el('table', { 'aria-label': `${title} at revision ${view.revision}` },
-      el('thead', {}, el('tr', {}, columns.map((p) => el('th', { scope: 'col' }, p.name)))),
-      el('tbody', {}, rows.map((r) => el('tr', {}, columns.map((p) => el('td', {}, cellDisplay(schema, p, r.cells[p.id]?.value))))))));
+    const label = `${title} at revision ${view.revision}`;
+    box.appendChild(el('div', { class: 'history-table', role: 'group', 'aria-label': label, tabindex: '0' },
+      el('table', { 'aria-label': label },
+        el('thead', {}, el('tr', {}, columns.map((p) => el('th', { scope: 'col' }, p.name)))),
+        el('tbody', {}, rows.map((r) => el('tr', {}, columns.map((p) => el('td', {}, cellDisplay(schema, p, r.cells[p.id]?.value)))))))));
     if (!rows.length) box.appendChild(el('p', { class: 'history-empty' }, 'This database has no rows.'));
     return box;
   }

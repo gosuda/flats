@@ -547,3 +547,14 @@ test('the stylesheet styles every class the database views use', () => {
   assert.match(phone, /\.kanban \{[^}]*flex-direction: column/);
   assert.match(css, /\.tablewrap \{[^}]*overflow-x: auto/);
 });
+
+test('the stylesheet styles every class of the History panel and shows it at phone width', () => {
+  const css = readFileSync(new URL('../app.css', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../history.js', import.meta.url), 'utf8');
+  const used = new Set(src.match(/\bhistory(-[a-z]+)*\b/g));
+  const styled = new Set([...css.matchAll(/\.([a-z][\w-]*)/g)].map((m) => m[1]));
+  assert.deepEqual([...used].filter((c) => !styled.has(c)).sort(), []);
+  // The panel is also a .side, which phone width hides.
+  const phone = css.slice(css.indexOf('@media (max-width: 720px)'));
+  assert.match(phone, /\.hist:not\(\[hidden\]\) \{[^}]*display: flex/);
+});
