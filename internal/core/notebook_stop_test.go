@@ -38,6 +38,10 @@ func TestNotebookHostCloseDoesNotStopEditing(t *testing.T) {
 	}
 	t.Cleanup(closeHost)
 	newNotebook(t, s, "notes")
+	// A session needs a directory measurement, and the first one runs in the background.
+	if err := s.liveNotebook("notes").Remeasure(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	handler := s.siteHandler("notes", false)
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
