@@ -63,6 +63,7 @@ func inspect(t *Tree) (*inspector, error) {
 		c.generated(g)
 	}
 	c.excused = c.unscored()
+	c.strays()
 	c.files()
 	c.items()
 	sortFindings(c.findings)
@@ -159,7 +160,9 @@ func (c *inspector) requirement(f *Feature, r *Requirement) {
 		if len(r.Checks) > 0 || r.Missing != "" {
 			c.rowFinding(f, r.ID, `"not_built" stands alone, without "checks" and "missing"`)
 		}
-		if p := c.page(r.Page); p != nil && !strings.Contains(p.currentState, plainText(r.NotBuilt)) {
+		if len(strings.Fields(plainText(r.NotBuilt))) < shortestQuote {
+			c.rowFinding(f, r.ID, `"not_built" quotes at least %d words of "Current state", not %q`, shortestQuote, r.NotBuilt)
+		} else if p := c.page(r.Page); p != nil && !strings.Contains(p.currentState, plainText(r.NotBuilt)) {
 			c.rowFinding(f, r.ID, `"Current state" of %s does not say %q`, r.Page, r.NotBuilt)
 		}
 	case len(r.Checks) == 0 && r.Missing == "":
@@ -173,6 +176,10 @@ func (c *inspector) requirement(f *Feature, r *Requirement) {
 		}
 	}
 }
+
+// shortestQuote is how many words "not_built" has at least, so that it says
+// something about the requirement.
+const shortestQuote = 4
 
 func (c *inspector) speed(f *Feature) {
 	switch {
@@ -284,6 +291,11 @@ func (c *inspector) generated(g Generated) {
 			if len(c.tree.match(p)) == 0 {
 				c.find(generatedFile, 0, "%s: %q has %s, which %s", g.Files, field.name, p, field.problem)
 			}
+		}
+	}
+	for _, r := range g.Records {
+		if !matchPattern(g.Files, r) {
+			c.find(generatedFile, 0, `%s: "records" has %s, which is not one of these files`, g.Files, r)
 		}
 	}
 	if len(g.StandsFor) == 0 {
@@ -413,6 +425,24 @@ func (c *inspector) unscored() *excuses {
 	return e
 }
 
+// strays reports files beside the rows and the results that nothing reads,
+// such as one with a misspelled name.
+func (c *inspector) strays() {
+	for _, name := range c.tree.match(featuresDir + "**") {
+		if !slices.ContainsFunc(areas, func(a area) bool {
+			return slices.ContainsFunc(a.tables, func(t table) bool { return featuresDir+t.name+".json" == name })
+		}) {
+			c.find(name, 0, "no table has this name, so nobody reads the file")
+		}
+	}
+	for _, name := range c.tree.match(resultsDir + "**") {
+		id, isJSON := strings.CutSuffix(strings.TrimPrefix(name, resultsDir), ".json")
+		if !isJSON || c.features[id] == nil {
+			c.find(name, 0, "no feature has this id, so nobody reads the file")
+		}
+	}
+}
+
 // files reports shipped files without an owner, and patterns of the unscored
 // list that no file needs.
 func (c *inspector) files() {
@@ -488,20 +518,24 @@ type askedItem struct {
 	ref Ref
 }
 
+func newAskedItem(kind, page string, it item) askedItem {
+	ref := Ref{Page: page, Under: it.under, Starts: firstWords(it.text)}
+	switch kind {
+	case "rule":
+		ref.Rule = it.number
+	case "criterion":
+		ref.Under, ref.Criterion = "", it.number
+	}
+	return askedItem{itemKey{kind, page, it.line}, ref}
+}
+
 // asked lists every rule, criterion and statement that has to be in a row or
 // on the unscored list.
 func (c *inspector) asked() []askedItem {
 	var out []askedItem
 	add := func(kind, page string, items []item) {
 		for _, it := range items {
-			ref := Ref{Page: page, Under: it.under, Starts: firstWords(it.text)}
-			switch kind {
-			case "rule":
-				ref.Rule = it.number
-			case "criterion":
-				ref.Under, ref.Criterion = "", it.number
-			}
-			out = append(out, askedItem{itemKey{kind, page, it.line}, ref})
+			out = append(out, newAskedItem(kind, page, it))
 		}
 	}
 	for _, name := range c.tree.files {

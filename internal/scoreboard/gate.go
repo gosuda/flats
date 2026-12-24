@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -53,11 +54,16 @@ func Gate(root, main, head, accepted string) (*GateReport, error) {
 		report.write(&gate{}, accepted)
 		return report, nil
 	}
-	before, err := earlierRows(mainTree)
+	before, unreadable, err := earlierRows(mainTree)
 	if err != nil {
 		return nil, err
 	}
-	g := &gate{main: before, now: now}
+	g := &gate{main: before, now: now, unread: map[string]bool{}}
+	for _, f := range unreadable {
+		if err := g.unreadable(f); err != nil {
+			return nil, err
+		}
+	}
 	if g.impact, err = pullRequestImpact(root, main, head, before, now); err != nil {
 		return nil, err
 	}
@@ -93,7 +99,29 @@ type gate struct {
 	main     *Scoreboard // nil before the scoreboard
 	now      *inspector
 	impact   *Impact
+	unread   map[string]bool // files of main that cannot be read
+	gone     []string        // lines about proofs whose item no page states any more
 	findings []Finding
+}
+
+// unreadable reports rows of main that nothing can be compared with. A
+// maintainer has to accept that, for what the pull request puts there.
+func (g *gate) unreadable(f Finding) error {
+	g.unread[f.File] = true
+	now := "removed"
+	if g.now.tree.Has(f.File) {
+		b, err := g.now.tree.Read(f.File)
+		if err != nil {
+			return err
+		}
+		now = string(b)
+	}
+	g.findings = append(g.findings, Finding{
+		Rule: ruleProof, File: f.File,
+		Message: "cannot be read on main, so nobody can see whether a proof is lost: " + f.Message,
+		Values:  []string{now},
+	})
+	return nil
 }
 
 func (g *gate) find(rule string, f *Feature, item, message string, values ...string) {
@@ -121,6 +149,9 @@ func (g *gate) compare() {
 	}
 	for _, f := range g.now.board.Features {
 		old := g.main.feature(f.ID)
+		if old == nil && g.unread[f.file()] {
+			continue
+		}
 		if old == nil {
 			if correctness(f).proven == 0 {
 				g.find(ruleUnproven, f, "", "the feature is new and has no proven requirement. Name checks that prove at least one")
@@ -139,6 +170,7 @@ func (g *gate) proof(old, f *Feature, r *Requirement) {
 	if err != nil {
 		panic(err) // a requirement was read from JSON
 	}
+	left, now := "left the rows", "The requirement left the rows."
 	if i := slices.IndexFunc(f.Requirements, func(n Requirement) bool { return n.ID == r.ID }); i >= 0 {
 		if n := &f.Requirements[i]; r.proven() && !n.proven() {
 			why := n.Missing
@@ -146,41 +178,73 @@ func (g *gate) proof(old, f *Feature, r *Requirement) {
 				why = `it is "not_built" now`
 			}
 			g.find(ruleProof, old, r.ID, fmt.Sprintf("was proven on main and is not any more: %s Name checks that cover the whole rule", sentence(why)), string(was))
+			return
+		}
+		left, now = "names another item now", fmt.Sprintf("The requirement stands for %s now.", f.Requirements[i].quoted())
+	}
+	places := g.stated(r.Ref)
+	if len(places) == 0 {
+		if r.proven() {
+			g.gone = append(g.gone, fmt.Sprintf("- `%s/%s`: %s\n", old.ID, r.ID, escape(r.quoted()+". "+now)))
 		}
 		return
 	}
-	key, stated := g.stated(r.Ref)
-	if !stated {
+	if slices.ContainsFunc(places, func(p askedItem) bool {
+		if r.proven() {
+			return g.proves(p.key)
+		}
+		return len(g.now.rows[p.key]) > 0 || g.now.excused.cover(p.key, p.ref.Under)
+	}) {
 		return
 	}
-	switch {
-	case r.proven() && !g.provenElsewhere(key):
-		g.find(ruleProof, old, r.ID, fmt.Sprintf("was proven on main and left the rows, but %s still states %s. Put it back with the checks that prove it", r.Page, r.item()), string(was))
-	case !r.proven() && len(g.now.rows[key]) == 0 && !g.now.excused.cover(key, r.Under):
-		g.find(ruleProof, old, r.ID, fmt.Sprintf("left the rows and is not on the unscored list, but %s still states %s", r.Page, r.item()), string(was))
+	at := places[0].ref
+	if r.proven() {
+		g.find(ruleProof, old, r.ID, fmt.Sprintf("was proven on main and %s, but %s still states %s. Put it back with the checks that prove it", left, at.Page, at.item()), string(was))
+	} else {
+		g.find(ruleProof, old, r.ID, fmt.Sprintf("%s and is not on the unscored list, but %s still states %s", left, at.Page, at.item()), string(was))
 	}
 }
 
-// stated finds an item of main on the merged page by its words, also under
-// another number.
-func (g *gate) stated(r Ref) (itemKey, bool) {
+// stated finds an item of main on the merged pages: where the reference says,
+// or else by its words, under any number, name or heading of the page. It
+// looks at every page when that one is gone, and also at pages that are not
+// scored any more.
+func (g *gate) stated(r Ref) []askedItem {
 	if key, problem := g.now.resolve(r); problem == "" {
-		return key, true
+		return []askedItem{{key, r}}
 	}
-	p := g.now.page(r.Page)
-	if p == nil || r.Criterion != "" {
-		return itemKey{}, false
+	pages := []string{r.Page}
+	if g.now.page(r.Page) == nil {
+		pages = g.now.tree.match("**.md")
 	}
-	for _, it := range p.rules {
-		if r.Rule != "" && p.scored() && strings.HasPrefix(it.text, r.Starts) {
-			return itemKey{"rule", r.Page, it.line}, true
+	var out []askedItem
+	for _, name := range pages {
+		kind, items := g.now.page(name).like(r)
+		for _, it := range items {
+			if strings.HasPrefix(it.text, r.Starts) {
+				out = append(out, newAskedItem(kind, name, it))
+			}
 		}
 	}
-	return itemKey{}, false
+	return out
 }
 
-// provenElsewhere reports whether another requirement proves the item.
-func (g *gate) provenElsewhere(key itemKey) bool {
+// like lists the items of a page that are of the kind that r names.
+func (p *page) like(r Ref) (kind string, items []item) {
+	switch {
+	case r.Rule != "":
+		return "rule", p.rules
+	case r.Criterion != "":
+		return "criterion", p.criteria
+	}
+	for _, under := range slices.Sorted(maps.Keys(p.statements)) {
+		items = append(items, p.statements[under]...)
+	}
+	return "statement", items
+}
+
+// proves reports whether a requirement proves the item.
+func (g *gate) proves(key itemKey) bool {
 	for _, id := range g.now.rows[key] {
 		for _, r := range g.now.features[id].Requirements {
 			if k, _ := g.now.resolve(r.Ref); k == key && r.proven() {
@@ -242,7 +306,7 @@ func acceptanceCode(findings []Finding) string {
 		if !slices.Contains(acceptable, f.Rule) {
 			continue
 		}
-		line, err := json.Marshal(append([]string{f.Rule, f.Feature, f.Item, f.Message}, f.Values...))
+		line, err := json.Marshal(append([]string{f.Rule, f.File, f.Feature, f.Item, f.Message}, f.Values...))
 		if err != nil {
 			panic(err) // strings always encode
 		}
@@ -257,8 +321,10 @@ func acceptanceCode(findings []Finding) string {
 }
 
 // judging are the files that decide how a pull request is judged (rule 33).
+// go.mod is not among them: the report lists a change of it by itself.
 var judging = []string{
-	"internal/scoreboard/**", scenarioDir + "**", scenarioLib + "**", unscoredFile, generatedFile, ciFile, ".github/workflows/scoreboard.yml",
+	"internal/scoreboard/**", "internal/doccheck/**", scenarioDir + "**", scenarioLib + "**", unscoredFile, generatedFile,
+	ciFile, ".github/workflows/scoreboard.yml", ".github/actions/**", "scripts/ci-*",
 }
 
 func (r *GateReport) write(g *gate, accepted string) {
@@ -275,6 +341,9 @@ func (r *GateReport) write(g *gate, accepted string) {
 
 	var b strings.Builder
 	b.WriteString("# Feature scoreboard\n\n")
+	if changed := g.judgedBy(); len(changed) > 0 {
+		fmt.Fprintf(&b, "> This pull request changes how it is judged. Read these changes before you trust the result: %s\n\n", codeList(changed))
+	}
 	switch n := len(r.Findings); {
 	case n == 0 && (g.impact == nil || len(g.impact.Files) == 0):
 		b.WriteString("**Passes.** No feature is changed.\n")
@@ -285,24 +354,35 @@ func (r *GateReport) write(g *gate, accepted string) {
 	default:
 		fmt.Fprintf(&b, "**Fails** with %s.\n", count(n, "finding"))
 	}
+	r.writeFindings(&b, notes)
+	if len(g.gone) > 0 {
+		b.WriteString("\n## Proofs whose rule is gone\n\nThese were proven on `main`, and their page does not state them with the same first words any more. A rule may be dropped or rewritten, so this fails nothing. Make sure that no proof was lost on the way.\n\n" + strings.Join(g.gone, ""))
+	}
 	if g.impact != nil {
-		patterns := slices.Clone(judging)
-		for _, f := range g.now.board.Features {
+		g.writeFeatures(&b)
+	}
+	r.Text = b.String()
+}
+
+// judgedBy are the changed files that decide the verdict on the pull request.
+func (g *gate) judgedBy() []string {
+	if g.impact == nil {
+		return nil
+	}
+	patterns := slices.Clone(judging)
+	for _, s := range []*Scoreboard{g.main, g.now.board} {
+		if s == nil {
+			continue
+		}
+		for _, f := range s.Features {
 			for _, a := range f.Speed {
 				if a.Data != "" {
 					patterns = append(patterns, a.Data+"/**")
 				}
 			}
 		}
-		if changed := slices.DeleteFunc(slices.Clone(g.impact.paths), func(p string) bool { return !matchesAny(patterns, p) }); len(changed) > 0 {
-			fmt.Fprintf(&b, "\n> This pull request changes how it is judged. Read these changes before you trust the result: %s\n", codeList(changed))
-		}
 	}
-	r.writeFindings(&b, notes)
-	if g.impact != nil {
-		g.writeFeatures(&b)
-	}
-	r.Text = b.String()
+	return slices.DeleteFunc(slices.Clone(g.impact.paths), func(p string) bool { return !matchesAny(patterns, p) })
 }
 
 func (r *GateReport) writeFindings(b *strings.Builder, notes []string) {
@@ -320,7 +400,7 @@ func (r *GateReport) writeFindings(b *strings.Builder, notes []string) {
 		} else {
 			b.WriteString("A person with write access can accept this. They comment")
 		}
-		fmt.Fprintf(b, " the line below on the pull request and run this check again.\n\n    /scoreboard accept %s\n", r.code)
+		fmt.Fprintf(b, " the line below on the pull request and run this check again.\n\n```text\n/scoreboard accept %s\n```\n", r.code)
 	}
 	for _, n := range notes {
 		b.WriteString("\n" + n + "\n")
@@ -349,7 +429,7 @@ func (g *gate) writeFeatures(b *strings.Builder) {
 		for _, r := range f.Requirements {
 			for _, k := range r.Checks {
 				if k.Manual != "" {
-					manual = append(manual, fmt.Sprintf("- `%s`: `%s`: %s\n", id, k.Manual, escape(strings.Join(k.Tests, ", "))))
+					manual = append(manual, fmt.Sprintf("- `%s`: %s: %s\n", id, codeList([]string{k.Manual}), escape(strings.Join(k.Tests, ", "))))
 				}
 			}
 		}
@@ -387,8 +467,15 @@ func fromTo(old, now string) string {
 	return old + " → " + now
 }
 
+// codeSafe replaces what would end a code span, a table cell or a line.
+var codeSafe = strings.NewReplacer("`", `\x60`, "|", `\x7c`, "\n", `\n`, "\r", `\r`)
+
 func codeList(names []string) string {
-	return "`" + strings.Join(names, "`, `") + "`"
+	spans := make([]string, len(names))
+	for i, n := range names {
+		spans[i] = "`" + codeSafe.Replace(n) + "`"
+	}
+	return strings.Join(spans, ", ")
 }
 
 func count(n int, what string) string {

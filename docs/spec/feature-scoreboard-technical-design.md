@@ -73,9 +73,15 @@ The texts in this example are invented.
   `starts` is compared with the text of the rule or statement after Markdown
   marks are removed; the text of a table row is its cells joined by ` | `. A
   requirement with `missing` is not proven. One with `not_built` is left out of
-  the score; its value has to occur in the page's "Current state".
+  the score; its value has to occur in the page's "Current state" and be at
+  least four words long, so that it says something about the requirement.
 - A requirement keeps its `id` for good. The gate compares ids and page
-  references, not counts, so a new proof cannot hide a lost one (25.4).
+  references, not counts, so a new proof cannot hide a lost one (25.4). It finds
+  an item that moved to another number, name, heading or page by its first
+  words, also on a page that is not scored any more. When no page states them,
+  the rule was dropped, rewritten or turned back into an open question. The spec
+  may change so, and only a reader can tell which it was. That fails nothing,
+  but the report names each such proof.
 - The same rule may be a requirement of several features. Each row then names
   the checks for its own part.
 - A row without `speed` has `no_speed` with the reason, and `scored_by` with the
@@ -94,28 +100,38 @@ The texts in this example are invented.
 `Load` rejects unknown fields, duplicate ids, a glob that matches nothing, an
 unknown rule, test, file or link target, words that do not match the page, a
 row with neither `speed` nor `no_speed`, a requirement with neither `checks` nor
-`missing` nor `not_built`, and a scenario that imports a file outside
-`scripts/scoreboard/` and `scripts/lib/`. It reports every problem in one run,
-sorted by file.
+`missing` nor `not_built`, a scenario that imports a file outside
+`scripts/scoreboard/` and `scripts/lib/`, and a file under `features/` or
+`results/` whose name belongs to no table or feature. It reports every problem
+in one run, sorted by file.
+
+The rows on `main` may have been written for another version of the tool. In
+them `gate` ignores fields that it does not know, so a pull request can remove
+one. A field that gets another name or meaning reads as missing there, and what
+follows from that shows as findings of 25.4 or 25.6. A file on `main` that
+cannot be read at all is one finding of 25.4, for the content that the pull
+request gives it. A maintainer can accept these, so rows that broke on `main`
+can be repaired.
 
 ### Rules and criteria of a page
 
 The rules of a page are its top-level numbered list items (`12.`, `21a.`)
-outside code blocks, named by the headings above them and their number. No page
-repeats a number under one heading; `check` fails when one does. The criteria
-are the rows of the table under "Success criteria", named by their first cell.
+outside code blocks, with up to three spaces before them as in Markdown, named
+by the headings above them and their number. No page repeats a number under one
+heading; `check` fails when one does. The criteria are the rows of the table
+under "Success criteria", named by their first cell.
 
 At `56cbfb0`, the 38 pages of rule 5 hold 1,260 such items outside "Open
 questions", and 66 criteria. Two groups go on the unscored list. The 50 rules of
 [the development workflow](dev-workflow.md) describe no Flats feature and are
-listed as one page. 27 sections with 112 items only explain or plan, as rule 5
-says, and are listed one by one: principles, decisions, terms, users and
-scenarios, verification, changes to other specs, documentation notes and one
-list of pull requests. `check -list` prints all items; the numbers follow when
-the entries of `unscored.json` are taken away.
-1,098 rules and 66 criteria remain. The spec page of the scoreboard itself
-becomes `partly implemented` with the first delivery and is listed as a page
-from then on; this page is exempt as a technical design.
+listed as one page. At that commit, 27 sections with 112 items only explain or
+plan, as rule 5 says, and are listed one by one: principles, decisions, terms,
+users and scenarios, verification, changes to other specs, documentation notes
+and one list of pull requests. `check -list` prints all items; the numbers
+follow when the entries of `unscored.json` are taken away. 1,098 rules and 66
+criteria remain. The spec page of the scoreboard itself becomes
+`partly implemented` with the first delivery and is listed as a page from then
+on; this page is exempt as a technical design.
 
 A statement of a contract page is one paragraph, one top-level list item with
 everything nested in it, or one table row without the header, outside code
@@ -128,9 +144,9 @@ statements.
 
 | Form | Means | How the scoreboard sees that it ran |
 | --- | --- | --- |
-| `{"go": pkg, "tests": [...]}` | Go tests, or subtests written as `TestX/case` | A pass event in the recorded results. A skipped subtest of a named test fails, unless the check lists it under `skips` with a reason |
-| `{"node": file, "tests": [...], "via": {"go": pkg, "test": name}}` | Node cases that a Go test starts | The Go test has a pass event, the file holds each title, and the file cannot skip |
-| `{"node": file, "tests": [...], "via": {"job": "docs-web"}}` | Node cases of the document editor | That job passed, the file matches the `node --test` pattern in `package.json`, holds each title and cannot skip |
+| `{"go": pkg, "tests": [...]}` | Go tests, or subtests written as `TestX/case`, with underscores for spaces as `go test` reports them | A pass event in the recorded results. A skipped subtest of a named test fails, unless the check lists it under `skips` with a reason |
+| `{"node": file, "tests": [...], "via": {"go": pkg, "test": name}}` | Node cases that a Go test starts | The Go test has a pass event, the file holds each case, and the file cannot skip |
+| `{"node": file, "tests": [...], "via": {"job": "docs-web"}}` | Node cases of the document editor | That job passed, the file matches the `node --test` pattern in `package.json`, holds each case and cannot skip |
 | `{"script": file, "prints": [...], "job": name}` | Steps of a shell or Python check that a CI job runs | The job passed, and its recorded output holds each line of `prints`, in this order |
 | `{"manual": command, "tests": [...]}` | A hand-run suite | It cannot, so it never proves anything (rule 9). The report lists it (rule 26) |
 
@@ -152,12 +168,19 @@ the next line that is printed after it, so a step that was removed, or a branch
 that was not taken, leaves the line out. A script that CI only checks for syntax
 has no recorded output.
 
-"Cannot skip" is decided by reading the file: it holds no `skip`, `todo` or
-`only` of the Node test runner. Two files hold one today
+"Holds each case" and "cannot skip" are decided by reading the file. A case is a
+call `test('title', …)` or `it('title', …)` that starts a line outside block
+comments, or follows a `for` loop on that line. After the title comes its
+function, or first an options object that is written out there. A title in a
+comment or in other data is no case. The file cannot skip when it holds no
+`skip`, `todo` or `only` of the Node test runner: as a call, as an option with
+or without quotes, or as an option that is set later. What reading cannot see is
+a condition around the lines of a call, a loop without a round, or a function
+that returns early. Such a change stands in the diff of a test that a row names,
+and the reviewer of the pull request sees it there. Two files can skip today
 (`internal/board/web/testdata/geom.test.mjs` and
 `internal/sheet/web/testdata/structure.test.mjs`). Their cases count only when
-the Go test that starts them checks the condition itself, or they stay
-unproven.
+the Go test that starts them checks the condition itself, or they stay unproven.
 
 Go test names are found by parsing the `_test.go` files with `go/parser`, so
 the check needs no build and sees tests behind build tags.
@@ -214,7 +237,7 @@ an owner fails.
 | `check [-list]` | 25.1 and 25.2 for the working tree; `-list` prints every shipped file, rule, criterion and statement it found, before the unscored list is applied | 0, 1 with findings, 2 on error |
 | `generate` | Writes the pages | 0, 2 |
 | `affected -base REF` | Lists changed and linked features and the comparisons still needed | 0, 2 |
-| `record [-v] -o FILE` | Reads `go test -json` on standard input, prints what `go test` would print, or `go test -v` with `-v`, writes one line for each test and subtest | 0, 2 |
+| `record [-v] -o FILE` | Reads `go test -json` on standard input, prints what `go test` would print, or `go test -v` with `-v`, except as below, and writes one line for each test and subtest | 0, 2 |
 | `evidence -lanes pr\|main DIR` | 25.3 from the recorded results and the results of the jobs | 0, 1, 2 |
 | `accepted -o FILE` | Reads the event and the token of GitHub Actions and writes the codes that people with write access commented, one on each line. Lines that start with `# ` are notes for the report, such as why nothing could be read | 0, 2 only when the file cannot be written. The job then ends without a report, and nothing is accepted |
 | `gate -main REF -head REF [-accepted FILE]` | 25.1, 25.2, 25.4 to 25.8 and the report | 0, 1, 2 |
@@ -231,6 +254,13 @@ rule       <page> <headings> <number> <line>
 criterion  <page> <first cell> <line>
 statement  <page> <headings> <line>
 ```
+
+The output of `record` differs from that of `go test` in two ways, because
+`go test -json` reports a subtest when it ends. A failed subtest stands with its
+log before its parent, not indented below it, and with `-v` the result of a
+subtest stands where it ended. The last line of a failed run, a single `FAIL`,
+is missing. The panic of a timeout with its stacks and the report of a data race
+are printed for a package that fails, whatever test they are reported under.
 
 `make scoreboard` runs `generate`. `make docs-check` also runs
 `scoreboard check`, so the documentation job of spec-only pull requests covers
@@ -293,27 +323,34 @@ its merge base and its head (the second parent). A `main` without
 `docs/scoreboard/` (the first pull request) has no earlier rows.
 
 The report goes to the job summary. It starts with a notice when the pull
-request changes `internal/scoreboard/`, `scripts/scoreboard/`, `scripts/lib/`,
-a `data` directory, `docs/scoreboard/unscored.json`,
-`docs/scoreboard/generated.json` or either workflow (rule 33).
+request changes `internal/scoreboard/`, `internal/doccheck/`, which the tool
+uses, `scripts/scoreboard/`, `scripts/lib/`, a `data` directory,
+`docs/scoreboard/unscored.json`, `docs/scoreboard/generated.json`, either
+workflow, `.github/actions/`, or the scripts `scripts/ci-*` that choose and run
+the tests of CI (rule 33). A change of `go.mod` can change the Go version that
+builds the tool. It gives no notice, because dependency updates change that file
+too and the report lists it already (rule 30). The test and smoke scripts that
+checks name give none either: they are what is judged.
 
 Before `gate`, a step runs `accepted`. It reads the comments of the pull request
 through the API and keeps only lines that match `/scoreboard accept ` and 32
-hexadecimal digits, with the login and the account type of the author. For
-accounts of type `User` it asks the API for that login's permission on the
-repository, and writes the codes of people with `write`, `maintain` or `admin`
-to the file for `-accepted`. After any error in this step the file holds no
-code, and the report says so. On a pull request from a fork the step asks
-nothing, and the report says so. No comment text reaches a shell or the report.
-Reading comments when the job runs, not from the event, makes a repeated run see
-the present state.
+hexadecimal digits, with the login and the account type of the author. Such a
+line counts wherever it stands, also in a quoted code block. For accounts of
+type `User` it asks the API for that login's permission on the repository, and
+writes the codes of people with `write`, `maintain` or `admin` to the file for
+`-accepted`. After any error in this step the file holds no code, and the report
+says so. On a pull request from a fork the step asks nothing, and the report
+says so. No comment text reaches a shell or the report. Reading comments when
+the job runs, not from the event, makes a repeated run see the present state.
 
 The code is the first 32 digits (128 bits) of the SHA-256 of the sorted
-findings, each with the rule, the feature, the requirement or action, and:
+findings, each with the rule, the file, the feature, the requirement or action,
+the message, and:
 
 | Finding | Also in the code |
 | --- | --- |
 | 25.4 lost proof | The old requirement as it stands in the row at `main` |
+| 25.4 file on `main` that cannot be read | The content of that file in the merge |
 | 25.5 comparison missing or out of date | `content` of the pull request |
 | 25.6 slower | `content` and the recorded pairs |
 | 25.6 worse row (rule 19) | Old and new target, statistic, scenario, `not_measured` and `scored_by` |

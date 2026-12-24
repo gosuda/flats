@@ -2,6 +2,7 @@ package scoreboard
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -103,6 +104,56 @@ func TestParsePage(t *testing.T) {
 	}
 	if p.headings["Behavior"] != 1 || p.headings["Nothing"] != 0 {
 		t.Errorf("headings = %v", p.headings)
+	}
+}
+
+// TestIndentedItems checks that spaces before an item do not hide it, as they
+// do not in Markdown, and that the points below an item stay part of it.
+func TestIndentedItems(t *testing.T) {
+	p := parsePage("docs/spec/sample.md", `# Sample
+
+## Behavior
+
+1. First.
+   1. Nested.
+ 2. Second.
+  3) Third.
+     - Nested.
+
+ A paragraph.
+
+   4. Fourth, after a paragraph.
+
+     5. Nested, because the fourth starts further left.
+	6. Behind a tab.
+
+## Files
+
+ - One.
+   - Nested.
+- Two.
+ | A | B |
+ | --- | --- |
+ | c | d |
+`)
+	var rules []string
+	for _, r := range p.rules {
+		rules = append(rules, r.number+" "+r.text)
+	}
+	if want := []string{"1 First.", "2 Second.", "3 Third.", "4 Fourth, after a paragraph."}; !slices.Equal(rules, want) {
+		t.Errorf("rules: %q, want %q", rules, want)
+	}
+	for under, want := range map[string][]string{
+		"Behavior": {"First.", "Second.", "Third.", "A paragraph.", "Fourth, after a paragraph."},
+		"Files":    {"One.", "Two.", "c | d"},
+	} {
+		var got []string
+		for _, s := range p.statements[under] {
+			got = append(got, s.text)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("statements under %q: %q, want %q", under, got, want)
+		}
 	}
 }
 

@@ -56,9 +56,12 @@ func Affected(root, base string) (*Impact, error) {
 	if merged.forms == nil {
 		return nil, fmt.Errorf("the rows cannot be read: %s", merged.findings[0])
 	}
-	main, err := earlierRows(old)
+	main, unreadable, err := earlierRows(old)
 	if err != nil {
 		return nil, err
+	}
+	if len(unreadable) > 0 {
+		return nil, fmt.Errorf("the earlier rows cannot be read: %s", unreadable[0])
 	}
 	return impact(old, now, main, merged)
 }
@@ -71,19 +74,15 @@ func mergeBase(root, a, b string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// earlierRows loads the rows of a tree that may be older than the scoreboard;
-// then it returns nil.
-func earlierRows(t *Tree) (*Scoreboard, error) {
-	s, findings, err := load(t)
-	switch {
-	case errors.Is(err, errNoScoreboard):
-		return nil, nil
-	case err != nil:
-		return nil, err
-	case len(findings) > 0:
-		return nil, fmt.Errorf("the earlier rows cannot be read: %s", findings[0])
+// earlierRows loads the rows of a tree that another version of this tool may
+// have checked, and names the files of them that cannot be read. It returns
+// nil for a tree that is older than the scoreboard.
+func earlierRows(t *Tree) (*Scoreboard, []Finding, error) {
+	s, unreadable, err := loadRows(t, true)
+	if errors.Is(err, errNoScoreboard) {
+		return nil, nil, nil
 	}
-	return s, nil
+	return s, unreadable, err
 }
 
 // change is a file with its content before and after, as names of blobs. A

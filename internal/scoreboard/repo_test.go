@@ -68,24 +68,35 @@ func TestPlatformsMatchTheReleaseScript(t *testing.T) {
 	}
 }
 
-// The files whose cases can be skipped unnoticed are few and known, so the
-// pattern neither misses one nor bars others by mistake.
-func TestNodeFilesThatSkip(t *testing.T) {
+// TestWhatJudgesAPullRequest checks that the notice of rule 33 covers the code
+// that the tool is built from and the actions that its workflows use.
+func TestWhatJudgesAPullRequest(t *testing.T) {
 	tree := repository(t)
-	var got []string
-	for _, f := range tree.files {
-		if !strings.HasSuffix(f, ".test.mjs") {
-			continue
+	out, err := exec.Command("go", "list", "-deps", "-f", "{{if and .Module .Module.Main}}{{.ImportPath}}{{end}}", "./cmd/scoreboard").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	packages := strings.Fields(string(out))
+	if len(packages) < 3 {
+		t.Fatalf("the tool is built from %v", packages)
+	}
+	for _, p := range packages {
+		dir := strings.TrimPrefix(p, "github.com/gosuda/flats/")
+		for _, f := range tree.dirs[dir] {
+			if !matchesAny(judging, path.Join(dir, f)) {
+				t.Errorf("a change of %s/%s gives no notice", dir, f)
+			}
 		}
-		b, err := tree.Read(f)
+	}
+	for _, workflow := range []string{ciFile, ".github/workflows/scoreboard.yml"} {
+		b, err := tree.Read(workflow)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if nodeSkipRE.Match(b) {
-			got = append(got, path.Base(f))
+		for _, m := range regexp.MustCompile(`uses: \./(\.github/actions/\S+)`).FindAllStringSubmatch(string(b), -1) {
+			if name := path.Join(m[1], "action.yml"); !tree.Has(name) || !matchesAny(judging, name) {
+				t.Errorf("a change of %s, which %s uses, gives no notice", name, workflow)
+			}
 		}
-	}
-	if want := []string{"geom.test.mjs", "structure.test.mjs"}; !slices.Equal(got, want) {
-		t.Errorf("files with skip, todo or only: %v, want %v", got, want)
 	}
 }

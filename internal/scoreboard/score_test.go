@@ -49,6 +49,7 @@ func TestActionScore(t *testing.T) {
 		{4.1, 41, 10},      // 10
 		{200, 0, 100},      // below the resolution of the clock
 		{1.1, 1.1 * 3, 33}, // 33.33
+		{29, 100, 29},      // 29, though the division gives 28.999999999999996
 	} {
 		if got := actionScore(c.target, c.measured); got != c.want {
 			t.Errorf("actionScore(%v, %v) = %d, want %d", c.target, c.measured, got, c.want)

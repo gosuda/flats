@@ -30,8 +30,8 @@ var (
 	statusRE    = regexp.MustCompile(`(?i)^Status: *(partly implemented|implemented|planned|proposed)\b`)
 	fenceRE     = regexp.MustCompile("^\\s*(`{3,}|~{3,})")
 	headingRE   = regexp.MustCompile(`^(#{1,6}) +(.*?)\s*$`)
-	ruleRE      = regexp.MustCompile(`^(\d+[a-z]?)\. `)
-	listItemRE  = regexp.MustCompile(`^([-*+]|\d+[a-z]?[.)]) `)
+	ruleRE      = regexp.MustCompile(`^(\d+[a-z]?)[.)] `)
+	listItemRE  = regexp.MustCompile(`^([-*+]|\d+[a-z]?[.)]) +`)
 	nestedRE    = regexp.MustCompile(`^\s*([-*+]|\d+[a-z]?[.)]) `)
 	tableRuleRE = regexp.MustCompile(`^\|[ :-]*-[-| :]*$`)
 	markerRE    = regexp.MustCompile(`^\s*([-*+]|\d+[a-z]?[.)])\s+`)
@@ -56,6 +56,7 @@ type pageParser struct {
 	heading []string // headings by level, the page title at 0
 	fence   string
 	block   blockKind
+	content int // column where the text of the current list item starts, or 0
 	state   []string
 }
 
@@ -76,6 +77,9 @@ func (p *pageParser) line(i int, line string) {
 		switch {
 		case p.fence == "":
 			p.fence = m[1]
+			if _, nested := p.indent(line); !nested {
+				p.content = 0
+			}
 		case m != nil && strings.HasPrefix(strings.TrimSpace(line), p.fence):
 			p.fence = ""
 		}
@@ -106,7 +110,7 @@ func (p *pageParser) enter(level int, text string) {
 		p.heading = append(p.heading, "")
 	}
 	p.heading = append(p.heading[:level-1], text)
-	p.block = noBlock
+	p.block, p.content = noBlock, 0
 	if under := p.under(); under != "" {
 		p.page.headings[under]++
 	}
@@ -126,12 +130,26 @@ func (p *pageParser) under() string {
 	return strings.Join(path, " > ")
 }
 
+// indent counts the spaces before a line, and reports whether they make it
+// part of the current list item. Up to three spaces change nothing else.
+func (p *pageParser) indent(line string) (spaces int, nested bool) {
+	spaces = len(line) - len(strings.TrimLeft(line, " "))
+	return spaces, spaces > 3 || p.content > 0 && spaces >= p.content || strings.HasPrefix(line[spaces:], "\t")
+}
+
 // statement records the block that starts on line i, if one does.
 func (p *pageParser) statement(i int, line, under string) {
+	if strings.TrimSpace(line) == "" {
+		p.block = noBlock
+		return
+	}
+	spaces, nested := p.indent(line)
+	if nested {
+		return
+	}
+	line = line[spaces:]
 	all := p.page.statements
 	switch {
-	case strings.TrimSpace(line) == "":
-		p.block = noBlock
 	case tableRuleRE.MatchString(line):
 		if n := len(all[under]); n > 0 && p.block == tableRow {
 			all[under] = all[under][:n-1] // the header
@@ -139,23 +157,22 @@ func (p *pageParser) statement(i int, line, under string) {
 		}
 		p.block = tableRow
 	case strings.HasPrefix(line, "|"):
-		p.block = tableRow
+		p.block, p.content = tableRow, 0
 		cells := tableCells(line)
 		all[under] = append(all[under], item{under: under, line: i + 1, text: plainCells(cells)})
 		if p.inSection("Success criteria") {
 			p.page.criteria = append(p.page.criteria, item{under: under, number: strings.TrimSpace(cells[0]), line: i + 1, text: plainCells(cells[1:])})
 		}
 	case listItemRE.MatchString(line):
-		p.block = listItem
+		p.block, p.content = listItem, spaces+len(listItemRE.FindString(line))
 		it := item{under: under, line: i + 1, text: p.text(i)}
 		all[under] = append(all[under], it)
 		if m := ruleRE.FindStringSubmatch(line); m != nil && !p.inSection("Open questions") {
 			it.number = m[1]
 			p.page.rules = append(p.page.rules, it)
 		}
-	case line[0] == ' ' || line[0] == '\t':
 	case p.block != paragraph && p.block != listItem:
-		p.block = paragraph
+		p.block, p.content = paragraph, 0
 		all[under] = append(all[under], item{under: under, line: i + 1, text: p.text(i)})
 	}
 }
@@ -182,7 +199,7 @@ func (p *pageParser) inSection(heading string) bool {
 func (p *pageParser) text(i int) string {
 	parts := []string{p.lines[i]}
 	for _, l := range p.lines[i+1:] {
-		if strings.TrimSpace(l) == "" || nestedRE.MatchString(l) || fenceRE.MatchString(l) || strings.HasPrefix(l, "#") || strings.HasPrefix(l, "|") {
+		if strings.TrimSpace(l) == "" || nestedRE.MatchString(l) || fenceRE.MatchString(l) || strings.HasPrefix(l, "#") || strings.HasPrefix(strings.TrimSpace(l), "|") {
 			break
 		}
 		parts = append(parts, strings.TrimSpace(l))

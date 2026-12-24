@@ -12,13 +12,14 @@ import (
 )
 
 const (
-	notesJS    = "scripts/scoreboard/notebook/open.mjs"
-	bundle     = "internal/notes/web/dist/bundle.js"
-	bundleHash = "internal/notes/web/dist/INPUTS.sha256"
-	lockFile   = "internal/notes/web/package-lock.json"
-	generated  = "docs/scoreboard/generated.json"
-	specPage   = "docs/spec/notes.md"
-	contract   = "docs/contract.md"
+	notesJS      = "scripts/scoreboard/notebook/open.mjs"
+	bundle       = "internal/notes/web/dist/bundle.js"
+	bundleHash   = "internal/notes/web/dist/INPUTS.sha256"
+	lockFile     = "internal/notes/web/package-lock.json"
+	generated    = "docs/scoreboard/generated.json"
+	specPage     = "docs/spec/notes.md"
+	contractPage = "docs/contract.md"
+	contract     = "docs/contract.md"
 )
 
 // gateFiles is the repository on main: the fixture with a measured action, a
@@ -138,6 +139,7 @@ func TestGate(t *testing.T) {
 	const store = "docs/scoreboard/features/platform.json: platform.store"
 	type edits [][3]string
 	for name, c := range map[string]struct {
+		main  edits // what main has besides the fixture
 		edits edits
 		add   map[string]string
 		drop  []string
@@ -179,6 +181,79 @@ func TestGate(t *testing.T) {
 			edits: edits{
 				{notesRow, `{"id": "opens-at-once"`, `{"id": "opens-soon"`},
 				{notesRow, `"checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]}`, `"checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}], "missing": "A part."}`},
+			},
+			want: `25.4 ` + notes + `/opens-at-once: was proven on main and left the rows, but docs/spec/notes.md still states rule 1 under "Behavior". Put it back with the checks that prove it`,
+		},
+		"a proof whose id names another rule": {
+			edits: edits{{notesRow, `{"id": "opens-at-once", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "A note opens",`,
+				`{"id": "opens-soon", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "A note opens", "missing": "No check."},
+      {"id": "opens-at-once", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "2", "starts": "A note keeps",`}},
+			want: `25.4 ` + notes + `/opens-at-once: was proven on main and names another item now, but docs/spec/notes.md still states rule 1 under "Behavior". Put it back with the checks that prove it`,
+		},
+		"a proof under a new number": {
+			edits: edits{
+				{specPage, "1. A note opens at once.", "7. A note opens at once."},
+				{notesRow, `{"id": "opens-at-once", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1",`, `{"id": "opens-soon", "missing": "No check.", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "7",`},
+			},
+			want: `25.4 ` + notes + `/opens-at-once: was proven on main and left the rows, but docs/spec/notes.md still states rule 7 under "Behavior". Put it back with the checks that prove it`,
+		},
+		"a proof whose rule is indented": {
+			edits: edits{
+				{specPage, "1. A note opens at once.", " 1. A note opens at once."},
+				{notesRow, `{"id": "opens-at-once", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "A note opens",
+       "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]},`, ``},
+			},
+			want: `25.4 ` + notes + `/opens-at-once: was proven on main and left the rows, but docs/spec/notes.md still states rule 1 under "Behavior". Put it back with the checks that prove it` + "\n" +
+				`25.1 docs/spec/notes.md:7: rule 1 under "Behavior" is in no row. Add it to "requirements" of its feature in docs/scoreboard/features/, with "checks" or "missing": ` +
+				`{"id": "...", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "A note opens at once."}`,
+		},
+		"a proof under a new heading": {
+			edits: edits{
+				{contractPage, "## Files", "## Storage"},
+				{unscored, `"under": "Files"`, `"under": "Storage"`},
+				{storeRow, `{"id": "keeps-files", "page": "docs/contract.md", "under": "Files",`, `{"id": "stores-files", "missing": "No check.", "page": "docs/contract.md", "under": "Storage",`},
+			},
+			want: `25.4 ` + store + `/keeps-files: was proven on main and left the rows, but docs/contract.md still states the statement "A flat keeps its files." under "Storage". Put it back with the checks that prove it`,
+		},
+		"a heading that changed with its rows": {
+			edits: edits{
+				{contractPage, "## Files", "## Storage"},
+				{unscored, `"under": "Files"`, `"under": "Storage"`},
+				{storeRow, `{"id": "keeps-files", "page": "docs/contract.md", "under": "Files",`, `{"id": "stores-files", "page": "docs/contract.md", "under": "Storage",`},
+			},
+		},
+		"a proof on a renamed page": {
+			add:  map[string]string{"docs/storage.md": fixtureFiles()[contractPage]},
+			drop: []string{contractPage},
+			edits: edits{
+				{unscored, `"docs/contract.md"`, `"docs/storage.md"`},
+				{storeRow, `{"id": "keeps-files", "page": "docs/contract.md",`, `{"id": "stores-files", "missing": "No check.", "page": "docs/storage.md",`},
+			},
+			want: `25.4 ` + store + `/keeps-files: was proven on main and left the rows, but docs/storage.md still states the statement "A flat keeps its files." under "Files". Put it back with the checks that prove it`,
+		},
+		"a proof of a renamed criterion": {
+			main: edits{{notesRow, `"missing": "No check measures it."`, `"checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]`}},
+			edits: edits{
+				{specPage, "| Speed |", "| Pace |"},
+				{notesRow, `{"id": "opens-in-time", "page": "docs/spec/notes.md", "criterion": "Speed",`, `{"id": "opens-fast", "missing": "No check.", "page": "docs/spec/notes.md", "criterion": "Pace",`},
+			},
+			want: `25.4 ` + notes + `/opens-in-time: was proven on main and left the rows, but docs/spec/notes.md still states criterion "Pace". Put it back with the checks that prove it`,
+		},
+		"a page that is planned again": {
+			edits: edits{
+				{specPage, "Status: partly implemented", "Status: planned"},
+				{unscored, `{"unscored": [`, `{"unscored": [{"page": "docs/spec/notes.md", "reason": "Planned."},`},
+				{notesRow, `
+      {"id": "opens-at-once", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "A note opens",
+       "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]},
+      {"id": "keyboard-alone", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "3", "starts": "The keyboard alone",
+       "not_built": "Rule 3 is not built yet."},
+      {"id": "opens-in-time", "page": "docs/spec/notes.md", "criterion": "Speed", "starts": "A note opens within",
+       "missing": "No check measures it."}
+`, ""},
+				{storeRow, `
+      {"id": "keeps-text", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "2", "starts": "A note keeps",
+       "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}], "missing": "No check restarts the host."},`, ""},
 			},
 			want: `25.4 ` + notes + `/opens-at-once: was proven on main and left the rows, but docs/spec/notes.md still states rule 1 under "Behavior". Put it back with the checks that prove it`,
 		},
@@ -225,6 +300,18 @@ func TestGate(t *testing.T) {
 `, ``},
 			},
 			want: `25.4 ` + store + `/keeps-files: was proven on main and left the rows, but docs/contract.md still states the statement "A flat keeps" under "Files". Put it back with the checks that prove it`,
+		},
+		"a gap in a contract section that no row names any more": {
+			main: edits{{storeRow, `"test": "TestWeb"}}]}`, `"test": "TestWeb"}}], "missing": "A part."}`}},
+			edits: edits{
+				{storeRow, `,
+      {"id": "keeps-files", "page": "docs/contract.md", "under": "Files", "starts": "A flat keeps",
+       "checks": [{"node": "internal/notes/web/testdata/app.test.mjs", "tests": ["opens a note"], "via": {"go": "./internal/notes", "test": "TestWeb"}}], "missing": "A part."}`, ``},
+				{unscored, `
+  {"page": "docs/contract.md", "under": "Files", "starts": "Names are lower", "reason": "A naming convention, not a feature."}
+`, ``},
+			},
+			want: `25.4 ` + store + `/keeps-files: left the rows and is not on the unscored list, but docs/contract.md still states the statement "A flat keeps" under "Files"`,
 		},
 		"action removed": {
 			edits: edits{
@@ -285,7 +372,11 @@ func TestGate(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			r := pullRequest(t, gateFiles(t), func(files map[string]string) {
+			onMain := gateFiles(t)
+			for _, e := range c.main {
+				edit(t, onMain, e[0], e[1], e[2])
+			}
+			r := pullRequest(t, onMain, func(files map[string]string) {
 				for _, e := range c.edits {
 					edit(t, files, e[0], e[1], e[2])
 				}
@@ -302,6 +393,116 @@ func TestGate(t *testing.T) {
 				t.Errorf("passes = %v", g.Passes())
 			}
 		})
+	}
+}
+
+// TestProofsWhoseRuleIsGone covers pull requests that change the words of a
+// proven rule, or drop it: they pass, and the report names the proof.
+func TestProofsWhoseRuleIsGone(t *testing.T) {
+	const proven = `{"id": "opens-at-once", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "A note opens",
+       "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]},`
+	const gone = "- `notebook.notes/opens-at-once`: rule 1 under \"Behavior\" of docs/spec/notes.md, \"A note opens\". "
+	const rule = "1. A note opens at once."
+	for name, c := range map[string]struct {
+		edits [][3]string
+		want  string
+	}{
+		"dropped": {
+			[][3]string{{specPage, rule + "\n", ""}, {notesRow, proven, ""}},
+			gone + "The requirement left the rows.",
+		},
+		"new words and no proof": {
+			[][3]string{{specPage, rule, "1. Every note opens at once."}, {notesRow, proven, `{"id": "opens-soon", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "Every note opens", "missing": "No check."},`}},
+			gone + "The requirement left the rows.",
+		},
+		"back to an open question": {
+			[][3]string{{specPage, rule + "\n", ""}, {specPage, "## Current state", "## Open questions\n\n" + rule + "\n\n## Current state"}, {notesRow, proven, ""}},
+			gone + "The requirement left the rows.",
+		},
+		"new words with the same proof": {
+			[][3]string{{specPage, rule, "1. Every note opens at once."}, {notesRow, `"starts": "A note opens",`, `"starts": "Every note opens",`}},
+			gone + `The requirement stands for rule 1 under "Behavior" of docs/spec/notes.md, "Every note opens" now.`,
+		},
+		"new words, and the id names another rule": {
+			[][3]string{{specPage, rule, "1. Every note opens at once."}, {notesRow, proven, `{"id": "opens-soon", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "Every note opens", "missing": "No check."},
+      {"id": "opens-at-once", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "2", "starts": "A note keeps", "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]},`}},
+			gone + `The requirement stands for rule 2 under "Behavior" of docs/spec/notes.md, "A note keeps" now.`,
+		},
+		"a gap that was dropped": {
+			[][3]string{{specPage, "| Speed | A note opens within 200 ms |\n", ""}, {notesRow, `,
+      {"id": "opens-in-time", "page": "docs/spec/notes.md", "criterion": "Speed", "starts": "A note opens within",
+       "missing": "No check measures it."}`, ""}},
+			"",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := pullRequest(t, gateFiles(t), func(files map[string]string) {
+				for _, e := range c.edits {
+					edit(t, files, e[0], e[1], e[2])
+				}
+			}).gate("")
+			if !g.Passes() {
+				t.Errorf("findings:\n%s", g.findingLines())
+			}
+			_, section, found := strings.Cut(g.Text, "\n## Proofs whose rule is gone\n\n")
+			_, lines, _ := strings.Cut(section, "\n\n")
+			if found != (c.want != "") || strings.TrimSpace(lines) != c.want {
+				t.Errorf("report:\n%s\nwant the line:\n%s", g.Text, c.want)
+			}
+		})
+	}
+}
+
+// TestGateWithRowsOfAnotherVersion covers pull requests that change the form
+// of the rows, or repair them.
+func TestGateWithRowsOfAnotherVersion(t *testing.T) {
+	t.Parallel()
+	run := func(file, old, with string, change func(files map[string]string)) *repo {
+		r := &repo{t: t, root: t.TempDir()}
+		r.git("init", "-q", "-b", "main")
+		onMain := gateFiles(t)
+		edit(t, onMain, file, old, with)
+		writeFiles(t, r.root, onMain) // without pages, which cannot be generated
+		r.git("add", "-A")
+		r.git("commit", "-q", "-m", "main")
+		r.git("checkout", "-q", "-b", "pr")
+		files := gateFiles(t)
+		change(files)
+		r.commit(files)
+		r.git("checkout", "-q", "main")
+		r.git("merge", "-q", "--no-ff", "-m", "merge", "pr")
+		return r
+	}
+	same := func(map[string]string) {}
+
+	const field = `"no_speed": "Nobody waits for it by itself.",`
+	if g := run(storeRow, field, field+` "old_field": 1,`, same).gate(""); !g.Passes() {
+		t.Errorf("a field that is not used any more: findings:\n%s", g.findingLines())
+	}
+	lost := func(files map[string]string) {
+		edit(t, files, storeRow, `"test": "TestWeb"}}]}`, `"test": "TestWeb"}}], "missing": "A part."}`)
+	}
+	if got := run(storeRow, field, field+` "old_field": 1,`, lost).gate("").findingLines(); !strings.Contains(got, "25.4 docs/scoreboard/features/platform.json: platform.store/keeps-files: was proven on main") {
+		t.Errorf("a lost proof beside such a field: findings:\n%s", got)
+	}
+
+	// The features of the file are not taken for new ones.
+	repair := run(notesRow, "\n]}\n", "\n]\n", same)
+	const want = `25.4 docs/scoreboard/features/notebook.json: cannot be read on main, so nobody can see whether a proof is lost: unexpected EOF`
+	g := repair.gate("")
+	if got := g.findingLines(); got != want {
+		t.Fatalf("rows that are repaired: findings:\n%s\nwant:\n%s", got, want)
+	}
+	code := codeOf(t, g)
+	if !repair.gate(code).Passes() {
+		t.Error("a maintainer cannot accept the repair")
+	}
+	lostNote := func(files map[string]string) {
+		edit(t, files, notesRow, `"tests": ["TestNotes"]}]}`, `"tests": ["TestNotes"]}], "missing": "A part."}`)
+	}
+	if run(notesRow, "\n]}\n", "\n]\n", lostNote).gate(code).Passes() {
+		t.Error("the acceptance covers other rows in place of the unreadable ones")
 	}
 }
 
@@ -492,7 +693,7 @@ func TestGateBeforeTheScoreboard(t *testing.T) {
 	})
 }
 
-var codeRE = regexp.MustCompile(`(?m)^    /scoreboard accept ([0-9a-f]{32})$`)
+var codeRE = regexp.MustCompile(`(?m)^/scoreboard accept ([0-9a-f]{32})$`)
 
 func codeOf(t *testing.T, g *GateReport) string {
 	t.Helper()
@@ -501,6 +702,33 @@ func codeOf(t *testing.T, g *GateReport) string {
 		t.Fatalf("the report has no code:\n%s", g.Text)
 	}
 	return m[1]
+}
+
+// TestAcceptanceCode checks that a code belongs to everything a finding says.
+func TestAcceptanceCode(t *testing.T) {
+	first := Finding{Rule: ruleWorse, File: notesRow, Feature: "notebook.notes", Item: "open-note", Message: "slower", Values: []string{"1", "2"}}
+	code := acceptanceCode([]Finding{first})
+	for name, change := range map[string]func(*Finding){
+		"rule":    func(f *Finding) { f.Rule = ruleProof },
+		"feature": func(f *Finding) { f.Feature = "notebook.paint" },
+		"item":    func(f *Finding) { f.Item = "save-note" },
+		"message": func(f *Finding) { f.Message = "removed" },
+		"values":  func(f *Finding) { f.Values = []string{"1", "3"} },
+		"file":    func(f *Finding) { f.File = storeRow },
+	} {
+		other := first
+		change(&other)
+		if acceptanceCode([]Finding{other}) == code {
+			t.Errorf("another %s has the same code", name)
+		}
+	}
+	second := Finding{Rule: ruleProof, Feature: "notebook.paint", Message: "lost"}
+	if acceptanceCode([]Finding{first, second}) != acceptanceCode([]Finding{second, first}) {
+		t.Error("the code depends on the order of the findings")
+	}
+	if got := acceptanceCode([]Finding{first, {Rule: ruleRows, Message: "missing"}}); got != code {
+		t.Error("a finding that cannot be accepted changes the code")
+	}
 }
 
 func TestAcceptance(t *testing.T) {
@@ -534,6 +762,19 @@ func TestAcceptance(t *testing.T) {
 		}
 	}
 
+	// An action may go because another feature measures it. The acceptance is
+	// for that feature.
+	const speed = `"speed": [
+      {"id": "open-note", "action": "Open a note", "statistic": "p95", "target_ms": 200, "source": "docs/spec/notes.md",
+       "scenario": "` + notesJS + `", "data": "internal/notes/benchdata"}
+    ]`
+	by := func(id string) string {
+		return codeOf(t, run([][3]string{{notesRow, speed, `"no_speed": "Another feature measures it.", "scored_by": ["` + id + `"]`}}, nil).gate(""))
+	}
+	if by("notebook.editor") == by("notebook.paint") {
+		t.Error("the acceptance of a removed action does not depend on the feature that measures it")
+	}
+
 	// Times that are missing are accepted for the changed content only.
 	find := [3]string{notesRow, `"speed": [`, `"speed": [{"id": "find", "action": "Find", "statistic": "p95", "target_ms": 200, "source": "docs/spec/notes.md", "not_measured": "The trial failed."},`}
 	unmeasured := run([][3]string{find}, map[string]string{"internal/notes/web/app.js": "2"})
@@ -561,6 +802,33 @@ func TestAcceptance(t *testing.T) {
 	}
 }
 
+// TestNoticeOfWhatJudges changes a file in each place that decides the
+// verdict, and two others.
+func TestNoticeOfWhatJudges(t *testing.T) {
+	t.Parallel()
+	judged := []string{
+		".github/actions/setup-go/action.yml", ".github/workflows/ci.yml", ".github/workflows/scoreboard.yml",
+		"docs/scoreboard/generated.json", "docs/scoreboard/unscored.json",
+		"internal/doccheck/doccheck.go", "internal/notes/benchdata/gen.go", "internal/scoreboard/gate.go",
+		"scripts/ci-test.sh", "scripts/lib/page.mjs", notesJS,
+	}
+	g := pullRequest(t, gateFiles(t), func(files map[string]string) {
+		for _, f := range append([]string{"go.mod", "docs/other.md"}, judged...) {
+			files[f] += "\n"
+		}
+	}).gate("")
+	want := "# Feature scoreboard\n\n> This pull request changes how it is judged. Read these changes before you trust the result: `" + strings.Join(judged, "`, `") + "`\n\n**"
+	if !strings.HasPrefix(g.Text, want) {
+		t.Errorf("report:\n%s\nwant it to start with:\n%s", g.Text, want)
+	}
+}
+
+func TestCodeList(t *testing.T) {
+	if got, want := codeList([]string{"a.go", "b`c **d** | e\nf"}), "`a.go`, `b\\x60c **d** \\x7c e\\nf`"; got != want {
+		t.Errorf("codeList = %s, want %s", got, want)
+	}
+}
+
 func TestGateReport(t *testing.T) {
 	t.Parallel()
 	r := pullRequest(t, gateFiles(t), func(files map[string]string) {
@@ -576,9 +844,9 @@ func TestGateReport(t *testing.T) {
 	code := codeOf(t, g)
 	want := `# Feature scoreboard
 
-**Fails** with 1 finding.
-
 > This pull request changes how it is judged. Read these changes before you trust the result: ` + "`scripts/lib/page.mjs`" + `
+
+**Fails** with 1 finding.
 
 ## Findings
 
@@ -586,7 +854,7 @@ func TestGateReport(t *testing.T) {
 
 A person with write access can accept this. They comment the line below on the pull request and run this check again.
 
-    /scoreboard accept ` + code + `
+` + "```text\n/scoreboard accept " + code + "\n```" + `
 
 The comments could not be read, so nothing is accepted.
 

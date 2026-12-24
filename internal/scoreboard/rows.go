@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -76,6 +77,15 @@ func (r Ref) item() string {
 		return fmt.Sprintf("the statement %q under %q", r.Starts, r.Under)
 	}
 	return fmt.Sprintf("the section %q", r.Under)
+}
+
+// quoted names a rule or a criterion with its first words. A statement is
+// named by them already.
+func (r Ref) quoted() string {
+	if r.Rule == "" && r.Criterion == "" {
+		return r.String()
+	}
+	return fmt.Sprintf("%s, %q", r, r.Starts)
 }
 
 // Requirement is one promise of a spec and the checks that prove it.
@@ -169,19 +179,30 @@ func (s *Scoreboard) feature(id string) *Feature {
 var errNoScoreboard = errors.New(featuresDir + " has no rows")
 
 // load reads the scoreboard of a tree. Files that cannot be decoded are
-// findings, so that one run reports all of them.
-func load(t *Tree) (*Scoreboard, []Finding, error) {
+// findings, so that one run reports all of them, and are left out.
+func load(t *Tree) (*Scoreboard, []Finding, error) { return loadRows(t, false) }
+
+// loadRows also reads rows of another version of this tool: then fields that
+// this one does not know mean nothing, and a file may be missing.
+func loadRows(t *Tree, otherVersion bool) (*Scoreboard, []Finding, error) {
 	s := &Scoreboard{Results: map[string]*Result{}}
 	var findings []Finding
-	read := func(name string, into any) error {
+	unreadable := func(name, message string) {
+		findings = append(findings, Finding{Rule: ruleRows, File: name, Message: message})
+	}
+	read := func(name string, into any) (bool, error) {
+		if otherVersion && !t.Has(name) {
+			return false, nil
+		}
 		b, err := t.Read(name)
 		if err != nil {
-			return err
+			return false, err
 		}
-		if err := decode(b, into); err != nil {
-			findings = append(findings, Finding{Rule: ruleRows, File: name, Message: err.Error()})
+		if err := decode(b, into, otherVersion); err != nil {
+			unreadable(name, err.Error())
+			return false, nil
 		}
-		return nil
+		return true, nil
 	}
 	for _, a := range areas {
 		for _, tab := range a.tables {
@@ -192,8 +213,16 @@ func load(t *Tree) (*Scoreboard, []Finding, error) {
 			var file struct {
 				Features []*Feature `json:"features"`
 			}
-			if err := read(name, &file); err != nil {
+			ok, err := read(name, &file)
+			if err != nil {
 				return nil, nil, err
+			}
+			if slices.Contains(file.Features, nil) {
+				unreadable(name, `"features" holds null in place of a feature`)
+				ok = false
+			}
+			if !ok {
+				continue
 			}
 			for _, f := range file.Features {
 				f.table = tab.name
@@ -210,24 +239,34 @@ func load(t *Tree) (*Scoreboard, []Finding, error) {
 	var generated struct {
 		Generated []Generated `json:"generated"`
 	}
-	if err := errors.Join(read(unscoredFile, &unscored), read(generatedFile, &generated)); err != nil {
+	if ok, err := read(unscoredFile, &unscored); err != nil {
 		return nil, nil, err
+	} else if ok {
+		s.Unscored = unscored.Unscored
 	}
-	s.Unscored, s.Generated = unscored.Unscored, generated.Generated
+	if ok, err := read(generatedFile, &generated); err != nil {
+		return nil, nil, err
+	} else if ok {
+		s.Generated = generated.Generated
+	}
 	for _, name := range t.match(resultsDir + "*.json") {
 		r := &Result{}
-		if err := read(name, r); err != nil {
+		if ok, err := read(name, r); err != nil {
 			return nil, nil, err
+		} else if ok {
+			s.Results[strings.TrimSuffix(path.Base(name), ".json")] = r
 		}
-		s.Results[strings.TrimSuffix(path.Base(name), ".json")] = r
 	}
 	return s, findings, nil
 }
 
-// decode reads one JSON value and refuses unknown fields and trailing data.
-func decode(b []byte, into any) error {
+// decode reads one JSON value and refuses trailing data, and unknown fields
+// unless they are allowed.
+func decode(b []byte, into any, unknownFields bool) error {
 	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
+	if !unknownFields {
+		d.DisallowUnknownFields()
+	}
 	if err := d.Decode(into); err != nil {
 		return err
 	}

@@ -9,6 +9,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // webJob is the job that runs the Node tests of the document editor, and
@@ -132,8 +133,12 @@ func (f *forms) goTest(pkg, name string) []string {
 	if err != nil {
 		return []string{err.Error()}
 	}
-	if top, _, _ := strings.Cut(name, "/"); !tests[top] {
+	top, _, _ := strings.Cut(name, "/")
+	switch {
+	case !tests[top]:
 		return []string{fmt.Sprintf("%s has no test %s", pkg, top)}
+	case strings.ContainsFunc(name, unicode.IsSpace):
+		return []string{fmt.Sprintf("%q has a space; go test reports the name of a subtest with underscores", name)}
 	}
 	return nil
 }
@@ -167,9 +172,18 @@ func (f *forms) goTests(dir string) (map[string]bool, error) {
 }
 
 var (
-	nodeSkipRE   = regexp.MustCompile(`\.(?:skip|todo|only)\s*\(|[{,]\s*(?:skip|todo|only)\s*[:,}]`)
-	jsEscapeRE   = regexp.MustCompile(`\\(.)`)
-	jsQuotes     = []string{"'", `"`, "`"}
+	// nodeSkipRE finds skip, todo and only as a call, as an option with or
+	// without quotes, and as an option that is set later.
+	nodeSkipRE = regexp.MustCompile(`\.(?:skip|todo|only)\s*(?:\(|=[^=])` +
+		`|[{,]\s*(?:skip|todo|only)\s*[:,}]` +
+		`|['"\x60](?:skip|todo|only)['"\x60]\s*(?::|\]\s*[:=(])`)
+	jsBlockCommentRE = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	jsEscapeRE       = regexp.MustCompile(`\\(.)`)
+	// Before the title of a case stands only its call, or a loop that repeats
+	// it. After the title comes the function, or options that are written out.
+	beforeTitle = `(?m)^[ \t]*(?:for \([^\n]*\) )?(?:await )?(?:test|it)\(\s*`
+	afterTitle  = `\s*,\s*(?:\{[^{}.\[]*\}\s*,\s*)?(?:async\b\s*)?(?:\(|function\b|\w+\s*=>)`
+
 	viaProblem   = `"via" needs "go" and "test", or "job": "` + webJob + `"`
 	skipsProblem = ` uses skip, todo or only, so nobody would notice a skipped case. Name the Go test that starts it as a "go" check, or say what is "missing"`
 )
@@ -189,10 +203,10 @@ func (f *forms) nodeProblems(k Check) []string {
 	if len(k.Tests) == 0 {
 		out = append(out, k.Node+`: name its "tests"`)
 	}
-	src := jsEscapeRE.ReplaceAllString(string(b), "$1")
+	src := jsEscapeRE.ReplaceAllString(jsBlockCommentRE.ReplaceAllString(string(b), ""), "$1")
 	for _, title := range k.Tests {
-		if !hasTitle(src, title) {
-			out = append(out, fmt.Sprintf("%s has no test %q", k.Node, title))
+		if !hasCase(src, title) {
+			out = append(out, fmt.Sprintf("%s has no case test(%q, …) that starts a line and has its function, or plain options, after the title", k.Node, title))
 		}
 	}
 	switch v := k.Via; {
@@ -208,14 +222,11 @@ func (f *forms) nodeProblems(k Check) []string {
 	return out
 }
 
-// hasTitle reports whether the source holds the title as a string.
-func hasTitle(src, title string) bool {
-	for _, q := range jsQuotes {
-		if strings.Contains(src, q+title+q) {
-			return true
-		}
-	}
-	return false
+// hasCase reports whether the source calls the test runner with the title. A
+// title in a comment or in other data is no case.
+func hasCase(src, title string) bool {
+	title = regexp.QuoteMeta(title)
+	return regexp.MustCompile(beforeTitle + `(?:'` + title + `'|"` + title + `"|\x60` + title + `\x60)` + afterTitle).MatchString(src)
 }
 
 func (f *forms) scriptProblems(k Check) []string {

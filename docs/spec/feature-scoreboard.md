@@ -188,7 +188,9 @@ host.
 26. Checks run for the whole repository, so linked features are always
     included. The report names the changed and the linked features, their
     scores before and after, and the hand-run checks that exist for them, so
-    that the reviewer knows what else to look at.
+    that the reviewer knows what else to look at. It also names each
+    requirement that was proven on `main` and whose rule its page does not state
+    with the same first words any more.
 27. Speed comparisons are needed for changed features only, not for linked
     ones. A row without a speed score can name the features that measure its
     speed, such as concurrent editing, which is measured under live updates.

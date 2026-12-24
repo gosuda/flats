@@ -47,6 +47,35 @@ func TestRowFindings(t *testing.T) {
 			change: replacement{storeRow, `"links": []`, `"links": [], "score": 100`},
 			want:   []string{`docs/scoreboard/features/platform.json: json: unknown field "score"`},
 		},
+		"text after the rows": {
+			change: replacement{storeRow, "\n]}\n", "\n]}\n{}\n"},
+			want:   []string{`docs/scoreboard/features/platform.json: there is more after the JSON value`},
+		},
+		"null in place of a feature": {
+			change: replacement{storeRow, `{"features": [`, `{"features": [null,`},
+			want:   []string{`docs/scoreboard/features/platform.json: "features" holds null in place of a feature`},
+		},
+		"files that nobody reads": {
+			change: replacement{storeRow, "\n]}\n", "\n]}\n\n"},
+			add: map[string]string{
+				"docs/scoreboard/features/notebooks.json":     `{"features": []}`,
+				"docs/scoreboard/results/notebook.notes.json": `{"feature": "notebook.notes", "actions": {}}`,
+				"docs/scoreboard/results/nobody.json":         `{"feature": "nobody", "actions": {}}`,
+				"docs/scoreboard/results/notes.txt":           "",
+			},
+			want: []string{
+				`docs/scoreboard/features/notebooks.json: no table has this name, so nobody reads the file`,
+				`docs/scoreboard/results/nobody.json: no feature has this id, so nobody reads the file`,
+				`docs/scoreboard/results/notes.txt: no feature has this id, so nobody reads the file`,
+			},
+		},
+		"two features with one id": {
+			change: replacement{storeRow, "\n]}\n", `,
+  {"id": "platform.store", "name": "Store", "what": "Again.", "paths": ["internal/notes/sync.go"], "requirements": [], "no_speed": "Nobody waits.", "links": []}
+]}
+`},
+			want: []string{`docs/scoreboard/features/platform.json: platform.store: two features have this id`},
+		},
 		"wrong table": {
 			change: replacement{notesRow, `"id": "notebook.notes"`, `"id": "sheet.notes"`},
 			want: []string{
@@ -125,11 +154,28 @@ func TestRowFindings(t *testing.T) {
 			},
 		},
 		"unknown test": {
-			change: replacement{notesRow, `"tests": ["TestNotes"]`, `"tests": ["helper", "TestGone/case"]`},
+			change: replacement{notesRow, `"tests": ["TestNotes"]`, `"tests": ["helper", "TestGone/case", "TestNotes/two words"]`},
 			want: []string{
+				`docs/scoreboard/features/notebook.json: notebook.notes/opens-at-once: "TestNotes/two words" has a space; go test reports the name of a subtest with underscores`,
 				`docs/scoreboard/features/notebook.json: notebook.notes/opens-at-once: ./internal/notes has no test TestGone`,
 				`docs/scoreboard/features/notebook.json: notebook.notes/opens-at-once: ./internal/notes has no test helper`,
 			},
+		},
+		"Go check without tests": {
+			change: replacement{notesRow, `"tests": ["TestNotes"]`, `"tests": []`},
+			want:   []string{`docs/scoreboard/features/notebook.json: notebook.notes/opens-at-once: ./internal/notes: name its "tests"`},
+		},
+		"Node check without tests": {
+			change: replacement{storeRow, `"tests": ["opens a note"]`, `"tests": []`},
+			want:   []string{`docs/scoreboard/features/platform.json: platform.store/keeps-files: internal/notes/web/testdata/app.test.mjs: name its "tests"`},
+		},
+		"two forms in one check": {
+			change: replacement{notesRow, `"tests": ["TestNotes"]`, `"tests": ["TestNotes"], "script": "scripts/install-smoke.sh"`},
+			want:   []string{`docs/scoreboard/features/notebook.json: notebook.notes/opens-at-once: a check has exactly one of "go", "node", "script" and "manual"`},
+		},
+		"skip without a reason": {
+			change: replacement{notesRow, `"tests": ["TestNotes"]`, `"tests": ["TestNotes"], "skips": {"TestNotes/slow": ""}`},
+			want:   []string{`docs/scoreboard/features/notebook.json: notebook.notes/opens-at-once: "skips" needs a reason for TestNotes/slow`},
 		},
 		"unknown job": {
 			change: replacement{notesRow, `"tests": ["TestNotes"]`, `"tests": ["TestNotes"], "job": "windows"`},
@@ -137,7 +183,7 @@ func TestRowFindings(t *testing.T) {
 		},
 		"unknown Node title": {
 			change: replacement{storeRow, `"tests": ["opens a note"]`, `"tests": ["it's \"kept\"", "opens a"]`},
-			want:   []string{`docs/scoreboard/features/platform.json: platform.store/keeps-files: internal/notes/web/testdata/app.test.mjs has no test "opens a"`},
+			want:   []string{`docs/scoreboard/features/platform.json: platform.store/keeps-files: internal/notes/web/testdata/app.test.mjs has no case test("opens a", …) that starts a line and has its function, or plain options, after the title`},
 		},
 		"Node file that can skip": {
 			change: replacement{storeRow, `app.test.mjs", "tests": ["opens a note"]`, `skips.test.mjs", "tests": ["opens"]`},
@@ -165,6 +211,26 @@ func TestRowFindings(t *testing.T) {
 			change: replacement{"docs/spec/notes.md", "Rule 3 is not built yet.", "All rules are built."},
 			want:   []string{`docs/scoreboard/features/notebook.json: notebook.notes/keyboard-alone: "Current state" of docs/spec/notes.md does not say "Rule 3 is not built yet."`},
 		},
+		"not built, with a quote that says nothing": {
+			change: replacement{notesRow, `"Rule 3 is not built yet."`, `"is"`},
+			want:   []string{`docs/scoreboard/features/notebook.json: notebook.notes/keyboard-alone: "not_built" quotes at least 4 words of "Current state", not "is"`},
+		},
+		"not built, with a blank quote": {
+			change: replacement{notesRow, `"Rule 3 is not built yet."`, `" "`},
+			want:   []string{`docs/scoreboard/features/notebook.json: notebook.notes/keyboard-alone: "not_built" quotes at least 4 words of "Current state", not " "`},
+		},
+		"speed with a reason for none": {
+			change: replacement{notesRow, `"speed": [`, `"no_speed": "Nobody waits.", "speed": [`},
+			want:   []string{`docs/scoreboard/features/notebook.json: notebook.notes: has "speed", so "no_speed" and "scored_by" have to go`},
+		},
+		"scored by a feature without speed": {
+			change: replacement{storeRow, `"scored_by": ["notebook.notes"]`, `"scored_by": ["platform.store"]`},
+			want:   []string{`docs/scoreboard/features/platform.json: platform.store: "scored_by" names platform.store, which has no "speed"`},
+		},
+		"target of nothing": {
+			change: replacement{notesRow, `"target_ms": 200`, `"target_ms": 0`},
+			want:   []string{`docs/scoreboard/features/notebook.json: notebook.notes/open-note: needs "action" and a "target_ms" above 0`},
+		},
 		"neither speed nor a reason": {
 			change: replacement{storeRow, `"no_speed": "Nobody waits for it by itself.", "scored_by": ["notebook.notes"],`, ``},
 			want:   []string{`docs/scoreboard/features/platform.json: platform.store: needs "speed" or "no_speed" with the reason`},
@@ -183,6 +249,15 @@ func TestRowFindings(t *testing.T) {
 			add:    map[string]string{"scripts/scoreboard/notebook/open.mjs": "import { a } from '../../lib/a.mjs';\nimport b from \"../../board-perf/b.mjs\";\nimport 'node:fs';\n"},
 			want:   []string{`scripts/scoreboard/notebook/open.mjs: imports ../../board-perf/b.mjs. A scenario imports only files under scripts/scoreboard/ and scripts/lib/`},
 		},
+		"scenario in another place": {
+			change: replacement{notesRow, `"not_measured": "The scenarios of this area are not written yet."`, `"scenario": "scripts/open.mjs"`},
+			add:    map[string]string{"scripts/open.mjs": "'use strict';\n"},
+			want:   []string{`scripts/open.mjs: a scenario lies under scripts/scoreboard/`},
+		},
+		"unknown kind of link": {
+			change: replacement{notesRow, `"kind": "calls"`, `"kind": "uses"`},
+			want:   []string{`docs/scoreboard/features/notebook.json: notebook.notes: the kind of the link to platform.store is one of calls, shares-store, shares-protocol, shares-ui, not "uses"`},
+		},
 		"unknown link target": {
 			change: replacement{notesRow, `"to": "platform.store"`, `"to": "platform.stores"`},
 			want:   []string{`docs/scoreboard/features/notebook.json: notebook.notes: a link names platform.stores, which is no feature`},
@@ -196,6 +271,12 @@ func TestRowFindings(t *testing.T) {
   {"page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "A note opens", "reason": "Not needed."},`},
 			want: []string{`docs/scoreboard/unscored.json: rule 1 under "Behavior" of docs/spec/notes.md is also in the row of notebook.notes; remove one of the two`},
 		},
+		"unscored section whose heading stands twice": {
+			change: replacement{unscored, `{"unscored": [`, `{"unscored": [
+  {"page": "docs/other.md", "under": "Terms", "reason": "Only explains."},`},
+			add:  map[string]string{"docs/other.md": "# Other\n\n## Terms\n\nOne.\n\n## Terms\n\nTwo.\n"},
+			want: []string{`docs/scoreboard/unscored.json: docs/other.md has the heading "Terms" 2 times`},
+		},
 		"unscored without a reason": {
 			change: replacement{unscored, `"A naming convention, not a feature."`, `""`},
 			want:   []string{`docs/scoreboard/unscored.json: the statement "Names are lower" under "Files" of docs/contract.md needs a "reason"`},
@@ -204,6 +285,10 @@ func TestRowFindings(t *testing.T) {
 			change: replacement{unscored, `{"unscored": [`, `{"unscored": [
   {"path": "internal/notes/*.go", "reason": "Not a feature."},`},
 			want: []string{`docs/scoreboard/unscored.json: internal/notes/*.go matches no shipped file without an owner; remove it`},
+		},
+		"record of a generated file that is another file": {
+			change: replacement{"docs/scoreboard/generated.json", `[]`, `[{"files": "internal/notes/web/*.js", "sources": ["internal/notes/sync.go"], "pins": ["go.mod"], "records": ["internal/notes/web/app.js", "internal/notes/sync.go"], "stands_for": ["notebook.notes"]}]`},
+			want:   []string{`docs/scoreboard/generated.json: internal/notes/web/*.js: "records" has internal/notes/sync.go, which is not one of these files`},
 		},
 		"generated file without features": {
 			change: replacement{"docs/scoreboard/generated.json", `[]`, `[{"files": "internal/notes/web/app.js", "sources": ["internal/notes/web/src/**"], "pins": ["Makefile"], "records": [], "stands_for": ["notebook.note"]}]`},
@@ -232,8 +317,57 @@ func TestRowFindings(t *testing.T) {
 	}
 }
 
+// TestNodeCases covers what makes a title a case that runs.
+func TestNodeCases(t *testing.T) {
+	const noCase, skips = "has no case", "uses skip, todo or only"
+	for source, want := range map[string]string{
+		"test('opens a note', () => {});":                                                "",
+		"test(\"opens a note\", async () => {});":                                        "",
+		"it(`opens a note`, function () {});":                                            "",
+		"await test('opens a note', async (t) => {});":                                   "",
+		"test('opens a note', t => {});":                                                 "",
+		"test(\n  'opens a note',\n  () => {},\n);":                                      "",
+		"test('opens a note', { timeout: 60_000 }, () => {});":                           "",
+		"for (const a of [1, 2]) test('opens a note', () => {});":                        "",
+		"  test('opens a note', () => {}); // in a loop":                                 "",
+		"const items = [{ type: 'todo', text: 'x' }];\ntest('opens a note', () => {});":  "",
+		"const open = list.todo === 1;\ntest('opens a note', () => {});":                 "",
+		"// was: test('opens a note', () => {});":                                        noCase,
+		"// test('opens a note', () => {});":                                             noCase,
+		"/*\ntest('opens a note', () => {});\n*/":                                        noCase,
+		"const title = 'opens a note';":                                                  noCase,
+		"test('opens a note');":                                                          noCase,
+		"test('opens a note', opts, () => {});":                                          noCase,
+		"test('opens a note', { ...opts }, () => {});":                                   noCase,
+		"if (canvas) test('opens a note', () => {});":                                    noCase,
+		"canvas && test('opens a note', () => {});":                                      noCase,
+		"test('opens a note', { skip: true }, () => {});":                                skips,
+		"test('opens a note', { 'skip': true }, () => {});":                              skips,
+		"test('opens a note', { ['skip']: true }, () => {});":                            skips,
+		"const skip = !canvas;\ntest('opens a note', { skip }, () => {});":               skips,
+		"opts.skip = true;\ntest('opens a note', () => {});":                             skips,
+		"opts['todo'] = true;\ntest('opens a note', () => {});":                          skips,
+		"test('opens a note', (t) => { t.skip('no canvas'); });":                         skips,
+		"test('opens a note', (t) => { t['skip'](); });":                                 skips,
+		"test.only('another', () => {});\ntest('opens a note', () => {});":               skips,
+		"const { only } = test;\nonly('another', () => {});\ntest('opens a note', f());": skips,
+	} {
+		files := fixtureFiles()
+		files["internal/notes/web/testdata/app.test.mjs"] = source + "\n"
+		got := strings.Join(rowFindings(t, files), "\n")
+		if want == "" && got != "" || !strings.Contains(got, want) {
+			t.Errorf("%s\nfindings %q, want %q", source, got, want)
+		}
+	}
+}
+
 func TestList(t *testing.T) {
-	c, err := inspect(treeOf(fixtureFiles()))
+	files := fixtureFiles()
+	files["internal/notes/native.go"] = "package notes\n\nimport \"C\"\n" // the releases are built without cgo
+	files["internal/notes/tagged.go"] = "//go:build cgo\n\npackage notes\n"
+	files["internal/notes/open_windows.go"] = "package notes\n"
+	files["internal/notes/open_plan9.go"] = "package notes\n"
+	c, err := inspect(treeOf(files))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,6 +375,7 @@ func TestList(t *testing.T) {
 		"criterion\tdocs/spec/notes.md\tSpeed\t15",
 		"file\tcmd/flats/main.go",
 		"file\tinternal/notes/notes.go",
+		"file\tinternal/notes/open_windows.go",
 		"file\tinternal/notes/sync.go",
 		"file\tinternal/notes/web/app.js",
 		"rule\tdocs/spec/notes.md\tBehavior\t1\t7",
