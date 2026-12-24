@@ -249,7 +249,7 @@ export class App {
 
   #welcome(m) {
     document.body.classList.toggle('public', m.access !== 'private');
-    // Announced here and not by the banner, which every render inserts again.
+    // Announced here and not by the banner, which is inserted again whenever any banner changes.
     if (m.read_only) announce(`Read only. ${READ_ONLY}`);
     if (this.page) this.net.presence({ page: this.page, edit: null });
     this.render();
