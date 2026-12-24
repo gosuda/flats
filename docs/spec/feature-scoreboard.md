@@ -186,11 +186,16 @@ host.
        moves or gets new words. New words need checks that prove them. It may
        move to a feature that did not have the id when the words of its item
        stay the same. Dropping a proven item needs an acceptance (rule 31), also
-       when another item says the same. So do new words that `main` already had
-       in another item, or that come with the number of another item. A
-       requirement that was never proven may move to the unscored list, but may
-       not leave both while a page still states its item. Rows on `main` that
-       cannot be read fall under this rule, too;
+       when another item says the same. So can a change that looks like a drop:
+       new words that `main` already had in another item, new words with the
+       number of an item that is gone, a move that turns a rule, a criterion or
+       a statement into another of the three, or a move while another item that
+       said the same goes. When the id and the checks of a dropped item go to an
+       item that is new, or that had no proof and gets new words, the drop looks
+       like a rewording. The report lists it, and the reviewer decides (rule
+       26). A requirement that was never proven may move to the unscored list,
+       but may not leave both while a page still states its item. Rows on `main`
+       that cannot be read fall under this rule, too;
     5. a measured action of a changed feature has a scenario but no speed
        comparison that belongs to the pull request's present content. An action
        that its row marks "not measured", on `main` and in the merge, needs

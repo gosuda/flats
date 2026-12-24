@@ -187,7 +187,7 @@ var (
 	// a comment in one of them starts none. A regular expression stands behind
 	// a sign that no value ends with.
 	jsCommentRE = regexp.MustCompile(`(?s)` + jsString + `|//[^\n]*|/\*.*?\*/` +
-		`|(?:[=(,:\[!&|?{};>+]|\breturn\b)\s*/(?:\\.|` + jsClass + `|[^/\\\n\[*])(?:\\.|` + jsClass + `|[^/\\\n\[])*/`)
+		`|(?:[=(,:\[!&|?{};>]|\breturn\b)\s*/(?:\\.|` + jsClass + `|[^/\\\n\[*])(?:\\.|` + jsClass + `|[^/\\\n\[])*/`)
 	jsEscapeRE = regexp.MustCompile(`(?s)\\(.)`)
 	// Before the title of a case stands only its call, or a loop that repeats
 	// it. After the title comes the function, or options that are written out.
@@ -208,9 +208,10 @@ func (f *forms) nodeProblems(k Check) []string {
 	}
 	var out []string
 	// A skip counts in a string, too: a sign that is misread as the start of one
-	// must not hide it.
+	// must not hide it. A group counts in a template string, which can hold code
+	// and has more than one line.
 	all := strip(string(b), func(string) bool { return false })
-	code := strip(string(b), func(string) bool { return true })
+	code := strip(string(b), func(s string) bool { return s[0] != '`' })
 	if nodeSkipRE.MatchString(all) || slices.ContainsFunc(nodeGroupRE.FindAllStringIndex(code, -1), func(at []int) bool {
 		return !plainGroupRE.MatchString(code[at[1]:])
 	}) {

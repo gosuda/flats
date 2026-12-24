@@ -86,17 +86,20 @@ The texts in this example are invented.
   then at its place with the same first words, then where the words moved to on
   another page. The words are the text that `starts` is compared with, to the
   end of its first paragraph. An item that said the same words on `main`, at the
-  same place, is another one. When the old words are at none of these places,
-  the item was dropped or rewritten. It counts as rewritten when `main` did not
-  have the item that the requirement names now as another one: `main` did not
-  say its words, no requirement that named another item goes on with it, and it
-  does not have the place of another item that went on nowhere else. A rule that
-  is rewritten into one of these cases looks the same as a dropped one, so it
-  needs an acceptance. So does making one rule out of two proven ones.
+  same place, is another one. When it has another place now, the gate cannot
+  tell which of them moved. So when the item is not at its own place and fewer
+  items than on `main` say its words, that needs an acceptance, too. When the
+  old words are at none of these places, the item was dropped or rewritten. It
+  counts as rewritten when `main` did not have the item that the requirement
+  names now as another one: `main` did not say its words, no requirement that
+  named another item goes on with it, and it does not have the place of another
+  item that went on nowhere else. A rule that is rewritten into one of these
+  cases looks the same as a dropped one, so it needs an acceptance. So does
+  making one rule out of two proven ones.
 - The report lists each proven requirement whose words changed, and the reviewer
   compares those lines. A dropped rule whose id and checks go to a new rule, or
-  to one that was never proven and takes its number with new words, looks the
-  same there as a rewritten one.
+  to one that was never proven and gets new words, looks the same there as a
+  rewritten one.
 - The same rule may be a requirement of several features. Each row then names
   the checks for its own part, so the proof of one does not replace that of
   another.
@@ -199,20 +202,23 @@ outside comments:
 - as an option after the title of a case or a group, when the title is one
   string literal and the option stands before any inner object. A group needs
   such a title and then its function, or first an options object that is written
-  out there without inner objects. Outside strings, the names `describe` and
-  `suite` stand only in such calls and in lists of imported names;
+  out there without inner objects. Outside quoted strings, the names `describe`
+  and `suite` stand only in such calls and before a comma or a closing brace, as
+  in a list of imported names;
 - as a name taken out of `node:test` or `test`.
 
 The same words elsewhere, such as the block kind `todo`, mean nothing. Reading
 cannot see whether the lines run. Examples are a condition around a call, a loop
 without a round, a wrapper that nobody calls, a function that returns early, a
-test context with another name, and a `test` imported from a helper that does
-not start it. Such a change stands in the diff of the test file or of a file
-that it imports, and the reviewer of the pull request has to notice it there
-(rule 9). Two files can skip today (`internal/board/web/testdata/geom.test.mjs`
-and `internal/sheet/web/testdata/structure.test.mjs`). Their cases count only
-when the Go test that starts them checks the condition itself, or they stay
-unproven.
+test context with another name, a `describe` that is handed on as a value, a
+word that is written with escapes, and a `test` imported from a helper that does
+not start it. Nor does it know every regular expression: a `/*` or a quote in
+one that follows a word or a closing bracket can hide what comes after it. Such
+a change stands in the diff of the test file or of a file that it imports, and
+the reviewer of the pull request has to notice it there (rule 9). Two files can
+skip today (`internal/board/web/testdata/geom.test.mjs` and
+`internal/sheet/web/testdata/structure.test.mjs`). Their cases count only when
+the Go test that starts them checks the condition itself, or they stay unproven.
 
 Go test names are found by parsing the `_test.go` files with `go/parser`, so
 the check needs no build and sees tests behind build tags.

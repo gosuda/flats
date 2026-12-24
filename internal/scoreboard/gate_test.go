@@ -141,6 +141,9 @@ func TestGate(t *testing.T) {
 	const store = "docs/scoreboard/features/platform.json: platform.store"
 	const dropped = `, and its item, "A note opens at once.", is gone. If the item has new words, keep the id, with checks that prove them. If it was dropped, a maintainer has to accept that`
 	const other = `, and its item, "A note opens at once.", is gone. ` + anotherItem
+	const fewer = `was proven on main, and fewer items than on main say "A note opens at once." now, so the one that it names may be another one. A maintainer has to accept that`
+	const sameWords = "# Extra\n\nStatus: implemented\n\n## Behavior\n\n1. A note opens at once.\n"
+	const copied = `{"id": "opens-copy", "page": "docs/spec/extra.md", "under": "Behavior", "rule": "1", "starts": "A note opens", "missing": "No check."},`
 	const twice = `{"id": "opens-twice", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "4", "starts": "A note opens", "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]},`
 	const again = "4. A note opens at once.\n"
 	const extra = `
@@ -496,6 +499,44 @@ func TestGate(t *testing.T) {
 				{specPage, "3. The keyboard", "5. A note opens at once.\n3. The keyboard"},
 				{notesRow, `"rule": "1"`, `"rule": "5"`},
 			},
+		},
+		"one of two rules that say the same is dropped, and the other one moves": {
+			main: edits{
+				{specPage, "3. The keyboard", again + "3. The keyboard"},
+				{storeRow, `"requirements": [`, `"requirements": [{"id": "opens-again", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "4", "starts": "A note opens", "missing": "No check."},`},
+			},
+			edits: edits{
+				{specPage, "1. A note opens at once.\n", ""},
+				{specPage, again, "5. A note opens at once.\n"},
+				{notesRow, `"rule": "1"`, `"rule": "5"`},
+				{storeRow, `"rule": "4"`, `"rule": "5"`},
+			},
+			want: `25.4 ` + notes + `/opens-at-once: ` + fewer,
+		},
+		"a dropped rule that another page says under a new number": {
+			pages: map[string]string{"docs/spec/extra.md": sameWords},
+			main:  edits{{storeRow, `"requirements": [`, `"requirements": [` + copied}},
+			edits: edits{
+				{specPage, "1. A note opens at once.\n", ""},
+				{"docs/spec/extra.md", "1. A note opens", "1. A note has a name.\n2. A note opens"},
+				{notesRow, `"page": "docs/spec/notes.md", "under": "Behavior", "rule": "1"`, `"page": "docs/spec/extra.md", "under": "Behavior", "rule": "2"`},
+				{storeRow, `"rule": "1", "starts": "A note opens"`, `"rule": "1", "starts": "A note has"`},
+			},
+			want: `25.4 ` + notes + `/opens-at-once: ` + fewer,
+		},
+		"a rule moves to a page that says the same": {
+			pages: map[string]string{"docs/spec/extra.md": sameWords},
+			main:  edits{{storeRow, `"requirements": [`, `"requirements": [` + copied}},
+			edits: edits{
+				{specPage, "1. A note opens at once.\n", ""},
+				{"docs/spec/extra.md", "1. A note opens at once.\n", "1. A note opens at once.\n2. A note opens at once.\n"},
+				{notesRow, `"page": "docs/spec/notes.md", "under": "Behavior", "rule": "1"`, `"page": "docs/spec/extra.md", "under": "Behavior", "rule": "2"`},
+			},
+		},
+		"a rule gets words that another page of main has": {
+			pages: map[string]string{"docs/names.md": "# Names\n\n## Notes\n\n1. A note opens on a phone.\n"},
+			edits: edits{{specPage, "1. A note opens at once.", "1. A note opens on a phone."}},
+			want:  `25.4 ` + notes + `/opens-at-once: was proven on main and names another item now` + other,
 		},
 		"a proof in place of another feature's gap": {
 			main: edits{{storeRow, `"requirements": [`, `"requirements": [{"id": "opens-too", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "A note opens", "missing": "No check."},`}},

@@ -202,6 +202,8 @@ func (g *gate) proof(old *Feature, r *Requirement) {
 		key, problem = g.now.resolve(n.Ref)
 	}
 	switch i := slices.IndexFunc(places, func(p askedItem) bool { return p.key == key }); {
+	case i >= 0 && said != "" && places[i].ref.place() != r.place() && g.fewer(r.Ref, said):
+		lost("was proven on main, and fewer items than on main say %q now, so the one that it names may be another one. A maintainer has to accept that", firstWords(said))
 	case i >= 0 && (places[i].text == said || said == ""):
 		// It names the same item. Without a text, main did not hold the item.
 	case i < 0 && len(places) > 0:
@@ -271,6 +273,19 @@ func (g *gate) moved(name string, r Ref, said string) []askedItem {
 		}
 	}
 	return slices.DeleteFunc(g.now.saying(name, r, said), func(it askedItem) bool { return others[it.ref.place()] })
+}
+
+// fewer reports whether fewer items than on main say the text. An item that
+// says it at a new place may then be another one than r named on main.
+func (g *gate) fewer(r Ref, said string) bool {
+	count := func(c *inspector) int {
+		n := 0
+		for _, name := range c.tree.match("**.md") {
+			n += len(c.saying(name, r, said))
+		}
+		return n
+	}
+	return count(g.now) < count(g.before)
 }
 
 // another reports whether the item that now names stood on main already, as
