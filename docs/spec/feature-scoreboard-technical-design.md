@@ -88,9 +88,9 @@ The texts in this example are invented.
   was rewritten. The report lists each proven requirement whose words changed.
 - The same rule may be a requirement of several features. Each row then names
   the checks for its own part, so the proof of one does not replace that of
-  another. The gate tells them apart by their ids. It cannot see that a
-  requirement which was proven on `main` got a new id, so that one counts as
-  new.
+  another, and one new proof replaces one lost proof only. The gate tells them
+  apart by their ids. It cannot see that a requirement which was proven on
+  `main` got a new id, so that one counts as new.
 - A row without `speed` has `no_speed` with the reason, and `scored_by` with the
   features that measure its speed, if there are any (rule 27). An action without
   `scenario` has `not_measured` with the reason.

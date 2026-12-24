@@ -58,7 +58,7 @@ func Gate(root, main, head, accepted string) (*GateReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	g := &gate{main: rows, before: &inspector{tree: mainTree, pages: map[string]*page{}}, now: now, unread: map[string]bool{}}
+	g := &gate{main: rows, before: &inspector{tree: mainTree, pages: map[string]*page{}}, now: now, unread: map[string]bool{}, taken: map[string]bool{}}
 	for _, f := range unreadable {
 		if err := g.unreadable(f); err != nil {
 			return nil, err
@@ -102,6 +102,7 @@ type gate struct {
 	impact   *Impact
 	unread   map[string]bool // files of main that cannot be read
 	texts    map[string]bool // what the items of main say, for stoodOnMain
+	taken    map[string]bool // requirements that stand in for a lost proof
 	reworded []string        // lines about proven items with new words
 	findings []Finding
 }
@@ -199,7 +200,7 @@ func (g *gate) proof(old, f *Feature, r *Requirement) {
 		}
 		return
 	}
-	switch i := slices.IndexFunc(places, func(p askedItem) bool { return g.proves(p.key, old, r) }); {
+	switch i := g.proved(places, old, r); {
 	case i >= 0:
 		if places[i].text != said {
 			g.newWords(old, r, places[i].ref)
@@ -289,21 +290,33 @@ func (p *page) like(r Ref) (kind string, items []item) {
 	return "statement", items
 }
 
-// proves reports whether a requirement proves the item in place of r, which is
-// one of the feature old. One that was proven on main already does not: it
-// covered its own part of the item there, or another item.
-func (g *gate) proves(key itemKey, old *Feature, r *Requirement) bool {
-	for _, id := range g.now.rows[key] {
-		for _, n := range g.now.features[id].Requirements {
-			if k, _ := g.now.resolve(n.Ref); k != key || !n.proven() {
-				continue
-			}
-			if id == old.ID && n.ID == r.ID || !g.provenOnMain(id, n.ID) {
-				return true
+// proved finds the first place that r, a requirement of the feature old, still
+// proves, or else one that another requirement proves in its place. It is -1
+// when there is none. A requirement that was proven on main already takes no
+// other's place: it covered its own part of the item there, or another item.
+// Any other one takes the place of one lost proof only, because each feature
+// proved its own part.
+func (g *gate) proved(places []askedItem, old *Feature, r *Requirement) int {
+	at, name := -1, ""
+	for i, p := range places {
+		for _, id := range g.now.rows[p.key] {
+			for _, n := range g.now.features[id].Requirements {
+				if k, _ := g.now.resolve(n.Ref); k != p.key || !n.proven() {
+					continue
+				}
+				if id == old.ID && n.ID == r.ID {
+					return i
+				}
+				if other := id + "/" + n.ID; at < 0 && !g.provenOnMain(id, n.ID) && !g.taken[other] {
+					at, name = i, other
+				}
 			}
 		}
 	}
-	return false
+	if at >= 0 {
+		g.taken[name] = true
+	}
+	return at
 }
 
 func (g *gate) provenOnMain(feature, id string) bool {

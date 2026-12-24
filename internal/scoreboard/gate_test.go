@@ -337,6 +337,30 @@ func TestGate(t *testing.T) {
        "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]},`, ``}},
 			want: `25.4 ` + notes + `/opens-at-once: was proven on main and left the rows, but docs/spec/notes.md still states rule 1 under "Behavior". Put it back with the checks that prove it`,
 		},
+		"one new proof in place of two": {
+			main: edits{{storeRow, `"requirements": [`, `"requirements": [{"id": "opens-too", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "A note opens", "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]},`}},
+			edits: edits{
+				{notesRow, `{"id": "opens-at-once", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "A note opens",
+       "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]},`, `{"id": "opens-soon", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "A note opens", "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]},`},
+				{storeRow, `{"id": "opens-too", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "A note opens", "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]},`, ``},
+			},
+			want: `25.4 ` + store + `/opens-too: was proven on main and left the rows, but docs/spec/notes.md still states rule 1 under "Behavior". Put it back with the checks that prove it`,
+		},
+		"two new proofs in place of two": {
+			main: edits{{storeRow, `"requirements": [`, `"requirements": [{"id": "opens-too", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "A note opens", "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]},`}},
+			edits: edits{
+				{notesRow, `{"id": "opens-at-once", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "A note opens",
+       "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]},`, `{"id": "opens-soon", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "A note opens", "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]},`},
+				{storeRow, `"id": "opens-too"`, `"id": "opens-now"`},
+			},
+		},
+		"a new proof in place of one, beside a proof that stays": {
+			main: edits{{storeRow, `"requirements": [`, `"requirements": [{"id": "opens-too", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "A note opens", "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]},`}},
+			edits: edits{
+				{notesRow, `{"id": "opens-at-once"`, `{"id": "opens-soon", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "A note opens", "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]}, {"id": "opens-at-once"`},
+				{storeRow, `{"id": "opens-too", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "A note opens", "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]},`, ``},
+			},
+		},
 		"a proof in place of another feature's gap": {
 			main: edits{{storeRow, `"requirements": [`, `"requirements": [{"id": "opens-too", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "A note opens", "missing": "No check."},`}},
 			edits: edits{
