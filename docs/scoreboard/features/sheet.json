@@ -1,0 +1,3169 @@
+{
+  "features": [
+    {
+      "id": "sheet.tabs",
+      "name": "Tabs",
+      "what": "People and agents add, rename, move, duplicate, delete and switch tabs of a sheet, up to 50, with names that formulas follow.",
+      "paths": [
+        "internal/sheet/ops.go",
+        "internal/sheet/ops_people.go",
+        "internal/sheet/workbook.go",
+        "internal/sheet/web/tabs.js",
+        "internal/sheet/web/menu.js",
+        "internal/sheet/web/app.js",
+        "internal/sheet/formula/fold.go",
+        "internal/sheet/formula/fold_table.go"
+      ],
+      "requirements": [
+        {
+          "id": "tab-names-and-count",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Content",
+          "rule": "2",
+          "starts": "Tabs. A sheet holds 1",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestLimitTabs",
+                "TestLimitTabNames",
+                "TestPeopleOperations"
+              ]
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestBrowser/tabs"
+              ],
+              "job": "sheet-browser"
+            },
+            {
+              "node": "internal/sheet/web/testdata/app.test.mjs",
+              "tests": [
+                "switching tabs releases the old tab and watches the new one"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check asserts that the browser asks for inline confirmation before deleting a tab that holds something, or that names with each forbidden character, a control character or an edge apostrophe are all refused."
+        },
+        {
+          "id": "tab-bar-personal",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Viewing",
+          "rule": "17",
+          "starts": "Tab bar. A bar under",
+          "checks": [
+            {
+              "node": "internal/sheet/web/testdata/app.test.mjs",
+              "tests": [
+                "the fragment names the tab to open",
+                "switching tabs releases the old tab and watches the new one"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestBrowser/tabs"
+              ],
+              "job": "sheet-browser"
+            }
+          ],
+          "missing": "No check asserts that one person's scroll position and selection are not shown or saved to others after a reload."
+        }
+      ],
+      "speed": [
+        {
+          "id": "switch-tab",
+          "action": "switch to a loaded tab",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "sheet.formulas",
+          "kind": "calls",
+          "file": "internal/sheet/ops.go"
+        },
+        {
+          "to": "sheet.structure",
+          "kind": "shares-store",
+          "file": "internal/sheet/structlog.go"
+        }
+      ]
+    },
+    {
+      "id": "sheet.grid-viewing",
+      "name": "Grid viewing and navigation",
+      "what": "A person opens a sheet and scrolls, selects and moves through a tab of up to 100,000 rows, in light or dark theme, on a desktop or a phone.",
+      "paths": [
+        "internal/sheet/snapshot.go",
+        "internal/sheet/capture.go",
+        "internal/sheet/http.go",
+        "internal/sheet/webfs.go",
+        "internal/sheet/web/index.html",
+        "internal/sheet/web/boot.js",
+        "internal/sheet/web/app.js",
+        "internal/sheet/web/app.css",
+        "internal/sheet/web/dom.js",
+        "internal/sheet/web/grid.js",
+        "internal/sheet/web/virtual.js",
+        "internal/sheet/web/model.js",
+        "internal/sheet/web/keys.js",
+        "internal/sheet/web/select.js",
+        "internal/sheet/web/status.js",
+        "internal/sheet/web/theme.js"
+      ],
+      "requirements": [
+        {
+          "id": "type-is-fixed",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Content",
+          "rule": "1",
+          "starts": "Explicit type. A flat becomes",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSheetCreateWriteAndRead",
+                "TestSheetWrongTypeAndRefusedFirstWrite",
+                "TestSheetHostVersionRefusals"
+              ]
+            }
+          ],
+          "missing": "No check tries to save a notebook, document, design or board over an existing sheet's slug; only a website save and a notebook write are refused in tests."
+        },
+        {
+          "id": "grid-size-and-identity",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Content",
+          "rule": "3",
+          "starts": "Grid. A new tab has",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestLimitRowsAndColumns",
+                "TestStructureEditsFollowIdentity",
+                "TestRefusalCategories"
+              ]
+            }
+          ],
+          "missing": "No check asserts that a new tab has 1,000 rows and 26 columns, or that a write past the last row or column grows the tab."
+        },
+        {
+          "id": "frozen-rows-columns",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Content",
+          "rule": "8",
+          "starts": "Tab settings. Each tab has",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestRefusalCategories",
+                "TestPeopleOperations"
+              ]
+            },
+            {
+              "node": "internal/sheet/web/testdata/grid.test.mjs",
+              "tests": [
+                "frozen rows and columns stay drawn in the sticky blocks while the rest scrolls"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check asserts that 20 frozen rows and 10 frozen columns, the largest allowed, are accepted."
+        },
+        {
+          "id": "grid-draws-view",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Viewing",
+          "rule": "16",
+          "starts": "Grid. The browser shows one",
+          "checks": [
+            {
+              "node": "internal/sheet/web/testdata/grid.test.mjs",
+              "tests": [
+                "only the rows and columns in view are drawn, plus the overscan",
+                "text runs over blank cells to its right and stops at a filled one; numbers never run on"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestBrowser/load"
+              ],
+              "job": "sheet-browser"
+            }
+          ],
+          "missing": "No check measures that a tab at its limits scrolls as a small one does."
+        },
+        {
+          "id": "selection-totals-status",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Viewing",
+          "rule": "19",
+          "starts": "Status. Selecting two or more",
+          "checks": [
+            {
+              "node": "internal/sheet/web/testdata/public.test.mjs",
+              "tests": [
+                "a Public sheet that is withdrawn leaves the screen"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/sheet/web/testdata/app.test.mjs",
+              "tests": [
+                "the first screen shows the first tab, Saved, and the tab list"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "The sum, average and count label is asserted only on a Public route and nothing checks it for a single number or non-number cells."
+        },
+        {
+          "id": "theme-and-phone",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Viewing",
+          "rule": "20",
+          "starts": "Themes and sizes. The sheet",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestBrowser/phone"
+              ],
+              "job": "sheet-browser"
+            }
+          ],
+          "missing": "No check asserts that the sheet follows the light or dark theme; the only theme screenshots subtest skips."
+        },
+        {
+          "id": "open-time-budget",
+          "page": "docs/spec/sheet-as-built.md",
+          "criterion": "Open",
+          "starts": "Warm cache: the reference sheet's",
+          "missing": "No check measures the time until the reference sheet's large tab is interactive; the 1.5 s warm and 3 s cold targets have no measurement script."
+        },
+        {
+          "id": "scroll-frame-budget",
+          "page": "docs/spec/sheet-as-built.md",
+          "criterion": "Scrolling",
+          "starts": "On the large tab, scrolling",
+          "missing": "No check measures scroll frame time on the large tab."
+        }
+      ],
+      "speed": [
+        {
+          "id": "open-cold",
+          "action": "Open: large tab of the reference sheet interactive",
+          "statistic": "median",
+          "target_ms": 3000.0,
+          "source": "docs/spec/sheet-as-built.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "open-warm",
+          "action": "Open: large tab of the reference sheet interactive",
+          "statistic": "median",
+          "target_ms": 1500.0,
+          "source": "docs/spec/sheet-as-built.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "scroll",
+          "action": "Scrolling: p95 frame time on the large tab",
+          "statistic": "p95",
+          "target_ms": 16.7,
+          "source": "docs/spec/sheet-as-built.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.websocket",
+          "kind": "shares-protocol",
+          "file": "internal/sheet/live.go"
+        },
+        {
+          "to": "sheet.formats",
+          "kind": "shares-ui",
+          "file": "internal/sheet/web/app.js"
+        },
+        {
+          "to": "sheet.accessibility",
+          "kind": "shares-ui",
+          "file": "internal/sheet/web/grid.js"
+        }
+      ]
+    },
+    {
+      "id": "sheet.cell-editing",
+      "name": "Cell editing",
+      "what": "A person types numbers, dates, text, booleans or formulas into a cell or the formula bar; the host reads each entry once and refuses one it cannot take.",
+      "paths": [
+        "internal/sheet/ops.go",
+        "internal/sheet/ops_people.go",
+        "internal/sheet/wire.go",
+        "internal/sheet/protocol.go",
+        "internal/sheet/writer.go",
+        "internal/sheet/web/editor.js",
+        "internal/sheet/web/app.js",
+        "internal/sheet/web/notices.js",
+        "internal/sheet/web/protocol.js",
+        "internal/sheet/web/keys.js",
+        "internal/sheet/formula/typed.go",
+        "internal/sheet/formula/number.go",
+        "internal/sheet/formula/datetime.go"
+      ],
+      "requirements": [
+        {
+          "id": "cell-content-kinds",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Content",
+          "rule": "4",
+          "starts": "Cell content. A cell is",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestTypedEntry",
+                "TestLimitTextAndFormula"
+              ]
+            },
+            {
+              "go": "./internal/sheet/formula",
+              "tests": [
+                "TestParseTyped"
+              ]
+            }
+          ],
+          "missing": "No check asserts the 1900-01-01-is-day-2 count against dates on both sides of 1900-03-01."
+        },
+        {
+          "id": "typed-entry",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Content",
+          "rule": "5",
+          "starts": "Typed entry. What a person",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestTypedEntry",
+                "TestLongTypedNumbersStayText"
+              ]
+            },
+            {
+              "go": "./internal/sheet/formula",
+              "tests": [
+                "TestParseTyped",
+                "TestEditText",
+                "TestEditTextOfLongNumbers",
+                "TestLongTypedNumbersStayText"
+              ]
+            }
+          ],
+          "missing": "No check types a date without a year, such as JAN1, Mar 15 or 3/15, and reads it back as text."
+        },
+        {
+          "id": "formula-bar",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Viewing",
+          "rule": "18",
+          "starts": "Formula bar. A bar above",
+          "checks": [
+            {
+              "node": "internal/sheet/web/testdata/a11y.test.mjs",
+              "tests": [
+                "the formula bar is a labeled field that reads the content of the active cell"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/sheet/web/testdata/editor.test.mjs",
+              "tests": [
+                "the formula bar edits the active cell: Enter there starts, and Enter again commits"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check asserts the address shown beside the formula bar for every move of the selection."
+        },
+        {
+          "id": "edit-actions-in-grid",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Editing in the browser",
+          "rule": "21",
+          "starts": "Editing. A person with write",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestBrowser/typing",
+                "TestBrowser/navigation",
+                "TestBrowser/drag_scroll",
+                "TestBrowser/rows",
+                "TestBrowser/sort_and_undo",
+                "TestBrowser/format",
+                "TestBrowser/tabs",
+                "TestBrowser/copy_and_paste"
+              ],
+              "job": "sheet-browser"
+            },
+            {
+              "node": "internal/sheet/web/testdata/editor.test.mjs",
+              "tests": [
+                "typing replaces the content, Enter commits and moves down",
+                "Tab commits and moves right, Shift reverses both, Escape cancels",
+                "Enter, F2 and a double click edit in place with the content as it would be typed",
+                "keys of a composition never commit, cancel or move",
+                "Alt or Option+Enter adds a line break instead of committing",
+                "typing a function name offers the matching functions with their arguments"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/sheet/web/testdata/grid.test.mjs",
+              "tests": [
+                "keyboard movement: arrows, Tab, Home, End, Page keys and Shift to extend (rule 21)",
+                "pointer selection: click, Shift-click, drag, headers and the corner"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/sheet/web/testdata/app.test.mjs",
+              "tests": [
+                "Delete clears content optimistically and Ctrl+B asks for bold on the selection",
+                "CSV download goes through the route of the open tab"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check covers Ctrl or Cmd arrow jumps to the edge of the data, column resize by drag or double-click fit, freeze from the grid, tab reorder by dragging, or that every action has a keyboard path."
+        },
+        {
+          "id": "typing-latency-budget",
+          "page": "docs/spec/sheet-as-built.md",
+          "criterion": "Typing",
+          "starts": "p95 of 16.7 ms or",
+          "missing": "No check measures the time from a key press to the character in the cell editor."
+        },
+        {
+          "id": "fixed-value-cases",
+          "page": "docs/spec/sheet-as-built.md",
+          "criterion": "Value and editing cases",
+          "starts": "A fixed list of cases,",
+          "checks": [
+            {
+              "go": "./internal/sheet/formula",
+              "tests": [
+                "TestFillSeries",
+                "TestCompareSort",
+                "TestParseTyped",
+                "TestDateLimitIsNumError"
+              ]
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestLongTypedNumbersStayText",
+                "TestSortTextOrder",
+                "TestLimitTabNames"
+              ]
+            },
+            {
+              "node": "internal/sheet/web/testdata/find.test.mjs",
+              "tests": [
+                "T-03: Find starts at its anchor, steps from the active cell and keeps the anchor the person set"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check refuses every forbidden character and an edge apostrophe in a tab name, or shows a number past the last date in General under a date format."
+        }
+      ],
+      "speed": [
+        {
+          "id": "typing",
+          "action": "Typing: p95 from key press to character on screen",
+          "statistic": "p95",
+          "target_ms": 16.7,
+          "source": "docs/spec/sheet-as-built.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "sheet.formulas",
+          "kind": "calls",
+          "file": "internal/sheet/ops_people.go"
+        },
+        {
+          "to": "sheet.structure",
+          "kind": "calls",
+          "file": "internal/sheet/ops_people.go"
+        },
+        {
+          "to": "sheet.limits",
+          "kind": "calls",
+          "file": "internal/sheet/writer.go"
+        }
+      ]
+    },
+    {
+      "id": "sheet.formats",
+      "name": "Formats, widths and frozen panes",
+      "what": "People and agents set number formats, marks, colors, alignment and wrap, column widths and frozen rows and columns.",
+      "paths": [
+        "internal/sheet/style.go",
+        "internal/sheet/files.go",
+        "internal/sheet/ops.go",
+        "internal/sheet/ops_people.go",
+        "internal/sheet/ops_agent.go",
+        "internal/sheet/tab_room.go",
+        "internal/sheet/web/toolbar.js",
+        "internal/sheet/web/menu.js",
+        "internal/sheet/web/grid.js",
+        "internal/sheet/web/app.css",
+        "internal/sheet/formula/format.go"
+      ],
+      "requirements": [
+        {
+          "id": "cell-format-set",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Content",
+          "rule": "6",
+          "starts": "Cell format. A cell, blank",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestPeopleOperations"
+              ]
+            },
+            {
+              "go": "./internal/sheet/formula",
+              "tests": [
+                "TestShow",
+                "TestNumberFormatJSON",
+                "TestColors",
+                "TestGeneralText"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSheetGuideNumberFormats"
+              ]
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestBrowser/format"
+              ],
+              "job": "sheet-browser"
+            },
+            {
+              "node": "internal/sheet/web/testdata/grid.test.mjs",
+              "tests": [
+                "text runs over blank cells to its right and stops at a filled one; numbers never run on"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check draws the palette colors in both the light and the dark theme or asserts horizontal alignment and wrap for every kind of value."
+        },
+        {
+          "id": "column-width-range",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Content",
+          "rule": "7",
+          "starts": "Column width. Each column has",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestPeopleOperations"
+              ]
+            },
+            {
+              "node": "internal/sheet/web/testdata/grid.test.mjs",
+              "tests": [
+                "a row with wrapped text or line breaks is measured when drawn, and offsets follow"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check asserts the default width of 104 pixels or that a width above 1,000 is refused."
+        }
+      ],
+      "speed": [
+        {
+          "id": "format-1000-cells",
+          "action": "format 1,000 cells",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "sheet.undo",
+          "kind": "calls",
+          "file": "internal/sheet/writer.go"
+        },
+        {
+          "to": "sheet.csv-export",
+          "kind": "calls",
+          "file": "internal/sheet/csv.go"
+        }
+      ]
+    },
+    {
+      "id": "sheet.formulas",
+      "name": "Formulas and functions",
+      "what": "A cell formula with operators, references to other tabs and 104 functions gives the value, error or date that the function reference states.",
+      "paths": [
+        "internal/sheet/formula/*.go"
+      ],
+      "requirements": [
+        {
+          "id": "formula-syntax",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Formulas",
+          "rule": "10",
+          "starts": "Syntax. A formula starts with",
+          "checks": [
+            {
+              "go": "./internal/sheet/formula",
+              "tests": [
+                "TestReferenceTable",
+                "TestParseLimits",
+                "TestInsertAroundRange",
+                "TestInsertDollarReferences",
+                "TestInsertOtherTab",
+                "TestInsertWholeColumnsAndRows",
+                "TestMoved"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "values-and-errors",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Formulas",
+          "rule": "11",
+          "starts": "Values and errors. A formula's",
+          "checks": [
+            {
+              "go": "./internal/sheet/formula",
+              "tests": [
+                "TestReferenceTable",
+                "TestUnreadable",
+                "TestTextOrderInFormulas",
+                "TestDateLimitIsNumError"
+              ]
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestCalculatedTextAndLimitedMode"
+              ]
+            }
+          ],
+          "missing": "No check names every error kind of the table with its cause or asserts that each cell on a reference cycle shows #CYCLE!."
+        },
+        {
+          "id": "function-reference-table",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Formulas",
+          "rule": "12",
+          "starts": "Functions. S1 has exactly these",
+          "checks": [
+            {
+              "go": "./internal/sheet/formula",
+              "tests": [
+                "TestReferenceTable",
+                "TestReferenceCoverage",
+                "TestFunctions",
+                "TestDateLimitIsNumError"
+              ]
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestFunctionsJSONMatchesRegistry"
+              ]
+            }
+          ],
+          "missing": "The expected results were not compared against Excel or Google Sheets by any check."
+        },
+        {
+          "id": "reference-table-everywhere",
+          "page": "docs/spec/sheet-as-built.md",
+          "criterion": "Formulas",
+          "starts": "Every row of the function",
+          "checks": [
+            {
+              "go": "./internal/sheet/formula",
+              "tests": [
+                "TestReferenceTable"
+              ]
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestReferenceTableRoundTrip",
+                "TestExportBytes"
+              ]
+            }
+          ],
+          "missing": "No check runs the reference table through the browser."
+        }
+      ],
+      "no_speed": "Correct values only; speed is covered by recalculation",
+      "scored_by": [
+        "sheet.recalculation"
+      ],
+      "links": [
+        {
+          "to": "platform.mcp",
+          "kind": "calls",
+          "file": "internal/mcpx/sheet_schema.go"
+        }
+      ]
+    },
+    {
+      "id": "sheet.recalculation",
+      "name": "Recalculation and calculation date",
+      "what": "After an edit every dependent value changes together with it, and TODAY moves with the host's date on open screens and in agent reads.",
+      "paths": [
+        "internal/sheet/recalc.go",
+        "internal/sheet/deps.go",
+        "internal/sheet/calcgate.go",
+        "internal/sheet/deltapart.go",
+        "internal/sheet/worksteps.go",
+        "internal/sheet/benchdata/*.go"
+      ],
+      "requirements": [
+        {
+          "id": "recalculated-before-reported",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Formulas",
+          "rule": "13",
+          "starts": "Recalculation. After any edit, every",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestRangeChain",
+                "TestTypicalFlow",
+                "TestCalculationDate",
+                "TestReadersDuringALongDateChange"
+              ]
+            }
+          ],
+          "missing": "No check asserts that an open screen gets the new date within a minute with no request arriving."
+        },
+        {
+          "id": "edit-to-screens-budget",
+          "page": "docs/spec/sheet-as-built.md",
+          "criterion": "Recalculation",
+          "starts": "Changing one input cell of",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestRangeChain",
+                "TestTypicalFlow"
+              ]
+            }
+          ],
+          "missing": "No check measures the 150 ms p95 on the editor's screen and a second screen; only the engine result is checked."
+        },
+        {
+          "id": "date-change-criterion",
+          "page": "docs/spec/sheet-as-built.md",
+          "criterion": "Calculation date",
+          "starts": "With the host's date moved",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestCalculationDate",
+                "TestReadersDuringALongDateChange"
+              ]
+            }
+          ],
+          "missing": "No check asserts that an open screen shows the new value within a minute, or runs the date change on the reference sheet."
+        }
+      ],
+      "speed": [
+        {
+          "id": "recalculate",
+          "action": "Recalculation: p95 after Enter on own and another screen",
+          "statistic": "p95",
+          "target_ms": 150.0,
+          "source": "docs/spec/sheet-as-built.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "sheet.formulas",
+          "kind": "calls",
+          "file": "internal/sheet/recalc.go"
+        },
+        {
+          "to": "sheet.limits",
+          "kind": "calls",
+          "file": "internal/sheet/recalc.go"
+        },
+        {
+          "to": "sheet.live-collaboration",
+          "kind": "shares-protocol",
+          "file": "internal/sheet/writer.go"
+        },
+        {
+          "to": "platform.metrics",
+          "kind": "calls",
+          "file": "internal/core/sheet_metrics.go"
+        }
+      ]
+    },
+    {
+      "id": "sheet.structure",
+      "name": "Rows, columns and sorting",
+      "what": "People and agents insert, delete and sort rows and columns, and formulas and open edits follow the moved cells.",
+      "paths": [
+        "internal/sheet/axis.go",
+        "internal/sheet/structlog.go",
+        "internal/sheet/deps.go",
+        "internal/sheet/ops.go",
+        "internal/sheet/web/menu.js",
+        "internal/sheet/web/editor.js",
+        "internal/sheet/formula/transform.go",
+        "internal/sheet/formula/refs.go",
+        "internal/sheet/formula/sort.go",
+        "internal/sheet/formula/textorder.go",
+        "internal/sheet/formula/pos.go"
+      ],
+      "requirements": [
+        {
+          "id": "references-follow-structure",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Formulas",
+          "rule": "14",
+          "starts": "References follow structure.",
+          "checks": [
+            {
+              "go": "./internal/sheet/formula",
+              "tests": [
+                "TestInsertAroundRange",
+                "TestDelete",
+                "TestRenameTab",
+                "TestMoved",
+                "TestInsertWholeColumnsAndRows"
+              ]
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestStructureReferences",
+                "TestStructureFormulaInFlight",
+                "TestStructureUndoDelete",
+                "TestLiveRebase"
+              ]
+            },
+            {
+              "node": "internal/sheet/web/testdata/editor.test.mjs",
+              "tests": [
+                "after \"=\" a click inserts a reference, a second click replaces it, and a drag gives a range"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestBrowser/formula_in_flight"
+              ],
+              "job": "sheet-browser"
+            }
+          ],
+          "missing": "No check covers the editor closing without writing and offering the typed text back when a rollback arrives while a person is typing."
+        },
+        {
+          "id": "sort-rows-order",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Editing in the browser",
+          "rule": "22",
+          "starts": "Sort. A sort reorders whole",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestSortKeepsFrozenRows",
+                "TestSortTextOrder",
+                "TestStructureSort"
+              ]
+            },
+            {
+              "go": "./internal/sheet/formula",
+              "tests": [
+                "TestCompareSort",
+                "TestCompareText",
+                "TestCompareTextIsATotalOrder",
+                "TestTextOrderInFormulas"
+              ]
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestBrowser/sort_and_undo"
+              ],
+              "job": "sheet-browser"
+            }
+          ],
+          "missing": "No check chooses Sort with one cell selected and sees every row under the frozen rows sorted."
+        },
+        {
+          "id": "structure-edit-order",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Concurrency rules",
+          "rule": "33",
+          "starts": "Order of structure edits. Inserts,",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestStructureSort",
+                "TestStructureEditsFollowIdentity",
+                "TestConcurrentEditorsWithStructure"
+              ]
+            }
+          ],
+          "missing": "No check covers an insert beside a row deleted meanwhile going where it was, or two sorts sharing rows."
+        },
+        {
+          "id": "restored-ignore-old-edits",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Concurrency rules",
+          "rule": "34",
+          "starts": "Restored rows, columns and tabs.",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestStructureRollback",
+                "TestStructureUndoDelete"
+              ]
+            }
+          ],
+          "missing": "No check sends an edit prepared before a tab recovery or an undo to the restored rows and asserts it is not applied."
+        },
+        {
+          "id": "insert-row-time",
+          "page": "docs/spec/sheet-as-built.md",
+          "criterion": "Structure",
+          "starts": "Inserting a row at the",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestStructureReferences"
+              ]
+            }
+          ],
+          "missing": "No check measures the time to insert a row at the top of the large tab."
+        },
+        {
+          "id": "fixed-structure-cases",
+          "page": "docs/spec/sheet-as-built.md",
+          "criterion": "Structure cases",
+          "starts": "A fixed list of cases,",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestStructureFormulaInFlight",
+                "TestStructureReferences",
+                "TestStructureUndoInsert",
+                "TestStructureUndoSort",
+                "TestStructureStaleAgent",
+                "TestRecoverEveryTab",
+                "TestStructureRollback",
+                "TestLiveRebase"
+              ]
+            }
+          ],
+          "missing": "No check covers a formula still being typed when a rollback arrives, or tab recovery of a self-naming formula under another name in every case of rule 52."
+        }
+      ],
+      "speed": [
+        {
+          "id": "insert-row-at-top",
+          "action": "Structure: insert a row at the top of the large tab, on the editor's screen",
+          "statistic": "p95",
+          "target_ms": 1000.0,
+          "source": "docs/spec/sheet-as-built.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "sheet.formulas",
+          "kind": "calls",
+          "file": "internal/sheet/ops.go"
+        },
+        {
+          "to": "sheet.undo",
+          "kind": "shares-store",
+          "file": "internal/sheet/undo.go"
+        },
+        {
+          "to": "sheet.live-collaboration",
+          "kind": "shares-protocol",
+          "file": "internal/sheet/live.go"
+        }
+      ]
+    },
+    {
+      "id": "sheet.clipboard-fill",
+      "name": "Copy, paste and fill",
+      "what": "A person cuts, copies and pastes ranges inside the sheet and with other programs, and drags the fill handle to continue a series.",
+      "paths": [
+        "internal/sheet/ops_people.go",
+        "internal/sheet/ops.go",
+        "internal/sheet/decode.go",
+        "internal/sheet/web/clipboard.js",
+        "internal/sheet/web/fill.js",
+        "internal/sheet/web/select.js",
+        "internal/sheet/formula/fill.go",
+        "internal/sheet/formula/refs.go"
+      ],
+      "requirements": [
+        {
+          "id": "copied-formulas-shift",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Formulas",
+          "rule": "15",
+          "starts": "Copying formulas. When a formula",
+          "checks": [
+            {
+              "go": "./internal/sheet/formula",
+              "tests": [
+                "TestMoved",
+                "TestCut"
+              ]
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestPeopleOperations",
+                "TestStructureCut",
+                "TestStructureSort"
+              ]
+            }
+          ],
+          "missing": "No check shows a formula outside a cut that reads the cut cells keeping its addresses, so that a SUM over them reads blanks."
+        },
+        {
+          "id": "system-clipboard-copy-paste",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Editing in the browser",
+          "rule": "21",
+          "starts": "Editing. A person with write",
+          "checks": [
+            {
+              "node": "internal/sheet/web/testdata/clipboard.test.mjs",
+              "tests": [
+                "copy writes the shown text of the selection to the system clipboard",
+                "a paste of what this tab copied sends copy, so formulas and formats travel",
+                "paste values only sends copy with mode values",
+                "cut moves once: the paste carries cut, and a second paste is plain text",
+                "a paste from another program sends the typed strings for the server to read",
+                "Ctrl+D and Ctrl+R fill the selection from its first row or column"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestBrowser/copy_and_paste"
+              ],
+              "job": "sheet-browser"
+            }
+          ],
+          "missing": "No check moves a range between the sheet and a real spreadsheet program."
+        },
+        {
+          "id": "fill-handle-series",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Editing in the browser",
+          "rule": "21a",
+          "starts": "Fill handle. A drag of",
+          "checks": [
+            {
+              "go": "./internal/sheet/formula",
+              "tests": [
+                "TestFillSeries"
+              ]
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestPeopleOperations",
+                "TestFillOpsModes",
+                "TestFillOpsRepeatFormats",
+                "TestFillOpsUndoAsOneAction",
+                "TestFillOpsF04",
+                "TestFillOpsF05"
+              ]
+            },
+            {
+              "node": "internal/sheet/web/testdata/clipboard.test.mjs",
+              "tests": [
+                "the fill handle names the source and the cells the drag adds"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/sheet/web/testdata/fill.test.mjs",
+              "tests": [
+                "F-03: a drag fills with mode auto, and its button sends the same fill as a copy with the sequence of its own screen",
+                "F6 reaches the button from the grid and the keys choose a series"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            }
+          ]
+        }
+      ],
+      "speed": [
+        {
+          "id": "fill-1000-rows",
+          "action": "fill 1,000 rows",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "paste-1000-cells",
+          "action": "paste 1,000 cells",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "sheet.formulas",
+          "kind": "calls",
+          "file": "internal/sheet/ops_people.go"
+        },
+        {
+          "to": "sheet.undo",
+          "kind": "calls",
+          "file": "internal/sheet/writer.go"
+        },
+        {
+          "to": "sheet.limits",
+          "kind": "calls",
+          "file": "internal/sheet/writer.go"
+        }
+      ]
+    },
+    {
+      "id": "sheet.undo",
+      "name": "Undo and redo",
+      "what": "Each person undoes and redoes their own last 100 actions without removing what others wrote since.",
+      "paths": [
+        "internal/sheet/undo*.go",
+        "internal/core/sheet_scratch.go",
+        "internal/sheet/web/app.js",
+        "internal/sheet/web/net.js"
+      ],
+      "requirements": [
+        {
+          "id": "undo-scratch-storage-bounds",
+          "page": "docs/configuration.md",
+          "under": "Where data lives",
+          "starts": "A running sheet keeps under cache/sheet-undo/owner-<id>/",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSheetUndoScratchIsHostStorage"
+              ]
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestUndoScratchCleanup",
+                "TestCollectedStampStoreAtItsBound"
+              ]
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestCollectedStampStoreStaysBounded"
+              ]
+            }
+          ],
+          "missing": "No test pins the 32 MiB bound of the stamps (or twice that while the store writes) or the 10 minutes after which an unused sheet drops its files."
+        },
+        {
+          "id": "full-disk-refusal-and-retry",
+          "page": "docs/configuration.md",
+          "under": "Where data lives",
+          "starts": "When the disk of the data",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestUndoScratchErrorsAreLogged",
+                "TestUndoScratchFailures",
+                "TestScratchRootIsAskedAgain"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSheetScratchRecoversAfterRepair",
+                "TestSheetScratchRemovedWhileRunning"
+              ]
+            },
+            {
+              "node": "internal/sheet/web/testdata/busy.test.mjs",
+              "tests": [
+                "an action the host cannot take now is sent again with its number and applies once",
+                "an undo whose saved step the host lost says so, and undo goes on to the steps before it"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No test pins the 10 seconds between two `sheet undo scratch storage failed` lines of a sheet."
+        },
+        {
+          "id": "late-scratch-directory-repair",
+          "page": "docs/configuration.md",
+          "under": "Where data lives",
+          "starts": "The same refusal follows when the",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSheetScratchRecoversAfterRepair",
+                "TestSheetScratchStartupRemovesLeftovers",
+                "TestSheetScratchMadeLateKeepsTheStartRules"
+              ]
+            }
+          ],
+          "missing": "No test asserts the `sheet scratch storage:` log line at the start and at each opening of a sheet."
+        },
+        {
+          "id": "lost-undo-step-logged",
+          "page": "docs/configuration.md",
+          "under": "Where data lives",
+          "starts": "The host logs sheet undo payload",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestUndoExpiryReleasesTheSameStateOnEveryPath",
+                "TestUndoScratchFailures"
+              ]
+            },
+            {
+              "node": "internal/sheet/web/testdata/busy.test.mjs",
+              "tests": [
+                "an undo whose saved step the host lost says so, and undo goes on to the steps before it"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No test checks that the lost-step line and the storage line share one limit of one line in 10 seconds for a sheet."
+        },
+        {
+          "id": "own-undo-and-redo",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Editing in the browser",
+          "rule": "23",
+          "starts": "Undo and redo. Each person",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestUndoRetention",
+                "TestUndoOtherWriterMark",
+                "TestStructureUndoInsert",
+                "TestStructureUndoSort",
+                "TestStructureUndoDelete",
+                "TestRollbackReleasesUndoAtOnce"
+              ]
+            },
+            {
+              "node": "internal/sheet/web/testdata/app.test.mjs",
+              "tests": [
+                "undo and redo are requests to the server, and the answer says what was skipped"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check asserts that Ctrl or Cmd+Z works from the keyboard or that a host restart clears undo history."
+        }
+      ],
+      "speed": [
+        {
+          "id": "undo",
+          "action": "undo one action",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "sheet.structure",
+          "kind": "shares-store",
+          "file": "internal/sheet/undo_follow.go"
+        },
+        {
+          "to": "sheet.formulas",
+          "kind": "calls",
+          "file": "internal/sheet/undo_follow.go"
+        }
+      ]
+    },
+    {
+      "id": "sheet.find",
+      "name": "Find",
+      "what": "A person searches the open tab for text or values and steps through the matches.",
+      "paths": [
+        "internal/sheet/web/find.js",
+        "internal/sheet/web/model.js"
+      ],
+      "requirements": [
+        {
+          "id": "find-matches",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Viewing",
+          "rule": "20a",
+          "starts": "Find. Ctrl or Cmd+F opens",
+          "checks": [
+            {
+              "node": "internal/sheet/web/testdata/find.test.mjs",
+              "tests": [
+                "matches are found in what cells show, capitals ignored, row by row",
+                "Ctrl or Cmd+F opens the field, counts the matches and moves the selection through them",
+                "T-03: Find starts at its anchor, steps from the active cell and keeps the anchor the person set",
+                "find works the same on a Public route"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestBrowser/find"
+              ],
+              "job": "sheet-browser"
+            }
+          ],
+          "missing": "No check searches for ? or ~ to show that they are plain characters."
+        }
+      ],
+      "speed": [
+        {
+          "id": "next-match",
+          "action": "next match on the large tab",
+          "statistic": "p95",
+          "target_ms": 1000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "sheet.grid-viewing",
+          "kind": "shares-ui",
+          "file": "internal/sheet/web/app.js"
+        },
+        {
+          "to": "sheet.accessibility",
+          "kind": "shares-ui",
+          "file": "internal/sheet/web/app.js"
+        }
+      ]
+    },
+    {
+      "id": "sheet.live-collaboration",
+      "name": "Live co-editing",
+      "what": "Several people and agents edit one sheet at once; every edit shows on every screen and lands in the cell it was made in, by fixed conflict rules.",
+      "paths": [
+        "internal/sheet/live.go",
+        "internal/sheet/deltapart.go",
+        "internal/sheet/wire.go",
+        "internal/sheet/protocol.go",
+        "internal/sheet/writer.go",
+        "internal/sheet/structlog.go",
+        "internal/sheet/web/net.js",
+        "internal/sheet/web/model.js",
+        "internal/sheet/web/protocol.js",
+        "internal/sheet/web/notices.js"
+      ],
+      "requirements": [
+        {
+          "id": "value-groups",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Concurrency rules",
+          "rule": "28",
+          "starts": "Value groups.",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestPeopleOperations"
+              ]
+            }
+          ],
+          "missing": "No check changes each of the eight groups from two writers to show which values travel together."
+        },
+        {
+          "id": "different-values-apply",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Concurrency rules",
+          "rule": "29",
+          "starts": "Different values all apply. Two",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestPeopleOperations",
+                "TestConcurrentEditorsWithStructure"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "last-write-stays",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Concurrency rules",
+          "rule": "30",
+          "starts": "In the same group, the",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestPeopleOperations",
+                "TestOverwriteNotice"
+              ]
+            },
+            {
+              "node": "internal/sheet/web/testdata/app.test.mjs",
+              "tests": [
+                "overwritten content brings a notice with the text this tab typed"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check recovers an overwritten value from a retained revision."
+        },
+        {
+          "id": "edits-follow-identity",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Concurrency rules",
+          "rule": "31",
+          "starts": "Edits follow identities. A person's",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestStructureEditsFollowIdentity",
+                "TestLiveRebase",
+                "TestConcurrentEditorsWithStructure"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "deletion-wins",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Concurrency rules",
+          "rule": "32",
+          "starts": "Deletion wins. An edit to",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestStructureEditsFollowIdentity",
+                "TestStructureCut",
+                "TestPeopleOperations"
+              ]
+            },
+            {
+              "node": "internal/sheet/web/testdata/editor.test.mjs",
+              "tests": [
+                "an edit in a row that someone deletes closes with the text offered back"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check covers a paste or fill that spans both deleted and remaining cells applying to the remaining ones."
+        },
+        {
+          "id": "remote-display-time",
+          "page": "docs/spec/sheet-as-built.md",
+          "criterion": "Remote display",
+          "starts": "p95 of 200 ms or",
+          "missing": "No check measures the 200 ms p95 from the server receiving an edit to another screen under load."
+        },
+        {
+          "id": "edits-under-load",
+          "page": "docs/spec/sheet-as-built.md",
+          "criterion": "Concurrent editing",
+          "starts": "Under that load, with one",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestConcurrentEditorsWithStructure"
+              ]
+            }
+          ],
+          "missing": "The check does not run the stated load on the reference sheet with browser screens."
+        }
+      ],
+      "speed": [
+        {
+          "id": "remote-display",
+          "action": "Remote display: p95 from the server receiving an edit to another screen, 5 people x 2 edits per second",
+          "statistic": "p95",
+          "target_ms": 200.0,
+          "source": "docs/spec/sheet-as-built.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.websocket",
+          "kind": "shares-protocol",
+          "file": "internal/sheet/live.go"
+        },
+        {
+          "to": "sheet.presence",
+          "kind": "shares-protocol",
+          "file": "internal/sheet/live.go"
+        },
+        {
+          "to": "sheet.structure",
+          "kind": "shares-store",
+          "file": "internal/sheet/writer.go"
+        },
+        {
+          "to": "sheet.save-reconnect",
+          "kind": "shares-protocol",
+          "file": "internal/sheet/live.go"
+        }
+      ]
+    },
+    {
+      "id": "sheet.presence",
+      "name": "Presence and agent activity",
+      "what": "Private editors see who has the sheet open, where they are and when an agent wrote.",
+      "paths": [
+        "internal/sheet/presence.go",
+        "internal/sheet/live.go",
+        "internal/sheet/web/presence.js",
+        "internal/sheet/web/notices.js"
+      ],
+      "requirements": [
+        {
+          "id": "who-is-where",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Collaboration",
+          "rule": "25",
+          "starts": "Presence. Private editors see who",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestLivePresenceAndIdentity"
+              ]
+            },
+            {
+              "node": "internal/sheet/web/testdata/presence.test.mjs",
+              "tests": [
+                "this tab tells the others its tab, active cell, range and whether it is editing",
+                "other people show as outlines with their name, and a cell being edited is marked",
+                "the people button names everyone and marks unverified names",
+                "presence follows a person through inserts, and leaves with a dropped connection list"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestBrowser/second_page"
+              ],
+              "job": "sheet-browser"
+            }
+          ]
+        },
+        {
+          "id": "verified-identity",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Collaboration",
+          "rule": "26",
+          "starts": "Identity. On Tailscale routes the",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestLivePresenceAndIdentity",
+                "TestIdentityHeadersByAccessClass",
+                "TestLiveSnapshotAndDeltas"
+              ]
+            },
+            {
+              "node": "internal/sheet/web/testdata/app.test.mjs",
+              "tests": [
+                "a route without a verified identity asks for a name before editing"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check exercises a NetBird route as such or sends a client-made verified flag to see it ignored."
+        },
+        {
+          "id": "agent-write-notice",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Collaboration",
+          "rule": "27",
+          "starts": "Agent activity. An agent's write",
+          "checks": [
+            {
+              "node": "internal/sheet/web/testdata/app.test.mjs",
+              "tests": [
+                "an agent write shows a notice and highlights the cells it changed for a while",
+                "an agent call that wrote in several tabs flashes its cells in the open tab"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestBrowser/agent_write"
+              ],
+              "job": "sheet-browser"
+            }
+          ],
+          "missing": "No check asserts that agent reads never return presence."
+        }
+      ],
+      "speed": [
+        {
+          "id": "remote-selection",
+          "action": "selection of another person",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.network-private",
+          "kind": "shares-protocol",
+          "file": "internal/sheet/live.go"
+        },
+        {
+          "to": "platform.websocket",
+          "kind": "shares-protocol",
+          "file": "internal/sheet/live.go"
+        },
+        {
+          "to": "sheet.agent-tools",
+          "kind": "shares-protocol",
+          "file": "internal/sheet/web/app.js"
+        }
+      ]
+    },
+    {
+      "id": "sheet.save-reconnect",
+      "name": "Saving, reconnection and durability",
+      "what": "The sheet shows Saved only for stored edits, resends unconfirmed edits once after a lost connection, and keeps them across a host crash.",
+      "paths": [
+        "internal/sheet/receipts.go",
+        "internal/sheet/writer.go",
+        "internal/sheet/live.go",
+        "internal/sheet/db.go",
+        "internal/sheet/dbclose.go",
+        "internal/sheet/instance.go",
+        "internal/sheet/web/net.js",
+        "internal/sheet/web/status.js",
+        "internal/sheet/web/model.js"
+      ],
+      "requirements": [
+        {
+          "id": "refused-edit-offered-back",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Editing in the browser",
+          "rule": "24",
+          "starts": "Refusals. When the host refuses",
+          "checks": [
+            {
+              "node": "internal/sheet/web/testdata/app.test.mjs",
+              "tests": [
+                "a refused edit returns the grid to the server state and offers the text back"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestBrowser/refusal"
+              ],
+              "job": "sheet-browser"
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestPeopleOperations"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "reported-results",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Concurrency rules",
+          "rule": "37",
+          "starts": "Reported results. For a person's",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestPeopleOperations",
+                "TestActionOutcomes",
+                "TestQuotaReserve"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSheetToolRefusals"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "saved-means-durable",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Disconnection and reconnection",
+          "rule": "38",
+          "starts": "The sheet shows Saved only",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestCrashAtWritePathSteps",
+                "TestFailedCommit",
+                "TestRestartKeepsEverything"
+              ]
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestBrowser/typing",
+                "TestBrowser/reconnect"
+              ],
+              "job": "sheet-browser"
+            }
+          ]
+        },
+        {
+          "id": "unconfirmed-resent-once",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Disconnection and reconnection",
+          "rule": "39",
+          "starts": "A person's own unconfirmed edits",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestLiveReconnect",
+                "TestReplayIsAnsweredFromItsReceipt"
+              ]
+            },
+            {
+              "node": "internal/sheet/web/testdata/app.test.mjs",
+              "tests": [
+                "offline keeps unconfirmed edits on screen, resends them once and warns before unload"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestBrowser/reconnect"
+              ],
+              "job": "sheet-browser"
+            }
+          ]
+        },
+        {
+          "id": "catch-up-after-reconnect",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Disconnection and reconnection",
+          "rule": "40",
+          "starts": "On reconnection the browser receives",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestLiveReconnect"
+              ]
+            },
+            {
+              "node": "internal/sheet/web/testdata/app.test.mjs",
+              "tests": [
+                "offline keeps unconfirmed edits on screen, resends them once and warns before unload"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check covers an edit the server can no longer accept after a long disconnection stopping editing with its text offered back in the browser."
+        },
+        {
+          "id": "saved-survives-kill",
+          "page": "docs/spec/sheet-as-built.md",
+          "criterion": "Durability",
+          "starts": "An edit shown as Saved",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestCrashAtWritePathSteps",
+                "TestCrashAroundAgentCall",
+                "TestRestartKeepsEverything"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "edits-apply-once",
+          "page": "docs/spec/sheet-as-built.md",
+          "criterion": "Reconnection",
+          "starts": "After disconnecting and reconnecting, each",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestLiveReconnect",
+                "TestReplayIsAnsweredFromItsReceipt"
+              ]
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestBrowser/reconnect"
+              ],
+              "job": "sheet-browser"
+            }
+          ]
+        }
+      ],
+      "speed": [
+        {
+          "id": "resend-20",
+          "action": "20 waiting edits",
+          "statistic": "median",
+          "target_ms": 1000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.websocket",
+          "kind": "shares-protocol",
+          "file": "internal/sheet/live.go"
+        },
+        {
+          "to": "platform.store",
+          "kind": "shares-store",
+          "file": "internal/core/sheet_import.go"
+        },
+        {
+          "to": "sheet.live-collaboration",
+          "kind": "shares-protocol",
+          "file": "internal/sheet/live.go"
+        }
+      ]
+    },
+    {
+      "id": "sheet.limits",
+      "name": "Limits and host isolation",
+      "what": "Writes over a limit are refused whole with its name, a sheet whose formulas produce too much text is calculated in limited mode, and one heavy sheet does not stop others.",
+      "paths": [
+        "internal/sheet/limits.go",
+        "internal/sheet/calcgate.go",
+        "internal/sheet/quota.go",
+        "internal/sheet/decode.go",
+        "internal/sheet/recalc.go",
+        "internal/sheet/capture.go",
+        "internal/sheet/formula/size.go",
+        "internal/sheet/formula/call.go"
+      ],
+      "requirements": [
+        {
+          "id": "shared-read-memory-allowance",
+          "page": "docs/configuration.md",
+          "under": "Where data lives",
+          "starts": "Reads of sheets share one fixed",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestCaptureBudgetAdmission",
+                "TestSnapshotWaitsForCaptureBudget",
+                "TestSnapshotChargeFollowsOwners",
+                "TestLargestCaptureFitsTheBudget"
+              ]
+            }
+          ],
+          "missing": "No test pins the allowance at 1 GiB, the 60 seconds and the four copies of paged reads, or checks that a History tab and a get_revision read are counted."
+        },
+        {
+          "id": "spent-allowance-refusals",
+          "page": "docs/configuration.md",
+          "under": "Where data lives",
+          "starts": "When the allowance is used up,",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestCaptureBudgetAdmission",
+                "TestSnapshotWaitsForCaptureBudget",
+                "TestPublicShareRefusesWhileHeld",
+                "TestPublicCaptureTooLarge",
+                "TestPublicCSVPaceDeadlines",
+                "TestLargestCaptureFitsTheBudget"
+              ]
+            },
+            {
+              "node": "internal/sheet/web/testdata/public.test.mjs",
+              "tests": [
+                "a Public page says that the host may be busy while a tab waits and when a download fails"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No test pins the limit of one Public tab at 201326592 bytes (192 MiB); the tests lower the share first."
+        },
+        {
+          "id": "allowance-excludes-sheets",
+          "page": "docs/configuration.md",
+          "under": "Where data lives",
+          "starts": "The allowance does not cover the",
+          "missing": "No test loads and edits sheets and checks that their content, calculation and undo memory take nothing from the read allowance."
+        },
+        {
+          "id": "limits-refuse-whole",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Content",
+          "rule": "9",
+          "starts": "Limits. The host enforces these",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestLimitTabs",
+                "TestLimitRowsAndColumns",
+                "TestLimitCells",
+                "TestLimitFormulas",
+                "TestLimitTextAndFormula",
+                "TestLimitReads",
+                "TestLimitSheetText",
+                "TestCalculatedTextAndLimitedMode",
+                "TestLimitedModeFromDate",
+                "TestLimitCall",
+                "TestLimitReadPage",
+                "TestLimitRecalculationTime"
+              ]
+            }
+          ],
+          "missing": "No check covers the bound on how much one edit may change before the host can no longer take it back, or a sheet at all limits at once answering other flats without delay."
+        },
+        {
+          "id": "disk-quota-refuses",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Lifecycle and access",
+          "rule": "57",
+          "starts": "Disk quota. A sheet follows",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestQuotaReserve",
+                "TestRollbackAtFullQuota"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSheetImportRetryCountsStoredBlobs"
+              ]
+            },
+            {
+              "node": "internal/sheet/web/testdata/app.test.mjs",
+              "tests": [
+                "a refused edit returns the grid to the server state and offers the text back"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check shows that a refused agent write leaves the sheet unchanged, or that edits apply again after the quota is raised or space is freed."
+        },
+        {
+          "id": "each-limit-outcome",
+          "page": "docs/spec/sheet-as-built.md",
+          "criterion": "Limits",
+          "starts": "Each limit of rule 9",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestLimitTabs",
+                "TestLimitRowsAndColumns",
+                "TestLimitCells",
+                "TestLimitFormulas",
+                "TestLimitTextAndFormula",
+                "TestLimitReads",
+                "TestLimitSheetText",
+                "TestCalculatedTextAndLimitedMode",
+                "TestLimitedModeFromDate",
+                "TestLimitCall",
+                "TestLimitReadPage",
+                "TestLimitRecalculationTime"
+              ]
+            }
+          ],
+          "missing": "No check asserts that other flats' requests are answered within 1 second during the longest recalculation or largest CSV download."
+        }
+      ],
+      "no_speed": "a refusal; its time is part of the edit it refuses",
+      "scored_by": [
+        "sheet.recalculation"
+      ],
+      "links": [
+        {
+          "to": "sheet.recalculation",
+          "kind": "calls",
+          "file": "internal/sheet/calcgate.go"
+        },
+        {
+          "to": "sheet.formulas",
+          "kind": "calls",
+          "file": "internal/sheet/limits.go"
+        },
+        {
+          "to": "sheet.host-lifecycle",
+          "kind": "calls",
+          "file": "internal/sheet/writer.go"
+        }
+      ]
+    },
+    {
+      "id": "sheet.agent-tools",
+      "name": "Agent and command line access",
+      "what": "An agent or a script reads ranges as JSON or CSV and writes many operations at once through MCP, the API or the flats command, with guards against stale state.",
+      "paths": [
+        "internal/sheet/read.go",
+        "internal/sheet/ops_agent.go",
+        "internal/sheet/decode.go",
+        "internal/sheet/receipts.go",
+        "internal/core/sheet_calls.go",
+        "internal/api/sheet.go",
+        "internal/mcpx/sheet.go",
+        "internal/mcpx/sheet_schema.go",
+        "internal/cli/sheet.go"
+      ],
+      "requirements": [
+        {
+          "id": "agent-call-atomic-guarded",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Concurrency rules",
+          "rule": "36",
+          "starts": "Agent writes.",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestStructureStaleAgent",
+                "TestAgentCallTabView",
+                "TestFormulaInFlightNamesTab",
+                "TestGuards",
+                "TestAgentRevisions",
+                "TestQuotaReserve"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSheetToolRefusals"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSheetRevisionsRollbackAndPin",
+                "TestSheetImportRetryCountsStoredBlobs"
+              ]
+            }
+          ],
+          "missing": "No check shows that an agent call refused for the disk quota leaves the sheet unchanged, or that a call which only renames, moves or deletes a tab or changes its settings is refused on a stale state."
+        },
+        {
+          "id": "create-sheet",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Agents",
+          "rule": "41",
+          "starts": "Create. create_flat {type: \"sheet\"} creates",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSheetToolsRoundTrip"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSheetCreateWriteAndRead",
+                "TestSheetCreatingWriteReturnsItsAddress"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "read-pages-and-values",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Agents",
+          "rule": "42",
+          "starts": "Read. get_sheet reads the sheet",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSheetToolsRoundTrip",
+                "TestSheetToolRefusals"
+              ]
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestReadWriteBack",
+                "TestLimitReadPage",
+                "TestCalculationDate"
+              ]
+            }
+          ],
+          "missing": "No check asserts the tab list's ids, row and column counts, filled range and frozen counts together, that trailing blank rows and columns are left out, or that grouped formats and column widths come back with their content."
+        },
+        {
+          "id": "write-operations",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Agents",
+          "rule": "43",
+          "starts": "Write. update_sheet sends a list",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSheetEveryOperationPassesTheSchema",
+                "TestSheetGuideWriteExample",
+                "TestSheetGuideCellValues",
+                "TestSheetCallBytesLimitMCP",
+                "TestSheetToolsRoundTrip"
+              ]
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestLimitCall",
+                "TestTypedEntry"
+              ]
+            }
+          ],
+          "missing": "No check asserts that only the first 100 formula errors are returned by address."
+        },
+        {
+          "id": "guide-topic-sheet",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Agents",
+          "rule": "46",
+          "starts": "Guidance. The guide gets topic.sheet",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSheetGuideNumberFormats",
+                "TestSheetGuideWriteExample",
+                "TestSheetGuideCellValues",
+                "TestSheetGuideExplainsWildcardLimit"
+              ]
+            }
+          ],
+          "missing": "No check asserts that the guide index routes to topic.sheet or that the topic covers when to choose a sheet and how to build a table."
+        },
+        {
+          "id": "agent-builds-budget",
+          "page": "docs/spec/sheet-as-built.md",
+          "criterion": "Agent",
+          "starts": "From topic.sheet and the tools",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestTypicalFlow",
+                "TestStructureStaleAgent"
+              ]
+            }
+          ],
+          "missing": "No check has an agent build the offsite budget from topic.sheet and the tools alone."
+        }
+      ],
+      "speed": [
+        {
+          "id": "read-100-rows",
+          "action": "read 100 rows",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "write-20-cells",
+          "action": "write 20 cells",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.mcp",
+          "kind": "shares-protocol",
+          "file": "internal/mcpx/tools.go"
+        },
+        {
+          "to": "platform.cli",
+          "kind": "calls",
+          "file": "internal/cli/cli.go"
+        },
+        {
+          "to": "platform.lifecycle",
+          "kind": "calls",
+          "file": "internal/mcpx/tools.go"
+        },
+        {
+          "to": "sheet.history",
+          "kind": "calls",
+          "file": "internal/mcpx/sheet.go"
+        },
+        {
+          "to": "sheet.structure",
+          "kind": "shares-store",
+          "file": "internal/sheet/ops_agent.go"
+        }
+      ]
+    },
+    {
+      "id": "sheet.history",
+      "name": "Revision history, rollback and tab recovery",
+      "what": "People and agents view earlier revisions of the whole sheet, pin them, roll back, or bring one tab back into the current sheet.",
+      "paths": [
+        "internal/sheet/history.go",
+        "internal/sheet/revisions.go",
+        "internal/sheet/files.go",
+        "internal/sheet/outbox.go",
+        "internal/core/sheet_backend.go",
+        "internal/core/sheet_import.go",
+        "internal/store/sheet.go",
+        "internal/sheet/web/history.js"
+      ],
+      "requirements": [
+        {
+          "id": "rollback-and-late-edits",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Concurrency rules",
+          "rule": "35",
+          "starts": "Whole-sheet rollback follows the rollback",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestStructureRollback",
+                "TestRollbackReleasesUndoAtOnce",
+                "TestLiveRebase",
+                "TestLiveReconnect"
+              ]
+            }
+          ],
+          "missing": "No check covers typed text in an open editor being offered back when the rollback arrives."
+        },
+        {
+          "id": "agent-revision-tools",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Agents",
+          "rule": "44",
+          "starts": "Revisions. Agents use the existing",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSheetToolsRoundTrip"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSheetRevisionsRollbackAndPin"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "one-revision-per-group",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Revisions",
+          "rule": "47",
+          "starts": "Revision unit. One agent write",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestEditGroupsClosePerPerson",
+                "TestAgentRevisions",
+                "TestCrashAroundGroupBoundary"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSheetRevisionsRollbackAndPin"
+              ]
+            }
+          ],
+          "missing": "No check has an agent write or a rollback close two people's open groups as one revision that credits both."
+        },
+        {
+          "id": "whole-sheet-revision",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Revisions",
+          "rule": "48",
+          "starts": "Whole sheet. A revision holds",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSheetRevisionsRollbackAndPin"
+              ]
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestRecoverEveryTab",
+                "TestCalculationDate"
+              ]
+            }
+          ],
+          "missing": "No check asserts that unchanged parts of two revisions share storage."
+        },
+        {
+          "id": "revision-and-pin-quotas",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Revisions",
+          "rule": "49",
+          "starts": "Quotas and pins follow the",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSheetRevisionsRollbackAndPin"
+              ]
+            }
+          ],
+          "missing": "No sheet check asserts the defaults of 100 revisions and 20 pins, a changed limit or 0 meaning unlimited."
+        },
+        {
+          "id": "rollback-makes-new-revision",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Revisions",
+          "rule": "50",
+          "starts": "Rollback. Rolling back to revision",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSheetRevisionsRollbackAndPin"
+              ]
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestStructureRollback",
+                "TestRollbackAtFullQuota",
+                "TestCalculationDateAcrossRollback"
+              ]
+            }
+          ],
+          "missing": "No check compares every format, width and setting of the sheet after rollback with revision R."
+        },
+        {
+          "id": "history-panel",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Revisions",
+          "rule": "51",
+          "starts": "History panel. People with write",
+          "checks": [
+            {
+              "node": "internal/sheet/web/testdata/history.test.mjs",
+              "tests": [
+                "History lists revisions with kind, authors, time, message and changed tabs",
+                "an earlier revision opens read-only in the same grid, with its calculated values",
+                "pin and unpin a revision from the panel",
+                "rollback asks inline in the panel, and Escape or Cancel leaves the sheet as it is"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestHistoryRoutes",
+                "TestHistoryCellText"
+              ]
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestBrowser/history"
+              ],
+              "job": "sheet-browser"
+            }
+          ]
+        },
+        {
+          "id": "restore-one-tab",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Revisions",
+          "rule": "52",
+          "starts": "Tab recovery. With an earlier",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestRecoverEveryTab"
+              ]
+            },
+            {
+              "node": "internal/sheet/web/testdata/history.test.mjs",
+              "tests": [
+                "a tab of a revision is restored into the current sheet, with the name it will get"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestBrowser/history"
+              ],
+              "job": "sheet-browser"
+            }
+          ],
+          "missing": "No check covers references from the recovered tab into other tabs showing #REF! or other tabs' formulas reading the recovered name again."
+        },
+        {
+          "id": "tabs-restorable-full-quota",
+          "page": "docs/spec/sheet-as-built.md",
+          "criterion": "Recovery",
+          "starts": "Every tab of a retained",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestRecoverEveryTab",
+                "TestRollbackAtFullQuota"
+              ]
+            }
+          ]
+        }
+      ],
+      "speed": [
+        {
+          "id": "open-revision",
+          "action": "open an earlier revision",
+          "statistic": "p95",
+          "target_ms": 1000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "rollback",
+          "action": "roll back",
+          "statistic": "p95",
+          "target_ms": 1000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.revisions",
+          "kind": "shares-store",
+          "file": "internal/core/sheet_backend.go"
+        },
+        {
+          "to": "platform.revisions",
+          "kind": "calls",
+          "file": "internal/core/design.go"
+        },
+        {
+          "to": "platform.store",
+          "kind": "shares-store",
+          "file": "internal/store/sheet.go"
+        },
+        {
+          "to": "sheet.formulas",
+          "kind": "calls",
+          "file": "internal/sheet/history.go"
+        }
+      ]
+    },
+    {
+      "id": "sheet.public-view",
+      "name": "Public read-only view",
+      "what": "Anyone with the Public address of an approved sheet reads its current tabs live, and nothing else.",
+      "paths": [
+        "internal/sheet/capture.go",
+        "internal/sheet/http.go",
+        "internal/sheet/live.go",
+        "internal/sheet/snapshot.go",
+        "internal/core/sheet_public.go",
+        "internal/sheet/web/app.js",
+        "internal/sheet/web/net.js"
+      ],
+      "requirements": [
+        {
+          "id": "public-read-memory-share",
+          "page": "docs/configuration.md",
+          "under": "Where data lives",
+          "starts": "Public routes have a share of",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestPublicShareRefusesWhileHeld",
+                "TestPublicKeptFramesCountInTheShare",
+                "TestPublicCSVPaceDeadlines",
+                "TestStalledPublicDownloadEnds",
+                "TestPrivateDownloadKeepsNoPace"
+              ]
+            }
+          ],
+          "missing": "No test pins the Public share at 256 MiB or the 10 seconds a viewer has for each snapshot frame of at most 512 KiB."
+        },
+        {
+          "id": "public-read-only-boundary",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Lifecycle and access",
+          "rule": "56",
+          "starts": "Public boundary. A Public route",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestPublicBoundary",
+                "TestPublicAdmission",
+                "TestPublicShareRefusesWhileHeld",
+                "TestPublicCaptureTooLarge",
+                "TestStalledPublicDownloadEnds",
+                "TestPublicCSVPaceDeadlines"
+              ]
+            },
+            {
+              "node": "internal/sheet/web/testdata/public.test.mjs",
+              "tests": [
+                "a Public route shows the sheet read-only, without status, people or History",
+                "every way to edit is refused in the page before anything is sent",
+                "a Public viewer scrolls, selects, switches tabs, copies and downloads",
+                "a Public sheet that is withdrawn leaves the screen"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestBrowser/public",
+                "TestBrowser/withdrawn"
+              ],
+              "job": "sheet-browser"
+            }
+          ],
+          "missing": "No check asserts the 256 MiB share and 192 MiB per-tab figures themselves or the about 95 minute and 8.5 hour holding bounds."
+        },
+        {
+          "id": "no-outside-requests",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Lifecycle and access",
+          "rule": "59",
+          "starts": "No outside requests. The sheet",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestBrowser/load"
+              ],
+              "job": "sheet-browser"
+            },
+            {
+              "node": "internal/sheet/web/testdata/app.test.mjs",
+              "tests": [
+                "cell text only ever becomes text, whatever it holds"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check records the sheet page's requests to show that none goes to an outside host."
+        },
+        {
+          "id": "public-refuses-writes",
+          "page": "docs/spec/sheet-as-built.md",
+          "criterion": "Refusal",
+          "starts": "On a Public route, writes,",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestPublicBoundary",
+                "TestQuotaReserve",
+                "TestLivePresenceAndIdentity"
+              ]
+            }
+          ],
+          "missing": "No check has a second participant watch and see that an edit refused for the disk quota never reaches it."
+        }
+      ],
+      "speed": [
+        {
+          "id": "open-cold",
+          "action": "open the Public link, cold cache",
+          "statistic": "median",
+          "target_ms": 3000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "open-warm",
+          "action": "open the Public link, warm cache",
+          "statistic": "median",
+          "target_ms": 1500,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "remote-display",
+          "action": "an edit reaches a viewer",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.visibility",
+          "kind": "calls",
+          "file": "internal/core/route_epoch.go"
+        },
+        {
+          "to": "platform.visibility",
+          "kind": "calls",
+          "file": "internal/core/publicedit.go"
+        },
+        {
+          "to": "sheet.csv-export",
+          "kind": "calls",
+          "file": "internal/sheet/http.go"
+        },
+        {
+          "to": "sheet.live-collaboration",
+          "kind": "shares-protocol",
+          "file": "internal/sheet/live.go"
+        }
+      ]
+    },
+    {
+      "id": "sheet.csv-export",
+      "name": "CSV import and export",
+      "what": "A person downloads a tab as CSV and an agent reads or imports CSV; exported values are plain data that no program calculates.",
+      "paths": [
+        "internal/sheet/csv.go",
+        "internal/sheet/http.go",
+        "internal/sheet/read.go",
+        "internal/sheet/ops_agent.go",
+        "internal/sheet/formula/csv.go",
+        "internal/cli/sheet.go",
+        "internal/sheet/web/app.js"
+      ],
+      "requirements": [
+        {
+          "id": "csv-plain-data",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Lifecycle and access",
+          "rule": "60",
+          "starts": "Exports are plain data. A",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestExportBytes",
+                "TestReadWriteBack",
+                "TestReferenceTableRoundTrip"
+              ]
+            },
+            {
+              "go": "./internal/sheet/formula",
+              "tests": [
+                "TestExportFixture",
+                "TestCSVFields"
+              ]
+            }
+          ],
+          "missing": "No check opens the exported file in a spreadsheet program."
+        },
+        {
+          "id": "fixed-export-cells",
+          "page": "docs/spec/sheet-as-built.md",
+          "criterion": "Export",
+          "starts": "A fixed list of cells,",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestExportBytes"
+              ]
+            },
+            {
+              "go": "./internal/sheet/formula",
+              "tests": [
+                "TestExportFixture"
+              ]
+            }
+          ],
+          "missing": "No check opens the file in the supported spreadsheet programs to show that no calculated field runs."
+        }
+      ],
+      "speed": [
+        {
+          "id": "export-csv",
+          "action": "the large tab out",
+          "statistic": "median",
+          "target_ms": 3000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "import-csv",
+          "action": "the large tab in",
+          "statistic": "median",
+          "target_ms": 3000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "sheet.formulas",
+          "kind": "calls",
+          "file": "internal/sheet/csv.go"
+        },
+        {
+          "to": "sheet.agent-tools",
+          "kind": "shares-protocol",
+          "file": "internal/sheet/read.go"
+        },
+        {
+          "to": "platform.cli",
+          "kind": "calls",
+          "file": "internal/cli/sheet.go"
+        }
+      ]
+    },
+    {
+      "id": "sheet.accessibility",
+      "name": "Keyboard and screen reader use",
+      "what": "A person works in the sheet by keyboard and screen reader, hearing addresses, contents, refusals and the save status.",
+      "paths": [
+        "internal/sheet/web/a11y.js",
+        "internal/sheet/web/grid.js",
+        "internal/sheet/web/keys.js",
+        "internal/sheet/web/index.html",
+        "internal/sheet/web/tabs.js",
+        "internal/sheet/web/menu.js",
+        "internal/sheet/web/status.js"
+      ],
+      "requirements": [
+        {
+          "id": "screen-reader-grid",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Viewing",
+          "rule": "20b",
+          "starts": "Screen readers. The grid is",
+          "checks": [
+            {
+              "node": "internal/sheet/web/testdata/a11y.test.mjs",
+              "tests": [
+                "the grid is exposed as a grid with the counts of the whole tab, although few rows are drawn",
+                "rows, cells and headers carry their roles and their indices in the whole tab",
+                "one text area owns focus, sits in the active cell and names the cell on every move",
+                "cells of a selected range are marked selected for assistive technology",
+                "the formula bar is a labeled field that reads the content of the active cell",
+                "F6 and Shift+F6 move through top bar, toolbar, formula bar, grid and tab bar, and Escape returns",
+                "the tab bar is a tab list with the open tab marked, and arrows move inside it",
+                "a menu is named, takes focus, keeps Tab inside and returns focus to the grid when it closes",
+                "a dialog is named, takes focus and gives it back to the grid",
+                "save status and notices are announced without moving focus",
+                "icon buttons have names, and pressed states are exposed"
+              ],
+              "via": {
+                "go": "./internal/sheet",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No screen reader is run; the find count announcement is not asserted."
+        },
+        {
+          "id": "voiceover-walkthrough",
+          "page": "docs/spec/sheet-as-built.md",
+          "criterion": "Accessibility",
+          "starts": "With VoiceOver on Safari and",
+          "missing": "Nothing runs VoiceOver on Safari or Chrome."
+        }
+      ],
+      "no_speed": "Keyboard and spoken text; speed is covered by typing and scrolling",
+      "scored_by": [
+        "sheet.cell-editing",
+        "sheet.grid-viewing"
+      ],
+      "links": [
+        {
+          "to": "sheet.grid-viewing",
+          "kind": "shares-ui",
+          "file": "internal/sheet/web/grid.js"
+        },
+        {
+          "to": "sheet.save-reconnect",
+          "kind": "shares-ui",
+          "file": "internal/sheet/web/app.js"
+        }
+      ]
+    },
+    {
+      "id": "sheet.host-lifecycle",
+      "name": "Sheet on the host",
+      "what": "An operator or agent creates a sheet flat that runs at once from the single binary, counts to the disk quota, unloads when idle, and is listed, measured and backed up.",
+      "paths": [
+        "internal/sheet/instance.go",
+        "internal/sheet/quota.go",
+        "internal/sheet/db.go",
+        "internal/sheet/dbclose.go",
+        "internal/sheet/workbook.go",
+        "internal/core/sheet.go",
+        "internal/core/sheet_instance.go",
+        "internal/core/sheet_metrics.go",
+        "internal/core/sheet_import.go",
+        "internal/core/sheet_scratch.go",
+        "internal/backup/verify.go",
+        "internal/backup/snapshot.go",
+        "internal/backup/outbox.go",
+        "internal/backup/layout.go"
+      ],
+      "requirements": [
+        {
+          "id": "no-version-tools",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Agents",
+          "rule": "45",
+          "starts": "No versions. Draft, version, preview,",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSheetHostVersionRefusals"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSheetToolRefusals"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "writes-apply-without-approval",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Lifecycle and access",
+          "rule": "53",
+          "starts": "Runs at once. Creating or",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSheetCreateWriteAndRead",
+                "TestSheetCreatingWriteReturnsItsAddress"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSheetPublicInstanceMCP"
+              ]
+            }
+          ],
+          "missing": "No check makes a public-instance creation fail and asserts that no Private sheet is left behind."
+        },
+        {
+          "id": "visibility-delete-need-approval",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Lifecycle and access",
+          "rule": "54",
+          "starts": "Visibility and deletion need approval.",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSheetRollbackLeavesItsFlatFree"
+              ]
+            }
+          ],
+          "missing": "No sheet check asks approval to make a sheet Private again or to delete it, or asserts that an approval pins no revision."
+        },
+        {
+          "id": "private-routes-write-only",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Lifecycle and access",
+          "rule": "55",
+          "starts": "Write access. Only Private routes",
+          "checks": [
+            {
+              "go": "./internal/sheet",
+              "tests": [
+                "TestPublicBoundary",
+                "TestIdentityHeadersByAccessClass"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSheetPublicRouteEpochAndWithdrawal"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "console-lists-sheets",
+          "page": "docs/spec/sheet-as-built.md",
+          "under": "Lifecycle and access",
+          "rule": "58",
+          "starts": "Console. The console lists sheets",
+          "checks": [
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "single-binary",
+          "page": "docs/spec/sheet-as-built.md",
+          "criterion": "Dependencies",
+          "starts": "Runs from the single Flats",
+          "missing": "No check asserts that the sheet runs from the single Flats binary with no outside service."
+        }
+      ],
+      "speed": [
+        {
+          "id": "create",
+          "action": "create until it answers",
+          "statistic": "p95",
+          "target_ms": 1000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.lifecycle",
+          "kind": "calls",
+          "file": "internal/core/service.go"
+        },
+        {
+          "to": "platform.lifecycle",
+          "kind": "calls",
+          "file": "internal/core/notebook.go"
+        },
+        {
+          "to": "platform.backup",
+          "kind": "calls",
+          "file": "internal/backup/verify.go"
+        },
+        {
+          "to": "platform.metrics",
+          "kind": "calls",
+          "file": "internal/metrics/collector.go"
+        },
+        {
+          "to": "platform.store",
+          "kind": "shares-store",
+          "file": "internal/store/migrate.go"
+        },
+        {
+          "to": "platform.config",
+          "kind": "calls",
+          "file": "internal/core/settings.go"
+        },
+        {
+          "to": "platform.console",
+          "kind": "shares-ui",
+          "file": "internal/console/static/assets/js/list.js"
+        }
+      ]
+    }
+  ]
+}

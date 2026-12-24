@@ -1,0 +1,328 @@
+{
+  "unscored": [
+    {
+      "path": "docs/agent/*.md",
+      "reason": "Guide texts that agents read. They change no behavior of a feature, and platform.mcp scores their delivery."
+    },
+    {
+      "path": "docs/agent/topics/*.md",
+      "reason": "Guide texts that agents read. They change no behavior of a feature, and platform.mcp scores their delivery."
+    },
+    {
+      "page": "docs/spec/dev-workflow.md",
+      "reason": "Rules for developing Flats, not a feature of Flats"
+    },
+    {
+      "page": "docs/spec/feature-scoreboard.md",
+      "reason": "Development tooling, not a feature of Flats"
+    },
+    {
+      "page": "docs/spec/antigravity-plugin.md",
+      "under": "Verification",
+      "reason": "How the change was verified"
+    },
+    {
+      "page": "docs/spec/autopilot.md",
+      "under": "Principles",
+      "reason": "Principles; the rules of the page state each promise"
+    },
+    {
+      "page": "docs/spec/board-public-edit.md",
+      "under": "Principles",
+      "reason": "Principles; the rules of the page state each promise"
+    },
+    {
+      "page": "docs/spec/board.md",
+      "under": "Users and scenarios",
+      "reason": "Examples of use; the rules of the page state the behavior"
+    },
+    {
+      "page": "docs/spec/board.md",
+      "under": "Principles",
+      "reason": "Principles; the rules of the page state each promise"
+    },
+    {
+      "page": "docs/spec/built-in-auth.md",
+      "under": "Terms",
+      "reason": "Definitions"
+    },
+    {
+      "page": "docs/spec/built-in-auth.md",
+      "under": "Changes to other specs",
+      "reason": "Edits to other pages; those pages hold the rules"
+    },
+    {
+      "page": "docs/spec/built-in-auth.md",
+      "under": "Docs",
+      "reason": "Which documentation the change updates"
+    },
+    {
+      "page": "docs/spec/built-in-auth.md",
+      "under": "Delivery",
+      "reason": "How the work was split into pull requests"
+    },
+    {
+      "page": "docs/spec/docs-public-edit.md",
+      "under": "Principles",
+      "reason": "Principles; the rules of the page state each promise"
+    },
+    {
+      "page": "docs/spec/event-webhook.md",
+      "under": "Decisions",
+      "reason": "Reasons for decisions; the rules of the page state the outcome"
+    },
+    {
+      "page": "docs/spec/injected-fetch-secrets.md",
+      "under": "Docs",
+      "reason": "Which documentation the change updates"
+    },
+    {
+      "page": "docs/spec/notebook.md",
+      "under": "Users and scenarios",
+      "reason": "Examples of use; the rules of the page state the behavior"
+    },
+    {
+      "page": "docs/spec/notebook.md",
+      "under": "Principles",
+      "reason": "Principles; the rules of the page state each promise"
+    },
+    {
+      "page": "docs/spec/portal-require-auth.md",
+      "under": "Decisions",
+      "reason": "Reasons for decisions; the rules of the page state the outcome"
+    },
+    {
+      "page": "docs/spec/portal-require-auth.md",
+      "under": "Changes to other specs",
+      "reason": "Edits to other pages; those pages hold the rules"
+    },
+    {
+      "page": "docs/spec/portal-require-auth.md",
+      "under": "Docs",
+      "reason": "Which documentation the change updates"
+    },
+    {
+      "page": "docs/spec/portal-sign-in.md",
+      "under": "Decisions",
+      "reason": "Reasons for decisions; the rules of the page state the outcome"
+    },
+    {
+      "page": "docs/spec/portal-sign-in.md",
+      "under": "Changes to other specs",
+      "reason": "Edits to other pages; those pages hold the rules"
+    },
+    {
+      "page": "docs/spec/portal-sign-in.md",
+      "under": "Docs",
+      "reason": "Which documentation the change updates"
+    },
+    {
+      "page": "docs/spec/public-instance.md",
+      "under": "Principles",
+      "reason": "Principles; the rules of the page state each promise"
+    },
+    {
+      "page": "docs/spec/secret-key-path.md",
+      "under": "Docs",
+      "reason": "Which documentation the change updates"
+    },
+    {
+      "page": "docs/spec/secret-key-rotation.md",
+      "under": "Decisions",
+      "reason": "Reasons for decisions; the rules of the page state the outcome"
+    },
+    {
+      "page": "docs/spec/secret-key-rotation.md",
+      "under": "Docs",
+      "reason": "Which documentation the change updates"
+    },
+    {
+      "page": "docs/spec/sheet-as-built.md",
+      "under": "Users and scenarios",
+      "reason": "Examples of use; the rules of the page state the behavior"
+    },
+    {
+      "page": "docs/spec/sheet-as-built.md",
+      "under": "Principles",
+      "reason": "Principles; the rules of the page state each promise"
+    },
+    {
+      "page": "docs/spec/windows-support.md",
+      "under": "Rules > Delivery",
+      "rule": "31",
+      "starts": "macOS and Linux",
+      "reason": "A constraint on the change that added Windows support; it states nothing that a feature does."
+    },
+    {
+      "page": "docs/internal/docs-app.md",
+      "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+      "starts": "Final application limits",
+      "reason": "Only introduces the table of limits; each row is scored on its own."
+    },
+    {
+      "page": "docs/agent/topics/docs.md",
+      "under": "Markdown documents (`type: \"docs\"`) > Bundle rules",
+      "starts": "The editor's runtime",
+      "reason": "Says which internals are outside the public contract; no behavior of its own."
+    },
+    {
+      "page": "docs/internal/docs-app.md",
+      "under": "Docs app contract (internal/apps/docs) > Agent live edits (MCP `update_document`)",
+      "starts": "Design for guarded agent",
+      "reason": "Introduces the section and points to the agent guide; no behavior of its own."
+    },
+    {
+      "page": "docs/internal/docs-app.md",
+      "under": "Docs app contract (internal/apps/docs) > Agent live edits (MCP `update_document`)",
+      "starts": "Not done.",
+      "reason": "Lists what is deliberately not built; it promises no behavior."
+    },
+    {
+      "page": "docs/internal/docs-app.md",
+      "under": "Docs runtime layout > Host routing for docs flats",
+      "starts": "The docs handler",
+      "reason": "Introduces the routing list; each rule in it is scored on its own."
+    },
+    {
+      "page": "docs/spec/injected-fetch-secrets.md",
+      "under": "Decisions",
+      "rule": "1",
+      "starts": "The binding is fixed when the",
+      "reason": "A design decision that injected-secret rules 1, 2 and 8 repeat as behavior."
+    },
+    {
+      "page": "docs/spec/injected-fetch-secrets.md",
+      "under": "Decisions",
+      "rule": "2",
+      "starts": "The secret value is the whole",
+      "reason": "A design decision that rule 14 states as behavior: the host adds the stored value as the header."
+    },
+    {
+      "page": "docs/spec/injected-fetch-secrets.md",
+      "under": "Decisions",
+      "rule": "4",
+      "starts": "A model other than the author",
+      "reason": "A rule of the delivery process: who reviews each stage, not something a feature does."
+    },
+    {
+      "page": "docs/spec/secret-key-recovery.md",
+      "under": "Compatibility",
+      "rule": "34",
+      "starts": "The commands add filippo.io/age and its",
+      "reason": "States which dependency is used and why; it is not a behaviour of the product."
+    },
+    {
+      "page": "docs/spec/secret-key-rotation.md",
+      "under": "Compatibility",
+      "rule": "35",
+      "starts": "No new dependency.",
+      "reason": "States that no dependency is added; it is not a behaviour of the product."
+    },
+    {
+      "page": "docs/spec/audit-events.md",
+      "under": "Compatibility",
+      "rule": "29",
+      "starts": "The change amends secret key recovery:",
+      "reason": "Records which rules of the recovery page this change amends; those rules have entries of their own."
+    },
+    {
+      "page": "docs/spec/event-webhook.md",
+      "under": "Delivery",
+      "rule": "20",
+      "starts": "A test replaces the sender's HTTP",
+      "reason": "Says what a test of the sender may replace; it is not a behaviour of the product."
+    },
+    {
+      "page": "docs/spec/event-webhook.md",
+      "under": "Compatibility",
+      "rule": "31",
+      "starts": "The change amends audit events: its",
+      "reason": "Records which parts of the audit events page this change amends; they have entries of their own."
+    },
+    {
+      "page": "docs/spec/settings-pending-restart.md",
+      "under": "Requirements",
+      "rule": "5",
+      "starts": "Documentation.",
+      "reason": "A delivery step that names which documentation pages to update; it states nothing a feature does."
+    },
+    {
+      "page": "docs/configuration.md",
+      "under": "Moving an existing installation",
+      "starts": "The migration converts exactly what the",
+      "reason": "Introduces the list of conversions that follows; each conversion is its own item."
+    },
+    {
+      "page": "docs/configuration.md",
+      "under": "Where data lives",
+      "starts": "The question \"who decides this value?\"",
+      "reason": "Introduces the table by giving the question that picks a storage place; the rows state where each value is stored."
+    },
+    {
+      "page": "docs/surfaces.md",
+      "under": "MCP",
+      "starts": "Tools (names are the registered Name",
+      "reason": "Lead-in sentence that introduces the table of tools; each row is its own entry."
+    },
+    {
+      "page": "docs/agent/topics/design.md",
+      "under": "Page design > Page contract",
+      "starts": "Title. A real",
+      "reason": "Advice to the author of a page; Flats neither enforces nor promises it, and what a save checks is stated under Save warnings."
+    },
+    {
+      "page": "docs/agent/topics/design.md",
+      "under": "Page design > Page contract",
+      "starts": "Viewport. <meta",
+      "reason": "Advice to the author of a page; Flats neither enforces nor promises it, and what a save checks is stated under Save warnings."
+    },
+    {
+      "page": "docs/agent/topics/design.md",
+      "under": "Page design > Page contract",
+      "starts": "Both color schemes. Define",
+      "reason": "Advice to the author of a page; Flats neither enforces nor promises it, and what a save checks is stated under Save warnings."
+    },
+    {
+      "page": "docs/agent/topics/design.md",
+      "under": "Page design > Page contract",
+      "starts": "Phone width. At about",
+      "reason": "Advice to the author of a page; Flats neither enforces nor promises it, and what a save checks is stated under Save warnings."
+    },
+    {
+      "page": "docs/agent/topics/design.md",
+      "under": "Page design > Page contract",
+      "starts": "Complete first frame. Everything",
+      "reason": "Advice to the author of a page; Flats neither enforces nor promises it, and what a save checks is stated under Save warnings."
+    },
+    {
+      "page": "docs/agent/topics/design.md",
+      "under": "Page design > Page contract",
+      "starts": "Accessibility basics. Visible",
+      "reason": "Advice to the author of a page; Flats neither enforces nor promises it, and what a save checks is stated under Save warnings."
+    },
+    {
+      "page": "docs/agent/topics/server.limits.md",
+      "under": "Server runtime and limits",
+      "starts": "Built-in host internals such as",
+      "reason": "Says which host internals are outside the runtime API contract; it promises nothing to flat code."
+    },
+    {
+      "page": "docs/agent/topics/server.md",
+      "under": "Server flats",
+      "starts": "Related topics:",
+      "reason": "Points to other guide topics."
+    },
+    {
+      "page": "docs/agent/topics/server.types.md",
+      "under": "Server flat types",
+      "starts": "How to use it:",
+      "reason": "Introduces the list of steps below it."
+    },
+    {
+      "page": "docs/agent/topics/server.types.md",
+      "under": "Server flat types",
+      "starts": "Behavior and limits are explained",
+      "reason": "Points to other guide topics."
+    }
+  ]
+}

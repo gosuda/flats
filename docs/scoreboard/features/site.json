@@ -1,0 +1,4103 @@
+{
+  "features": [
+    {
+      "id": "site.static",
+      "name": "Static websites",
+      "what": "A person or agent serves a built website: files at their paths, an optional single-page-app fallback and a custom 404 page.",
+      "paths": [
+        "internal/site/static.go",
+        "internal/site/exactname_other.go",
+        "internal/site/exactname_windows.go",
+        "internal/core/service.go"
+      ],
+      "requirements": [
+        {
+          "id": "exact-names-only",
+          "page": "docs/spec/windows-support.md",
+          "under": "Rules > Names",
+          "rule": "20",
+          "starts": "A request answers",
+          "checks": [
+            {
+              "go": "./internal/site",
+              "tests": [
+                "TestOnlyTheExactNameAnswers",
+                "TestExactNameRefusesARealShortAlias"
+              ],
+              "job": "windows"
+            }
+          ],
+          "missing": "No check is sure that the volume has a short name before it requests one: the request test asks for LONGFI~1.TXT unchecked, and the real-alias test skips on such a volume and sends no request."
+        },
+        {
+          "id": "files-served-as-uploaded",
+          "page": "docs/agent/topics/static.md",
+          "under": "Static sites",
+          "starts": "A static flat serves the uploaded files",
+          "checks": [
+            {
+              "go": "./internal/site",
+              "tests": [
+                "TestStaticRouting"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestPageServesWithoutRuntime"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSaveVersionAndDeploy"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "default-entry-and-wrapper",
+          "page": "docs/agent/topics/static.md",
+          "under": "Static sites",
+          "starts": "The entry defaults to index.html",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestTarGzAndRootStrip"
+              ]
+            }
+          ],
+          "missing": "No check saves inline files or a directory under one wrapping folder through save_draft or save_draft_from_dir, or uploads two nested folders and sees only one stripped."
+        },
+        {
+          "id": "spa-and-not-found-serving",
+          "page": "docs/agent/topics/static.md",
+          "under": "Static sites",
+          "starts": "spa: true serves the entry",
+          "checks": [
+            {
+              "go": "./internal/site",
+              "tests": [
+                "TestSPAFallback",
+                "TestStaticRouting"
+              ]
+            }
+          ],
+          "missing": "No check deploys a flats.json with spa or not_found and requests an unknown path from the served flat."
+        },
+        {
+          "id": "own-origin-without-runtime",
+          "page": "docs/agent/topics/static.md",
+          "under": "Static sites",
+          "starts": "Each flat is its own origin",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestCreateAndSavePage",
+                "TestSaveVersionAndDeploy"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestPageServesWithoutRuntime"
+              ]
+            }
+          ],
+          "missing": "No check starts a host with --runtime=false and opens a static flat on it."
+        }
+      ],
+      "speed": [
+        {
+          "id": "rollback",
+          "action": "rollback plus explicit approval",
+          "statistic": "max",
+          "target_ms": 10000.0,
+          "source": "docs/gates.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "upload-to-live",
+          "action": "10 MB static upload plus explicit approvals until live",
+          "statistic": "max",
+          "target_ms": 30000.0,
+          "source": "docs/gates.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.lifecycle",
+          "kind": "calls",
+          "file": "internal/core/service.go"
+        },
+        {
+          "to": "site.upload",
+          "kind": "shares-store",
+          "file": "internal/core/service.go"
+        }
+      ]
+    },
+    {
+      "id": "site.upload",
+      "name": "Upload a build",
+      "what": "An agent, the CLI or the API uploads a complete build as files, a tar.gz or a zip, checked against limits and flats.json, with every problem named at once.",
+      "paths": [
+        "internal/bundle/bundle.go",
+        "internal/cli/pack.go"
+      ],
+      "requirements": [
+        {
+          "id": "unstorable-names-refused",
+          "page": "docs/spec/windows-support.md",
+          "under": "Rules > Names",
+          "rule": "19",
+          "starts": "A save never",
+          "missing": "No test in the windows job saves a device name, a forbidden character, a trailing dot or space, a short alias or a case collision, or writes such an env.FILES key."
+        },
+        {
+          "id": "upload-limits-enforced",
+          "page": "docs/agent/topics/static.md",
+          "under": "Static sites > Upload limits",
+          "starts": "Upload size is operator-configurable",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestUploadLimit",
+                "TestInstructionsFollowUploadLimit",
+                "TestRuntimeReferenceFollowsUploadLimit"
+              ]
+            },
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestLegacyPlanSettings"
+              ]
+            },
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestRejectsTraversalLinksAndOversize",
+                "TestTarGzAndRootStrip",
+                "TestManifestErrorsAreSpecificAndComplete",
+                "TestTarGzAcceptsMetadataHeavyArchiveAtFileLimit"
+              ]
+            },
+            {
+              "go": "./internal/cli",
+              "tests": [
+                "TestPackDirSkipsAndRelativePaths"
+              ]
+            }
+          ],
+          "missing": "No check refuses a 20,001st upload file or a special file such as a named pipe or a device."
+        },
+        {
+          "id": "draft-replaced-whole",
+          "page": "docs/agent/topics/static.md",
+          "under": "Static sites > Save",
+          "starts": "save_draft accepts slug",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSaveVersionAndDeploy",
+                "TestCreateAndSavePage",
+                "TestMCPConflictPreservesContentAndCannotDecideOrGrant"
+              ]
+            }
+          ],
+          "missing": "No check saves a Draft with fewer files through save_draft and sees that the dropped file is gone, or reads back the saved message."
+        },
+        {
+          "id": "save-makes-no-version",
+          "page": "docs/agent/topics/static.md",
+          "under": "Static sites > Save",
+          "starts": "Saving never creates a version",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSaveVersionAndDeploy",
+                "TestMCPConflictPreservesContentAndCannotDecideOrGrant",
+                "TestMCPDeployZeroRejectedAndPublishSavesVersionThenDeployActivates",
+                "TestPublishedSaveResults"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "save-returns-warnings",
+          "page": "docs/agent/topics/static.md",
+          "under": "Static sites > Save",
+          "starts": "A successful save may return warnings",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSaveWarningsDoNotBlock"
+              ]
+            },
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestLintLargeImages"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "save-from-local-directory",
+          "page": "docs/agent/topics/static.md",
+          "under": "Static sites > Save",
+          "starts": "On the Flats host itself",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSaveVersionFromDir"
+              ]
+            },
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestFromDirSkipsLinksAndJunk"
+              ]
+            },
+            {
+              "go": "./internal/cli",
+              "tests": [
+                "TestAgainstRealAPI",
+                "TestSaveDraftDoesNotCreateVersion"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "manifest-optional-strict",
+          "page": "docs/agent/topics/manifest.md",
+          "under": "Manifest (`flats.json`)",
+          "starts": "flats.json is optional",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestManifestErrorsAreSpecificAndComplete",
+                "TestTarGzAndRootStrip"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "manifest-type-field",
+          "page": "docs/agent/topics/manifest.md",
+          "under": "Manifest (`flats.json`)",
+          "starts": "type |",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestContentTypeManifest"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "manifest-display-name",
+          "page": "docs/agent/topics/manifest.md",
+          "under": "Manifest (`flats.json`)",
+          "starts": "name |",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSaveVersionAndDeploy"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "manifest-kind-field",
+          "page": "docs/agent/topics/manifest.md",
+          "under": "Manifest (`flats.json`)",
+          "starts": "kind |",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestTarGzAndRootStrip",
+                "TestManifestValidation"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "entry-inference-order",
+          "page": "docs/agent/topics/manifest.md",
+          "under": "Manifest (`flats.json`)",
+          "starts": "entry |",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestTarGzAndRootStrip",
+                "TestManifestValidation"
+              ]
+            }
+          ],
+          "missing": "No check infers index.js, main.wasm or server.wasm as the server entry, or the order between the candidates."
+        },
+        {
+          "id": "manifest-spa-field",
+          "page": "docs/agent/topics/manifest.md",
+          "under": "Manifest (`flats.json`)",
+          "starts": "spa |",
+          "checks": [
+            {
+              "go": "./internal/site",
+              "tests": [
+                "TestSPAFallback"
+              ]
+            }
+          ],
+          "missing": "No check serves a flat from a flats.json that sets spa."
+        },
+        {
+          "id": "manifest-not-found-field",
+          "page": "docs/agent/topics/manifest.md",
+          "under": "Manifest (`flats.json`)",
+          "starts": "not_found |",
+          "checks": [
+            {
+              "go": "./internal/site",
+              "tests": [
+                "TestStaticRouting"
+              ]
+            }
+          ],
+          "missing": "No check serves a flat from a flats.json that sets not_found."
+        },
+        {
+          "id": "manifest-health-path",
+          "page": "docs/agent/topics/manifest.md",
+          "under": "Manifest (`flats.json`)",
+          "starts": "health |",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestFailedHealthCheckKeepsLive"
+              ]
+            },
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestHealthPathValidation",
+                "TestTarGzAndRootStrip"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "manifest-screenshot-thumbnail",
+          "page": "docs/agent/topics/manifest.md",
+          "under": "Manifest (`flats.json`)",
+          "starts": "screenshot |",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestThumbnailFallsBackToFavicon"
+              ]
+            },
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestJSHelpers"
+              ]
+            }
+          ],
+          "missing": "No check renders the console flat list and sees the screenshot image shown as the thumbnail."
+        },
+        {
+          "id": "docs-upload-inference",
+          "page": "docs/agent/topics/manifest.md",
+          "under": "Manifest (`flats.json`)",
+          "starts": "An upload with no manifest type",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestContentTypeManifest"
+              ]
+            }
+          ]
+        }
+      ],
+      "no_speed": "Covered by the existing 30 s target of static websites",
+      "scored_by": [
+        "site.static"
+      ],
+      "links": [
+        {
+          "to": "platform.lifecycle",
+          "kind": "calls",
+          "file": "internal/api/api.go"
+        },
+        {
+          "to": "platform.mcp",
+          "kind": "calls",
+          "file": "internal/mcpx/tools.go"
+        },
+        {
+          "to": "platform.cli",
+          "kind": "calls",
+          "file": "internal/cli/pack.go"
+        },
+        {
+          "to": "platform.config",
+          "kind": "calls",
+          "file": "internal/api/api.go"
+        }
+      ]
+    },
+    {
+      "id": "site.save-warnings",
+      "name": "Save warnings",
+      "what": "A save returns non-blocking warnings about a missing title, viewport, icon or screenshot, unpinned outside files, missing files and large images.",
+      "paths": [
+        "internal/bundle/lint.go"
+      ],
+      "requirements": [
+        {
+          "id": "page-gets-website-warnings",
+          "page": "docs/spec/page-type.md",
+          "under": "Behavior",
+          "rule": "8",
+          "starts": "Save warnings. Page saves return",
+          "missing": "No check saves a page with a missing title, viewport, favicon or screenshot, unpinned CDN code, a missing file or a large image and reads the warnings."
+        },
+        {
+          "id": "no-content-security-policy",
+          "page": "docs/agent/topics/design.md",
+          "under": "Page design > Page contract",
+          "starts": "Bundle assets by default.",
+          "missing": "No check requests a static flat or page and sees that the response carries no Content-Security-Policy header."
+        },
+        {
+          "id": "warnings-never-block",
+          "page": "docs/agent/topics/design.md",
+          "under": "Page design > Save warnings",
+          "starts": "save_draft, save_draft_from_dir and save_page return",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSaveWarningsDoNotBlock",
+                "TestCreateAndSavePage"
+              ]
+            }
+          ],
+          "missing": "No check compares the stored bytes of a Draft saved with warnings with the bytes that were sent."
+        },
+        {
+          "id": "missing-or-placeholder-title",
+          "page": "docs/agent/topics/design.md",
+          "under": "Page design > Save warnings",
+          "starts": "no <title>, an empty one",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestLintTitle",
+                "TestLintOtherDocumentsAndFragments",
+                "TestLintIgnoresTemplatesAndLaterTitles",
+                "TestLintIgnoresForeignTitles"
+              ]
+            }
+          ],
+          "missing": "No check marks a non-entry page as a full document with only one of a doctype, an <html> tag or a <head> tag."
+        },
+        {
+          "id": "missing-viewport",
+          "page": "docs/agent/topics/design.md",
+          "under": "Page design > Save warnings",
+          "starts": "no viewport meta tag",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestLintViewport",
+                "TestLintOtherDocumentsAndFragments",
+                "TestLintIgnoresTemplatesAndLaterTitles"
+              ]
+            }
+          ],
+          "missing": "No check marks a non-entry page as a full document with only one of a doctype, an <html> tag or a <head> tag."
+        },
+        {
+          "id": "unpinned-external-assets",
+          "page": "docs/agent/topics/design.md",
+          "under": "Page design > Save warnings",
+          "starts": "external <script src>, stylesheet",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestLintExternalAssets",
+                "TestExactVersionOnNPMCDNs",
+                "TestExactVersion",
+                "TestLintBaseAndImportMapPrefixes"
+              ]
+            }
+          ],
+          "missing": "No check gives an unpinned script or style preload (rel=preload with as=script or as=style)."
+        },
+        {
+          "id": "missing-bundle-references",
+          "page": "docs/agent/topics/design.md",
+          "under": "Page design > Save warnings",
+          "starts": "a relative or root-relative asset reference",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestLintMissingReferences",
+                "TestLintEntryInSubdirectory",
+                "TestLintHTMLFallbacksOnlyForPages",
+                "TestLintSPAFallbackOnlyForFrames",
+                "TestLintBaseAndImportMapPrefixes",
+                "TestLintMissingReferencesSPAAndServer"
+              ]
+            }
+          ],
+          "missing": "No check reports a missing file referenced by an icon link, iframe, audio, source, track, embed or object."
+        },
+        {
+          "id": "relative-paths-nested-urls",
+          "page": "docs/agent/topics/design.md",
+          "under": "Page design > Save warnings",
+          "starts": "a relative (not root-relative) asset path",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestLintNestedURLPages",
+                "TestLintCanonicalManifestPaths"
+              ]
+            }
+          ],
+          "missing": "No check gives a single-page app entry or a 404 page a relative image, icon or other asset that is not a script or stylesheet and sees the warning."
+        },
+        {
+          "id": "large-images",
+          "page": "docs/agent/topics/design.md",
+          "under": "Page design > Save warnings",
+          "starts": "image file larger than 1 MiB",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestLintLargeImages"
+              ]
+            }
+          ],
+          "missing": "No check gives an oversized image in a format other than JPEG, such as PNG, WebP or SVG."
+        },
+        {
+          "id": "missing-favicon",
+          "page": "docs/agent/topics/design.md",
+          "under": "Page design > Save warnings",
+          "starts": "no <link rel=\"icon\" href>",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestLintScreenshotAndFavicon",
+                "TestLintIconNeedsHref",
+                "TestLintOtherDocumentsAndFragments"
+              ]
+            }
+          ],
+          "missing": "No check saves a server flat whose HTML has no icon and sees that no favicon warning is returned."
+        },
+        {
+          "id": "missing-screenshot",
+          "page": "docs/agent/topics/design.md",
+          "under": "Page design > Save warnings",
+          "starts": "no screenshot in flats.json",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestLintScreenshotAndFavicon",
+                "TestLintMissingReferencesSPAAndServer"
+              ]
+            }
+          ],
+          "missing": "No check saves a static flat whose entry is not HTML and sees that no screenshot warning is returned."
+        },
+        {
+          "id": "external-page-data",
+          "page": "docs/agent/topics/design.md",
+          "under": "Page design > Save warnings",
+          "starts": "data loaded from another origin",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestLintPageExternalData",
+                "TestLintWebsiteSkipsExternalData",
+                "TestLintPageCleanBundle",
+                "TestLintPageManyDataLoads"
+              ]
+            }
+          ],
+          "missing": "No check passes a remote URL to the d3 tsv, text or xml loaders, or puts one in an .mjs file."
+        },
+        {
+          "id": "warning-reading-limits",
+          "page": "docs/agent/topics/design.md",
+          "under": "Page design > Save warnings",
+          "starts": "A single-page app without its entry file",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestLintSkipsDocsAndInvalid",
+                "TestLintCapsWarnings",
+                "TestLintBoundsCollection",
+                "TestLintTruncatesLongReferences"
+              ]
+            }
+          ],
+          "missing": "No check shows that a URL loaded only by a stylesheet or a script draws no warning."
+        },
+        {
+          "id": "thumbnail-from-screenshot",
+          "page": "docs/agent/topics/design.md",
+          "under": "Page design > Page contract",
+          "starts": "Icon and thumbnail. A favicon",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestThumbnailFallsBackToFavicon"
+              ]
+            },
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestJSHelpers"
+              ]
+            }
+          ],
+          "missing": "No check renders the console list and sees the screenshot shown as the thumbnail, or gets a root favicon.ico as the fallback thumbnail."
+        }
+      ],
+      "no_speed": "Part of the save, which has the 30 s target",
+      "scored_by": [
+        "site.static"
+      ],
+      "links": [
+        {
+          "to": "platform.mcp",
+          "kind": "calls",
+          "file": "internal/mcpx/tools.go"
+        },
+        {
+          "to": "site.upload",
+          "kind": "calls",
+          "file": "internal/mcpx/tools.go"
+        }
+      ]
+    },
+    {
+      "id": "site.pages",
+      "name": "HTML pages",
+      "what": "An agent publishes one self-contained HTML report with its assets as a page that never needs a server.",
+      "paths": [
+        "internal/core/page.go",
+        "internal/core/flattype.go",
+        "internal/mcpx/page.go",
+        "internal/bundle/bundle.go"
+      ],
+      "requirements": [
+        {
+          "id": "explicit-page-type",
+          "page": "docs/spec/page-type.md",
+          "under": "Behavior",
+          "rule": "1",
+          "starts": "Explicit type. A bundle is",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestContentTypeManifest"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestCreateAndSavePage",
+                "TestSavePageRefusals"
+              ]
+            },
+            {
+              "go": "./internal/cli",
+              "tests": [
+                "TestPublishedSaveCLI/page"
+              ]
+            }
+          ],
+          "missing": "No check saves a page or a website through save_draft_from_dir."
+        },
+        {
+          "id": "one-html-document",
+          "page": "docs/spec/page-type.md",
+          "under": "Behavior",
+          "rule": "2",
+          "starts": "One HTML document. A page",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestContentTypeManifest"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "served-as-static",
+          "page": "docs/spec/page-type.md",
+          "under": "Behavior",
+          "rule": "3",
+          "starts": "Static only. A page is",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestPageServesWithoutRuntime",
+                "TestCreatePageStarterDraft"
+              ]
+            },
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestContentTypeManifest"
+              ]
+            }
+          ],
+          "missing": "No check serves a page's extensionless or directory-index path or asks a page for flats.json."
+        },
+        {
+          "id": "website-lifecycle",
+          "page": "docs/spec/page-type.md",
+          "under": "Behavior",
+          "rule": "4",
+          "starts": "Same lifecycle as websites. Saving",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestCreatePageStarterDraft",
+                "TestPageRollbackHasNoData"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestCreateAndSavePage"
+              ]
+            }
+          ],
+          "missing": "No check runs open_preview, delete_version, the version quota, a visibility change or a deletion on a page."
+        },
+        {
+          "id": "create-with-starter",
+          "page": "docs/spec/page-type.md",
+          "under": "Behavior",
+          "rule": "5",
+          "starts": "Create. create_flat {slug, name?, type:",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestCreatePageStarterDraft"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestCreateAndSavePage"
+              ]
+            }
+          ],
+          "missing": "No check reads the starter's heading and light and dark color tokens, or the new flat's Private visibility."
+        },
+        {
+          "id": "save-page-tool",
+          "page": "docs/spec/page-type.md",
+          "under": "Behavior",
+          "rule": "6",
+          "starts": "save_page. save_page {slug, html, title?,",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestCreateAndSavePage",
+                "TestSavePageRefusals"
+              ]
+            }
+          ],
+          "missing": "No check shows that title becomes the manifest name."
+        },
+        {
+          "id": "slug-keeps-type",
+          "page": "docs/spec/page-type.md",
+          "under": "Behavior",
+          "rule": "7",
+          "starts": "A slug keeps its type.",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestFlatKeepsItsType",
+                "TestMixedTypeContentNeverGoesLive",
+                "TestMixedTypeVersionsNeverGoLive"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSavePageRefusals"
+              ]
+            }
+          ],
+          "missing": "No check shows that a refused mixed-type Draft or version is left stored, neither migrated nor deleted."
+        },
+        {
+          "id": "page-guide-topics",
+          "page": "docs/spec/page-type.md",
+          "under": "Behavior",
+          "rule": "9",
+          "starts": "Agent guidance. The guide topic",
+          "missing": "No check reads topic.page or topic.page.visuals, the topic.index route to them, or the page section of the content-types reference."
+        },
+        {
+          "id": "console-names-page",
+          "page": "docs/spec/page-type.md",
+          "under": "Behavior",
+          "rule": "10",
+          "starts": "Console. The console names the",
+          "checks": [
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            }
+          ],
+          "missing": "No check covers the icon's own color or the icon in the grid view."
+        },
+        {
+          "id": "cli-and-rest-pages",
+          "page": "docs/spec/page-type.md",
+          "under": "Behavior",
+          "rule": "11",
+          "starts": "CLI and API. flats list,",
+          "checks": [
+            {
+              "go": "./internal/cli",
+              "tests": [
+                "TestPublishedSaveCLI/page"
+              ]
+            },
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestPublishedSaveResponse/page"
+              ]
+            }
+          ],
+          "missing": "No check reads the output of flats list, flats info or flats versions for a page."
+        },
+        {
+          "id": "reported-type",
+          "page": "docs/spec/page-type.md",
+          "under": "Behavior",
+          "rule": "12",
+          "starts": "Reported type. get_flat, list_flats, version",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestCreateAndSavePage"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestPageServesWithoutRuntime"
+              ]
+            }
+          ],
+          "missing": "No check reads the type from list_flats or from a version object."
+        }
+      ],
+      "speed": [
+        {
+          "id": "read-page",
+          "action": "a 1 MiB page",
+          "statistic": "p95",
+          "target_ms": 50,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.lifecycle",
+          "kind": "calls",
+          "file": "internal/core/page.go"
+        },
+        {
+          "to": "platform.mcp",
+          "kind": "calls",
+          "file": "internal/mcpx/tools.go"
+        },
+        {
+          "to": "site.static",
+          "kind": "calls",
+          "file": "internal/core/service.go"
+        },
+        {
+          "to": "platform.approvals",
+          "kind": "calls",
+          "file": "internal/core/lifecycle.go"
+        },
+        {
+          "to": "platform.console",
+          "kind": "shares-ui",
+          "file": "internal/console/static/assets/js/list.js"
+        }
+      ]
+    },
+    {
+      "id": "site.page-warnings",
+      "name": "Page data warnings and guidance",
+      "what": "Saving a page also warns when it loads data from another site while it renders, and the agent guide says how to write one.",
+      "paths": [
+        "internal/bundle/pagelint.go",
+        "internal/bundle/lint.go"
+      ],
+      "requirements": [
+        {
+          "id": "external-data-warning",
+          "page": "docs/spec/page-type.md",
+          "under": "Behavior",
+          "rule": "8",
+          "starts": "Save warnings. Page saves return",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestLintPageExternalData",
+                "TestLintWebsiteSkipsExternalData",
+                "TestLintPageCleanBundle"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestCreateAndSavePage"
+              ]
+            }
+          ]
+        }
+      ],
+      "no_speed": "part of the save",
+      "scored_by": [
+        "site.static"
+      ],
+      "links": [
+        {
+          "to": "site.save-warnings",
+          "kind": "calls",
+          "file": "internal/bundle/pagelint.go"
+        },
+        {
+          "to": "platform.mcp",
+          "kind": "calls",
+          "file": "internal/mcpx/tools.go"
+        }
+      ]
+    },
+    {
+      "id": "site.runtime",
+      "name": "Server flats",
+      "what": "An agent publishes a small JavaScript or WASI server app that answers requests in its own worker process on the Flats host.",
+      "paths": [
+        "internal/runtime/manager.go",
+        "internal/runtime/worker.go",
+        "internal/runtime/js.go",
+        "internal/runtime/prelude.js",
+        "internal/runtime/protocol.go",
+        "internal/runtime/platform_*.go",
+        "internal/runtime/worker_start*.go",
+        "internal/core/service.go"
+      ],
+      "requirements": [
+        {
+          "id": "server-entry-and-publish",
+          "page": "docs/agent/topics/server.md",
+          "under": "Server flats",
+          "starts": "A server flat runs your JavaScript",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestFetchResponse",
+                "TestWASIHandler"
+              ]
+            },
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestManifestValidation",
+                "TestTarGzAndRootStrip"
+              ]
+            }
+          ],
+          "missing": "No check infers index.js, main.wasm or server.wasm as the entry or the order between the candidates."
+        },
+        {
+          "id": "handler-owns-routes",
+          "page": "docs/agent/topics/server.md",
+          "under": "Server flats",
+          "starts": "Set manifest health:",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestLintMissingReferencesSPAAndServer"
+              ]
+            },
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestOutboundFetchServerExample"
+              ]
+            }
+          ],
+          "missing": "No check saves a server flat that includes index.html and sees that the file is not served unless the handler returns it, or that its HTML draws the viewport and unpinned asset warnings."
+        },
+        {
+          "id": "default-export-and-pool",
+          "page": "docs/agent/topics/server.md",
+          "under": "Server flats > Handler, request and response",
+          "starts": "Default ES module export",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestFetchResponse",
+                "TestWebSocketEcho",
+                "TestSandbox",
+                "TestLatencyAndConcurrency",
+                "TestOutboundFetchCancellationKeepsVMAndWrites"
+              ]
+            }
+          ],
+          "missing": "No check asserts that the default pool has four request VMs, because the concurrency test starts as many requests as the DefaultPoolSize constant says."
+        },
+        {
+          "id": "request-object-and-body",
+          "page": "docs/agent/topics/server.md",
+          "under": "Server flats > Handler, request and response",
+          "starts": "request.method (as the client",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestTypesMatchRuntime",
+                "TestFetchResponse",
+                "TestWorkerBodyBudgetRefusesOnlyBodies",
+                "TestRequestBodyMinimumRate",
+                "TestProxiedEarlyBodyRefusalIsImmediate"
+              ]
+            }
+          ],
+          "missing": "No check sees duplicate header values or cookies joined, request.json() throw on an invalid or empty body, or request.arrayBuffer() return the UTF-8 bytes of the text."
+        },
+        {
+          "id": "visitor-sign-in-headers",
+          "page": "docs/agent/topics/server.md",
+          "under": "Server flats > Handler, request and response",
+          "starts": "A flat whose Portal URL is behind",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSignInVisitorHeadersOnEveryRoute"
+              ]
+            },
+            {
+              "go": "./internal/expose/portal",
+              "tests": [
+                "TestSignInOIDCVisitorHeaders",
+                "TestSignInOnThePortalRoute"
+              ]
+            }
+          ],
+          "missing": "No check signs in a visitor admitted by an @domain entry and sees the verified email as the subject."
+        },
+        {
+          "id": "response-forms",
+          "page": "docs/agent/topics/server.md",
+          "under": "Server flats > Handler, request and response",
+          "starts": "Return new Response(body",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestTypesMatchRuntime",
+                "TestFetchResponse"
+              ]
+            }
+          ],
+          "missing": "No check returns a bare string from a handler, reads the default content type of a string Response body, or reads one body twice."
+        },
+        {
+          "id": "response-status-and-errors",
+          "page": "docs/agent/topics/server.md",
+          "under": "Server flats > Handler, request and response",
+          "starts": "HTTP status defaults to 200",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestFetchResponse",
+                "TestMemoryBombAndRecursion",
+                "TestInfiniteLoopTimesOut"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestRuntimeLogTruncatesAfterRedaction",
+                "TestEventsPrunedAndRuntimeLogsLimited"
+              ]
+            }
+          ],
+          "missing": "No check sends HEAD, returns status 0 or one outside 200 to 599, returns a body over 32 MiB or an invalid or hop-by-hop header, shows that writes survive a later error, or measures the log rate of 20 per second with a burst of 100."
+        },
+        {
+          "id": "health-check-before-activation",
+          "page": "docs/agent/topics/server.md",
+          "under": "Server flats > Activation and health",
+          "starts": "After approval, Flats health-checks",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSnapshotBeforeCandidateStarts",
+                "TestFailedHealthCheckKeepsLive"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestFailedDeployKeepsLive"
+              ]
+            },
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestInfiniteLoopTimesOut"
+              ]
+            }
+          ],
+          "missing": "No check accepts a 3xx health response or sees a health check fail after 15 seconds."
+        }
+      ],
+      "speed": [
+        {
+          "id": "small-request",
+          "action": "A page or app request, measured at the host",
+          "statistic": "p95",
+          "target_ms": 50.0,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.lifecycle",
+          "kind": "calls",
+          "file": "internal/core/service.go"
+        },
+        {
+          "to": "platform.approvals",
+          "kind": "calls",
+          "file": "internal/core/lifecycle.go"
+        },
+        {
+          "to": "site.runtime-engine",
+          "kind": "calls",
+          "file": "internal/runtime/js.go"
+        },
+        {
+          "to": "docs.idle-sleep",
+          "kind": "calls",
+          "file": "internal/runtime/docs_lifecycle.go"
+        },
+        {
+          "to": "platform.sign-in",
+          "kind": "shares-protocol",
+          "file": "internal/core/signin_route.go"
+        },
+        {
+          "to": "platform.config",
+          "kind": "calls",
+          "file": "internal/app/serve.go"
+        }
+      ]
+    },
+    {
+      "id": "site.runtime-db",
+      "name": "SQLite database for server apps",
+      "what": "A server app keeps rows in its own SQLite file through env.DB, with limits and rollback snapshots.",
+      "paths": [
+        "internal/runtime/host.go",
+        "internal/core/data.go",
+        "internal/runtime/prelude.js"
+      ],
+      "requirements": [
+        {
+          "id": "live-data-outlives-versions",
+          "page": "docs/agent/topics/rollback-data.md",
+          "under": "Rollback and live data > Live data",
+          "starts": "Server and docs flats keep live data",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestDBPersistsAcrossRequestsAndRestart"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSnapshotBeforeCandidateStarts",
+                "TestDocumentSavesKeepNoSnapshots",
+                "TestBoardRenameDeleteAndQuota"
+              ]
+            }
+          ],
+          "missing": "No check reads env.DB or env.FILES data back after an ordinary rollback or a host restart, deletes a server flat and sees its live data removed, or writes in a preview and sees live data unchanged."
+        },
+        {
+          "id": "snapshot-before-activation",
+          "page": "docs/agent/topics/rollback-data.md",
+          "under": "Rollback and live data > Live data",
+          "starts": "Before activating a version of a flat",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestPreDeploySnapshotAndDataRollback",
+                "TestSnapshotBeforeCandidateStarts",
+                "TestLifecycleRollbackRestoresFilesOnlyAfterApproval",
+                "TestFailedSnapshotsDoNotEvictRegularOnes"
+              ]
+            }
+          ],
+          "missing": "No check makes an eleventh regular snapshot and sees the oldest one removed."
+        },
+        {
+          "id": "synchronous-query-exec",
+          "page": "docs/agent/topics/server.db.md",
+          "under": "JavaScript env.DB",
+          "starts": "Per-flat local SQLite.",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestTypesMatchRuntime",
+                "TestDBPersistsAcrossRequestsAndRestart",
+                "TestSQLiteHardening"
+              ]
+            }
+          ],
+          "missing": "No check passes a non-string value as SQL and sees it coerced, or sends SQL with a syntax error and sees it thrown."
+        },
+        {
+          "id": "query-result-types",
+          "page": "docs/agent/topics/server.db.md",
+          "under": "JavaScript env.DB",
+          "starts": "query returns an array",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestTypesMatchRuntime"
+              ]
+            }
+          ],
+          "missing": "No check reads a BLOB or a large integer back, reads DATE or TIMESTAMP columns, or stores a time-like string in a TEXT column and reads it unchanged."
+        },
+        {
+          "id": "parameter-conversion",
+          "page": "docs/agent/topics/server.db.md",
+          "under": "JavaScript env.DB",
+          "starts": "Parameters: null, string",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestTypesMatchRuntime",
+                "TestRuntimeReferenceFilesystemAndJSON"
+              ]
+            }
+          ],
+          "missing": "No check passes false, an array with an undefined entry, a BigInt, a cyclic object or text holding U+2028 as a parameter."
+        },
+        {
+          "id": "transactions-and-db-limits",
+          "page": "docs/agent/topics/server.db.md",
+          "under": "JavaScript env.DB",
+          "starts": "One SQLite connection per JS VM",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestDBPersistsAcrossRequestsAndRestart",
+                "TestSQLiteHardening",
+                "TestSandbox",
+                "TestCheckSQLPragmas",
+                "TestSQLitePageBudget",
+                "TestSQLiteOverBudgetDatabaseStaysUsable",
+                "TestSQLiteWALBudget",
+                "TestTimeoutStopsSleepsAndSQL"
+              ]
+            }
+          ],
+          "missing": "No check refuses a query result over 16 MiB, runs two overlapping transactions and sees them kept apart, sees a foreign key enforced, or compares the database cap with 1 GiB."
+        }
+      ],
+      "speed": [
+        {
+          "id": "read-row",
+          "action": "read one row",
+          "statistic": "p95",
+          "target_ms": 50,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "write-row",
+          "action": "write one row",
+          "statistic": "p95",
+          "target_ms": 50,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.lifecycle",
+          "kind": "shares-store",
+          "file": "internal/core/service.go"
+        },
+        {
+          "to": "site.runtime",
+          "kind": "calls",
+          "file": "internal/runtime/host.go"
+        }
+      ]
+    },
+    {
+      "id": "site.runtime-files",
+      "name": "File storage for server apps",
+      "what": "A server app keeps text files by key through env.FILES, with size and object limits.",
+      "paths": [
+        "internal/runtime/host.go",
+        "internal/runtime/prelude.js"
+      ],
+      "requirements": [
+        {
+          "id": "local-string-store",
+          "page": "docs/agent/topics/server.files.md",
+          "under": "JavaScript env.FILES",
+          "starts": "A per-flat local-disk string key/value store",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestTypesMatchRuntime",
+                "TestFiles",
+                "TestRuntimeReferenceExamples"
+              ]
+            }
+          ],
+          "missing": "No check puts a key in one flat and sees env.FILES.get in another flat return null."
+        },
+        {
+          "id": "files-get",
+          "page": "docs/agent/topics/server.files.md",
+          "under": "JavaScript env.FILES",
+          "starts": "env.FILES.get(key) | key coerced",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestFiles",
+                "TestTypesMatchRuntime"
+              ]
+            }
+          ],
+          "missing": "No check passes a key that is not a string and sees it converted with String(key)."
+        },
+        {
+          "id": "files-put",
+          "page": "docs/agent/topics/server.files.md",
+          "under": "JavaScript env.FILES",
+          "starts": "env.FILES.put(key, data)",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestFiles",
+                "TestTypesMatchRuntime",
+                "TestConcurrentFilesSameKey"
+              ]
+            }
+          ],
+          "missing": "No check passes a key that is not a string, or reads during an overwrite and sees only a whole old or new value."
+        },
+        {
+          "id": "files-delete",
+          "page": "docs/agent/topics/server.files.md",
+          "under": "JavaScript env.FILES",
+          "starts": "env.FILES.delete(key) | key coerced",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestFiles",
+                "TestTypesMatchRuntime"
+              ]
+            }
+          ],
+          "missing": "No check deletes a directory key and sees false, or passes a key that is not a string."
+        },
+        {
+          "id": "files-list",
+          "page": "docs/agent/topics/server.files.md",
+          "under": "JavaScript env.FILES",
+          "starts": "env.FILES.list(prefix = \"\") | string-coerced",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestFiles",
+                "TestTypesMatchRuntime"
+              ]
+            }
+          ],
+          "missing": "No check passes a prefix that is not a string, or lists a prefix that matches nothing in a store that has keys."
+        },
+        {
+          "id": "put-converts-to-text",
+          "page": "docs/agent/topics/server.files.md",
+          "under": "JavaScript env.FILES",
+          "starts": "put stores text",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestFiles",
+                "TestRuntimeReferenceExamples"
+              ]
+            }
+          ],
+          "missing": "No check puts null, undefined, a number, an object or a typed array and reads back the stored text."
+        },
+        {
+          "id": "key-validation-and-identity",
+          "page": "docs/agent/topics/server.files.md",
+          "under": "JavaScript env.FILES",
+          "starts": "Keys for get/put/delete",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestFiles",
+                "TestRuntimeReferenceFilesystemIdentity",
+                "TestRuntimeReferenceHostFilenameLimit",
+                "TestRuntimeReferenceFilesystemAndJSON"
+              ]
+            }
+          ],
+          "missing": "No check refuses a 513-byte key, invalid UTF-8, U+007F or a .flats-tmp- segment, and the test of the Windows key rules (TestFilesKeysThatWindowsCannotStore) runs in no CI job."
+        },
+        {
+          "id": "list-literal-prefix-cutoff",
+          "page": "docs/agent/topics/server.files.md",
+          "under": "JavaScript env.FILES",
+          "starts": "List uses a literal string prefix",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestFiles",
+                "TestRuntimeReferenceListCutoffBeforeSort",
+                "TestRuntimeReferenceFilesystemIdentity"
+              ]
+            }
+          ],
+          "missing": "No check lists a prefix without a trailing slash that matches both a file and a folder, refuses a prefix over 512 bytes or with a backslash, or sees a temporary file left out."
+        },
+        {
+          "id": "files-size-and-object-quota",
+          "page": "docs/agent/topics/server.files.md",
+          "under": "JavaScript env.FILES",
+          "starts": "Each value is capped at 10 MiB",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestHostPayloadLimits",
+                "TestFiles",
+                "TestConcurrentFilesQuota",
+                "TestFilesObjectAccounting",
+                "TestFilesZeroByteObjectQuotaAcrossRestart",
+                "TestFilesOverObjectLimitStoreStaysUsable"
+              ]
+            }
+          ],
+          "missing": "No check fills a store to the real 20,000-object limit (the object tests lower it), overwrites a key in a full store by a smaller value and reuses the space, or shows that a failed put keeps the old value."
+        },
+        {
+          "id": "files-data-lifetime",
+          "page": "docs/agent/topics/server.files.md",
+          "under": "JavaScript env.FILES",
+          "starts": "Live DB/FILES belong to the flat",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestDBPersistsAcrossRequestsAndRestart"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSnapshotBeforeCandidateStarts",
+                "TestLifecycleRollbackRestoresFilesOnlyAfterApproval",
+                "TestBoardRenameDeleteAndQuota"
+              ]
+            }
+          ],
+          "missing": "No check reads env.DB or env.FILES data back after an ordinary rollback or a host restart, deletes a server flat and sees its live data removed, or writes in a preview and sees live data unchanged."
+        }
+      ],
+      "speed": [
+        {
+          "id": "read-file",
+          "action": "read one 10 KiB file",
+          "statistic": "p95",
+          "target_ms": 50,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "write-file",
+          "action": "write one 10 KiB file",
+          "statistic": "p95",
+          "target_ms": 50,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "site.runtime",
+          "kind": "calls",
+          "file": "internal/runtime/js.go"
+        },
+        {
+          "to": "platform.lifecycle",
+          "kind": "shares-store",
+          "file": "internal/core/data.go"
+        }
+      ]
+    },
+    {
+      "id": "site.runtime-fetch",
+      "name": "Outbound requests from server apps",
+      "what": "A server app calls outside APIs only at the exact origins an operator granted.",
+      "paths": [
+        "internal/egress/client.go",
+        "internal/core/network.go",
+        "internal/runtime/prelude.js",
+        "internal/runtime/host.go"
+      ],
+      "requirements": [
+        {
+          "id": "fetch-options-and-response",
+          "page": "docs/agent/topics/server.fetch.md",
+          "under": "JavaScript outbound HTTP",
+          "starts": "Global fetch(urlOrRequest, options)",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestOutboundFetchPrelude",
+                "TestOutboundFetchUnsupportedOptions",
+                "TestOutboundFetchDeniedDuringModuleLoad"
+              ]
+            },
+            {
+              "go": "./internal/egress",
+              "tests": [
+                "TestRequestValidation"
+              ]
+            }
+          ],
+          "missing": "No check sends HEAD, PATCH, DELETE or OPTIONS successfully or a URLSearchParams or ArrayBuffer body, reads the empty statusText of a fetched response, or shows that Promise.all runs calls one after another."
+        },
+        {
+          "id": "operator-only-origin-grants",
+          "page": "docs/agent/topics/server.fetch.md",
+          "under": "JavaScript outbound HTTP",
+          "starts": "Server fetch defaults to denied.",
+          "checks": [
+            {
+              "go": "./internal/egress",
+              "tests": [
+                "TestNormalizeOrigins",
+                "TestPublicIP",
+                "TestFetchPinnedAndFreshDNS",
+                "TestFetchRejectsMixedAndUnpermittedBeforeDial",
+                "TestDenyAllAndLiteralDoesNotResolve",
+                "TestRedirectsNeverFollow"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestNetworkPolicyOperatorOnlyAndIsolation"
+              ]
+            },
+            {
+              "go": "./internal/cli",
+              "tests": [
+                "TestAgainstRealAPI"
+              ]
+            }
+          ],
+          "missing": "No check grants exactly 32 origins or reads a non-empty grant through get_network."
+        },
+        {
+          "id": "injected-header-added",
+          "page": "docs/agent/topics/server.fetch.md",
+          "under": "JavaScript outbound HTTP",
+          "starts": "An injected secret is bound",
+          "checks": [
+            {
+              "go": "./internal/egress",
+              "tests": [
+                "TestInjectedHeaderGoesOnlyToItsOrigin",
+                "TestInjectedHeaderNeedsTheNetworkGrant",
+                "TestSuppliedBoundHeaderFailsBeforeTheLimitAndTheDial"
+              ]
+            },
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestInjectedSecretThroughTheManager",
+                "TestInjectedSecretInAWebSocketCallback"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestListSecretsShowsTheBinding"
+              ]
+            }
+          ],
+          "missing": "No check sees the header added to a fetch made from a WebSocket callback, or compares the refusal with the quoted error words."
+        },
+        {
+          "id": "outbound-limits",
+          "page": "docs/agent/topics/server.fetch.md",
+          "under": "JavaScript outbound HTTP",
+          "starts": "Limits: 8 KiB URL",
+          "checks": [
+            {
+              "go": "./internal/egress",
+              "tests": [
+                "TestRequestValidation",
+                "TestHeaderAliasesShareValueLimit",
+                "TestResponseLimits",
+                "TestConcurrencyAndRateLimits",
+                "TestInjectedHeaderPassesWithGuestHeadersAtTheirLimit",
+                "TestCancellationAndClose",
+                "TestParentDeadlineAndDNSFailuresSafe"
+              ]
+            },
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestOutboundFetchDeniedAndLimits",
+                "TestOutboundFetchCancellationKeepsVMAndWrites",
+                "TestOutboundContextDisconnectAfterCallStarts"
+              ]
+            }
+          ],
+          "missing": "No check measures the 5-second deadline or the 20 per second refill rate, shows that each worker has its own budget, or shows that repeating a header name counts toward the size limits."
+        },
+        {
+          "id": "grants-captured-at-activation",
+          "page": "docs/agent/topics/server.fetch.md",
+          "under": "JavaScript outbound HTTP",
+          "starts": "Grants are captured with env/secrets",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestNetworkPolicyNewPreviewsCaptureDesiredGrant",
+                "TestNetworkPolicyHostRestartCapturesDesiredGrant",
+                "TestDeploymentUsesCheckedEnvironmentDespiteConcurrentWrites",
+                "TestRestoreUsesCheckedEnvironmentAndFailureRetainsPrevious"
+              ]
+            },
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestOutboundFetchWorkerPermissions",
+                "TestWASIRejectsJSHostABI"
+              ]
+            }
+          ],
+          "missing": "No check captures a changed grant on a plain rollback, revokes one with network clear and a redeploy, or shows that browser fetch is unaffected."
+        },
+        {
+          "id": "accepted-requests-and-redirects",
+          "page": "docs/external-api.md",
+          "under": "JavaScript fetch subset",
+          "starts": "await fetch(url, options)",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestOutboundFetchPrelude",
+                "TestOutboundFetchUnsupportedOptions",
+                "TestOutboundFetchDeniedDuringModuleLoad"
+              ]
+            },
+            {
+              "go": "./internal/egress",
+              "tests": [
+                "TestRequestValidation",
+                "TestRedirectStatusMembership",
+                "TestRedirectsNeverFollow"
+              ]
+            }
+          ],
+          "missing": "No check sends HEAD, PATCH, DELETE or OPTIONS successfully or a URLSearchParams or ArrayBuffer body, reads the empty statusText, or shows that CORS rules are not applied."
+        },
+        {
+          "id": "injected-header-per-origin",
+          "page": "docs/external-api.md",
+          "under": "JavaScript fetch subset",
+          "starts": "An injected secret adds its header",
+          "checks": [
+            {
+              "go": "./internal/egress",
+              "tests": [
+                "TestInjectedHeaderGoesOnlyToItsOrigin",
+                "TestInjectedHeaderNeedsTheNetworkGrant",
+                "TestSuppliedBoundHeaderFailsBeforeTheLimitAndTheDial",
+                "TestInjectedHeaderPassesWithGuestHeadersAtTheirLimit",
+                "TestInjectedHeaderWithAManualRedirect"
+              ]
+            }
+          ],
+          "missing": "No check sees the header added inside a WebSocket callback or compares the refusal with the quoted error words."
+        },
+        {
+          "id": "public-targets-only",
+          "page": "docs/external-api.md",
+          "under": "JavaScript fetch subset",
+          "starts": "Host enforcement checks the exact",
+          "checks": [
+            {
+              "go": "./internal/egress",
+              "tests": [
+                "TestPublicIP",
+                "TestNormalizeOrigins",
+                "TestFetchPinnedAndFreshDNS",
+                "TestFetchRejectsMixedAndUnpermittedBeforeDial",
+                "TestRedirectsNeverFollow",
+                "TestInjectedHeaderGoesOnlyToItsOrigin",
+                "TestTLSCertificateValidation"
+              ]
+            },
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestOutboundFetchWorkerPermissions"
+              ]
+            }
+          ],
+          "missing": "No check sets HTTPS_PROXY and sees an HTTPS fetch still go straight to the pinned address; only HTTP_PROXY with a plain HTTP request is tried."
+        },
+        {
+          "id": "published-fetch-limits",
+          "page": "docs/external-api.md",
+          "under": "JavaScript fetch subset",
+          "starts": "Limits: URL 8 KiB",
+          "checks": [
+            {
+              "go": "./internal/egress",
+              "tests": [
+                "TestRequestValidation",
+                "TestHeaderAliasesShareValueLimit",
+                "TestResponseLimits",
+                "TestConcurrencyAndRateLimits",
+                "TestInjectedHeaderPassesWithGuestHeadersAtTheirLimit",
+                "TestCancellationAndClose",
+                "TestParentDeadlineAndDNSFailuresSafe"
+              ]
+            },
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestOutboundFetchDeniedAndLimits",
+                "TestOutboundFetchCancellationKeepsVMAndWrites"
+              ]
+            }
+          ],
+          "missing": "No check measures the 5-second deadline or the 20 per second refill rate, shows that each worker has its own budget, or shows that a compressed upstream response reaches the flat still compressed."
+        },
+        {
+          "id": "operator-grants-origins",
+          "page": "docs/external-api.md",
+          "under": "Server setup",
+          "starts": "New flats deny outbound requests.",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestNetworkPolicyOperatorOnlyAndIsolation"
+              ]
+            },
+            {
+              "go": "./internal/cli",
+              "tests": [
+                "TestAgainstRealAPI"
+              ]
+            }
+          ],
+          "missing": "No check grants origins through the console flat settings or grants exactly 32."
+        },
+        {
+          "id": "injected-secret-setup",
+          "page": "docs/external-api.md",
+          "under": "Server setup",
+          "starts": "The last command makes API_TOKEN",
+          "checks": [
+            {
+              "go": "./internal/cli",
+              "tests": [
+                "TestSecretSetInjected"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestInjectedSecretCapture",
+                "TestSetInjectedSecretRefusals"
+              ]
+            },
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestInjectedSecretThroughTheManager"
+              ]
+            }
+          ],
+          "missing": "No check removes an injected secret and sees its binding gone and the header no longer added."
+        },
+        {
+          "id": "readable-to-injected-move",
+          "page": "docs/external-api.md",
+          "under": "Server setup",
+          "starts": "To move a readable secret",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSetInjectedSecretRefusals"
+              ]
+            }
+          ],
+          "missing": "No check removes a readable secret with secret rm and then sets it again with an origin and header."
+        },
+        {
+          "id": "replace-and-validate-origins",
+          "page": "docs/external-api.md",
+          "under": "Server setup",
+          "starts": "network set replaces",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestNetworkPolicyOperatorOnlyAndIsolation"
+              ]
+            },
+            {
+              "go": "./internal/egress",
+              "tests": [
+                "TestNormalizeOrigins"
+              ]
+            },
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestNetworkPermissionsOperatorOnly"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSaveVersionAndDeploy",
+                "TestListTools"
+              ]
+            }
+          ],
+          "missing": "No check reads a non-empty grant through get_network."
+        },
+        {
+          "id": "setup-grants-need-activation",
+          "page": "docs/external-api.md",
+          "under": "Server setup",
+          "starts": "Grants are captured alongside",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestNetworkPolicyNewPreviewsCaptureDesiredGrant",
+                "TestNetworkPolicyHostRestartCapturesDesiredGrant",
+                "TestDeploymentUsesCheckedEnvironmentDespiteConcurrentWrites",
+                "TestRestoreUsesCheckedEnvironmentAndFailureRetainsPrevious"
+              ]
+            },
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestOutboundFetchWorkerPermissions"
+              ]
+            }
+          ],
+          "missing": "No check captures a changed grant on a plain rollback or revokes one with network clear and a redeploy."
+        },
+        {
+          "id": "server-example-works",
+          "page": "docs/external-api.md",
+          "under": "Server setup",
+          "starts": "The server example calls",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestOutboundFetchServerExample",
+                "TestOutboundFetchPrelude"
+              ]
+            }
+          ],
+          "missing": "No check gives the example an upstream reply with extra fields and sees them dropped, or takes its directory through save, version and deploy."
+        }
+      ],
+      "speed": [
+        {
+          "id": "fetch-host-part",
+          "action": "the host part of one call, against a local test server",
+          "statistic": "p95",
+          "target_ms": 50,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "site.runtime",
+          "kind": "calls",
+          "file": "internal/runtime/worker.go"
+        },
+        {
+          "to": "platform.cli",
+          "kind": "calls",
+          "file": "internal/cli/network.go"
+        }
+      ]
+    },
+    {
+      "id": "site.runtime-injected-secrets",
+      "name": "Injected secrets",
+      "what": "An operator binds a secret to one API origin and header; the host adds it to matching requests and the app never sees the value.",
+      "paths": [
+        "internal/egress/inject.go",
+        "internal/core/env.go",
+        "internal/core/secrets.go",
+        "examples/external-api/server.js"
+      ],
+      "requirements": [
+        {
+          "id": "console-makes-no-injected",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Decisions",
+          "rule": "3",
+          "starts": "The CLI and the API make",
+          "checks": [
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            },
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestInjectedSecretRoute"
+              ]
+            },
+            {
+              "go": "./internal/cli",
+              "tests": [
+                "TestSecretSetInjected"
+              ]
+            }
+          ],
+          "missing": "No check asserts that the console's form for adding a secret has no origin or header field."
+        },
+        {
+          "id": "binding-makes-secret-injected",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Injected secrets",
+          "rule": "1",
+          "starts": "An injected secret is a flat",
+          "checks": [
+            {
+              "go": "./internal/store",
+              "tests": [
+                "TestPutSecretCheckedKeepsTheBinding",
+                "TestMigrationFromVersion27KeepsSecretsReadable"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestStoredBindingsThatRefuseTheActivation"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestInjectedSecretCapture"
+              ]
+            }
+          ],
+          "missing": "No named test checks that a row with the use signin is neither readable nor injected and reaches no worker."
+        },
+        {
+          "id": "set-result-by-state",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Injected secrets",
+          "rule": "2",
+          "starts": "The result of a set depends",
+          "checks": [
+            {
+              "go": "./internal/store",
+              "tests": [
+                "TestPutSecretCheckedKeepsTheBinding",
+                "TestPutSecretCheckedRefusals",
+                "TestPutSecretCheckedLimit"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSetInjectedSecretRefusals",
+                "TestInjectedSecretCapture"
+              ]
+            }
+          ],
+          "missing": "No named test sets a readable secret a second time and checks that its value is replaced and it stays readable."
+        },
+        {
+          "id": "same-binding-by-normal-form",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Injected secrets",
+          "rule": "3",
+          "starts": "Two bindings are the same when",
+          "checks": [
+            {
+              "go": "./internal/store",
+              "tests": [
+                "TestPutSecretCheckedKeepsTheBinding"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSetInjectedSecretRefusals"
+              ]
+            },
+            {
+              "go": "./internal/egress",
+              "tests": [
+                "TestInjectChecksOfTheService"
+              ]
+            }
+          ],
+          "missing": "No test sets an injected secret again with another spelling of its origin and sees it treated as the same binding."
+        },
+        {
+          "id": "binding-shown-value-hidden",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Injected secrets",
+          "rule": "4",
+          "starts": "The origin and the header name",
+          "checks": [
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestInjectedSecretRoute"
+              ]
+            },
+            {
+              "go": "./internal/cli",
+              "tests": [
+                "TestSecretSetInjected"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestListSecretsShowsTheBinding"
+              ]
+            },
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            },
+            {
+              "go": "./internal/store",
+              "tests": [
+                "TestPutSecretCheckedKeepsTheBinding"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSetInjectedSecretRefusals",
+                "TestNoHostTextHoldsAnInjectedValue"
+              ]
+            }
+          ],
+          "missing": "The value is looked for in refusals, listings, approvals and flat events; no check looks for it in the process log of the host."
+        },
+        {
+          "id": "exact-https-origin",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Injected secrets",
+          "rule": "5",
+          "starts": "The origin is one exact origin",
+          "checks": [
+            {
+              "go": "./internal/egress",
+              "tests": [
+                "TestInjectChecksOfTheService"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSetInjectedSecretRefusals"
+              ]
+            }
+          ],
+          "missing": "No test tries an origin with a fragment."
+        },
+        {
+          "id": "allowed-header-names",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Injected secrets",
+          "rule": "6",
+          "starts": "The header name is a valid",
+          "checks": [
+            {
+              "go": "./internal/egress",
+              "tests": [
+                "TestInjectChecksOfTheService"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSetInjectedSecretRefusals"
+              ]
+            }
+          ],
+          "missing": "No check tries Connection, Transfer-Encoding, Upgrade, Trailer, TE, Keep-Alive or Expect as the bound header name."
+        },
+        {
+          "id": "injected-value-checked",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Injected secrets",
+          "rule": "7",
+          "starts": "Each set of an injected secret",
+          "checks": [
+            {
+              "go": "./internal/egress",
+              "tests": [
+                "TestInjectChecksOfTheService"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSetInjectedSecretRefusals"
+              ]
+            },
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestInjectedSecretRoute"
+              ]
+            },
+            {
+              "go": "./internal/cli",
+              "tests": [
+                "TestSecretSetNeverPrintsValue"
+              ]
+            }
+          ],
+          "missing": "No test pipes a value that ends in two newlines into the CLI and sees it refused."
+        },
+        {
+          "id": "refused-sets-change-nothing",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Injected secrets",
+          "rule": "8",
+          "starts": "The host refuses these sets and",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSetInjectedSecretRefusals",
+                "TestSecretLimitAndEnvName"
+              ]
+            },
+            {
+              "go": "./internal/store",
+              "tests": [
+                "TestPutSecretCheckedRefusals",
+                "TestPutSecretCheckedLimit"
+              ]
+            },
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestInjectedSecretRoute"
+              ]
+            }
+          ],
+          "missing": "No test checks that the refusal for a readable name mentions --origin and --header, or that a refused 33rd injected secret leaves no row."
+        },
+        {
+          "id": "concurrent-sets-serialize",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Injected secrets",
+          "rule": "9",
+          "starts": "The store checks what is stored",
+          "checks": [
+            {
+              "go": "./internal/store",
+              "tests": [
+                "TestConcurrentSetsOfOneNewName",
+                "TestUniqueIndexRefusesASecondRowWithOneBinding",
+                "TestPutSecretCheckedRefusals",
+                "TestPutSecretCheckedLimit"
+              ]
+            }
+          ],
+          "missing": "No test races two names for one binding or two sets at the limit of 32; only sets of one new name are raced."
+        },
+        {
+          "id": "binding-grants-no-access",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Injected secrets",
+          "rule": "10",
+          "starts": "A binding grants no network access.",
+          "checks": [
+            {
+              "go": "./internal/egress",
+              "tests": [
+                "TestInjectedHeaderNeedsTheNetworkGrant"
+              ]
+            },
+            {
+              "go": "./internal/cli",
+              "tests": [
+                "TestSecretSetInjected"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "operator-only-secret-changes",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Injected secrets",
+          "rule": "11",
+          "starts": "Only the operator sets or removes",
+          "checks": [
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestInjectedSecretRoute",
+                "TestHostLocalOperationsRefuseTokens",
+                "TestSecretsOperatorOnlyAndNeverReturned"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestSetInjectedSecretRefusals"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestListTools"
+              ]
+            }
+          ],
+          "missing": "No named test sends a set or removal of a secret from a remote address; the refused callers are a client token and a request without the CLI header."
+        },
+        {
+          "id": "names-unique-across-env",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Injected secrets",
+          "rule": "12",
+          "starts": "An ordinary variable cannot have the",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestEnvironmentValidationAndReadableIsolation",
+                "TestSecretLimitAndEnvName"
+              ]
+            }
+          ],
+          "missing": "No test sets an injected secret under the name of an existing ordinary variable."
+        },
+        {
+          "id": "value-not-in-env",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "What flat code sees",
+          "rule": "13",
+          "starts": "An injected secret is not in",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestInjectedSecretThroughTheManager",
+                "TestWorkerGivesItsInjectedListToTheOutboundClient"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestInjectedSecretCapture",
+                "TestTwoInjectedSecretsInTheCapture"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestListSecretsShowsTheBinding"
+              ]
+            }
+          ],
+          "missing": "No WASI command is run to show that it gets neither name nor value, and only chosen host calls are probed for the value."
+        },
+        {
+          "id": "header-added-to-origin",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "What flat code sees",
+          "rule": "14",
+          "starts": "The host adds the header to",
+          "checks": [
+            {
+              "go": "./internal/egress",
+              "tests": [
+                "TestInjectedHeaderGoesOnlyToItsOrigin",
+                "TestInjectedHeaderNeedsTheNetworkGrant",
+                "TestTwoInjectedSecretsKeepTheirOwnValues"
+              ]
+            },
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestWorkerGivesItsInjectedListToTheOutboundClient",
+                "TestInjectedSecretInAWebSocketCallback"
+              ]
+            }
+          ],
+          "missing": "No test runs flat code whose fetch, in a request or WebSocket callback, reaches the bound origin and carries the added header."
+        },
+        {
+          "id": "supplied-bound-header-fails",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "What flat code sees",
+          "rule": "15",
+          "starts": "When the request of flat code",
+          "checks": [
+            {
+              "go": "./internal/egress",
+              "tests": [
+                "TestSuppliedBoundHeaderFailsBeforeTheLimitAndTheDial"
+              ]
+            },
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestInjectedSecretThroughTheManager",
+                "TestInjectedSecretInAWebSocketCallback"
+              ]
+            }
+          ],
+          "missing": "The failure is checked before the rate limit and the connection, but not before the concurrency slots or the address lookup."
+        },
+        {
+          "id": "header-outside-guest-limits",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "What flat code sees",
+          "rule": "16",
+          "starts": "The added header does not count",
+          "checks": [
+            {
+              "go": "./internal/egress",
+              "tests": [
+                "TestInjectedHeaderPassesWithGuestHeadersAtTheirLimit",
+                "TestInjectedHeaderWithAManualRedirect"
+              ]
+            }
+          ],
+          "missing": "The 16 KiB limit is checked, but not the limit of 128 header fields."
+        },
+        {
+          "id": "response-left-unchanged",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "What flat code sees",
+          "rule": "17",
+          "starts": "The host does not change the",
+          "checks": [
+            {
+              "go": "./internal/egress",
+              "tests": [
+                "TestInjectedHeaderWithAManualRedirect",
+                "TestSuppliedBoundHeaderFailsBeforeTheLimitAndTheDial"
+              ]
+            }
+          ],
+          "missing": "No check has an origin echo the header and asserts that the response reaches flat code unchanged."
+        },
+        {
+          "id": "docs-app-gets-none",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "What flat code sees",
+          "rule": "18",
+          "starts": "The embedded docs app gets no",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsAppGetsNoInjectedSecret"
+              ]
+            }
+          ],
+          "missing": "No check shows that boards and notebooks run no flat code."
+        },
+        {
+          "id": "activation-captures-injected",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Capture",
+          "rule": "19",
+          "starts": "An activation captures the injected secrets",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestRenameKeepsAndPreviewCapturesTheInjectedList",
+                "TestInjectedSecretCapture"
+              ]
+            },
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestInjectedSecretThroughTheManager"
+              ]
+            },
+            {
+              "go": "./internal/store",
+              "tests": [
+                "TestPutSecretCheckedKeepsTheBinding"
+              ]
+            }
+          ],
+          "missing": "No check captures a changed injected secret on a rollback, a data restore or a host start, or compares the health check's capture with the live worker's."
+        },
+        {
+          "id": "bad-stored-binding-refused",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Capture",
+          "rule": "20",
+          "starts": "The capture checks each injected row",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestStoredBindingsThatRefuseTheActivation"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "worker-gets-list-apart",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Capture",
+          "rule": "21",
+          "starts": "The worker of a JavaScript flat",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestWorkerSpecKeepsInjectedSecretsOutOfEnv"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestInjectedSecretCapture"
+              ]
+            },
+            {
+              "go": "./internal/egress",
+              "tests": [
+                "TestNewRefusesABadInjectedList"
+              ]
+            }
+          ],
+          "missing": "No check reads the worker process's arguments and environment, or starts a worker with a bad list and asserts that it refuses."
+        },
+        {
+          "id": "injected-values-redacted",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Capture",
+          "rule": "22",
+          "starts": "The values of the injected secrets",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestInjectedSecretCapture"
+              ]
+            },
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestInjectedSecretThroughTheManager"
+              ]
+            }
+          ],
+          "missing": "A raw value in a log line is redacted, but no check covers its encodings or a worker start error that holds it."
+        },
+        {
+          "id": "no-host-text-holds-value",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Capture",
+          "rule": "23",
+          "starts": "No text of the host holds",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestNoHostTextHoldsAnInjectedValue",
+                "TestSetInjectedSecretRefusals",
+                "TestStoredBindingsThatRefuseTheActivation"
+              ]
+            },
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestKeyCommandsWithAnInjectedSecret"
+              ]
+            },
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestInjectedSecretRoute"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestListSecretsShowsTheBinding"
+              ]
+            },
+            {
+              "go": "./internal/cli",
+              "tests": [
+                "TestSecretSetInjected"
+              ]
+            }
+          ],
+          "missing": "The promise covers every text of the host, and only the outputs the tests choose to read are searched; the host's process log is not one of them."
+        },
+        {
+          "id": "listing-shows-inject",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Listing",
+          "rule": "24",
+          "starts": "GET /flats/{slug}/secrets gives each injected secret",
+          "checks": [
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestInjectedSecretRoute"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestListSecretsShowsTheBinding"
+              ]
+            }
+          ],
+          "missing": "No check asserts that the description and note of list_secrets say the host adds the header to fetch calls."
+        },
+        {
+          "id": "cli-lists-injected-column",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Listing",
+          "rule": "25",
+          "starts": "flats secret ls <slug> prints the",
+          "checks": [
+            {
+              "go": "./internal/cli",
+              "tests": [
+                "TestSecretSetInjected"
+              ]
+            }
+          ],
+          "missing": "No check covers secret ls --json."
+        },
+        {
+          "id": "console-shows-binding",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Listing",
+          "rule": "26",
+          "starts": "The console lists the binding of",
+          "checks": [
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            }
+          ],
+          "missing": "No check shows the console displaying a refused value from Replace and leaving the secret as it was."
+        },
+        {
+          "id": "api-inject-member",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "The API and the CLI",
+          "rule": "27",
+          "starts": "PUT /flats/{slug}/secrets/{name} takes {\"value\": ..., \"inject\":",
+          "checks": [
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestInjectedSecretRoute"
+              ]
+            }
+          ],
+          "missing": "On the console route only refused requests are tried, not a successful set with inject and its response."
+        },
+        {
+          "id": "cli-origin-header-flags",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "The API and the CLI",
+          "rule": "28",
+          "starts": "flats secret set <slug> <NAME> [--origin",
+          "checks": [
+            {
+              "go": "./internal/cli",
+              "tests": [
+                "TestSecretSetInjected"
+              ]
+            }
+          ],
+          "missing": "No check asserts that the output says when the change applies."
+        },
+        {
+          "id": "audit-records-binding",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Audit and the webhook",
+          "rule": "29",
+          "starts": "secret.set gets the members \"origin\" and",
+          "checks": [
+            {
+              "go": "./internal/store",
+              "tests": [
+                "TestPutSecretCheckedKeepsTheBinding"
+              ]
+            }
+          ],
+          "missing": "No named test checks the data of secret.delete for an injected secret."
+        },
+        {
+          "id": "secret-change-sends-nothing",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Audit and the webhook",
+          "rule": "30",
+          "starts": "A secret change sends no webhook",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestExcludedChangesSendNoEvent",
+                "TestOriginGrantChangeSendsItsEvent"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "schema-adds-binding-columns",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Compatibility",
+          "rule": "32",
+          "starts": "Schema 28 adds the columns fetch_origin",
+          "checks": [
+            {
+              "go": "./internal/store",
+              "tests": [
+                "TestMigrationFromVersion27KeepsSecretsReadable",
+                "TestUniqueIndexRefusesASecondRowWithOneBinding",
+                "TestOpenRejectsNewerSchemaWithoutWriting"
+              ]
+            }
+          ],
+          "missing": "No check covers the documented advice to back up before the upgrade."
+        },
+        {
+          "id": "readable-secrets-unchanged",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "Compatibility",
+          "rule": "33",
+          "starts": "A readable secret, its API, its",
+          "checks": [
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestSecretsOperatorOnlyAndNeverReturned",
+                "TestInjectedSecretRoute"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestRuntimeEnvironmentSnapshotAndRedaction"
+              ]
+            },
+            {
+              "go": "./internal/cli",
+              "tests": [
+                "TestSecretSetNeverPrintsValue"
+              ]
+            }
+          ],
+          "missing": "No check runs an older client or an older host against the other side."
+        },
+        {
+          "id": "example-one-server-flat",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "The example",
+          "rule": "36",
+          "starts": "The example stays one server flat",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestOutboundFetchServerExample",
+                "TestOutboundFetchPrelude"
+              ]
+            }
+          ],
+          "missing": "No check asserts that the example uses API_TOKEN as its secret."
+        },
+        {
+          "id": "example-sends-no-token",
+          "page": "docs/spec/injected-fetch-secrets.md",
+          "under": "The example",
+          "rule": "37",
+          "starts": "examples/external-api/server.js calls fetch to env.API_BASE without",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestOutboundFetchPrelude"
+              ]
+            }
+          ],
+          "missing": "The request without an Authorization header is checked, but not that the README and Server setup set API_TOKEN as an injected secret."
+        }
+      ],
+      "no_speed": "Part of an outbound request, which is scored",
+      "scored_by": [
+        "site.runtime-fetch"
+      ],
+      "links": [
+        {
+          "to": "platform.secrets",
+          "kind": "shares-store",
+          "file": "internal/core/env.go"
+        },
+        {
+          "to": "site.runtime-fetch",
+          "kind": "calls",
+          "file": "internal/runtime/worker.go"
+        }
+      ]
+    },
+    {
+      "id": "site.runtime-env",
+      "name": "Environment settings for server apps",
+      "what": "A server app reads ordinary variables and readable secrets captured when a version is activated.",
+      "paths": [
+        "internal/core/env.go",
+        "internal/core/secrets.go",
+        "internal/runtime/js.go",
+        "internal/runtime/wasi.go"
+      ],
+      "requirements": [
+        {
+          "id": "environment-strings-contract",
+          "page": "docs/agent/topics/env-secrets.md",
+          "under": "Environment variables and secrets",
+          "starts": "Ordinary app environment variables",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestEnvironmentValidationAndReadableIsolation",
+                "TestLegacySecretsRemainReadableByRuntime"
+              ]
+            },
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestJSAppEnvironment",
+                "TestWASIAppEnvironment",
+                "TestTypesMatchRuntime",
+                "TestInjectedSecretThroughTheManager"
+              ]
+            }
+          ],
+          "missing": "No check accepts a 64-character name or a value of exactly 64 KiB, refuses a name that starts with a digit, or shows WASI rejecting a historical value that holds NUL."
+        },
+        {
+          "id": "manage-ordinary-variables",
+          "page": "docs/agent/topics/env-secrets.md",
+          "under": "Environment variables and secrets",
+          "starts": "Manage ordinary values with MCP",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestEnvTools"
+              ]
+            },
+            {
+              "go": "./internal/cli",
+              "tests": [
+                "TestEnvCommand"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestEnvironmentValidationAndReadableIsolation"
+              ]
+            },
+            {
+              "go": "./internal/store",
+              "tests": [
+                "TestEnvLifecycleAndCollisions"
+              ]
+            }
+          ],
+          "missing": "No check sets a variable from the console Settings page, reads update times from list_env, or removes one kind of value and then sets the same name as the other."
+        },
+        {
+          "id": "capture-at-activation",
+          "page": "docs/agent/topics/env-secrets.md",
+          "under": "Environment variables and secrets",
+          "starts": "Changes leave running handlers",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestEnvUpdateActivationOnRedeploy",
+                "TestDeploymentUsesCheckedEnvironmentDespiteConcurrentWrites",
+                "TestRestoreUsesCheckedEnvironmentAndFailureRetainsPrevious",
+                "TestRuntimeEnvironmentSnapshotAndRedaction"
+              ]
+            },
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestJSAppEnvironment",
+                "TestInjectedSecretThroughTheManager"
+              ]
+            }
+          ],
+          "missing": "No check captures changed variables on a plain rollback, a new preview or a host restart, or changes a variable between an approval request and the decision."
+        },
+        {
+          "id": "secret-values-never-shown",
+          "page": "docs/agent/topics/env-secrets.md",
+          "under": "Environment variables and secrets",
+          "starts": "list_secrets {slug} shows names",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestListSecretsShowsTheBinding",
+                "TestListTools"
+              ]
+            },
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestSecretsOperatorOnlyAndNeverReturned"
+              ]
+            },
+            {
+              "go": "./internal/cli",
+              "tests": [
+                "TestSecretSetNeverPrintsValue"
+              ]
+            }
+          ],
+          "missing": "No check reads an update time from list_secrets."
+        },
+        {
+          "id": "injected-secret-stays-hidden",
+          "page": "docs/agent/topics/env-secrets.md",
+          "under": "Environment variables and secrets",
+          "starts": "An injected secret (flats secret set",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestInjectedSecretThroughTheManager"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestInjectedSecretCapture"
+              ]
+            },
+            {
+              "go": "./internal/egress",
+              "tests": [
+                "TestInjectedHeaderGoesOnlyToItsOrigin",
+                "TestInjectedHeaderNeedsTheNetworkGrant",
+                "TestSuppliedBoundHeaderFailsBeforeTheLimitAndTheDial"
+              ]
+            }
+          ],
+          "missing": "No check removes an injected secret, redeploys, and sees that the header is no longer added."
+        },
+        {
+          "id": "secrets-encrypted-on-disk",
+          "page": "docs/agent/topics/env-secrets.md",
+          "under": "Environment variables and secrets",
+          "starts": "Secrets are encrypted on disk",
+          "checks": [
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestRotateKeySealsEveryValueUnderANewKey"
+              ]
+            }
+          ],
+          "missing": "No check reads flats.db and its write-ahead log as raw bytes and sees that no secret value appears in them; the test only opens the stored ciphertext with secret.key."
+        },
+        {
+          "id": "redeploy-applies-settings",
+          "page": "docs/agent/topics/env-secrets.md",
+          "under": "Environment variables and secrets",
+          "starts": "To apply changed settings deliberately",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestEnvUpdateActivationOnRedeploy"
+              ]
+            },
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            }
+          ],
+          "missing": "No check calls the MCP deploy tool with the live version number after changing a variable and sees the running flat get the new value."
+        }
+      ],
+      "no_speed": "Read when the app starts, which has a 50 ms target",
+      "scored_by": [
+        "site.runtime-cold-start"
+      ],
+      "links": [
+        {
+          "to": "platform.secrets",
+          "kind": "shares-store",
+          "file": "internal/core/env.go"
+        },
+        {
+          "to": "site.runtime",
+          "kind": "calls",
+          "file": "internal/core/service.go"
+        }
+      ]
+    },
+    {
+      "id": "site.runtime-websocket",
+      "name": "WebSockets for server apps",
+      "what": "A server app accepts live connections with open, message and close handlers.",
+      "paths": [
+        "internal/runtime/ws.go",
+        "internal/runtime/worker.go",
+        "internal/runtime/prelude.js"
+      ],
+      "requirements": [
+        {
+          "id": "websocket-callbacks-and-limits",
+          "page": "docs/agent/topics/server.md",
+          "under": "Server flats > WebSocket",
+          "starts": "Optional export websocket:",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestWebSocketEcho",
+                "TestTypesMatchRuntime",
+                "TestJSMessagesAroundClose",
+                "TestWsCloseDropsLaterMessagesAndKeepsItsCode",
+                "TestWebSocketMessageLimit",
+                "TestWebSocketDefaultByteLimits",
+                "TestWebSocketAdmissionCeiling",
+                "TestWebSocketRejectedUpgrade",
+                "TestWsCloseCodeNormalization"
+              ]
+            },
+            {
+              "go": "./internal/wsconn",
+              "tests": [
+                "TestWebSocketServerPingsKeepIdleClientAlive"
+              ]
+            }
+          ],
+          "missing": "No check sees closeCode 1005 or 1006 in the close callback, a send past 256 queued messages or a byte limit throw and close with 1008, a redeploy close open connections, or the real 30-second ping and 2-minute close."
+        }
+      ],
+      "speed": [
+        {
+          "id": "echo-message",
+          "action": "one message there and back",
+          "statistic": "p95",
+          "target_ms": 50,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.websocket",
+          "kind": "calls",
+          "file": "internal/runtime/ws.go"
+        },
+        {
+          "to": "docs.guest-limits",
+          "kind": "shares-protocol",
+          "file": "internal/runtime/ws.go"
+        }
+      ]
+    },
+    {
+      "id": "site.runtime-wasi",
+      "name": "WASI programs",
+      "what": "An operator publishes a compiled .wasm command that answers each request on standard input and output.",
+      "paths": [
+        "internal/runtime/wasi.go",
+        "internal/wasmcompile/compile.go"
+      ],
+      "requirements": [
+        {
+          "id": "wasi-command-per-request",
+          "page": "docs/agent/topics/server.md",
+          "under": "Server flats > WASI",
+          "starts": "WASI .wasm is a fresh preview1",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestWASIHandler",
+                "TestWASIRejectsJSHostABI",
+                "TestWASIAppEnvironment"
+              ]
+            }
+          ],
+          "missing": "No check returns a body_base64 response, reads the request body from stdin, or shows that each request runs a fresh instance."
+        }
+      ],
+      "speed": [
+        {
+          "id": "small-request",
+          "action": "one request to a small program",
+          "statistic": "p95",
+          "target_ms": 50,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "site.runtime",
+          "kind": "calls",
+          "file": "internal/runtime/worker.go"
+        }
+      ]
+    },
+    {
+      "id": "site.runtime-limits",
+      "name": "Sandbox and limits",
+      "what": "A bad or hostile app is stopped after 10 seconds or 64 MiB and cannot reach host files, environment or other flats.",
+      "paths": [
+        "internal/runtime/worker.go",
+        "internal/runtime/js.go",
+        "internal/runtime/host.go",
+        "internal/runtime/protocol.go"
+      ],
+      "requirements": [
+        {
+          "id": "engine-and-available-globals",
+          "page": "docs/agent/topics/server.limits.md",
+          "under": "Server runtime and limits",
+          "starts": "QuickJS on WebAssembly",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestInfiniteLoopTimesOut",
+                "TestTimeoutStopsSleepsAndSQL",
+                "TestMemoryBombAndRecursion",
+                "TestLatencyAndConcurrency",
+                "TestRuntimeReferenceUnsupportedGlobals",
+                "TestTypesMatchRuntime",
+                "TestSandbox",
+                "TestCryptoAndForwardedScheme"
+              ]
+            }
+          ],
+          "missing": "No check measures the 64 MiB wasm and 48 MiB JS heap sizes, shows that WebSocket callbacks run in a VM apart from the four request VMs, or refuses a getRandomValues call over 65,536 bytes."
+        },
+        {
+          "id": "runtime-disabled-refusal",
+          "page": "docs/agent/topics/server.limits.md",
+          "under": "Server runtime and limits",
+          "starts": "Server deploys need the host runtime",
+          "checks": [
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestTypedProviderFailureHTTPMapping"
+              ]
+            }
+          ],
+          "missing": "No check deploys a server flat on a host started with --runtime=false and sees it refused as runtime_unavailable."
+        },
+        {
+          "id": "body-and-response-limits",
+          "page": "docs/agent/topics/server.limits.md",
+          "under": "Server runtime and limits",
+          "starts": "Request body / decoded response",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestRequestEnvelopeLimits",
+                "TestWorkerRejectsDeclaredOversizeBodyUnread",
+                "TestWorkerBodyBufferIsBudgeted"
+              ]
+            }
+          ],
+          "missing": "No check returns a response over 32 MiB and sees it refused."
+        },
+        {
+          "id": "body-budget-and-rate",
+          "page": "docs/agent/topics/server.limits.md",
+          "under": "Server runtime and limits",
+          "starts": "Request bodies buffered per flat",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestWorkerBodyBudgetRefusesOnlyBodies",
+                "TestRequestBodyMinimumRate",
+                "TestProxiedEarlyBodyRefusalIsImmediate"
+              ]
+            }
+          ],
+          "missing": "No check asserts the 30-second grace or the 16 KiB/s rate as numbers (the rate test shortens the grace)."
+        },
+        {
+          "id": "websocket-connection-limits",
+          "page": "docs/agent/topics/server.limits.md",
+          "under": "Server runtime and limits",
+          "starts": "WebSocket connections |",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestWebSocketAdmissionCeiling"
+              ]
+            },
+            {
+              "go": "./internal/wsconn",
+              "tests": [
+                "TestWebSocketServerPingsKeepIdleClientAlive"
+              ]
+            }
+          ],
+          "missing": "No check shows that a silent peer is closed after 2 minutes or that the server pings every 30 seconds (the tests shorten both)."
+        },
+        {
+          "id": "websocket-message-and-queue",
+          "page": "docs/agent/topics/server.limits.md",
+          "under": "Server runtime and limits",
+          "starts": "WebSocket message / outgoing queue",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestWebSocketMessageLimit",
+                "TestWebSocketDefaultByteLimits"
+              ]
+            }
+          ],
+          "missing": "No check queues more than 256 sends on one connection and sees the limit applied."
+        },
+        {
+          "id": "files-limits-table",
+          "page": "docs/agent/topics/server.limits.md",
+          "under": "Server runtime and limits",
+          "starts": "FILES value / per-flat total",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestHostPayloadLimits",
+                "TestConcurrentFilesQuota",
+                "TestRuntimeReferenceListCutoffBeforeSort",
+                "TestFilesZeroByteObjectQuotaAcrossRestart"
+              ]
+            }
+          ],
+          "missing": "No check fills a store to the real 20,000-object limit; the object tests lower it."
+        },
+        {
+          "id": "db-limits-table",
+          "page": "docs/agent/topics/server.limits.md",
+          "under": "Server runtime and limits",
+          "starts": "DB query result / value or row",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestSQLiteHardening",
+                "TestSQLitePageBudget",
+                "TestHostPayloadLimits"
+              ]
+            }
+          ],
+          "missing": "No check refuses a query result over 16 MiB or compares the database file cap with 1 GiB."
+        },
+        {
+          "id": "outbound-limits-table",
+          "page": "docs/agent/topics/server.limits.md",
+          "under": "Server runtime and limits",
+          "starts": "Outbound fetch |",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestOutboundFetchDeniedAndLimits"
+              ]
+            },
+            {
+              "go": "./internal/egress",
+              "tests": [
+                "TestResponseLimits"
+              ]
+            }
+          ],
+          "missing": "No check measures the 5-second outbound deadline."
+        },
+        {
+          "id": "upload-limits-table",
+          "page": "docs/agent/topics/server.limits.md",
+          "under": "Server runtime and limits",
+          "starts": "Upload | operator setting",
+          "checks": [
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestLegacyPlanSettings"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestUploadLimit"
+              ]
+            }
+          ],
+          "missing": "No check refuses a 20,001st upload file."
+        },
+        {
+          "id": "environment-limits-table",
+          "page": "docs/agent/topics/server.limits.md",
+          "under": "Server runtime and limits",
+          "starts": "Environment value |",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestEnvironmentValidationAndReadableIsolation"
+              ]
+            }
+          ],
+          "missing": "No check accepts a value of exactly 64 KiB or a name of exactly 64 characters."
+        }
+      ],
+      "no_speed": "a refusal or a stop",
+      "scored_by": [
+        "site.runtime",
+        "site.runtime-cold-start"
+      ],
+      "links": [
+        {
+          "to": "site.runtime",
+          "kind": "calls",
+          "file": "internal/runtime/js.go"
+        },
+        {
+          "to": "site.runtime-engine",
+          "kind": "calls",
+          "file": "internal/runtime/js.go"
+        }
+      ]
+    },
+    {
+      "id": "site.runtime-cold-start",
+      "name": "Fast start",
+      "what": "A new or woken app answers its first request quickly because the host keeps one pre-started worker ready.",
+      "paths": [
+        "internal/runtime/spare.go",
+        "internal/runtime/prewarm.go",
+        "internal/runtime/image.go",
+        "internal/runtime/worker_start*.go",
+        "internal/runtime/manager.go",
+        "internal/qjs/shell.go",
+        "internal/qjs/image.go",
+        "internal/wasmcompile/compile.go"
+      ],
+      "requirements": [
+        {
+          "id": "server-start-under-budget",
+          "page": "docs/spec/worker-cold-start.md",
+          "under": "Requirements",
+          "rule": "1",
+          "starts": "On a host whose compilation cache",
+          "checks": [
+            {
+              "manual": "FLATS_COLDSTART_BUDGET=1 FLATS_WORKER_EXE=<flats> go test ./internal/runtime -run '^TestColdStartBudget$'",
+              "tests": [
+                "TestColdStartBudget"
+              ]
+            }
+          ],
+          "missing": "No CI check asserts the 50 ms startup overhead."
+        },
+        {
+          "id": "fast-start-same-behavior",
+          "page": "docs/spec/worker-cold-start.md",
+          "under": "Requirements",
+          "rule": "3",
+          "starts": "Observable behavior does not change. In",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestImageInitSplitPerRuntime",
+                "TestImageStartupErrorsUnchanged",
+                "TestSpareStartupErrorUnchanged",
+                "TestSpareAdoption",
+                "TestSpareUsageExcludesWarmUp"
+              ]
+            }
+          ],
+          "missing": "Startup errors, environment and crash restart are compared, but no check compares logs, clocks and random sequences of server flats between the fast and ordinary starts."
+        },
+        {
+          "id": "one-unassigned-spare-worker",
+          "page": "docs/spec/worker-cold-start.md",
+          "under": "Requirements",
+          "rule": "5",
+          "starts": "To start workers without paying for",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestSpareAdoption",
+                "TestSpareRefillOnePending",
+                "TestSpareStopsWithLastInstance",
+                "TestSpareClose",
+                "TestSpareLazyDocsAndShortInstances",
+                "TestSpareConcurrentSpawns"
+              ]
+            }
+          ],
+          "missing": "No check asserts that the unassigned process holds no flat's code or data, or that it ends when the host process dies without closing."
+        },
+        {
+          "id": "broken-spare-falls-back",
+          "page": "docs/spec/worker-cold-start.md",
+          "under": "Requirements",
+          "rule": "6",
+          "starts": "A slower path never fails where",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestSpareDeadBeforeAdoption",
+                "TestSpareDiesBeforeSpecAck",
+                "TestSpareRenameFailure",
+                "TestSpareDisabled",
+                "TestPrewarmMismatchAndFailure"
+              ]
+            }
+          ],
+          "missing": "No check hands a flat to a pre-started worker that is alive but never answers."
+        }
+      ],
+      "speed": [
+        {
+          "id": "cold-start",
+          "action": "JavaScript server flat: Start until first GET answered, spare ready, 20 samples",
+          "statistic": "p95",
+          "target_ms": 50.0,
+          "source": "docs/spec/worker-cold-start.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "docs.fast-wake",
+          "kind": "calls",
+          "file": "internal/runtime/manager.go"
+        },
+        {
+          "to": "site.runtime-engine",
+          "kind": "calls",
+          "file": "internal/runtime/prewarm.go"
+        }
+      ]
+    },
+    {
+      "id": "site.runtime-engine",
+      "name": "Guarded JavaScript engine",
+      "what": "Every JavaScript call runs behind one engine that checks sizes and deadlines first and replaces itself after a fatal failure.",
+      "paths": [
+        "internal/jsengine/*.go",
+        "internal/qjs/*.go",
+        "internal/qjs/qjswasm/*.c",
+        "internal/qjs/qjswasm/*.h",
+        "internal/qjs/qjswasm/*.cmake",
+        "internal/wasmcompile/compile.go",
+        "scripts/build-qjs-wasm.sh"
+      ],
+      "requirements": [
+        {
+          "id": "only-package-imports-qjs",
+          "page": "docs/spec/guarded-js-engine.md",
+          "under": "Requirements",
+          "rule": "1",
+          "starts": "The package internal/jsengine MUST be the",
+          "checks": [
+            {
+              "go": "./internal/jsengine",
+              "tests": [
+                "TestQjsImportBoundary"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "no-engine-handles-exposed",
+          "page": "docs/spec/guarded-js-engine.md",
+          "under": "Requirements",
+          "rule": "2",
+          "starts": "The engine interface MUST NOT expose",
+          "missing": "No check inspects the exported surface of the engine package for values, handles, atoms or wasm addresses."
+        },
+        {
+          "id": "spec-holds-construction-surface",
+          "page": "docs/spec/guarded-js-engine.md",
+          "under": "Requirements",
+          "rule": "3",
+          "starts": "Spec carries the whole construction surface:",
+          "missing": "No check asserts that Spec carries these settings and is the only way to construct an engine."
+        },
+        {
+          "id": "one-call-at-a-time",
+          "page": "docs/spec/guarded-js-engine.md",
+          "under": "Requirements",
+          "rule": "4",
+          "starts": "An engine runs at most one",
+          "checks": [
+            {
+              "go": "./internal/jsengine",
+              "tests": [
+                "TestErrBusyConcurrent"
+              ]
+            }
+          ],
+          "missing": "No test checks that a refused second call leaves the runtime untouched."
+        },
+        {
+          "id": "poisoned-engine-refuses-calls",
+          "page": "docs/spec/guarded-js-engine.md",
+          "under": "Requirements",
+          "rule": "5",
+          "starts": "The engine has the states Ready,",
+          "checks": [
+            {
+              "go": "./internal/jsengine",
+              "tests": [
+                "TestFatalPanickingHostFunction",
+                "TestSnapshotExclusion",
+                "TestImageEligiblePoisoned",
+                "TestDoubleCloseAndUseAfterClose"
+              ]
+            }
+          ],
+          "missing": "Call on a poisoned engine is not tried, and no test checks that Close of a poisoned engine succeeds."
+        },
+        {
+          "id": "fatal-failures-poison-engine",
+          "page": "docs/spec/guarded-js-engine.md",
+          "under": "Requirements",
+          "rule": "6",
+          "starts": "These failures are fatal: a Go",
+          "checks": [
+            {
+              "go": "./internal/jsengine",
+              "tests": [
+                "TestFatalPanickingHostFunction",
+                "TestFatalWasmTrapOrDeepRecursion",
+                "TestDeadlineClosedModuleFatal",
+                "TestOutOfMemoryFatal",
+                "TestGuestExceptionSubstringDoesNotPoison",
+                "TestFatalPendingExceptionLeak",
+                "TestFatalHandleLedgerLeak",
+                "TestGuestExceptionLeavesEngineUsable"
+              ]
+            }
+          ],
+          "missing": "No check damages the stack canary."
+        },
+        {
+          "id": "calls-need-a-deadline",
+          "page": "docs/spec/guarded-js-engine.md",
+          "under": "Requirements",
+          "rule": "7",
+          "starts": "Every call MUST take a context",
+          "checks": [
+            {
+              "go": "./internal/jsengine",
+              "tests": [
+                "TestErrNoDeadline",
+                "TestDeadlineClamping",
+                "TestExpiredContextRejectedBeforeEntry"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "size-limits-on-calls",
+          "page": "docs/spec/guarded-js-engine.md",
+          "under": "Requirements",
+          "rule": "8",
+          "starts": "The engine MUST check every limit",
+          "checks": [
+            {
+              "go": "./internal/jsengine",
+              "tests": [
+                "TestBoundaryMaxInputBytes",
+                "TestBoundaryMaxOutputBytes",
+                "TestMaxHostArgBytesBoundaries",
+                "TestHostResultOverLimit"
+              ]
+            }
+          ],
+          "missing": "The limits are checked at their boundaries, but no check shows that they apply before the bytes cross into the wasm module."
+        },
+        {
+          "id": "engine-owns-memory-policy",
+          "page": "docs/spec/guarded-js-engine.md",
+          "under": "Requirements",
+          "rule": "9",
+          "starts": "The engine owns the memory policy:",
+          "checks": [
+            {
+              "go": "./internal/jsengine",
+              "tests": [
+                "TestOutOfMemoryFatal",
+                "TestGCDrained",
+                "TestCollectCyclesFailureSurfacesError",
+                "TestCallGCForbidden"
+              ]
+            }
+          ],
+          "missing": "No check asserts the QuickJS heap limit or the playbook's memory rules, or that cycle collection frees memory."
+        },
+        {
+          "id": "host-errors-and-panics",
+          "page": "docs/spec/guarded-js-engine.md",
+          "under": "Requirements",
+          "rule": "10",
+          "starts": "Host functions have the form func(ctx",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestFiles"
+              ]
+            },
+            {
+              "go": "./internal/jsengine",
+              "tests": [
+                "TestFatalPanickingHostFunction"
+              ]
+            }
+          ],
+          "missing": "A host function error becoming a JavaScript exception is seen only through the files binding of the runtime, not by a test of the engine."
+        },
+        {
+          "id": "prewarm-shell-handoff",
+          "page": "docs/spec/guarded-js-engine.md",
+          "under": "Requirements",
+          "rule": "11",
+          "starts": "Prewarm crosses the boundary as an",
+          "checks": [
+            {
+              "go": "./internal/jsengine",
+              "tests": [
+                "TestPrewarmShell",
+                "TestReleasedShellOpenFailure"
+              ]
+            }
+          ],
+          "missing": "No check asserts that a shell exposes nothing but compatibility and close."
+        },
+        {
+          "id": "opaque-image-type",
+          "page": "docs/spec/guarded-js-engine.md",
+          "under": "Requirements",
+          "rule": "12",
+          "starts": "Images cross the boundary as an",
+          "checks": [
+            {
+              "go": "./internal/jsengine",
+              "tests": [
+                "TestImageSnapshot",
+                "TestImageBindingCompatibility",
+                "TestCompatibleWithDir",
+                "TestImageEligiblePoisoned",
+                "TestGCDrained"
+              ]
+            }
+          ],
+          "missing": "No check calls ImageEligible on an eligible engine or asserts that the Image type exposes nothing else."
+        },
+        {
+          "id": "images-only-for-documents",
+          "page": "docs/spec/guarded-js-engine.md",
+          "under": "Requirements",
+          "rule": "13",
+          "starts": "Snapshot and image restore MUST exist",
+          "checks": [
+            {
+              "go": "./internal/jsengine",
+              "tests": [
+                "TestImageSnapshot",
+                "TestSnapshotRefusedAfterUserCodeOrCodec"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsImagePathLifecycle"
+              ]
+            }
+          ],
+          "missing": "No check asserts that the host gives a server flat no image path, so only the document app can snapshot or restore."
+        },
+        {
+          "id": "close-is-always-safe",
+          "page": "docs/spec/guarded-js-engine.md",
+          "under": "Requirements",
+          "rule": "14",
+          "starts": "Close MUST be safe to call",
+          "checks": [
+            {
+              "go": "./internal/jsengine",
+              "tests": [
+                "TestDoubleCloseAndUseAfterClose",
+                "TestCloseFromHostRefusesBusy",
+                "TestCloseWaitsForInFlightCall"
+              ]
+            }
+          ],
+          "missing": "No check makes JavaScript teardown fail or panic and then asserts that the native module is closed."
+        },
+        {
+          "id": "wasm-hash-pinned",
+          "page": "docs/spec/guarded-js-engine.md",
+          "under": "Requirements",
+          "rule": "15",
+          "starts": "The engine MUST check at Open",
+          "checks": [
+            {
+              "go": "./internal/jsengine",
+              "tests": [
+                "TestOpenWasmMismatch"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "engine-rebuild-script",
+          "page": "docs/spec/guarded-js-engine.md",
+          "under": "Requirements",
+          "rule": "16",
+          "starts": "The script scripts/build-qjs-wasm.sh MUST rebuild qjs.wasm",
+          "missing": "No CI job runs scripts/build-qjs-wasm.sh, so neither the rebuild, the missing-tool message nor the rebuilt binary is checked."
+        },
+        {
+          "id": "flat-behavior-unchanged",
+          "page": "docs/spec/guarded-js-engine.md",
+          "under": "Requirements",
+          "rule": "17",
+          "starts": "Observable behavior of flats MUST NOT",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestImageStartupErrorsUnchanged",
+                "TestSpareAdoption"
+              ]
+            },
+            {
+              "go": "./internal/qjs",
+              "tests": [
+                "TestImageIndependentRandom",
+                "TestImageMonotonicContinuity"
+              ]
+            }
+          ],
+          "missing": "Only startup errors, crash restart and random and clock sequences are checked; no CI check covers the cold-start budgets or compares isolation, limits and idle sleep with the former behavior."
+        }
+      ],
+      "no_speed": "part of every server app request",
+      "scored_by": [
+        "site.runtime",
+        "site.runtime-cold-start"
+      ],
+      "links": [
+        {
+          "to": "site.runtime",
+          "kind": "calls",
+          "file": "internal/runtime/js.go"
+        },
+        {
+          "to": "site.runtime-wasi",
+          "kind": "calls",
+          "file": "internal/qjs/shell.go"
+        }
+      ]
+    },
+    {
+      "id": "site.runtime-recovery",
+      "name": "Crash recovery and clean stop",
+      "what": "A crashed app restarts with a growing pause, and a stop or redeploy ends requests and sockets in order.",
+      "paths": [
+        "internal/runtime/manager.go",
+        "internal/runtime/worker.go",
+        "internal/runtime/ws.go",
+        "internal/runtime/docs_lifecycle.go"
+      ],
+      "requirements": [
+        {
+          "id": "failed-activation-keeps-code",
+          "page": "docs/agent/topics/server.md",
+          "under": "Server flats > Activation and health",
+          "starts": "After approval, Flats health-checks",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestFailedHealthCheckKeepsLive",
+                "TestPublicInstanceSaveFailuresKeepDraft",
+                "TestSnapshotBeforeCandidateStarts"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestFailedDeployKeepsLive"
+              ]
+            }
+          ],
+          "missing": "No check makes the live runtime write data while starting, fails the activation and reads that the write was not undone."
+        }
+      ],
+      "no_speed": "The pause between restarts is deliberate",
+      "links": [
+        {
+          "to": "platform.store",
+          "kind": "shares-store",
+          "file": "internal/core/runtime_generation.go"
+        },
+        {
+          "to": "docs.idle-sleep",
+          "kind": "calls",
+          "file": "internal/runtime/docs_lifecycle.go"
+        }
+      ]
+    },
+    {
+      "id": "site.runtime-usage",
+      "name": "App usage",
+      "what": "An operator sees the CPU time, memory, state and unexpected exits of each app.",
+      "paths": [
+        "internal/runtime/usage.go",
+        "internal/runtime/usage_linux.go",
+        "internal/runtime/usage_other.go",
+        "internal/runtime/manager.go"
+      ],
+      "requirements": [
+        {
+          "id": "worker-cpu-and-memory",
+          "page": "docs/spec/metrics.md",
+          "under": "Flat usage",
+          "rule": "12",
+          "starts": "CPU and memory are reported for",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestWorkerReportsUsage",
+                "TestServerFlatUsageEndToEnd",
+                "TestManagedDocsUsageAndState"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestUsageCPUFollowsTheFlat",
+                "TestWorkerUsageExitSeenExactlyOnce",
+                "TestWorkerMemoryIsTheRunningSum",
+                "TestUsageReport"
+              ]
+            },
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestStatsIncludesUsage"
+              ]
+            },
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUsage"
+              ]
+            }
+          ],
+          "missing": "No test checks that shared program code and swapped-out pages are left out of worker memory, or that memory is sampled every 15 seconds."
+        },
+        {
+          "id": "worker-state-diagnostic",
+          "page": "docs/spec/metrics.md",
+          "under": "Flat usage",
+          "rule": "13",
+          "starts": "The worker state of a flat",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestWorkerCrashAndRestartUsage",
+                "TestManagedDocsUsageAndState"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestUsageSleepingDocumentStaysAsleep"
+              ]
+            },
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUsage"
+              ]
+            }
+          ],
+          "missing": "No test reads the starting state from a worker that is starting, or checks that the state shown is the current version's while an older version drains."
+        }
+      ],
+      "no_speed": "A display of figures sampled every 15 s",
+      "links": [
+        {
+          "to": "platform.metrics",
+          "kind": "calls",
+          "file": "internal/runtime/manager.go"
+        }
+      ]
+    },
+    {
+      "id": "site.runtime-reference",
+      "name": "Runtime reference and types",
+      "what": "An agent reads one versioned contract with working examples and TypeScript declarations, checked against the real runtime.",
+      "paths": [
+        "internal/mcpx/reference.go",
+        "internal/runtime/prelude.js",
+        "examples/external-api/server.js",
+        "examples/external-api/browser.html",
+        "docs/agent/references/runtime-api-v1.md",
+        "docs/agent/topics/server.types.md",
+        "docs/agent/types/flats-runtime-v1.d.ts"
+      ],
+      "requirements": [
+        {
+          "id": "typed-contract-matches-runtime",
+          "page": "docs/agent/topics/server.types.md",
+          "under": "Server flat types",
+          "starts": "flats-runtime-v1.d.ts below is",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestTypesMatchRuntime",
+                "TestTypesMatchTopics"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestRuntimeReferenceDiscovery"
+              ]
+            }
+          ],
+          "missing": "No check compares the declared parameter and return types with the runtime; member names, global names and sampled behaviour are compared."
+        },
+        {
+          "id": "declarations-type-check-settings",
+          "page": "docs/agent/topics/server.types.md",
+          "under": "Server flat types",
+          "starts": "Save the block as",
+          "missing": "No check runs a TypeScript compiler over the declarations with lib ES2022, types [] and no DOM library."
+        },
+        {
+          "id": "typed-environment-names",
+          "page": "docs/agent/topics/server.types.md",
+          "under": "Server flat types",
+          "starts": "Name your environment variables",
+          "missing": "No check type-checks a module that names its variables and sees each typed as string or undefined, or an unnamed one rejected."
+        },
+        {
+          "id": "jsdoc-and-satisfies-usage",
+          "page": "docs/agent/topics/server.types.md",
+          "under": "Server flat types",
+          "starts": "In JavaScript, add",
+          "missing": "No check type-checks the JSDoc form or the satisfies form shown."
+        },
+        {
+          "id": "only-javascript-modules-run",
+          "page": "docs/agent/topics/server.types.md",
+          "under": "Server flat types",
+          "starts": "Upload only compiled JavaScript",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestSyntaxErrorFailsStart"
+              ]
+            }
+          ],
+          "missing": "No check deploys a flat whose entry is TypeScript source and sees the start refused."
+        }
+      ],
+      "no_speed": "Documentation",
+      "links": [
+        {
+          "to": "platform.mcp",
+          "kind": "calls",
+          "file": "internal/mcpx/reference.go"
+        },
+        {
+          "to": "site.runtime",
+          "kind": "shares-protocol",
+          "file": "internal/runtime/js.go"
+        }
+      ]
+    }
+  ]
+}

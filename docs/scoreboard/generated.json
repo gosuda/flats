@@ -1,0 +1,38 @@
+{
+  "generated": [
+    {
+      "files": "internal/apps/docs/dist/**",
+      "sources": [
+        "internal/apps/docs/_web/src/**",
+        "internal/design/web/wheel.js"
+      ],
+      "pins": [
+        "internal/apps/docs/_web/package.json",
+        "internal/apps/docs/_web/package-lock.json",
+        "internal/apps/docs/_web/build.mjs"
+      ],
+      "records": [
+        "internal/apps/docs/dist/BUILD-INPUTS.sha256"
+      ],
+      "stands_for": [
+        "docs.collaboration",
+        "docs.editor",
+        "docs.rendering"
+      ]
+    },
+    {
+      "files": "internal/qjs/qjs.wasm",
+      "sources": [
+        "internal/qjs/qjswasm/*"
+      ],
+      "pins": [
+        "scripts/build-qjs-wasm.sh"
+      ],
+      "records": [],
+      "stands_for": [
+        "site.runtime",
+        "site.runtime-cold-start"
+      ]
+    }
+  ]
+}
