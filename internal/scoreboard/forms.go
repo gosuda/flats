@@ -207,8 +207,11 @@ func (f *forms) nodeProblems(k Check) []string {
 	}
 	var out []string
 	src := jsCommentRE.ReplaceAllStringFunc(string(b), func(s string) string {
-		if s[0] == '/' {
+		switch {
+		case s[0] == '/':
 			return ""
+		case s[0] == '`' && strings.Contains(s, "\n"):
+			return "``" // text with lines of its own, which may look like cases
 		}
 		return s
 	})

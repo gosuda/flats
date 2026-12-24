@@ -460,6 +460,10 @@ func TestGate(t *testing.T) {
 				{unscored, `"rule": "2"`, `"rule": "4"`},
 			},
 		},
+		"new words that the row does not quote": {
+			edits: edits{{specPage, "1. A note opens at once.", "1. Every note opens at once."}},
+			want:  `25.1 ` + notes + `/opens-at-once: rule 1 under "Behavior" of docs/spec/notes.md does not start with "A note opens". It says "Every note opens at once."`,
+		},
 		"new words for one of two rules that say the same": {
 			main: edits{
 				{specPage, "3. The keyboard", again + "3. The keyboard"},

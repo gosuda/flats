@@ -187,8 +187,9 @@ has no recorded output.
 call `test('title', …)` or `it('title', …)` that starts a line outside block
 comments, or follows a `for` loop on that line. After the title comes its
 function, or first an options object that is written out there. A title in a
-comment or in other data is no case. The file cannot skip when it holds no
-`skip`, `todo` or `only` of the Node test runner outside comments:
+comment, in a string of several lines or in other data is no case. The file
+cannot skip when it holds no `skip`, `todo` or `only` of the Node test runner
+outside comments and such strings:
 
 - as a member of `test`, `it`, `describe`, `suite`, or of a test context named
   `t`, `ctx` or `context`, called or handed on under another name;

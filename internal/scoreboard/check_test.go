@@ -356,6 +356,8 @@ func TestNodeCases(t *testing.T) {
 		"const open = list.todo === 1;\ntest('opens a note', () => {});":                                                        "",
 		"// was: test('opens a note', () => {});":                                                                               noCase,
 		"// test('opens a note', () => {});":                                                                                    noCase,
+		"const saved = `\ntest('opens a note', () => {});\n`;":                                                                  noCase,
+		"const saved = `\ntest.skip('another', () => {});\n`;\ntest(`opens a note`, () => {});":                                 "",
 		"/*\ntest('opens a note', () => {});\n*/":                                                                               noCase,
 		"const title = 'opens a note';":                                                                                         noCase,
 		"test('opens a note');":                                                                                                 noCase,
