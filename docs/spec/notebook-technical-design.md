@@ -585,6 +585,17 @@ are trusted. Local and NetBird names are unverified client labels, limited
 to 200 code points. Client input cannot set a verified flag
 ([rule 27](notebook.md#collaboration)).
 
+A session is a row of `notebook.db`, so the server stores no new one while
+the notebook is over its disk quota. A Private connection that needs a new
+session then gets a `welcome` with `read_only: disk_quota` and no session. It
+receives snapshots, deltas and presence, and other people see it in theirs.
+The server refuses its actions with `notebook_capacity` and reason
+`disk_quota`, and stores no receipt for them. The browser offers no editing
+on such a connection and says that the notebook is over its quota. Its next
+`hello`, after a reload or an ordinary reconnect, asks for a session again.
+History and whole-notebook rollback need no session and stay available.
+Restoring a page needs one.
+
 Browser actions use strictly increasing `n` per session. The server accepts
 `max_n+1`. For `n<=max_n`, a matching canonical request hash returns the
 stored receipt. Different content conflicts. A missing old receipt is an
@@ -633,7 +644,7 @@ new notebook before its first directory measurement ends therefore sees
 `Disconnected` and then the notebook, not a stopped editor. At every other
 code the browser stops editing, except at `session_expired` with no pending
 action, where it starts a new session. The stopped page says in words what
-`session_expired` and `disk_quota` mean, and shows any other code as it is.
+`session_expired` means, and shows any other code as it is.
 
 A refused action does not end the connection. It gets a `reject` frame with
 its number, its category, its reason and whether the browser sends it again.
@@ -1803,7 +1814,8 @@ pruned receipts, WAL readers, and interrupted rename and deletion journals.
 
 Quota tests compare the formula and dry-run reservation with actual recording
 growth, including enormous legal file lists, maximum text, sparse buckets,
-concurrent uploads, and already-over-quota deletion refusal. Recovery uses
+concurrent uploads, already-over-quota deletion refusal, and a tab that opens
+over the quota. Recovery uses
 leased historical assets during sweep. Rollback uses the target's exact file
 list with full disk quota and lowered item limits. Verify migration 21-to-new
 preserves existing content, approvals, and Autopilot settings, and that every
@@ -2240,7 +2252,8 @@ C -> S hello {version: 1, session?: token, watermark?: decimal,
               page?: page-id, pending_scopes?: Scope[],
               spill?: opaque-string, next_window?: integer}
 S -> C welcome {access: private | public, session?: token, session_id?: opaque-string,
-                expires?: timestamp, me?: {label: string, verified: bool}}
+                expires?: timestamp, me?: {label: string, verified: bool},
+                read_only?: disk_quota}
 C -> S watch {generation: integer, page: page-id,
               visible_databases: database-id[], pending_scopes: Scope[]}
 S -> C snapshot {generation: integer, seq: decimal, scope: Scope,
