@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -302,6 +303,9 @@ func TestEditMarkdownCallWideNamesAndTable(t *testing.T) {
 	if database.Block != e.refs["$md5"].ID || !reflect.DeepEqual(database.PropertyOrder, []ID{e.refs["$md4.title"].ID, e.refs["$md6"].ID}) {
 		t.Fatalf("database=%+v", database)
 	}
+	if view := f.record(e.refs["$md4.view"].ID).Item.Data.(View).Definition; view.Name != "Table" || !slices.Equal(view.Display.Visible, database.PropertyOrder) {
+		t.Fatalf("view=%+v want every column", view)
+	}
 	var value string
 	if err := f.s.db.QueryRowContext(t.Context(), `SELECT value FROM cells WHERE row_id=? AND property_id=?`, e.refs["$md7"].ID, e.refs["$md6"].ID).Scan(&value); err != nil || !strings.Contains(value, "hello") {
 		t.Fatalf("cell=%s err=%v", value, err)
@@ -369,6 +373,33 @@ func TestEditMarkdownBrowserProposedIDs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEditMarkdownPastedTableShowsEveryColumn(t *testing.T) {
+	t.Parallel()
+	f := newUndoTestStore(t)
+	database, view := vocabID(DatabaseKind, 40), vocabID(ViewKind, 40)
+	name, note, due := vocabID(PropertyKind, 40), vocabID(PropertyKind, 41), vocabID(PropertyKind, 42)
+	f.execute("a", &MarkdownToBlocksOp{Place: Placement{Page: editTarget(f.record(vocabID(PageKind, 1)).Item.Ref)},
+		Markdown: "| Name | Note | Due |\n| --- | --- | --- |", ProposedIDs: []ProposedItem{
+			{Ref: "$md1", ProposedID: database}, {Ref: "$md2", ProposedID: vocabID(BlockKind, 40)},
+			{Ref: "$md1.title", ProposedID: name}, {Ref: "$md1.view", ProposedID: view},
+			{Ref: "$md3", ProposedID: note}, {Ref: "$md4", ProposedID: due},
+		}})
+	shown := func() {
+		t.Helper()
+		if record := f.record(view); !record.Alive || !slices.Equal(record.Item.Data.(View).Definition.Display.Visible, []ID{name, note, due}) {
+			t.Fatalf("view=%+v", record)
+		}
+	}
+	shown()
+	if summary := f.undo("a", false); summary.Skipped != 0 || f.record(database).Alive || f.record(view).Alive {
+		t.Fatalf("undo left the table: applied=%d skipped=%d", summary.Applied, summary.Skipped)
+	}
+	if summary := f.undo("a", true); summary.Skipped != 0 {
+		t.Fatalf("redo: applied=%d skipped=%d", summary.Applied, summary.Skipped)
+	}
+	shown()
 }
 
 func TestEditMarkdownBrowserCallWideNames(t *testing.T) {

@@ -1434,7 +1434,8 @@ marks, links, and supported quote content map directly. Deeper headings
 become heading 3. Excess list nesting becomes siblings at the deepest legal
 level. Alert tones are NOTE→info, TIP→success, IMPORTANT→neutral,
 WARNING→warning, and CAUTION→danger. A table creates a database with the
-first column as title, other columns as text, and one table view.
+first column as title, other columns as text, and one table view that shows
+every column.
 
 Each image path must identify an existing notebook asset or a same-call
 uploaded asset. An unknown or external path refuses the whole agent call

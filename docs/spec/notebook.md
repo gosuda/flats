@@ -515,7 +515,8 @@ ordinary disconnections. These rules match the board's.
     - A GitHub alert (`> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`,
       `[!CAUTION]`) becomes a callout with the matching tone.
     - A table becomes an inline database: the first column becomes the title
-      property, the other columns text properties, and one table view.
+      property, the other columns text properties, and one table view shows
+      them all.
     - An image becomes an image block only when its path names an asset of
       the notebook or one uploaded in the same call; otherwise the call is
       refused with that path.
