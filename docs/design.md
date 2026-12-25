@@ -573,13 +573,19 @@ Implementation notes that the provider docs do not repeat:
   the relay grants the flat the alias `<slug>.<relay>` while no other Portal
   identity holds that name. The alias is the only host name of the flat on
   that relay: since Portal SDK v2.8 such a registration has no host name
-  bound to its identity. A relay that gave the name to another identity
-  rejects the flat with a hostname conflict, which the status detail and the
-  log report with the advice to rename the flat. The relay gives each new
-  hold of an alias an epoch, which ends the sign-in sessions of an earlier
-  hold; for a relay without epochs the SDK dates the hold instead
-  ([Portal sign-in](spec/portal-sign-in.md), rules 34 and 39). Releases
-  before the SDK v2.8 remembered the alias they showed in
+  bound to its identity. With `portal.name_suffix` on, the flat registers as
+  `<base name>-<suffix>` instead of the base name, so the alias is
+  `<base name>-<suffix>.<relay>`. The base name is the service name of a legacy
+  identity file, or the slug when the file stores none. The suffix has 8 random
+  characters, which Flats draws one time for each slug and keeps in
+  `portal/<slug>.suffix`. The key applies when the Portal backend starts
+  ([Portal name suffix](spec/portal-name-suffix.md)). A relay that gave the
+  name to another identity rejects the flat with a hostname conflict, which
+  the status detail and the log report with the advice to rename the flat. The
+  relay gives each new hold of an alias an epoch, which ends the sign-in
+  sessions of an earlier hold; for a relay without epochs the SDK dates the
+  hold instead ([Portal sign-in](spec/portal-sign-in.md), rules 34 and 39).
+  Releases before the SDK v2.8 remembered the alias they showed in
   `portal/<slug>.alias`; that file is no longer read or written.
 * **Portal sign-in.** [Portal sign-in](networking.md#portal-sign-in) puts the
   Portal URL of a flat behind the gate of the Portal SDK (`sdk/appauth`) and

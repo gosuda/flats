@@ -674,10 +674,11 @@ new issuer.
 name of the flat. `flats signin show` lists them once the flat has a Portal
 route. A host name is the alias `<slug>.<relay>` that a relay grants the
 flat. The host names change when discovery replaces a relay, when a pinned
-relay moves, when a relay gives the name to another Portal user, and when the
-flat is renamed. Until you register the new callback URL, nobody can sign in
-on that host name. Explicit relays (`portal.relays`) keep the host names
-stable.
+relay moves, when a relay gives the name to another Portal user, when the flat
+is renamed, and when `portal.name_suffix` changes
+([configuration](configuration.md#configjson)). Until you register the new
+callback URL, nobody can sign in on that host name. Explicit relays
+(`portal.relays`) keep the host names stable.
 
 **Sessions.** A session lasts at most 24 hours. It ends earlier when the
 relay registers the flat again as a new holder of its alias, which a clean

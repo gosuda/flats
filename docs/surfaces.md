@@ -272,20 +272,21 @@ the revocation of Portal sign-in take effect immediately.
 - **Settings.** `GET settings` returns the settings, defaults,
   `apply_on_restart`, `pending_restart` (sorted editable restart-only settings
   whose saved value currently differs from the running host, `[]` when none),
-  `apply_on_provider_start` (the Portal relay settings while Portal has not
-  started in this process yet, `[]` afterwards) and `config` (mode, ETag,
-  `changed_on_disk`, read-only host, network, `proxy.addr` and credential values
-  without paths, per-key sources and flag pins). `proxy_url_template` is one of
-  the settings, so only the console can change it, and so are `portal_hide` and
-  `portal_require_auth`, which apply at once. `PUT settings` saves to
+  `apply_on_provider_start` (the Portal relay and name settings while Portal
+  has not started in this process yet, `[]` afterwards) and `config` (mode,
+  ETag, `changed_on_disk`, read-only host, network, `proxy.addr` and credential
+  values without paths, per-key sources and flag pins). `proxy_url_template` is
+  one of the settings, so only the console can change it, and so are
+  `portal_hide` and `portal_require_auth`, which apply at once, and
+  `portal_name_suffix`, which is in `apply_on_restart`. `PUT settings` saves to
   `config.json` and returns `applied`, `restart_required`, `pending_restart`
   and `apply_on_provider_start` (all JSON arrays). A changed restart-only
   setting enters `restart_required` only when it is in `pending_restart` after
   the save; reverting a restart-only setting to the running host's value, or
-  saving Portal relay settings before Portal first starts in this process, puts
-  the key in `applied` instead. Changes send `If-Match`; 412 means `config.json`
-  changed or the page is stale, and 409 means a flag of a service started
-  without `--config` pins the key.
+  saving Portal relay and name settings before Portal first starts in this
+  process, puts the key in `applied` instead. Changes send `If-Match`; 412
+  means `config.json` changed or the page is stale, and 409 means a flag of a
+  service started without `--config` pins the key.
 
 ### Experiments routes
 
@@ -806,9 +807,10 @@ publishing: they run once saved.
   `proxy-public` on or off), the Private kind's access warning and a listener
   error from start. A template change while a kind is on, and every kind
   change, asks for confirmation and says that pending approvals become stale.
-  The Portal page holds the relay settings and two switches: hide public flats
-  from relay listings, and `Serve flats on Portal only with sign-in`
-  (`portal.require_auth`, which applies at once). Console: the console's addresses on
+  The Portal page holds the relay settings and three switches: `Add a random
+  suffix to Portal names` (`portal.name_suffix`, which applies after a
+  restart), hide public flats from relay listings, and `Serve flats on Portal
+  only with sign-in` (`portal.require_auth`, which applies at once). Console: the console's addresses on
   every network, the address for links, external reverse-proxy origins and the
   read-only host values. Limits:
   storage, history and traffic. Agents: setup for Claude Code, Codex, Cursor and

@@ -262,13 +262,19 @@ func (n *Net) keepTokenSecret(e *entry) error {
 		return fmt.Errorf("the identity file %s cannot be read: %v; deploy again or restart when it can", path, err)
 	}
 	var stored struct {
+		Name        string `json:"name"`
 		TokenSecret string `json:"token_secret"`
 	}
 	if json.Unmarshal(raw, &stored) == nil && strings.TrimSpace(stored.TokenSecret) != "" {
 		e.gate.kept = true
 		return nil
 	}
-	data, err := identity.Marshal(e.id)
+	// The file keeps the service name it stored (possibly empty, as SDK v2.8
+	// writes new files): the name suffix is never stored in it
+	// (docs/spec/portal-name-suffix.md, rule 17).
+	keep := e.id
+	keep.Name = stored.Name
+	data, err := identity.Marshal(keep)
 	if err == nil {
 		err = writePrivateFile(path, data, n.logf)
 	}
@@ -385,9 +391,11 @@ func (n *Net) RenewPortalIdentity(ctx context.Context, slug string) (string, boo
 	if e == nil {
 		return path, true, nil
 	}
-	if id.Name == "" {
-		id.Name = e.id.Name
-	}
+	// renewTokenSecret has already written the file with the base name.
+	// Rebind only the served route's in-memory identity to the new token
+	// secret, keeping the registered name it had; that name carries the
+	// suffix when it is on.
+	id.Name = e.id.Name
 	e.id = id
 	e.gate.kept = true
 	if !e.gate.on {

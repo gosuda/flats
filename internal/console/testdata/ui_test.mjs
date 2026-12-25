@@ -979,7 +979,7 @@ globalThis.location = { origin: 'http://127.0.0.1:7878' };
 const settingsPage = await import('./settings.js');
 const byId = (root, id) => all(root, (e) => e.getAttribute('id') === id)[0];
 const SETTINGS = { upload_max_bytes: '20971520', version_quota: '20', disk_quota_bytes: '32212254720', preview_ttl_seconds: '86400',
-  rate_limit_rps: '50', redirect_days: '7', events_keep: '5000', portal_relays: 'https://relay.example.com', portal_discovery: 'true', portal_max_relays: '3', portal_hide: 'false' };
+  rate_limit_rps: '50', redirect_days: '7', events_keep: '5000', portal_relays: 'https://relay.example.com', portal_discovery: 'true', portal_max_relays: '3', portal_name_suffix: 'false', portal_hide: 'false' };
 const CONFIG = {
   mode: 'config', schema_version: 5, etag: 'etag-1', changed_on_disk: false,
   host: { console_addr: '127.0.0.1:7878', local_addr: '127.0.0.1:7879', server_runtime: true },
@@ -988,7 +988,7 @@ const CONFIG = {
   credentials: { operator_file: true, tailscale_authkey_file: false },
   keys: { upload_max_bytes: 'system.upload_max_bytes', version_quota: 'system.version_quota', disk_quota_bytes: 'system.disk_quota_bytes',
     preview_ttl_seconds: 'system.preview_ttl_seconds', rate_limit_rps: 'system.rate_limit_rps', redirect_days: 'system.redirect_days',
-    events_keep: 'system.events_keep', portal_relays: 'portal.relays', portal_discovery: 'portal.discovery', portal_max_relays: 'portal.max_active_relays', portal_hide: 'portal.hide' },
+    events_keep: 'system.events_keep', portal_relays: 'portal.relays', portal_discovery: 'portal.discovery', portal_max_relays: 'portal.max_active_relays', portal_name_suffix: 'portal.name_suffix', portal_hide: 'portal.hide' },
   sources: { 'host.console_addr': 'flag', 'host.local_addr': 'default', 'tailscale.console_hosts': 'default', 'host.server_runtime': 'default',
     'network.permitted': 'file', 'network.private_backend': 'default', 'credentials.operator_file': 'file', 'credentials.tailscale_authkey_file': 'default',
     'system.version_quota': 'file', 'system.events_keep': 'default', 'portal.relays': 'file' },
@@ -997,7 +997,7 @@ const CONFIG = {
 const settingsRoute = (config, extra = {}) => ({
   settings: SETTINGS,
   defaults: SETTINGS,
-  apply_on_restart: ['portal_relays', 'portal_discovery', 'portal_max_relays'],
+  apply_on_restart: ['portal_relays', 'portal_discovery', 'portal_max_relays', 'portal_name_suffix'],
   pending_restart: [],
   apply_on_provider_start: [],
   config,
@@ -1851,6 +1851,31 @@ await tick();
 assert.equal(puts().length, putCount + 1);
 assert.deepEqual(JSON.parse(puts().at(-1).body), { portal_require_auth: 'true' });
 
+// portal.name_suffix is a switch of the same page, after Active relays, that applies after a restart
+// (docs/spec/portal-name-suffix.md, rules 21 and 22).
+routes['PUT /console/api/settings'] = { settings: SETTINGS, applied: [], restart_required: ['portal_name_suffix'], pending_restart: ['portal_name_suffix'], apply_on_provider_start: [], etag: 'etag-4' };
+page = await mountSettings(['networks', 'portal']);
+const suffixBox = byId(page, 'set-portal_name_suffix');
+assert.equal(suffixBox.getAttribute('role'), 'switch');
+assert.equal(suffixBox.checked, false);
+assert.ok(byId(page, 'row-portal_name_suffix').textContent.includes('Add a random suffix to Portal names'));
+assert.ok(byId(page, 'row-portal_name_suffix').textContent.includes('Changes apply after restart'), 'the name suffix is tagged as restart-only');
+assert.equal(byId(page, 'set-portal_name_suffix-help').textContent,
+  'Registers each flat on Portal as its name plus 8 random characters, so the address is hard to guess and rarely taken. It is not access control. A change moves the Portal address of every flat.');
+const portalText = byId(page, 'portal-form').textContent;
+assert.ok(portalText.indexOf('Active relays') >= 0 && portalText.indexOf('Active relays') < portalText.indexOf('Add a random suffix to Portal names'),
+  'the name suffix follows Active relays');
+assert.ok(portalText.indexOf('Add a random suffix to Portal names') < portalText.indexOf('Hide public flats from relay listings'),
+  'the name suffix precedes the keys that apply without a restart');
+suffixBox.checked = true;
+byId(page, 'portal-form').dispatch('change');
+assert.ok(savebarOf(page).textContent.includes('Add a random suffix to Portal names: Off → On'));
+putCount = puts().length;
+byId(page, 'portal-form').dispatch('submit');
+await tick();
+assert.equal(puts().length, putCount + 1);
+assert.deepEqual(JSON.parse(puts().at(-1).body), { portal_name_suffix: 'true' });
+
 // Pending restart state renders a live warning pill beside the neutral role tag
 // and a persistent top notice across Settings pages.
 routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {} }, { pending_restart: ['portal_max_relays'] });
@@ -1886,14 +1911,14 @@ assert.equal(all(byId(page, 'row-portal_max_relays'), (e) => e.className.include
 // and savedSummary prefers res.apply_on_provider_start over a stale data payload.
 routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {} }, {
   pending_restart: [],
-  apply_on_provider_start: ['portal_relays', 'portal_discovery', 'portal_max_relays'],
+  apply_on_provider_start: ['portal_relays', 'portal_discovery', 'portal_max_relays', 'portal_name_suffix'],
 });
 routes['PUT /console/api/settings'] = {
   settings: SETTINGS,
   applied: ['portal_relays'],
   restart_required: [],
   pending_restart: [],
-  apply_on_provider_start: ['portal_relays', 'portal_discovery', 'portal_max_relays'],
+  apply_on_provider_start: ['portal_relays', 'portal_discovery', 'portal_max_relays', 'portal_name_suffix'],
   etag: 'etag-5',
 };
 page = await mountSettings(['networks', 'portal']);
@@ -1923,7 +1948,7 @@ const portalOffProviders = { providers: PROVIDERS.providers.map((x) => (x.id ===
 routes['GET /console/api/providers'] = portalOffProviders;
 routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {} }, {
   pending_restart: [],
-  apply_on_provider_start: ['portal_relays', 'portal_discovery', 'portal_max_relays'],
+  apply_on_provider_start: ['portal_relays', 'portal_discovery', 'portal_max_relays', 'portal_name_suffix'],
 });
 routes['PUT /console/api/providers/portal'] = () => {
   routes['GET /console/api/providers'] = PROVIDERS;
@@ -1947,7 +1972,7 @@ assert.equal(all(byId(page, 'row-portal_max_relays'), (e) => e.className.include
 routes['GET /console/api/providers'] = portalOffProviders;
 routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {} }, {
   pending_restart: [],
-  apply_on_provider_start: ['portal_relays', 'portal_discovery', 'portal_max_relays'],
+  apply_on_provider_start: ['portal_relays', 'portal_discovery', 'portal_max_relays', 'portal_name_suffix'],
 });
 routes['PUT /console/api/providers/portal'] = () => {
   routes['GET /console/api/settings'] = settingsRoute({ ...CONFIG, pinned: {}, changed_on_disk: true }, { pending_restart: [], apply_on_provider_start: [] });
@@ -1986,7 +2011,7 @@ assert.equal(noticeRegions.length, 1, 'both alerts live inside one role="status"
 assert.equal(all(noticeRegions[0], (e) => e === pendingNotice).length, 1, 'pending-restart notice sits inside the single role="status" container');
 
 // Backward compatibility with an older server omitting pending_restart and apply_on_provider_start.
-routes['GET /console/api/settings'] = { settings: SETTINGS, defaults: SETTINGS, apply_on_restart: ['portal_relays', 'portal_discovery', 'portal_max_relays'], config: { ...CONFIG, pinned: {} } };
+routes['GET /console/api/settings'] = { settings: SETTINGS, defaults: SETTINGS, apply_on_restart: ['portal_relays', 'portal_discovery', 'portal_max_relays', 'portal_name_suffix'], config: { ...CONFIG, pinned: {} } };
 page = await mountSettings(['networks', 'portal']);
 assert.equal(byId(page, 'pending-restart-notice'), undefined);
 assert.ok(byId(page, 'row-portal_max_relays').textContent.includes('Changes apply after restart'));

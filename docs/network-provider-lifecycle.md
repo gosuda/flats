@@ -162,7 +162,13 @@ backends are configured and `Configuration`, excluding transient readiness, so
 a pending approval does not carry over to changed provider configuration. A
 backend skipped by an explicit `--portal=false` is absent from it. Canonical
 nonsecret relay origins and settings bind provider configuration changes
-without binding secrets. While a reverse proxy kind is granted, the token also
+without binding secrets. `portal.name_suffix` is one of those settings while
+it is on, because it moves every Portal address, and a host with it off keeps
+its earlier token. The Portal settings in the token are those the Portal
+backend runs with: the values at the host start, or the values that the first
+turn-on of Portal read, from the console or by a SIGHUP reload. Before that
+turn-on, the token holds the values of the host start. The turn-on leaves the
+zrok and NetBird parts of the token as they are. While a reverse proxy kind is granted, the token also
 names `proxy:<kind>:<template>`, so a kind or template change makes pending
 approvals stale. `proxy.addr` is left out because it changes no address an
 approval shows, and a host without a reverse proxy keeps its earlier token.

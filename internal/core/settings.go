@@ -40,6 +40,10 @@ const (
 	// SetRequireAuth is "true" while Portal serves a flat only when the flat has sign-in
 	// (docs/spec/portal-require-auth.md).
 	SetRequireAuth = "portal_require_auth"
+	// SetNameSuffix is "true" while flats register on Portal as
+	// <base name>-<suffix> (docs/spec/portal-name-suffix.md). It applies when
+	// the Portal backend starts.
+	SetNameSuffix = "portal_name_suffix"
 	// The providers new flats inherit, one per mode. "" for private follows
 	// network.private_backend; "" for public grants none.
 	SetDefaultPrivate = "default_private_provider"
@@ -66,6 +70,7 @@ var settingKeys = map[string]string{
 	SetPortalMaxRelay:  "portal.max_active_relays",
 	SetPortalHide:      "portal.hide",
 	SetRequireAuth:     "portal.require_auth",
+	SetNameSuffix:      "portal.name_suffix",
 	SetDefaultPrivate:  "network.default_private",
 	SetDefaultPublic:   "network.default_public",
 	SetProxyTemplate:   config.ProxyTemplateKey,
@@ -76,8 +81,8 @@ var settingKeys = map[string]string{
 func RestartSettings() []string { return slices.Clone(restartSettings) }
 
 var (
-	restartSettings         = []string{SetPortalRelays, SetPortalDiscover, SetPortalMaxRelay}
-	portalRestartConfigKeys = []string{"portal.relays", "portal.discovery", "portal.max_active_relays"}
+	restartSettings         = []string{SetPortalRelays, SetPortalDiscover, SetPortalMaxRelay, SetNameSuffix}
+	portalRestartConfigKeys = []string{"portal.relays", "portal.discovery", "portal.max_active_relays", "portal.name_suffix"}
 )
 
 // SettingConfigKey returns the config.json key of a setting.
@@ -1031,7 +1036,7 @@ func normalizeSetting(k, v string) (string, error) {
 			return v, nil
 		}
 		return "", fmt.Errorf("setting %s must be tailscale-funnel, portal, zrok, cloudflare-quick, netbird-expose or proxy-public, or empty for none", k)
-	case SetPortalDiscover, SetPortalHide, SetRequireAuth:
+	case SetPortalDiscover, SetPortalHide, SetRequireAuth, SetNameSuffix:
 		b, err := strconv.ParseBool(v)
 		if err != nil {
 			return "", fmt.Errorf("setting %s must be true or false", k)

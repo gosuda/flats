@@ -18,7 +18,7 @@ var restartKeys = []string{
 	"host.console_addr", "host.local_addr", "host.server_runtime", "host.secret_key_path",
 	"metrics.enabled", "metrics.expose_on", "metrics.per_flat",
 	"network.private_backend",
-	"portal.relays", "portal.discovery", "portal.max_active_relays",
+	"portal.relays", "portal.discovery", "portal.max_active_relays", "portal.name_suffix",
 	"zrok.environment", "zrok.namespace", "netbird.management_url",
 	"proxy.addr", authKeyFileKey,
 }
