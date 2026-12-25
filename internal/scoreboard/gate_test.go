@@ -547,7 +547,7 @@ func TestGate(t *testing.T) {
 				{storeRow, `"starts": "A note opens", "missing": "No check."`, `"starts": "A note opens on a phone", "missing": "No check."`},
 			},
 		},
-		"two rules that say the same get new numbers behind a new rule": {
+		"two rules of a page that say the same get new numbers": {
 			main: edits{
 				{specPage, "3. The keyboard", again + "3. The keyboard"},
 				{storeRow, `"requirements": [`, `"requirements": [` + twice},
@@ -558,8 +558,34 @@ func TestGate(t *testing.T) {
 				{notesRow, `"rule": "1"`, `"rule": "5"`},
 				{storeRow, `"rule": "4"`, `"rule": "6"`},
 			},
+			want: `25.4 ` + notes + `/opens-at-once: ` + fmt.Sprintf(twin, `4 under "Behavior" of docs/spec/notes.md`) + "\n" +
+				`25.4 ` + store + `/opens-twice: ` + fmt.Sprintf(twin, `1 under "Behavior" of docs/spec/notes.md`),
 		},
-		"a rule moves to another page while a page that said the same is removed": {
+		"a statement moves to another section while a third section stops saying the same": {
+			main: edits{
+				{contractPage, "- Names are lower case.", "- Names are lower case.\n\n## Copies\n\nA flat keeps its files."},
+				{storeRow, `"requirements": [`, `"requirements": [{"id": "copies", "page": "docs/contract.md", "under": "Copies", "starts": "A flat keeps", "missing": "No check."},`},
+			},
+			edits: edits{
+				{contractPage, "## Files\n\nA flat keeps its files.\n", "## Storage\n\nA flat keeps its files.\n\n## Files\n"},
+				{contractPage, "## Copies\n\nA flat keeps its files.", "## Copies\n\nA flat keeps its copies."},
+				{storeRow, `"under": "Files"`, `"under": "Storage"`},
+			},
+			want: `25.4 ` + store + `/keeps-files: was proven on main and names an item at another place now. On main, the statement "A flat keeps its files." under "Copies" of docs/contract.md said "A flat keeps its files.", too, and that place does not say it any more, so the requirement may name that item now. A maintainer has to accept that`,
+		},
+		"a rule moves to a third page while the page that said the same goes": {
+			pages: map[string]string{"docs/spec/extra.md": sameWords},
+			main:  edits{{storeRow, `"requirements": [`, `"requirements": [` + copied}},
+			add:   map[string]string{"docs/spec/more.md": sameWords},
+			drop:  []string{"docs/spec/extra.md"},
+			edits: edits{
+				{specPage, "1. A note opens at once.\n", ""},
+				{notesRow, `"page": "docs/spec/notes.md", "under": "Behavior", "rule": "1"`, `"page": "docs/spec/more.md", "under": "Behavior", "rule": "1"`},
+				{storeRow, copied, ``},
+			},
+			want: `25.4 ` + notes + `/opens-at-once: ` + fmt.Sprintf(twin, `1 under "Behavior" of docs/spec/extra.md`),
+		},
+		"a rule moves to another page while a page that is not scored and said the same goes": {
 			pages: map[string]string{"docs/names.md": "# Names\n\n## Notes\n\n1. A note opens at once.\n"},
 			add:   map[string]string{"docs/spec/extra.md": sameWords},
 			drop:  []string{"docs/names.md"},
@@ -567,7 +593,6 @@ func TestGate(t *testing.T) {
 				{specPage, "1. A note opens at once.\n", ""},
 				{notesRow, `"page": "docs/spec/notes.md", "under": "Behavior", "rule": "1"`, `"page": "docs/spec/extra.md", "under": "Behavior", "rule": "1"`},
 			},
-			want: `25.4 ` + notes + `/opens-at-once: ` + fmt.Sprintf(twin, `1 under "Notes" of docs/names.md`),
 		},
 		"a rule moves to a page that says the same": {
 			pages: map[string]string{"docs/spec/extra.md": sameWords},

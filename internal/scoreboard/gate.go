@@ -58,7 +58,7 @@ func Gate(root, main, head, accepted string) (*GateReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	g := &gate{main: rows, before: &inspector{tree: mainTree, pages: map[string]*page{}}, now: now, unread: map[string]bool{}, taken: map[*Requirement]bool{}}
+	g := &gate{main: rows, before: &inspector{tree: mainTree, board: rows, pages: map[string]*page{}}, now: now, unread: map[string]bool{}, taken: map[*Requirement]bool{}}
 	for _, f := range unreadable {
 		if err := g.unreadable(f); err != nil {
 			return nil, err
@@ -97,7 +97,7 @@ func pullRequestImpact(root, main, head string, before *Scoreboard, now *inspect
 // gate compares the rows on main with the merged ones.
 type gate struct {
 	main     *Scoreboard // nil before the scoreboard
-	before   *inspector  // the pages of main, and nothing else of it
+	before   *inspector  // the pages and rows of main, not inspected
 	now      *inspector
 	impact   *Impact
 	unread   map[string]bool       // files of main that cannot be read
@@ -203,8 +203,8 @@ func (g *gate) proof(old *Feature, r *Requirement) {
 	}
 	i := slices.IndexFunc(places, func(p askedItem) bool { return p.key == key })
 	var twin *Ref
-	if i >= 0 && said != "" && places[i].ref.place() != r.place() {
-		twin = g.movedTwin(r.Ref, said)
+	if i >= 0 && places[i].ref.place() != r.place() {
+		twin = g.movedTwin(r.Ref, places[i].ref, said)
 	}
 	switch {
 	case twin != nil:
@@ -280,20 +280,17 @@ func (g *gate) moved(name string, r Ref, said string) []askedItem {
 	return slices.DeleteFunc(g.now.saying(name, r, said), func(it askedItem) bool { return others[it.ref.place()] })
 }
 
-// movedTwin finds another item of main that said the same as the item r, and
-// whose place does not say it any more. The item that is at a new place now may
-// be that one, and not the one that r named on main. While the page of r says
-// the text as often as on main, the item moved on that page.
-func (g *gate) movedTwin(r Ref, said string) *Ref {
-	if len(g.now.saying(r.Page, r, said)) >= len(g.before.saying(r.Page, r, said)) {
-		return nil
-	}
-	for _, name := range g.before.tree.match("**.md") {
-		now := g.now.saying(name, r, said)
-		for _, it := range g.before.saying(name, r, said) {
-			if it.ref.place() != r.place() && !slices.ContainsFunc(now, func(n askedItem) bool { return n.ref.place() == it.ref.place() }) {
-				return &it.ref
-			}
+// movedTwin finds another scored item of main that said the same as the item r,
+// and whose place does not say it any more. The item at the new place, to, may
+// be that one, and not the one that r named on main. While to is on the page of
+// r, only the items of that page can be mixed up with it.
+func (g *gate) movedTwin(r, to Ref, said string) *Ref {
+	for _, it := range g.before.asked() {
+		if it.text != said || it.ref.place() == r.place() || to.Page == r.Page && it.ref.Page != r.Page {
+			continue
+		}
+		if !slices.ContainsFunc(g.now.saying(it.ref.Page, it.ref, said), func(n askedItem) bool { return n.ref.place() == it.ref.place() }) {
+			return &it.ref
 		}
 	}
 	return nil

@@ -189,14 +189,14 @@ host.
        when another item says the same. So can a change that looks like a drop:
        new words that `main` already had in another item, new words with the
        number of an item that is gone, a move that turns a rule, a criterion or
-       a statement into another of the three, and, while another item that said
-       the same moves, changes or goes, a move to another page or on a page that
-       then says it less often. When the id and the checks of a dropped item go
-       to an item that is new, or that had no proof and gets new words, the drop
-       looks like a rewording. The report lists it, and the reviewer decides
-       (rule 26). A requirement that was never proven may move to the unscored
-       list, but may not leave both while a page still states its item. Rows on
-       `main` that cannot be read fall under this rule, too;
+       a statement into another of the three, a move to another page while
+       another item that said the same moves, changes or goes, and a move on a
+       page while another item of that page does. When the id and the checks of a
+       dropped item go to an item that is new, or that had no proof and gets new
+       words, the drop looks like a rewording. The report lists it, and the
+       reviewer decides (rule 26). A requirement that was never proven may move
+       to the unscored list, but may not leave both while a page still states
+       its item. Rows on `main` that cannot be read fall under this rule, too;
     5. a measured action of a changed feature has a scenario but no speed
        comparison that belongs to the pull request's present content. An action
        that its row marks "not measured", on `main` and in the merge, needs
