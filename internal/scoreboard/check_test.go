@@ -473,6 +473,21 @@ func TestRegexStart(t *testing.T) {
 	}
 }
 
+func TestStrip(t *testing.T) {
+	for src, want := range map[string]string{
+		"a/* b */in c // d\ne":    "a in c  \ne",
+		"a = /x/ / 2 / b":         "a =   / 2 / b",
+		"if (f(')')) /x/.test(b)": "if (f(')'))  .test(b)",
+		"a = /x\ny / b":           "a = /x\ny / b",
+		"a = /x":                  "a = /x",
+		"a = `b${/x/}c${d}`":      "a = `b   c d `",
+	} {
+		if got := strip(src, func(string) bool { return false }, true); got != want {
+			t.Errorf("%q is read as %q, want %q", src, got, want)
+		}
+	}
+}
+
 func TestList(t *testing.T) {
 	files := fixtureFiles()
 	files["internal/notes/native.go"] = "package notes\n\nimport \"C\"\n" // the releases are built without cgo

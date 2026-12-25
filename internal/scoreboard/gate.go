@@ -208,7 +208,7 @@ func (g *gate) proof(old *Feature, r *Requirement) {
 	}
 	switch {
 	case twin != nil:
-		lost("was proven on main and names an item at another place now. On main, %s said %q, too, and it does not any more, so the requirement may name that item now. A maintainer has to accept that", twin, firstWords(said))
+		lost("was proven on main and names an item at another place now. On main, %s said %q, too, and that place does not say it any more, so the requirement may name that item now. A maintainer has to accept that", twin, firstWords(said))
 	case i >= 0 && (places[i].text == said || said == ""):
 		// It names the same item. Without a text, main did not hold the item.
 	case i < 0 && len(places) > 0:
@@ -280,10 +280,14 @@ func (g *gate) moved(name string, r Ref, said string) []askedItem {
 	return slices.DeleteFunc(g.now.saying(name, r, said), func(it askedItem) bool { return others[it.ref.place()] })
 }
 
-// movedTwin finds another item of main that said the same as the item r and
-// does not say it at its place any more. An item that says it at a new place
-// may be that one, and not the one that r named on main.
+// movedTwin finds another item of main that said the same as the item r, and
+// whose place does not say it any more. The item that is at a new place now may
+// be that one, and not the one that r named on main. While the page of r says
+// the text as often as on main, the item moved on that page.
 func (g *gate) movedTwin(r Ref, said string) *Ref {
+	if len(g.now.saying(r.Page, r, said)) >= len(g.before.saying(r.Page, r, said)) {
+		return nil
+	}
 	for _, name := range g.before.tree.match("**.md") {
 		now := g.now.saying(name, r, said)
 		for _, it := range g.before.saying(name, r, said) {

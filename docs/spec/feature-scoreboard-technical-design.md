@@ -89,7 +89,8 @@ The texts in this example are invented.
   same place, is another one. When it does not say them there any more, the gate
   cannot tell which of the two moved. So when the item is at a new place and
   another item of `main` with the same words is not where it was, that needs an
-  acceptance, too. New copies of the words do not change that. When the
+  acceptance, too. Only a move on its own page needs none while the page says
+  the words as often as before. A copy on another page changes neither. When the
   old words are at none of these places, the item was dropped or rewritten. It
   counts as rewritten when `main` did not have the item that the requirement
   names now as another one: `main` did not say its words, no requirement that

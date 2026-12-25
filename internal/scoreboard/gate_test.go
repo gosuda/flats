@@ -142,7 +142,7 @@ func TestGate(t *testing.T) {
 	const store = "docs/scoreboard/features/platform.json: platform.store"
 	const dropped = `, and its item, "A note opens at once.", is gone. If the item has new words, keep the id, with checks that prove them. If it was dropped, a maintainer has to accept that`
 	const other = `, and its item, "A note opens at once.", is gone. ` + anotherItem
-	const twin = `was proven on main and names an item at another place now. On main, rule %s said "A note opens at once.", too, and it does not any more, so the requirement may name that item now. A maintainer has to accept that`
+	const twin = `was proven on main and names an item at another place now. On main, rule %s said "A note opens at once.", too, and that place does not say it any more, so the requirement may name that item now. A maintainer has to accept that`
 	const sameWords = "# Extra\n\nStatus: implemented\n\n## Behavior\n\n1. A note opens at once.\n"
 	const copied = `{"id": "opens-copy", "page": "docs/spec/extra.md", "under": "Behavior", "rule": "1", "starts": "A note opens", "missing": "No check."},`
 	const twice = `{"id": "opens-twice", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "4", "starts": "A note opens", "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]},`
@@ -544,8 +544,30 @@ func TestGate(t *testing.T) {
 				{specPage, "1. A note opens at once.\n", "5. A note opens at once.\n"},
 				{"docs/spec/extra.md", "1. A note opens at once.", "1. A note opens on a phone."},
 				{notesRow, `"rule": "1"`, `"rule": "5"`},
+				{storeRow, `"starts": "A note opens", "missing": "No check."`, `"starts": "A note opens on a phone", "missing": "No check."`},
 			},
-			want: `25.4 ` + notes + `/opens-at-once: ` + fmt.Sprintf(twin, `1 under "Behavior" of docs/spec/extra.md`),
+		},
+		"two rules that say the same get new numbers behind a new rule": {
+			main: edits{
+				{specPage, "3. The keyboard", again + "3. The keyboard"},
+				{storeRow, `"requirements": [`, `"requirements": [` + twice},
+			},
+			edits: edits{
+				{specPage, "1. A note opens at once.\n", "5. A note opens at once.\n"},
+				{specPage, again, "6. A note opens at once.\n"},
+				{notesRow, `"rule": "1"`, `"rule": "5"`},
+				{storeRow, `"rule": "4"`, `"rule": "6"`},
+			},
+		},
+		"a rule moves to another page while a page that said the same is removed": {
+			pages: map[string]string{"docs/names.md": "# Names\n\n## Notes\n\n1. A note opens at once.\n"},
+			add:   map[string]string{"docs/spec/extra.md": sameWords},
+			drop:  []string{"docs/names.md"},
+			edits: edits{
+				{specPage, "1. A note opens at once.\n", ""},
+				{notesRow, `"page": "docs/spec/notes.md", "under": "Behavior", "rule": "1"`, `"page": "docs/spec/extra.md", "under": "Behavior", "rule": "1"`},
+			},
+			want: `25.4 ` + notes + `/opens-at-once: ` + fmt.Sprintf(twin, `1 under "Notes" of docs/names.md`),
 		},
 		"a rule moves to a page that says the same": {
 			pages: map[string]string{"docs/spec/extra.md": sameWords},
@@ -574,9 +596,13 @@ func TestGate(t *testing.T) {
 			main:  edits{{specPage, "1. A note opens at once.", "7. A note opens at once."}},
 			edits: edits{{notesRow, `"rule": "1"`, `"rule": "7"`}},
 		},
-		"a row whose rule main had renumbered, and one more new number": {
-			main:  edits{{specPage, "1. A note opens at once.", "7. A note opens at once."}},
-			edits: edits{{specPage, "7. A note opens at once.", "9. A note opens at once."}, {notesRow, `"rule": "1"`, `"rule": "9"`}},
+		"a row whose rule main had renumbered, and the rule moves to another page": {
+			main: edits{{specPage, "1. A note opens at once.", "7. A note opens at once."}},
+			add:  map[string]string{"docs/spec/extra.md": sameWords},
+			edits: edits{
+				{specPage, "7. A note opens at once.\n", ""},
+				{notesRow, `"page": "docs/spec/notes.md", "under": "Behavior", "rule": "1"`, `"page": "docs/spec/extra.md", "under": "Behavior", "rule": "1"`},
+			},
 		},
 		"a proof on another page while the old page stays": {
 			add: map[string]string{"docs/names.md": "# Names\n\n## Files\n\n- A flat keeps its files.\n"},
