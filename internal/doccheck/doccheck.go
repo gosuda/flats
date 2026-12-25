@@ -277,7 +277,7 @@ func codeReferences(root string, files []string, mdSet map[string]bool) (runtime
 			for _, m := range embedRE.FindAllStringSubmatch(string(src), -1) {
 				for _, pat := range embedPatterns(m[1]) {
 					for md := range mdSet {
-						if embedMatches(dir, pat, md) {
+						if EmbedMatches(dir, pat, md) {
 							dst[md] = true
 						}
 					}
@@ -334,10 +334,10 @@ func embedPatterns(args string) []string {
 	return pats
 }
 
-// embedMatches reports whether //go:embed pattern pat in package directory
+// EmbedMatches reports whether //go:embed pattern pat in package directory
 // dir embeds file. A matched directory embeds its files recursively except
 // names starting with . or _, unless the pattern has the all: prefix.
-func embedMatches(dir, pat, file string) bool {
+func EmbedMatches(dir, pat, file string) bool {
 	all := strings.HasPrefix(pat, "all:")
 	pat = strings.TrimPrefix(pat, "all:")
 	rel, ok := strings.CutPrefix(file, dir+"/")

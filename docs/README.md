@@ -63,6 +63,7 @@ the full list.
 | --- | --- |
 | [Development protocol](development-protocol.md) | Independent design, implementation and testing skills; model review, correction and completion |
 | [Development workflow specification](spec/dev-workflow.md) | Requirements for the repository development process |
+| [Feature scoreboard](scoreboard/README.md) | Every feature with its correctness and speed scores, and the map of linked features (generated); [its rules](spec/feature-scoreboard.md) |
 
 ## Verification
 

@@ -1,0 +1,843 @@
+{
+  "features": [
+    {
+      "id": "design.canvas",
+      "name": "Canvas: view, pan and zoom",
+      "what": "A person sees every artboard and note at its place, fitted to the window, and pans, zooms and fits the canvas.",
+      "paths": [
+        "internal/design/web/app.js",
+        "internal/design/web/wheel.js",
+        "internal/design/web/bridge.js",
+        "internal/design/web/app.css",
+        "internal/design/web/icon.svg",
+        "internal/design/canvas.go",
+        "internal/design/handler.go"
+      ],
+      "requirements": [
+        {
+          "id": "canvas-index-fields",
+          "page": "docs/spec/design-type.md",
+          "under": "Content",
+          "rule": "3",
+          "starts": "The index, canvas.json.",
+          "checks": [
+            {
+              "go": "./internal/design",
+              "tests": [
+                "TestApplyOps",
+                "TestOrderOpOnPartialOrder",
+                "TestFocusFrameLoading"
+              ]
+            }
+          ],
+          "missing": "No check covers the frame bounds of 40 to 8000, fill, refusal of a listed artboard that does not exist, or that an unlisted .html file is not an artboard."
+        },
+        {
+          "id": "whole-canvas-pan-zoom",
+          "page": "docs/spec/design-type.md",
+          "under": "Viewing",
+          "rule": "5",
+          "starts": "The canvas. The design's URL",
+          "checks": [
+            {
+              "go": "./internal/design",
+              "tests": [
+                "TestWheelPan",
+                "TestFocusFrameLoading"
+              ]
+            }
+          ],
+          "missing": "No check draws artboards, titles and notes on the served canvas or uses the fit button, and the physical trackpad gestures the page requires have no recorded run."
+        },
+        {
+          "id": "broken-artboard-marked",
+          "page": "docs/spec/design-type.md",
+          "under": "Viewing",
+          "rule": "8",
+          "starts": "Errors. An artboard that fails",
+          "checks": [
+            {
+              "go": "./internal/design",
+              "tests": [
+                "TestFocusFrameLoading"
+              ]
+            }
+          ],
+          "missing": "Only an error message from an artboard is tested; no check, and no code in loadFrame, marks an artboard that fails to load."
+        }
+      ],
+      "speed": [
+        {
+          "id": "open-cold",
+          "action": "open the reference design, cold cache",
+          "statistic": "median",
+          "target_ms": 3000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "open-warm",
+          "action": "open the reference design, warm cache",
+          "statistic": "median",
+          "target_ms": 1500,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "pan-zoom",
+          "action": "pan and zoom",
+          "statistic": "p95",
+          "target_ms": 16.7,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.console",
+          "kind": "shares-ui",
+          "file": "internal/console/static/assets/js/list.js"
+        }
+      ]
+    },
+    {
+      "id": "design.play",
+      "name": "Full-window view and prototype play",
+      "what": "A person opens an artboard full window, follows links between artboards like a prototype, and opens a link that names an artboard.",
+      "paths": [
+        "internal/design/web/app.js",
+        "internal/design/web/bridge.js",
+        "internal/design/web/app.css"
+      ],
+      "requirements": [
+        {
+          "id": "artboard-links-move-play",
+          "page": "docs/spec/design-type.md",
+          "under": "Content",
+          "rule": "4",
+          "starts": "Artboards are plain HTML. An",
+          "checks": [
+            {
+              "go": "./internal/design",
+              "tests": [
+                "TestFocusFrameLoading"
+              ]
+            }
+          ],
+          "missing": "No check clicks a real link inside an artboard: the test sends the navigate message itself and bridge.js never runs."
+        },
+        {
+          "id": "focus-full-window",
+          "page": "docs/spec/design-type.md",
+          "under": "Viewing",
+          "rule": "6",
+          "starts": "Focus and play. Any artboard",
+          "checks": [
+            {
+              "go": "./internal/design",
+              "tests": [
+                "TestFocusFrameLoading"
+              ]
+            }
+          ],
+          "missing": "No check shows that a fill artboard fills the window."
+        }
+      ],
+      "speed": [
+        {
+          "id": "follow-link",
+          "action": "follow a link to the next artboard",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "design.public-sandbox",
+          "kind": "shares-protocol",
+          "file": "internal/design/web/app.js"
+        }
+      ]
+    },
+    {
+      "id": "design.layout-editing",
+      "name": "Arranging artboards and notes",
+      "what": "A person moves, resizes and renames artboards and adds, moves, edits and deletes notes on the canvas.",
+      "paths": [
+        "internal/design/web/app.js",
+        "internal/design/ops.go",
+        "internal/design/canvas.go",
+        "internal/design/handler.go",
+        "internal/core/design.go"
+      ],
+      "requirements": [
+        {
+          "id": "move-boards-and-notes",
+          "page": "docs/spec/design-type.md",
+          "under": "Editing in the browser",
+          "rule": "10",
+          "starts": "What people can change.",
+          "checks": [
+            {
+              "go": "./internal/design",
+              "tests": [
+                "TestApplyOps",
+                "TestOrderOpOnPartialOrder"
+              ]
+            }
+          ],
+          "missing": "No check resizes or retitles an artboard, edits, moves or deletes a note, or drags anything on the canvas."
+        }
+      ],
+      "speed": [
+        {
+          "id": "drag",
+          "action": "drag an artboard or note",
+          "statistic": "p95",
+          "target_ms": 16.7,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "design.live-concurrency",
+          "kind": "calls",
+          "file": "internal/design/ops.go"
+        }
+      ]
+    },
+    {
+      "id": "design.text-editing",
+      "name": "Retyping text in an artboard",
+      "what": "A person clicks a text in edit mode and retypes it in place, without touching the HTML around it.",
+      "paths": [
+        "internal/design/web/app.js",
+        "internal/design/web/bridge.js",
+        "internal/design/source.go",
+        "internal/design/ops.go",
+        "internal/design/handler.go"
+      ],
+      "requirements": [
+        {
+          "id": "plain-html-editable-text",
+          "page": "docs/spec/design-type.md",
+          "under": "Content",
+          "rule": "4",
+          "starts": "Artboards are plain HTML. An",
+          "checks": [
+            {
+              "go": "./internal/design",
+              "tests": [
+                "TestScanEditableElements",
+                "TestApplyOps"
+              ]
+            }
+          ],
+          "missing": "No check shows that text produced by script cannot be retyped."
+        },
+        {
+          "id": "retype-text-on-canvas",
+          "page": "docs/spec/design-type.md",
+          "under": "Editing in the browser",
+          "rule": "10",
+          "starts": "What people can change.",
+          "checks": [
+            {
+              "go": "./internal/design",
+              "tests": [
+                "TestApplyOps",
+                "TestSanitizeInline"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDesignCapabilitiesAndNodes"
+              ]
+            }
+          ],
+          "missing": "No check opens the editor over the text in the canvas and confirms or cancels it."
+        }
+      ],
+      "speed": [
+        {
+          "id": "typing",
+          "action": "retype text in an artboard",
+          "statistic": "p95",
+          "target_ms": 16.7,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "design.live-concurrency",
+          "kind": "calls",
+          "file": "internal/design/ops.go"
+        }
+      ]
+    },
+    {
+      "id": "design.tweaks",
+      "name": "Tweaks",
+      "what": "A person changes named design values, such as an accent color, in a panel, and the artboard follows.",
+      "paths": [
+        "internal/design/web/app.js",
+        "internal/design/tweaks.go",
+        "internal/design/source.go",
+        "internal/design/ops.go",
+        "internal/design/handler.go"
+      ],
+      "requirements": [
+        {
+          "id": "declared-tweaks-apply",
+          "page": "docs/spec/design-type.md",
+          "under": "Content",
+          "rule": "4",
+          "starts": "Artboards are plain HTML. An",
+          "checks": [
+            {
+              "go": "./internal/design",
+              "tests": [
+                "TestTweaksRoundTrip",
+                "TestScanTweaksAndInsertWithoutHead"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDesignCreateWriteAndServe"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "change-tweak-values",
+          "page": "docs/spec/design-type.md",
+          "under": "Editing in the browser",
+          "rule": "10",
+          "starts": "What people can change.",
+          "checks": [
+            {
+              "go": "./internal/design",
+              "tests": [
+                "TestApplyOps",
+                "TestTweaksRoundTrip"
+              ]
+            }
+          ],
+          "missing": "No check uses the tweak panel or sees its preview on the canvas."
+        }
+      ],
+      "speed": [
+        {
+          "id": "change-tweak",
+          "action": "change a tweak value",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "design.live-concurrency",
+          "kind": "calls",
+          "file": "internal/design/ops.go"
+        }
+      ]
+    },
+    {
+      "id": "design.live-concurrency",
+      "name": "Live updates and refused stale edits",
+      "what": "An open canvas shows every saved change without a reload, and an edit made on something that has since changed is refused instead of merged silently.",
+      "paths": [
+        "internal/design/handler.go",
+        "internal/design/ops.go",
+        "internal/design/web/app.js",
+        "internal/core/design.go"
+      ],
+      "requirements": [
+        {
+          "id": "open-canvas-follows-saves",
+          "page": "docs/spec/design-type.md",
+          "under": "Viewing",
+          "rule": "7",
+          "starts": "Live. An open canvas shows",
+          "checks": [
+            {
+              "go": "./internal/design",
+              "tests": [
+                "TestFocusFrameLoading"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestPublicInstanceClosesPrivateStreamsOnly/design"
+              ]
+            }
+          ],
+          "missing": "No check shows a person's browser change appearing on another open canvas; the server event and the client reaction are tested apart."
+        },
+        {
+          "id": "stale-change-refused",
+          "page": "docs/spec/design-type.md",
+          "under": "Editing in the browser",
+          "rule": "11",
+          "starts": "Concurrency.",
+          "checks": [
+            {
+              "go": "./internal/design",
+              "tests": [
+                "TestApplyOps"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDesignOpsGroupsAndGenerations",
+                "TestDesignRollbackRetentionAndPins"
+              ]
+            }
+          ],
+          "missing": "No check shows two people moving different artboards both succeeding, or the canvas reloading after a refusal."
+        }
+      ],
+      "speed": [
+        {
+          "id": "remote-display",
+          "action": "a saved change reaches an open canvas",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "design.history",
+          "kind": "shares-store",
+          "file": "internal/core/design.go"
+        }
+      ]
+    },
+    {
+      "id": "design.history",
+      "name": "Revisions and rollback",
+      "what": "A person on the canvas, or an agent, lists revisions, sees what changed, pins them and rolls back, without approval.",
+      "paths": [
+        "internal/design/web/app.js",
+        "internal/design/handler.go",
+        "internal/core/design.go",
+        "internal/mcpx/design.go"
+      ],
+      "requirements": [
+        {
+          "id": "grouped-whole-design-revisions",
+          "page": "docs/spec/design-type.md",
+          "under": "Revisions",
+          "rule": "12",
+          "starts": "Revision model. History follows content-models.md:",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDesignOpsGroupsAndGenerations",
+                "TestDesignNoopWriteReportsClosedGroup",
+                "TestDesignRollbackRetentionAndPins"
+              ]
+            }
+          ],
+          "missing": "No design check covers the 5-minute group limit, one revision crediting several people, or the disk quota refusing a change before it applies."
+        },
+        {
+          "id": "history-managed-on-canvas",
+          "page": "docs/spec/design-type.md",
+          "under": "Revisions",
+          "rule": "13",
+          "starts": "Managed on the canvas. People",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDesignRollbackRetentionAndPins"
+              ]
+            }
+          ],
+          "missing": "No check uses the canvas history panel (list, changes, pin, rollback) or the MCP revision tools on a design."
+        }
+      ],
+      "speed": [
+        {
+          "id": "open-revisions",
+          "action": "open the revision list",
+          "statistic": "p95",
+          "target_ms": 1000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "rollback",
+          "action": "roll back",
+          "statistic": "p95",
+          "target_ms": 1000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.revisions",
+          "kind": "shares-store",
+          "file": "internal/core/design.go"
+        },
+        {
+          "to": "platform.store",
+          "kind": "shares-store",
+          "file": "internal/core/design.go"
+        }
+      ]
+    },
+    {
+      "id": "design.agent-writes",
+      "name": "Agents write designs",
+      "what": "An agent creates a design, writes or deletes files with one call per revision, and reads the index, the file list or one file.",
+      "paths": [
+        "internal/mcpx/design.go",
+        "internal/core/design.go",
+        "internal/design/paths.go",
+        "internal/design/canvas.go"
+      ],
+      "requirements": [
+        {
+          "id": "file-set-and-bounds",
+          "page": "docs/spec/design-type.md",
+          "under": "Content",
+          "rule": "2",
+          "starts": "Files. A design's content is",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDesignCreateWriteAndServe",
+                "TestDesignSweepAndAdoption"
+              ]
+            }
+          ],
+          "missing": "No check refuses an unclean path, more than 512 files, a file over the upload limit or a design over the disk quota."
+        },
+        {
+          "id": "design-tools",
+          "page": "docs/spec/design-type.md",
+          "under": "Agents",
+          "rule": "14",
+          "starts": "Tools.",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestDesignFlatText"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDesignCreateWriteAndServe",
+                "TestDesignSweepAndAdoption"
+              ]
+            }
+          ],
+          "missing": "No check reads the starter canvas and artboard that create_flat makes, or calls get_design on a design for the index, file list or one file."
+        },
+        {
+          "id": "design-guide-topic",
+          "page": "docs/spec/design-type.md",
+          "under": "Agents",
+          "rule": "15",
+          "starts": "Guidance. The guide has a",
+          "missing": "No check reads topic.design for the type choice, file layout, authoring rules, concurrency rule and craft guidance."
+        }
+      ],
+      "speed": [
+        {
+          "id": "read-file",
+          "action": "read one file",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "write-artboard",
+          "action": "write one artboard",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.mcp",
+          "kind": "calls",
+          "file": "internal/mcpx/design.go"
+        },
+        {
+          "to": "platform.revisions",
+          "kind": "shares-store",
+          "file": "internal/core/design.go"
+        }
+      ]
+    },
+    {
+      "id": "design.public-sandbox",
+      "name": "Public read-only view and sandbox",
+      "what": "Anyone with the Public link sees the same canvas read-only, and an artboard's own scripts can never change the design.",
+      "paths": [
+        "internal/design/handler.go",
+        "internal/design/web/bridge.js",
+        "internal/design/web/app.js",
+        "internal/core/design.go"
+      ],
+      "requirements": [
+        {
+          "id": "public-canvas-read-only",
+          "page": "docs/spec/design-type.md",
+          "under": "Editing in the browser",
+          "rule": "9",
+          "starts": "Who can edit. People on",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDesignCapabilitiesAndNodes",
+                "TestDesignCreateWriteAndServe"
+              ]
+            }
+          ],
+          "missing": "No browser check shows that an artboard script is isolated from the canvas or that the Public canvas offers no editing controls."
+        }
+      ],
+      "speed": [
+        {
+          "id": "open-cold",
+          "action": "open the Public link, cold cache",
+          "statistic": "median",
+          "target_ms": 3000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "open-warm",
+          "action": "open the Public link, warm cache",
+          "statistic": "median",
+          "target_ms": 1500,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.visibility",
+          "kind": "shares-protocol",
+          "file": "internal/design/handler.go"
+        },
+        {
+          "to": "platform.network-private",
+          "kind": "shares-protocol",
+          "file": "internal/design/handler.go"
+        }
+      ]
+    },
+    {
+      "id": "design.export-print",
+      "name": "Export and print",
+      "what": "A person downloads the design as a .zip whose artboards open on their own, or prints one artboard per page to PDF.",
+      "paths": [
+        "internal/design/handler.go",
+        "internal/design/tweaks.go",
+        "internal/design/web/app.js",
+        "internal/design/web/app.css"
+      ],
+      "requirements": [
+        {
+          "id": "zip-without-editing-code",
+          "page": "docs/spec/design-type.md",
+          "under": "Export",
+          "rule": "20",
+          "starts": "HTML archive. The canvas offers",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDesignCapabilitiesAndNodes"
+              ]
+            }
+          ],
+          "missing": "No check uses the canvas's download link, looks at the archive's other files or opens an exported artboard on its own."
+        },
+        {
+          "id": "print-one-per-page",
+          "page": "docs/spec/design-type.md",
+          "under": "Export",
+          "rule": "21",
+          "starts": "Print. A print view lays",
+          "missing": "No check opens the print view or sees one artboard per page at its frame size."
+        }
+      ],
+      "speed": [
+        {
+          "id": "download-zip",
+          "action": "download the .zip",
+          "statistic": "median",
+          "target_ms": 3000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "design.tweaks",
+          "kind": "calls",
+          "file": "internal/design/handler.go"
+        }
+      ]
+    },
+    {
+      "id": "design.lifecycle",
+      "name": "Creating and managing a design",
+      "what": "A person or agent creates a design that is live at once and Private, changes its visibility or deletes it with approval, and sees it in the console with its own label.",
+      "paths": [
+        "internal/core/design.go",
+        "internal/mcpx/design.go",
+        "internal/design/handler.go"
+      ],
+      "requirements": [
+        {
+          "id": "explicit-design-type",
+          "page": "docs/spec/design-type.md",
+          "under": "Content",
+          "rule": "1",
+          "starts": "Explicit type. A flat is",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDesignCreateWriteAndServe",
+                "TestDesignBundlePathsRefused"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestDesignFlatText"
+              ]
+            }
+          ],
+          "missing": "No check creates a design with create_flat on an ordinary host and reads its type."
+        },
+        {
+          "id": "runs-at-once-private",
+          "page": "docs/spec/design-type.md",
+          "under": "Lifecycle and access",
+          "rule": "16",
+          "starts": "Runs at once. Creating or",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDesignCreateWriteAndServe"
+              ]
+            }
+          ],
+          "missing": "No check fetches a saved change from the served canvas."
+        },
+        {
+          "id": "visibility-and-delete-approval",
+          "page": "docs/spec/design-type.md",
+          "under": "Lifecycle and access",
+          "rule": "17",
+          "starts": "Visibility and deletion. Making a",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDesignVisibilityApprovalSurvivesWrites"
+              ]
+            }
+          ],
+          "missing": "No design check asks for approval to make it Private again or to delete it, and none shows a Public design serving a saved change on an ordinary host."
+        },
+        {
+          "id": "no-version-model",
+          "page": "docs/spec/design-type.md",
+          "under": "Lifecycle and access",
+          "rule": "18",
+          "starts": "No versions. Draft, versions, previews,",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDesignBundlePathsRefused"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestDesignFlatText"
+              ]
+            }
+          ],
+          "missing": "No check calls preview, publish, deploy or version rollback on a design or reads the pointer to the revision tools."
+        },
+        {
+          "id": "console-lists-designs",
+          "page": "docs/spec/design-type.md",
+          "under": "Lifecycle and access",
+          "rule": "19",
+          "starts": "Console. The console lists designs",
+          "checks": [
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleContentLabels"
+              ]
+            }
+          ],
+          "missing": "No check reads a design's type label, icon or canvas link, or the absence of versions, previews, database and server settings on its page."
+        }
+      ],
+      "speed": [
+        {
+          "id": "create",
+          "action": "create until it answers",
+          "statistic": "p95",
+          "target_ms": 1000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.lifecycle",
+          "kind": "calls",
+          "file": "internal/core/design.go"
+        },
+        {
+          "to": "platform.console",
+          "kind": "shares-ui",
+          "file": "internal/console/static/assets/js/list.js"
+        },
+        {
+          "to": "platform.backup",
+          "kind": "shares-store",
+          "file": "internal/backup/layout.go"
+        }
+      ]
+    }
+  ]
+}

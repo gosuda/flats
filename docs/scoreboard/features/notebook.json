@@ -1,0 +1,2662 @@
+{
+  "features": [
+    {
+      "id": "notebook.pages",
+      "name": "Page tree, sidebar and routing",
+      "what": "People and agents arrange a notebook as a tree of pages, open a page by its address, and create, rename, move, duplicate and delete pages.",
+      "paths": [
+        "internal/notebook/tree.go",
+        "internal/notebook/copy.go",
+        "internal/notebook/position.go",
+        "internal/notebook/web/sidebar.js",
+        "internal/notebook/web/app.js"
+      ],
+      "requirements": [
+        {
+          "id": "page-tree-shape-limits",
+          "page": "docs/spec/notebook.md",
+          "under": "Content",
+          "rule": "2",
+          "starts": "Pages. A notebook is a tree",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestEditCurrentTreeLimitsCyclesAndCascade",
+                "TestEditReferenceModelDepthAndRevival"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestIntegratedNotebookCoreMCPAndLive"
+              ]
+            }
+          ],
+          "missing": "No check deletes a page in the browser and sees the inline confirmation that names how many subpages go with it."
+        },
+        {
+          "id": "sidebar-and-page-view",
+          "page": "docs/spec/notebook.md",
+          "under": "Viewing",
+          "rule": "12",
+          "starts": "Layout. A sidebar lists the page",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/app.test.mjs",
+              "tests": [
+                "the sidebar is a keyboard tree: arrows move, Right expands, Enter opens",
+                "a hash route opens that page, with breadcrumb and watch"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check shows that the expanded state of the sidebar is personal and not saved."
+        },
+        {
+          "id": "page-addresses-and-unknown",
+          "page": "docs/spec/notebook.md",
+          "under": "Viewing",
+          "rule": "13",
+          "starts": "Routing. The address of a page",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/app.test.mjs",
+              "tests": [
+                "opening without a page id shows the first top-level page",
+                "a hash route opens that page, with breadcrumb and watch",
+                "an unknown page id says so and links to the first page"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ]
+        },
+        {
+          "id": "create-rename-drag-delete",
+          "page": "docs/spec/notebook.md",
+          "under": "Editing in the browser",
+          "rule": "23",
+          "starts": "Pages. People create a page from",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/creation-focus.test.mjs",
+              "tests": [
+                "a newly created page keeps its title editable on confirmation"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check covers creating a subpage or a New page link block, renaming, deleting from the page menu, or dragging pages in the sidebar, and sidebar.js has no drag handler."
+        }
+      ],
+      "speed": [
+        {
+          "id": "move-page",
+          "action": "move a page in the tree",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "switch-page",
+          "action": "switch page",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "notebook.live-editing",
+          "kind": "calls",
+          "file": "internal/notebook/web/app.js"
+        },
+        {
+          "to": "notebook.block-editor",
+          "kind": "shares-ui",
+          "file": "internal/notebook/web/app.js"
+        }
+      ]
+    },
+    {
+      "id": "notebook.block-editor",
+      "name": "Block editor",
+      "what": "People write and restructure text, lists, to-dos, toggles, quotes, callouts, code, dividers and links in place with the keyboard, the slash menu, shortcuts and multi-block selection.",
+      "paths": [
+        "internal/notebook/content.go",
+        "internal/notebook/edit.go",
+        "internal/notebook/edit_types.go",
+        "internal/notebook/copy.go",
+        "internal/notebook/web/actions.js",
+        "internal/notebook/web/app.js",
+        "internal/notebook/web/blocks.js",
+        "internal/notebook/web/editor.js",
+        "internal/notebook/web/menu.js",
+        "internal/notebook/web/richtext.js",
+        "internal/notebook/web/selection.js",
+        "internal/notebook/web/dom.js"
+      ],
+      "requirements": [
+        {
+          "id": "block-kinds-and-turning",
+          "page": "docs/spec/notebook.md",
+          "under": "Content",
+          "rule": "3",
+          "starts": "Blocks. A block has an id",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestContentRoundTrip",
+                "TestContentRejectsKindSpecificFields",
+                "TestEditBlockDepthAndCrossPageVersions",
+                "TestEditKindsInBothReceiveOrders",
+                "TestDuplicatePage"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/actions.test.mjs",
+              "tests": [
+                "turn targets are the intersection of what every selected block can take",
+                "Tab refuses to nest beyond six levels"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/state.test.mjs",
+              "tests": [
+                "conversions follow the kind table",
+                "optimistic kind change moves children out when the new kind holds none"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/app.test.mjs",
+              "tests": [
+                "a page link to a deleted page shows Missing page and works again on restore"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check asserts that consecutive numbered items display as 1, 2, 3, that a toggle opened in the browser is not saved, or that the menu omits turning for divider, image, page link and database blocks."
+        },
+        {
+          "id": "rich-text-marks-links",
+          "page": "docs/spec/notebook.md",
+          "under": "Content",
+          "rule": "4",
+          "starts": "Rich text. Rich text is a",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestLinkURLs",
+                "TestContentRoundTrip",
+                "TestDuplicatePage"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/richtext.test.mjs",
+              "tests": [
+                "rendering maps runs to text nodes under mark elements, never markup"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check presses Shift+Enter and sees a line break kept inside the block."
+        },
+        {
+          "id": "typing-keys-and-shortcuts",
+          "page": "docs/spec/notebook.md",
+          "under": "Editing in the browser",
+          "rule": "19",
+          "starts": "Writing. People type into blocks directly.",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/actions.test.mjs",
+              "tests": [
+                "Enter continues a list and keeps the split item its own fields",
+                "Enter in an empty list item ends the list",
+                "Enter in a heading creates a paragraph below",
+                "Backspace after a block without rich text selects it instead",
+                "Tab nests under the preceding list sibling; Shift+Tab moves out after the parent",
+                "a divider shortcut creates the divider before the emptied block in one unit"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/richtext.test.mjs",
+              "tests": [
+                "Markdown shortcuts: block prefixes and closed inline pairs"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/app.test.mjs",
+              "tests": [
+                "composition defers remote changes to the composing block and submits the result once",
+                "typing goes through beforeinput as code point edits and flushes within 200 ms"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/creation-focus.test.mjs",
+              "tests": [
+                "composition in a new block survives confirmation and sends its text once"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check types with a real input method (Korean, including Safari), and the shortcut prefixes for level 2 and 3 headings, bulleted, numbered and quote blocks are not asserted."
+        },
+        {
+          "id": "slash-menu-and-handle",
+          "page": "docs/spec/notebook.md",
+          "under": "Editing in the browser",
+          "rule": "20",
+          "starts": "Block menu. Typing / in a",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/app.test.mjs",
+              "tests": [
+                "the slash menu filters as the person types and turns the block"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/creation-focus.test.mjs",
+              "tests": [
+                "${source} creates blocks on the server without rebuilding the original editable"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check opens the menu with the + button, uses the handle to turn, move to another page, copy a link or delete, or drags a block into or out of a toggle or list."
+        },
+        {
+          "id": "multiple-block-selection",
+          "page": "docs/spec/notebook.md",
+          "under": "Editing in the browser",
+          "rule": "21",
+          "starts": "Selection. People select several blocks by",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/app.test.mjs",
+              "tests": [
+                "Shift+Down at a block end selects across blocks; Delete removes them as one action",
+                "copying a cross-block selection reads the model"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestEditSelectionTupleOrder",
+                "TestDuplicateBlocks501"
+              ]
+            }
+          ],
+          "missing": "No check drags across several blocks in the browser and then moves them or turns them into another kind together."
+        },
+        {
+          "id": "paste-text-markdown-html",
+          "page": "docs/spec/notebook.md",
+          "under": "Editing in the browser",
+          "rule": "22",
+          "starts": "Paste. Pasting plain text inserts it",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestMarkdownHTMLPasteSemantics",
+                "TestLiveHTTPPaste",
+                "TestLiveHTTPPastedTableIsAccepted"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/creation-focus.test.mjs",
+              "tests": [
+                "${source} creates blocks on the server without rebuilding the original editable"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check pastes HTML or plain text into a block in the browser, or pastes an image there and sees it uploaded as an image block."
+        },
+        {
+          "id": "typing-latency-long-page",
+          "page": "docs/spec/notebook.md",
+          "criterion": "Typing",
+          "starts": "On the 1,000-block page, p95 of",
+          "missing": "No check measures key-to-screen time on the 1,000-block page."
+        }
+      ],
+      "speed": [
+        {
+          "id": "typing",
+          "action": "key press to character on screen, 1,000-block page",
+          "statistic": "p95",
+          "target_ms": 16.7,
+          "source": "docs/spec/notebook.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "notebook.live-editing",
+          "kind": "calls",
+          "file": "internal/notebook/web/app.js"
+        },
+        {
+          "to": "notebook.markdown",
+          "kind": "calls",
+          "file": "internal/notebook/web/app.js"
+        },
+        {
+          "to": "notebook.databases",
+          "kind": "shares-ui",
+          "file": "internal/notebook/web/app.js"
+        },
+        {
+          "to": "notebook.undo",
+          "kind": "calls",
+          "file": "internal/notebook/edit.go"
+        }
+      ]
+    },
+    {
+      "id": "notebook.databases",
+      "name": "Inline databases",
+      "what": "People and agents keep typed rows, properties and options in a small table inside a page and change property types with a preview of what is lost.",
+      "paths": [
+        "internal/notebook/database.go",
+        "internal/notebook/edit_database.go",
+        "internal/notebook/schema.go",
+        "internal/notebook/values.go",
+        "internal/notebook/db.go",
+        "internal/notebook/copy.go",
+        "internal/notebook/web/dbschema.js",
+        "internal/notebook/web/table.js",
+        "internal/notebook/web/virtual.js"
+      ],
+      "requirements": [
+        {
+          "id": "database-lives-in-block",
+          "page": "docs/spec/notebook.md",
+          "under": "Databases",
+          "rule": "7",
+          "starts": "An inline database lives in one",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestDBCreateDatabase",
+                "TestDBCopyAndCascade",
+                "TestEditDatabaseCopyAndUndo",
+                "TestWriterOutboxMovesDeletionsAndAssets"
+              ]
+            }
+          ],
+          "missing": "No check deletes a database block through the delete-blocks operation and sees the database, rows and views gone."
+        },
+        {
+          "id": "typed-properties-and-options",
+          "page": "docs/spec/notebook.md",
+          "under": "Databases",
+          "rule": "8",
+          "starts": "Properties. Each property has an id,",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestDBSchemaPropertyLifecycleAndNames",
+                "TestDBSchemaConversionsAllPairs",
+                "TestDBSchemaTextOptionsAndDecimalFailures",
+                "TestDBSchemaOptionLifecycleAndRepair",
+                "TestDBSchemaConversionConfirmation",
+                "TestCellValuesRoundTrip"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/db-table.test.mjs",
+              "tests": [
+                "a type change previews what it empties and re-confirms when that changes"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check shows that the values before a type change are kept in a revision closed just before it, or that a number shows in its chosen format."
+        },
+        {
+          "id": "rows-one-value-each",
+          "page": "docs/spec/notebook.md",
+          "under": "Databases",
+          "rule": "9",
+          "starts": "Rows. A row has an id",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestDBRowsCellsAndIncarnations",
+                "TestDBSchemaConversionsAllPairs"
+              ]
+            }
+          ],
+          "missing": "No check asserts that a row holds no blocks."
+        },
+        {
+          "id": "edit-database-in-browser",
+          "page": "docs/spec/notebook.md",
+          "under": "Editing in the browser",
+          "rule": "24",
+          "starts": "Databases. People edit cells in place,",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/db-table.test.mjs",
+              "tests": [
+                "typed cell editors refuse invalid input and write canonical values",
+                "a select cell writes an option reference; a new option and its use are one unit",
+                "rows, properties and views can be added and deleted",
+                "property settings rename, delete and manage options",
+                "column resize commits one whole view write on release",
+                "the filter form refuses an empty value",
+                "an unsorted table reorders by drag and by keyboard",
+                "a row created in a filtered view gets matching defaults and stays marked when it stops matching"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/db-kanban.test.mjs",
+              "tests": [
+                "dropping a card on another column is one unit: move plus grouping cell",
+                "a reorder within one column is a single move without a unit"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/db-update-regressions.test.mjs",
+              "tests": [
+                "an open add-sort form preserves intervening sort keys, filters and widths"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ]
+        }
+      ],
+      "speed": [
+        {
+          "id": "add-row",
+          "action": "add a row",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "change-cell",
+          "action": "change a cell",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "notebook.views",
+          "kind": "shares-ui",
+          "file": "internal/notebook/web/table.js"
+        },
+        {
+          "to": "notebook.live-editing",
+          "kind": "calls",
+          "file": "internal/notebook/database.go"
+        }
+      ]
+    },
+    {
+      "id": "notebook.views",
+      "name": "Table and kanban views",
+      "what": "People save table and kanban views of a database with their own sort, filter, visible columns and widths, and schema changes repair the views they break.",
+      "paths": [
+        "internal/notebook/query.go",
+        "internal/notebook/reader_query.go",
+        "internal/notebook/schema.go",
+        "internal/notebook/web/query-worker.js",
+        "internal/notebook/web/table.js",
+        "internal/notebook/web/kanban.js",
+        "internal/notebook/web/virtual.js"
+      ],
+      "requirements": [
+        {
+          "id": "table-kanban-sort-filter",
+          "page": "docs/spec/notebook.md",
+          "under": "Databases",
+          "rule": "10",
+          "starts": "Views. Each database has at least",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestDBQueryVectors",
+                "TestDBQueryOperatorCoverage",
+                "TestDBQueryFilterApplicability",
+                "TestDBSchemaViewLifecycleAndRepair"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/db-query.test.mjs",
+              "tests": [
+                "shared query vectors cover every applicable operator",
+                "the operator table is closed and matches rule 10",
+                "simple folding matches the shared Unicode table exactly"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/db-kanban.test.mjs",
+              "tests": [
+                "kanban shows one column per option in option order plus No value",
+                "dropping a card on another column is one unit: move plus grouping cell",
+                "dropping a card on a column background moves it to the end of the order",
+                "a reorder within one column is a single move without a unit",
+                "in a sorted kanban a drop only sets the grouping cell",
+                "a sorted kanban refuses keyboard reordering and explains why"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/db-table.test.mjs",
+              "tests": [
+                "a sorted view blocks reorder and says why",
+                "an unsorted table reorders by drag and by keyboard",
+                "column resize commits one whole view write on release",
+                "the filter form offers only the operators of the property type"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check asserts that cards and columns follow the visible-property order and the show-empty-columns setting, or that a view change reaches another person and history."
+        },
+        {
+          "id": "views-follow-schema-changes",
+          "page": "docs/spec/notebook.md",
+          "under": "Databases",
+          "rule": "10a",
+          "starts": "Views stay valid when the schema",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestDBSchemaViewLifecycleAndRepair",
+                "TestDBSchemaBrowserSanitizationAndAgentRefusal",
+                "TestDatabaseAgentViewRepairs",
+                "TestLiveHydratedViewNotices",
+                "TestEditDatabaseAdjustedUnitRollback"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/app.test.mjs",
+              "tests": [
+                "a view repair notice names what the schema change removed",
+                "a persisted view repair arriving after database hydration is displayed"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check shows that a repair notice stays out of revision history."
+        },
+        {
+          "id": "filtered-rows-stay-visible",
+          "page": "docs/spec/notebook.md",
+          "under": "Databases",
+          "rule": "11",
+          "starts": "Rows that stop matching. A row",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestDBRowDefaultsAndManualOrder"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/db-table.test.mjs",
+              "tests": [
+                "a row created in a filtered view gets matching defaults and stays marked when it stops matching"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/db-kanban.test.mjs",
+              "tests": [
+                "a card moved out of a filtered column stays visible and marked"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/db-query.test.mjs",
+              "tests": [
+                "rows kept by this tab stay even when the filter excludes them"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check asserts the default for an is-checked condition, or that the row leaves once the person leaves the view and for other people at once."
+        },
+        {
+          "id": "large-database-view-speed",
+          "page": "docs/spec/notebook.md",
+          "criterion": "Database",
+          "starts": "On the 5,000-row database, changing a",
+          "missing": "No check measures sort or filter update time or scroll frame time on the 5,000-row database."
+        }
+      ],
+      "speed": [
+        {
+          "id": "scroll-table",
+          "action": "frame time while scrolling, 5,000 rows",
+          "statistic": "p95",
+          "target_ms": 16.7,
+          "source": "docs/spec/notebook.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "sort-or-filter",
+          "action": "sort or filter change to updated table, 5,000 rows",
+          "statistic": "p95",
+          "target_ms": 200.0,
+          "source": "docs/spec/notebook.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "notebook.databases",
+          "kind": "calls",
+          "file": "internal/notebook/query.go"
+        }
+      ]
+    },
+    {
+      "id": "notebook.live-editing",
+      "name": "Live editing by several people and agents",
+      "what": "Everyone with a notebook open sees each change without a reload, and simultaneous edits settle by the published rules per value group with nothing lost silently.",
+      "paths": [
+        "internal/notebook/edit.go",
+        "internal/notebook/edit_types.go",
+        "internal/notebook/group_values.go",
+        "internal/notebook/groups.go",
+        "internal/notebook/identity.go",
+        "internal/notebook/items.go",
+        "internal/notebook/live.go",
+        "internal/notebook/position.go",
+        "internal/notebook/protocol.go",
+        "internal/notebook/tree.go",
+        "internal/notebook/writer.go",
+        "internal/notebook/web/state.js",
+        "internal/notebook/web/net.js",
+        "internal/notebook/web/app.js",
+        "internal/notebook/web/actions.js"
+      ],
+      "requirements": [
+        {
+          "id": "open-screens-update-live",
+          "page": "docs/spec/notebook.md",
+          "under": "Viewing",
+          "rule": "14",
+          "starts": "Live. An open notebook shows every",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/app.test.mjs",
+              "tests": [
+                "the tree, breadcrumb and title stay live with remote page changes",
+                "an unrelated delta patches only its block and keeps the focused editor and caret"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestIntegratedNotebookCoreMCPAndLive"
+              ]
+            },
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestLiveConsecutiveTwoConnections"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "value-group-vocabulary",
+          "page": "docs/spec/notebook.md",
+          "under": "Concurrency rules",
+          "rule": "29",
+          "starts": "Value groups.",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestFixedGroupVocabulary",
+                "TestRowGroupsIndependent"
+              ]
+            }
+          ],
+          "missing": "No check asserts which values each group holds, for example that the block content group carries the kind and every field of that kind."
+        },
+        {
+          "id": "different-values-all-apply",
+          "page": "docs/spec/notebook.md",
+          "under": "Concurrency rules",
+          "rule": "30",
+          "starts": "Different values all apply. If one",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestDBConcurrentCells",
+                "TestEditReferenceModel"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "last-write-and-keep",
+          "page": "docs/spec/notebook.md",
+          "under": "Concurrency rules",
+          "rule": "31",
+          "starts": "In the same group, the last",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestLiveOverwriteAttributionKeepsOtherWriters",
+                "TestEditReferenceModel"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/app.test.mjs",
+              "tests": [
+                "an overwrite of this tab's text names the other writer and keeps the text"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/actions.test.mjs",
+              "tests": [
+                "Keep my text inserts a new block after the original, or on a surviving page"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/history-app.test.mjs",
+              "tests": [
+                "Private overwrite attribution recovers retained text into a new block"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check shows that the overwritten text can no longer be kept once the tab forgets it, or recovers an overwritten value from a retained revision."
+        },
+        {
+          "id": "deletion-wins-over-edits",
+          "page": "docs/spec/notebook.md",
+          "under": "Concurrency rules",
+          "rule": "32",
+          "starts": "Deletion wins. An edit to a",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestEditCurrentTreeLimitsCyclesAndCascade",
+                "TestEditSplitAnchorsAndMergeRaces",
+                "TestDBRowsCellsAndIncarnations",
+                "TestEditPartialUnitsAndStrictCalls",
+                "TestEditReferenceModelStructurePrecedence",
+                "TestEditDatabaseAdjustedUnitRollback"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/app.test.mjs",
+              "tests": [
+                "a failed unit discards its optimistic change and offers Keep my text"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check edits a deleted property or view and sees the edit reported as ignored."
+        },
+        {
+          "id": "restored-items-refuse-stale",
+          "page": "docs/spec/notebook.md",
+          "under": "Concurrency rules",
+          "rule": "33",
+          "starts": "Restored items. When a page, block",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestEditCurrentTreeLimitsCyclesAndCascade",
+                "TestHistoryRollbackRevivalRejectsOldIncarnation",
+                "TestDBRowsCellsAndIncarnations"
+              ]
+            }
+          ],
+          "missing": "No check sends an edit prepared before a page recovery to the recovered item."
+        },
+        {
+          "id": "moves-keep-structure-valid",
+          "page": "docs/spec/notebook.md",
+          "under": "Concurrency rules",
+          "rule": "34",
+          "starts": "Structure stays valid. The server checks",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestEditCurrentTreeLimitsCyclesAndCascade",
+                "TestEditBlockDepthAndCrossPageVersions",
+                "TestEditReferenceModelDepthAndRevival"
+              ]
+            }
+          ],
+          "missing": "No check sees the writer screen return to the server state after a refused move."
+        },
+        {
+          "id": "applied-ignored-refused-results",
+          "page": "docs/spec/notebook.md",
+          "under": "Concurrency rules",
+          "rule": "37",
+          "starts": "Reported results. For a person's action,",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestEditKindsInBothReceiveOrders",
+                "TestEditPartialUnitsAndStrictCalls",
+                "TestEditAdmissionAndGuardRollback",
+                "TestEditCurrentTreeLimitsCyclesAndCascade",
+                "TestWriterQuotaRefusalReserveAndOverQuotaDeletion"
+              ]
+            }
+          ],
+          "missing": "No check reports a person's action refused as invalid by validation."
+        },
+        {
+          "id": "remote-edit-display-time",
+          "page": "docs/spec/notebook.md",
+          "criterion": "Remote display",
+          "starts": "p95 of 200 ms or less",
+          "missing": "No check measures the time from the server receiving an edit to another screen showing it."
+        },
+        {
+          "id": "five-editors-converge",
+          "page": "docs/spec/notebook.md",
+          "criterion": "Concurrent editing",
+          "starts": "Under that load, every edit the",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestEditReferenceModel",
+                "TestDBConcurrentCells"
+              ]
+            }
+          ],
+          "missing": "No check runs five editors twice a second and compares the result on every screen."
+        }
+      ],
+      "speed": [
+        {
+          "id": "remote-display",
+          "action": "server receives an edit to it showing on another screen, 5 people editing twice a second each",
+          "statistic": "p95",
+          "target_ms": 200.0,
+          "source": "docs/spec/notebook.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.websocket",
+          "kind": "calls",
+          "file": "internal/notebook/live.go"
+        },
+        {
+          "to": "notebook.databases",
+          "kind": "calls",
+          "file": "internal/notebook/edit.go"
+        },
+        {
+          "to": "notebook.reconnect",
+          "kind": "shares-protocol",
+          "file": "internal/notebook/web/app.js"
+        },
+        {
+          "to": "notebook.limits-quota",
+          "kind": "calls",
+          "file": "internal/notebook/edit.go"
+        }
+      ]
+    },
+    {
+      "id": "notebook.reconnect",
+      "name": "Saved state, resend and reconnection",
+      "what": "The screen shows whether edits are saved, and after a lost connection or a host restart each unconfirmed edit is sent again and applies exactly once.",
+      "paths": [
+        "internal/notebook/live.go",
+        "internal/notebook/session.go",
+        "internal/notebook/receipts.go",
+        "internal/notebook/writer.go",
+        "internal/notebook/protocol.go",
+        "internal/notebook/instance.go",
+        "internal/notebook/web/net.js",
+        "internal/notebook/web/state.js",
+        "internal/notebook/web/app.js"
+      ],
+      "requirements": [
+        {
+          "id": "connection-state-always-shown",
+          "page": "docs/spec/notebook.md",
+          "under": "Viewing",
+          "rule": "15",
+          "starts": "Connection state. The screen always shows",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/app.test.mjs",
+              "tests": [
+                "Saved shows only after every action is acknowledged",
+                "disconnection keeps unsaved edits visible and warns before unload"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ]
+        },
+        {
+          "id": "saved-means-durably-recorded",
+          "page": "docs/spec/notebook.md",
+          "under": "Disconnection and reconnection",
+          "rule": "38",
+          "starts": "The notebook shows Saved only after",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestWriterSavedOnlyAfterCommit",
+                "TestWriterCommitFailureDoesNotSave",
+                "TestLiveSavedAfterCommitAndReconnect",
+                "TestWriterCrashBetweenCommitAndReplyReplays"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/app.test.mjs",
+              "tests": [
+                "Saved shows only after every action is acknowledged"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ]
+        },
+        {
+          "id": "unconfirmed-edits-resent-once",
+          "page": "docs/spec/notebook.md",
+          "under": "Disconnection and reconnection",
+          "rule": "39",
+          "starts": "A person's own unconfirmed edits stay",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/net.test.mjs",
+              "tests": [
+                "reconnect resends the exact unconfirmed action under its original number"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/restart.test.mjs",
+              "tests": [
+                "an ordinary host close reconnects and resends a pending action exactly once"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestWriterDuplicateAndExactReplay"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/app.test.mjs",
+              "tests": [
+                "disconnection keeps unsaved edits visible and warns before unload"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ]
+        },
+        {
+          "id": "stopped-editing-keeps-text",
+          "page": "docs/spec/notebook.md",
+          "under": "Disconnection and reconnection",
+          "rule": "40",
+          "starts": "On reconnection the browser receives other",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/net.test.mjs",
+              "tests": [
+                "hello carries the session, watermark and pending count for a resume",
+                "an expired receipt or unknown session stops editing and keeps the pending text"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/app.test.mjs",
+              "tests": [
+                "stopped editing offers the unconfirmed text to copy",
+                "disconnection keeps unsaved edits visible and warns before unload"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/restart.test.mjs",
+              "tests": [
+                "${response} after a host close stops pending edits with a copy-out notice",
+                "an edit refused as ${reason} stops the connected tab and says why"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check reconnects a tab with unconfirmed edits to a notebook that other people changed meanwhile and compares the merged result."
+        },
+        {
+          "id": "reconnect-applies-exactly-once",
+          "page": "docs/spec/notebook.md",
+          "criterion": "Reconnection",
+          "starts": "After disconnecting and reconnecting, each unconfirmed",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestWriterDuplicateAndExactReplay",
+                "TestWriterCrashBetweenCommitAndReplyReplays",
+                "TestLiveSavedAfterCommitAndReconnect"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/restart.test.mjs",
+              "tests": [
+                "an ordinary host close reconnects and resends a pending action exactly once"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/net.test.mjs",
+              "tests": [
+                "reconnect resends the exact unconfirmed action under its original number"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check disconnects a real browser from a real host with unconfirmed edits and sees each applied exactly once."
+        }
+      ],
+      "speed": [
+        {
+          "id": "resend-20",
+          "action": "20 waiting edits",
+          "statistic": "median",
+          "target_ms": 1000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.websocket",
+          "kind": "calls",
+          "file": "internal/notebook/live.go"
+        },
+        {
+          "to": "notebook.live-editing",
+          "kind": "calls",
+          "file": "internal/notebook/receipts.go"
+        },
+        {
+          "to": "notebook.opening",
+          "kind": "calls",
+          "file": "internal/notebook/live.go"
+        }
+      ]
+    },
+    {
+      "id": "notebook.undo",
+      "name": "Personal undo and redo",
+      "what": "Each person undoes and redoes only their own edits in their own tab, and values someone else changed later are left alone with a notice.",
+      "paths": [
+        "internal/notebook/undo.go",
+        "internal/notebook/undo_browser.go",
+        "internal/notebook/web/undo.js",
+        "internal/notebook/web/app.js"
+      ],
+      "requirements": [
+        {
+          "id": "personal-undo-and-redo",
+          "page": "docs/spec/notebook.md",
+          "under": "Editing in the browser",
+          "rule": "25",
+          "starts": "Personal undo and redo. As on",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestUndoDifferentGroupsAndEqualWrite",
+                "TestUndoRedoOnlyAppliedGroups",
+                "TestUndoTypingCoalescingClosureAndDurability",
+                "TestUndoTypingIdleAndExplicitClosure",
+                "TestUndoDeletionFreshIncarnationAndOwnStacks",
+                "TestHistoryRollbackClearsUndoAndPreservesSurvivors",
+                "TestUndoBrowserBringsDeletedBlocksBack"
+              ]
+            }
+          ],
+          "missing": "No check uses undo in the browser, so the keys, the notice on screen, the caret jump or block leave that ends a typing run, and the empty history after a reload are not covered."
+        }
+      ],
+      "speed": [
+        {
+          "id": "undo",
+          "action": "undo one action",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "notebook.live-editing",
+          "kind": "calls",
+          "file": "internal/notebook/undo.go"
+        },
+        {
+          "to": "notebook.limits-quota",
+          "kind": "calls",
+          "file": "internal/notebook/undo.go"
+        }
+      ]
+    },
+    {
+      "id": "notebook.presence",
+      "name": "Presence and agent activity",
+      "what": "Private editors see who else is in the notebook, where they are editing, whether their name is verified, and when an agent changed something.",
+      "paths": [
+        "internal/notebook/presence.go",
+        "internal/notebook/live.go",
+        "internal/notebook/session.go",
+        "internal/notebook/web/presence.js",
+        "internal/notebook/web/app.js"
+      ],
+      "requirements": [
+        {
+          "id": "who-is-where-editing",
+          "page": "docs/spec/notebook.md",
+          "under": "Collaboration",
+          "rule": "26",
+          "starts": "Presence. Private editors see who else",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestLivePresenceNoopAndShutdown"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/app.test.mjs",
+              "tests": [
+                "presence names who edits a block and is not a lock",
+                "focusing a database cell sends cell presence, and others show by name"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check asserts that the presence list shows each person with the page they are on."
+        },
+        {
+          "id": "verified-or-entered-name",
+          "page": "docs/spec/notebook.md",
+          "under": "Collaboration",
+          "rule": "27",
+          "starts": "Identity. On Tailscale routes the notebook",
+          "missing": "No check sends the Tailscale identity header or a client name and reads the verified mark, and the page code never asks for a name on first opening."
+        },
+        {
+          "id": "agent-activity-notice",
+          "page": "docs/spec/notebook.md",
+          "under": "Collaboration",
+          "rule": "28",
+          "starts": "Agent activity. An agent's write appears",
+          "missing": "No check asserts the notice or highlight for an agent write or that agents get no presence, and the host sends only the fixed text \"The agent updated the notebook\"."
+        }
+      ],
+      "speed": [
+        {
+          "id": "remote-position",
+          "action": "position of another person",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.network-private",
+          "kind": "shares-protocol",
+          "file": "internal/notebook/live.go"
+        },
+        {
+          "to": "platform.websocket",
+          "kind": "calls",
+          "file": "internal/notebook/live.go"
+        },
+        {
+          "to": "notebook.agent-write",
+          "kind": "calls",
+          "file": "internal/notebook/live.go"
+        }
+      ]
+    },
+    {
+      "id": "notebook.history",
+      "name": "History, recovery and rollback",
+      "what": "People open the History panel to view any retained revision, restore a page from it as a copy or in place, pin it, or roll the whole notebook back.",
+      "paths": [
+        "internal/notebook/history.go",
+        "internal/notebook/history_source.go",
+        "internal/notebook/recover.go",
+        "internal/notebook/rollback.go",
+        "internal/notebook/pagechanges.go",
+        "internal/notebook/copy.go",
+        "internal/core/notebook_backend.go",
+        "internal/notebook/web/history.js"
+      ],
+      "requirements": [
+        {
+          "id": "history-panel-actions",
+          "page": "docs/spec/notebook.md",
+          "under": "Revisions",
+          "rule": "52",
+          "starts": "History panel. People with write access",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/history-panel.test.mjs",
+              "tests": [
+                "opening lists revisions with kind, authors, message and changed pages; Load more appends",
+                "opening a page previews its blocks read-only, nested and in order",
+                "pin toggles post revision and pinned and update the row",
+                "rollback needs inline confirmation, posts the revision and reloads the list"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestHistoryHTTPRoutesAndOrigin",
+                "TestHistoryPublicAndOriginRefusal"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/history-app.test.mjs",
+              "tests": [
+                "History ${exists ? 'copies an existing' : 'restores a deleted'} page through the live App session"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ]
+        },
+        {
+          "id": "recover-one-page",
+          "page": "docs/spec/notebook.md",
+          "under": "Revisions",
+          "rule": "53",
+          "starts": "Page recovery. With an earlier revision",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestHistoryRecoverCopyRemapsDatabaseAndLinks",
+                "TestHistoryRecoverAbsentRootWithMovedChildCollision",
+                "TestRemapCopiesRecoveryIdentities",
+                "TestHistoryRecoveredImagesHaveLiveAssetMetadata"
+              ]
+            }
+          ],
+          "missing": "No check restores a deleted page under its original parent that still exists, or follows an old link to a restored page."
+        },
+        {
+          "id": "retained-revisions-fully-restorable",
+          "page": "docs/spec/notebook.md",
+          "criterion": "Recovery",
+          "starts": "Every page, block, row and asset",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestHistoryRecoverCopyRemapsDatabaseAndLinks",
+                "TestHistoryRecoveredImagesHaveLiveAssetMetadata",
+                "TestHistoryRollbackClearsUndoAndPreservesSurvivors"
+              ]
+            }
+          ],
+          "missing": "No check views and restores every item of a retained revision through the host, or rolls back there with the disk quota full."
+        }
+      ],
+      "speed": [
+        {
+          "id": "open-revision",
+          "action": "An occasional larger action",
+          "statistic": "p95",
+          "target_ms": 1000.0,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.revisions",
+          "kind": "calls",
+          "file": "internal/core/notebook_backend.go"
+        },
+        {
+          "to": "notebook.opening",
+          "kind": "calls",
+          "file": "internal/notebook/history.go"
+        },
+        {
+          "to": "notebook.undo",
+          "kind": "calls",
+          "file": "internal/notebook/recover.go"
+        },
+        {
+          "to": "notebook.images",
+          "kind": "shares-store",
+          "file": "internal/notebook/recover.go"
+        },
+        {
+          "to": "notebook.limits-quota",
+          "kind": "calls",
+          "file": "internal/notebook/recover.go"
+        }
+      ]
+    },
+    {
+      "id": "notebook.revisions",
+      "name": "Automatic revisions",
+      "what": "The host records a revision after a pause in people's edits and after each agent write, and keeps recording correctly after a crash.",
+      "paths": [
+        "internal/notebook/outbox.go",
+        "internal/notebook/writer.go",
+        "internal/notebook/measure.go",
+        "internal/notebook/pagechanges.go",
+        "internal/notebook/gc.go",
+        "internal/core/notebook_import.go",
+        "internal/core/notebook_backend.go",
+        "internal/store/notebook.go"
+      ],
+      "requirements": [
+        {
+          "id": "whole-notebook-rollback-effects",
+          "page": "docs/spec/notebook.md",
+          "under": "Concurrency rules",
+          "rule": "35",
+          "starts": "Whole-notebook rollback follows the rollback rule",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestHistoryRollbackClearsUndoAndPreservesSurvivors",
+                "TestHistoryRollbackRevivalRejectsOldIncarnation"
+              ]
+            }
+          ],
+          "missing": "No check shows open tabs resyncing after a rollback."
+        },
+        {
+          "id": "agent-revision-tools",
+          "page": "docs/spec/notebook.md",
+          "under": "Agents",
+          "rule": "45",
+          "starts": "Revisions. Agents use the existing revision",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestNotebookSchemaAndRoundTrip",
+                "TestHistoryAdapterTraversal"
+              ]
+            }
+          ],
+          "missing": "No check calls rollback_revision or pin_revision through MCP on a notebook, or lists its revisions there without approval."
+        },
+        {
+          "id": "revision-grouping-per-writer",
+          "page": "docs/spec/notebook.md",
+          "under": "Revisions",
+          "rule": "48",
+          "starts": "Revision unit. One agent write call",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestWriterGroupCloseClocksAndCredits",
+                "TestWriterPersonIdleBoundaryBeforeNewEdit",
+                "TestWriterAgentAtomicityGuardsAndReplay",
+                "TestHistoryRollbackClearsUndoAndPreservesSurvivors"
+              ]
+            }
+          ],
+          "missing": "No check rolls back while another editor has an open group and sees it closed into a revision first, crediting them."
+        },
+        {
+          "id": "revision-holds-whole-notebook",
+          "page": "docs/spec/notebook.md",
+          "under": "Revisions",
+          "rule": "49",
+          "starts": "Whole notebook. A revision holds the",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestWriterOutboxCanonicalFiles",
+                "TestWriterOutboxEqualForceAndHashReuse",
+                "TestWriterOutboxMovesDeletionsAndAssets"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestNotebookCreationAdoptionAndReplay"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "revision-and-pin-quotas",
+          "page": "docs/spec/notebook.md",
+          "under": "Revisions",
+          "rule": "50",
+          "starts": "Quotas and pins follow the existing",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestNotebookRetentionPinsSweepAndLease"
+              ]
+            }
+          ],
+          "missing": "No check asserts the defaults of 100 revisions and 20 pins, or that 0 means unlimited for a notebook."
+        },
+        {
+          "id": "rollback-never-disk-refused",
+          "page": "docs/spec/notebook.md",
+          "under": "Revisions",
+          "rule": "51",
+          "starts": "Rollback. Rolling back to revision R",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestHistoryRollbackClearsUndoAndPreservesSurvivors"
+              ]
+            }
+          ],
+          "missing": "No check rolls a notebook back through the host with the disk quota full; only the notebook instance is tested."
+        }
+      ],
+      "no_speed": "Runs in the background after a deliberate 30 s pause",
+      "links": [
+        {
+          "to": "platform.revisions",
+          "kind": "shares-store",
+          "file": "internal/core/notebook_import.go"
+        },
+        {
+          "to": "platform.store",
+          "kind": "shares-store",
+          "file": "internal/store/migrate.go"
+        },
+        {
+          "to": "platform.config",
+          "kind": "calls",
+          "file": "internal/core/notebook_backend.go"
+        },
+        {
+          "to": "notebook.images",
+          "kind": "calls",
+          "file": "internal/core/notebook_import.go"
+        }
+      ]
+    },
+    {
+      "id": "notebook.images",
+      "name": "Images and assets",
+      "what": "People and agents add PNG, JPEG, GIF or WebP images to a page, and images nothing refers to are removed later.",
+      "paths": [
+        "internal/notebook/assets.go",
+        "internal/notebook/asset_references.go",
+        "internal/notebook/update_assets.go",
+        "internal/notebook/gc.go",
+        "internal/notebook/http.go",
+        "internal/notebook/web/paste.js",
+        "internal/notebook/web/app.js",
+        "internal/imagecheck/image.go"
+      ],
+      "requirements": [
+        {
+          "id": "accepted-image-files",
+          "page": "docs/spec/notebook.md",
+          "under": "Content",
+          "rule": "5",
+          "starts": "Assets. Images are stored as files",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestLiveHTTPAssetsUploadAndAccess",
+                "TestLiveHTTPAssetsRefusal",
+                "TestLiveHTTPAssetsPreparation",
+                "TestWriterOutboxMovesDeletionsAndAssets"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestNotebookRetentionPinsSweepAndLease"
+              ]
+            }
+          ],
+          "missing": "No check uploads a JPEG, GIF or WebP image or an image over the pixel limit."
+        }
+      ],
+      "speed": [
+        {
+          "id": "paste-image",
+          "action": "a pasted 1 MP image is shown",
+          "statistic": "p95",
+          "target_ms": 1000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.revisions",
+          "kind": "shares-store",
+          "file": "internal/core/notebook_backend.go"
+        },
+        {
+          "to": "platform.config",
+          "kind": "calls",
+          "file": "internal/core/notebook_backend.go"
+        }
+      ]
+    },
+    {
+      "id": "notebook.agent-read",
+      "name": "Structured reads by agents",
+      "what": "An agent, the management API or 'flats notebook get' reads the page tree, a page or a database view at one consistent moment, in parts, with the references needed to write.",
+      "paths": [
+        "internal/notebook/read.go",
+        "internal/notebook/reader.go",
+        "internal/notebook/spill.go",
+        "internal/notebook/markdown_read.go",
+        "internal/notebook/markdown_read_source.go",
+        "internal/core/notebook_calls.go",
+        "internal/mcpx/notebook.go",
+        "internal/mcpx/notebook_schema.go",
+        "internal/api/notebook.go",
+        "internal/cli/notebook.go"
+      ],
+      "requirements": [
+        {
+          "id": "structured-and-markdown-reads",
+          "page": "docs/spec/notebook.md",
+          "under": "Agents",
+          "rule": "42",
+          "starts": "Read. get_notebook reads the notebook as",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestLiveReadTreeSnapshotAndCursorReplay",
+                "TestLiveReadPageAndDatabaseQueries",
+                "TestLiveReadAgentCapExpiryAndCancellation",
+                "TestIntegratedNotebookReadMarkdownPage",
+                "TestIntegratedNotebookReadMarkdownSnapshotAndPublic"
+              ]
+            }
+          ],
+          "missing": "No check asserts that the Markdown text itself keeps the block ids."
+        },
+        {
+          "id": "notebook-guide-topic",
+          "page": "docs/spec/notebook.md",
+          "under": "Agents",
+          "rule": "47",
+          "starts": "Guidance. The guide gets topic.notebook when",
+          "checks": [
+            {
+              "go": "./docs",
+              "tests": [
+                "TestNotebookTopicIsRoutedAndReferenced",
+                "TestNotebookTopicCoversOperationsAndRefusals"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestNotebookGuidanceParity"
+              ]
+            }
+          ],
+          "missing": "No check asserts that the topic says when to choose a notebook over docs, a board or a design, or explains the concurrency rules and guards."
+        }
+      ],
+      "speed": [
+        {
+          "id": "read-page",
+          "action": "read one page",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.mcp",
+          "kind": "calls",
+          "file": "internal/mcpx/notebook.go"
+        },
+        {
+          "to": "platform.cli",
+          "kind": "calls",
+          "file": "internal/cli/notebook.go"
+        },
+        {
+          "to": "notebook.opening",
+          "kind": "calls",
+          "file": "internal/notebook/read.go"
+        },
+        {
+          "to": "notebook.markdown",
+          "kind": "calls",
+          "file": "internal/notebook/read.go"
+        },
+        {
+          "to": "notebook.history",
+          "kind": "calls",
+          "file": "internal/core/notebook_calls.go"
+        }
+      ]
+    },
+    {
+      "id": "notebook.agent-write",
+      "name": "Atomic writes by agents",
+      "what": "An agent, the management API or 'flats notebook apply' changes pages, blocks and databases with a list of operations that applies completely or not at all and can be repeated safely.",
+      "paths": [
+        "internal/notebook/operations.go",
+        "internal/notebook/operation_decode.go",
+        "internal/notebook/receipts.go",
+        "internal/notebook/edit.go",
+        "internal/notebook/edit_types.go",
+        "internal/notebook/identity.go",
+        "internal/core/notebook_calls.go",
+        "internal/mcpx/notebook.go",
+        "internal/mcpx/notebook_schema.go",
+        "internal/api/notebook.go",
+        "internal/cli/notebook.go"
+      ],
+      "requirements": [
+        {
+          "id": "agent-call-atomic-guarded",
+          "page": "docs/spec/notebook.md",
+          "under": "Concurrency rules",
+          "rule": "36",
+          "starts": "Agent writes.",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestWriterAgentAtomicityGuardsAndReplay",
+                "TestEditPositiveStateAndItemGuards",
+                "TestEditPartialUnitsAndStrictCalls",
+                "TestEditAdmissionAndGuardRollback",
+                "TestDBRowsCellsAndIncarnations"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestNotebookQuotaRefusalIsAtomic"
+              ]
+            }
+          ],
+          "missing": "No check refuses an agent call for a content limit, or uses a guard on a named block or row."
+        },
+        {
+          "id": "operations-and-temporary-names",
+          "page": "docs/spec/notebook.md",
+          "under": "Agents",
+          "rule": "43",
+          "starts": "Write. update_notebook sends a list of",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestOperationVariants",
+                "TestTemporaryNamesAndUnits"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestNotebookSchemaOperations",
+                "TestIntegratedNotebookCoreMCPAndLive"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestNotebookCreationAdoptionAndReplay"
+              ]
+            }
+          ],
+          "missing": "No check applies every operation kind through update_notebook; the full list is checked as encoding and schema and only part of it is applied through the tool."
+        }
+      ],
+      "speed": [
+        {
+          "id": "change-block",
+          "action": "change one block",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.mcp",
+          "kind": "calls",
+          "file": "internal/mcpx/notebook.go"
+        },
+        {
+          "to": "platform.cli",
+          "kind": "calls",
+          "file": "internal/cli/notebook.go"
+        },
+        {
+          "to": "notebook.live-editing",
+          "kind": "calls",
+          "file": "internal/notebook/receipts.go"
+        },
+        {
+          "to": "notebook.revisions",
+          "kind": "calls",
+          "file": "internal/core/notebook_calls.go"
+        },
+        {
+          "to": "notebook.markdown",
+          "kind": "calls",
+          "file": "internal/notebook/edit.go"
+        },
+        {
+          "to": "notebook.images",
+          "kind": "calls",
+          "file": "internal/notebook/receipts.go"
+        }
+      ]
+    },
+    {
+      "id": "notebook.markdown",
+      "name": "Markdown conversion and paste",
+      "what": "Agents write a page from Markdown and read it back as Markdown, and people paste Markdown or HTML from other applications as blocks.",
+      "paths": [
+        "internal/notebook/markdown.go",
+        "internal/notebook/markdown_export.go",
+        "internal/notebook/markdown_nesting.go",
+        "internal/notebook/markdown_read.go",
+        "internal/notebook/markdown_read_source.go",
+        "internal/notebook/edit_markdown.go",
+        "internal/notebook/paste.go",
+        "internal/notebook/http.go",
+        "internal/notebook/web/paste.js",
+        "internal/notebook/web/app.js"
+      ],
+      "requirements": [
+        {
+          "id": "markdown-to-blocks-conversion",
+          "page": "docs/spec/notebook.md",
+          "under": "Agents",
+          "rule": "44",
+          "starts": "Markdown to blocks. An update_notebook operation",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestMarkdownLosslessCorpus",
+                "TestMarkdownLossyCorpus",
+                "TestMarkdownLossyBlockKinds",
+                "TestMarkdownDeterminismAndPlacement",
+                "TestMarkdownImagesAtomic",
+                "TestMarkdownNestingFallback",
+                "TestMarkdownDeepContainersBounded",
+                "TestEditMarkdownCallWideNamesAndTable",
+                "TestEditMarkdownAssets",
+                "TestEditMarkdownPastedTableShowsEveryColumn"
+              ]
+            }
+          ],
+          "missing": "No check asserts that the other columns of a table become text properties or that its view has the table layout."
+        },
+        {
+          "id": "reference-corpus-round-trip",
+          "page": "docs/spec/notebook.md",
+          "criterion": "Agent",
+          "starts": "A fixed reference corpus of Markdown",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestMarkdownLosslessCorpus",
+                "TestMarkdownLossyCorpus"
+              ]
+            }
+          ],
+          "missing": "The corpus tests call the parser and exporter directly; no check runs update_notebook with markdown_to_blocks and then get_notebook over the corpus."
+        }
+      ],
+      "speed": [
+        {
+          "id": "read-page-as-markdown",
+          "action": "One small read by an agent (a 300-line page)",
+          "statistic": "p95",
+          "target_ms": 200.0,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "notebook.databases",
+          "kind": "calls",
+          "file": "internal/notebook/edit_markdown.go"
+        },
+        {
+          "to": "notebook.images",
+          "kind": "calls",
+          "file": "internal/notebook/paste.go"
+        }
+      ]
+    },
+    {
+      "id": "notebook.public-view",
+      "name": "Read-only Public notebook",
+      "what": "Anyone with a Public link reads a notebook and sees its changes live, while writing, presence and history stay refused.",
+      "paths": [
+        "internal/notebook/projection.go",
+        "internal/notebook/http.go",
+        "internal/notebook/live.go",
+        "internal/notebook/protocol.go",
+        "internal/core/notebook_public.go",
+        "internal/notebook/web/app.js"
+      ],
+      "requirements": [
+        {
+          "id": "only-private-routes-write",
+          "page": "docs/spec/notebook.md",
+          "under": "Lifecycle and access",
+          "rule": "56",
+          "starts": "Write access. Only Private routes (Local,",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestLiveHTTPAccess",
+                "TestLiveHTTPOrigin",
+                "TestLiveHTTPRoutes"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestIntegratedNotebookPublicRefusesWrite"
+              ]
+            }
+          ],
+          "missing": "No check writes to a notebook through a Tailscale or NetBird route."
+        },
+        {
+          "id": "public-route-current-content",
+          "page": "docs/spec/notebook.md",
+          "under": "Lifecycle and access",
+          "rule": "57",
+          "starts": "Public boundary. A Public route receives",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestLivePublicProjectionAndRefusals",
+                "TestSpillPublicItemProjection",
+                "TestLivePublicWithdrawalDiscardsQueuedContent",
+                "TestLiveHTTPAssetsUploadAndAccess"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestIntegratedNotebookPublicRefusesWrite"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/app.test.mjs",
+              "tests": [
+                "a Public route renders read-only without editing controls",
+                "a Public reader sees the database without editing controls"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check renames or deletes a Public notebook and sees its open connections close, or switches saved views as a Public viewer."
+        },
+        {
+          "id": "public-and-quota-refusals",
+          "page": "docs/spec/notebook.md",
+          "criterion": "Refusal",
+          "starts": "On a Public route, writes, presence",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestLivePublicProjectionAndRefusals",
+                "TestWriterQuotaRefusalReserveAndOverQuotaDeletion"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestIntegratedNotebookPublicRefusesWrite"
+              ]
+            }
+          ]
+        }
+      ],
+      "speed": [
+        {
+          "id": "open-cold",
+          "action": "open the Public link, cold cache",
+          "statistic": "median",
+          "target_ms": 3000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "open-warm",
+          "action": "open the Public link, warm cache",
+          "statistic": "median",
+          "target_ms": 1500,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "remote-display",
+          "action": "an edit reaches a viewer",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.network-public",
+          "kind": "shares-protocol",
+          "file": "internal/core/publicedit.go"
+        },
+        {
+          "to": "platform.websocket",
+          "kind": "calls",
+          "file": "internal/notebook/live.go"
+        },
+        {
+          "to": "notebook.opening",
+          "kind": "calls",
+          "file": "internal/notebook/live.go"
+        }
+      ]
+    },
+    {
+      "id": "notebook.limits-quota",
+      "name": "Limits and disk quota",
+      "what": "The host refuses an edit that would exceed a notebook limit or the disk quota before anyone else sees it, and people can still delete to free space.",
+      "paths": [
+        "internal/notebook/limits.go",
+        "internal/notebook/quota.go",
+        "internal/notebook/measure.go",
+        "internal/notebook/edit_admission.go",
+        "internal/notebook/receipts.go"
+      ],
+      "requirements": [
+        {
+          "id": "content-size-limits",
+          "page": "docs/spec/notebook.md",
+          "under": "Content",
+          "rule": "6",
+          "starts": "Limits. Limits apply to the current",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestContentAdmission",
+                "TestAdmissionMeasuresIndependently",
+                "TestDatabaseAdmissionFinalCapsAndRollback",
+                "TestEditAdmissionAndGuardRollback"
+              ]
+            }
+          ],
+          "missing": "No check reaches the pages-per-notebook or blocks-per-page limit, pins most of the listed numbers, or rolls back to a revision that is over a lowered limit."
+        },
+        {
+          "id": "disk-quota-refuses-edits",
+          "page": "docs/spec/notebook.md",
+          "under": "Lifecycle and access",
+          "rule": "58",
+          "starts": "Disk quota. A notebook follows the",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestWriterQuotaRefusalReserveAndOverQuotaDeletion",
+                "TestWriterQuotaAdmission",
+                "TestLiveOverTheQuotaReadsWithoutASession",
+                "TestHistoryRollbackClearsUndoAndPreservesSurvivors",
+                "TestWriterRefusesEditLargerThanFreeSpace",
+                "TestWriterRefusalThatIsNotStoredKeepsItsNumber",
+                "TestWriterReserveStorageFailureIsNotTheQuota"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestNotebookQuotaRefusalIsAtomic"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/app.test.mjs",
+              "tests": [
+                "a failed unit discards its optimistic change and offers Keep my text"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/restart.test.mjs",
+              "tests": [
+                "a notebook over its quota opens read-only and becomes editable when it gets a session",
+                "an edit typed before a read-only welcome comes back, and the next session counts from 1",
+                "an edit without room in the disk quota says that it is not saved until the host takes it"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check reads the History of a notebook that is over its quota, or rolls it back through the host then."
+        }
+      ],
+      "no_speed": "A refusal; its time is part of the edit it refuses",
+      "scored_by": [
+        "notebook.live-editing"
+      ],
+      "links": [
+        {
+          "to": "platform.config",
+          "kind": "calls",
+          "file": "internal/core/notebook_backend.go"
+        },
+        {
+          "to": "notebook.revisions",
+          "kind": "shares-store",
+          "file": "internal/notebook/receipts.go"
+        }
+      ]
+    },
+    {
+      "id": "notebook.lifecycle",
+      "name": "Create, run and administer a notebook",
+      "what": "People and agents create a notebook that runs at once without versions or approval, and operators see, rename, limit and delete it in the console.",
+      "paths": [
+        "internal/notebook/instance.go",
+        "internal/notebook/metrics.go",
+        "internal/notebook/db.go",
+        "internal/core/notebook.go",
+        "internal/core/notebook_metrics.go",
+        "internal/core/notebook_calls.go"
+      ],
+      "requirements": [
+        {
+          "id": "explicit-fixed-content-type",
+          "page": "docs/spec/notebook.md",
+          "under": "Content",
+          "rule": "1",
+          "starts": "Explicit type. A flat becomes a",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestNotebookCreationAdoptionAndReplay",
+                "TestNotebookFixedTypeAndWriteErrors",
+                "TestNotebookHostVersionRefusals",
+                "TestNotebookRefusedFirstWriteCleanup"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestEveryMCPToolPreservesPendingApproval/update_notebook"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "create-by-tool",
+          "page": "docs/spec/notebook.md",
+          "under": "Agents",
+          "rule": "41",
+          "starts": "Create. create_flat {type: \"notebook\"} creates a",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestNotebookCreationAdoptionAndReplay"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestIntegratedNotebookCoreMCPAndLive",
+                "TestNotebookSchemaAndRoundTrip"
+              ]
+            }
+          ],
+          "missing": "No check reads a newly created notebook and sees that its page has no blocks."
+        },
+        {
+          "id": "version-tools-are-refused",
+          "page": "docs/spec/notebook.md",
+          "under": "Agents",
+          "rule": "46",
+          "starts": "No versions. Draft, version, preview, deployment",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestNotebookHostVersionRefusals"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "runs-at-once-private",
+          "page": "docs/spec/notebook.md",
+          "under": "Lifecycle and access",
+          "rule": "54",
+          "starts": "Runs at once. Creating or writing",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestIntegratedNotebookCoreMCPAndLive"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "visibility-and-delete-approval",
+          "page": "docs/spec/notebook.md",
+          "under": "Lifecycle and access",
+          "rule": "55",
+          "starts": "Visibility and deletion need approval. Making",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestIntegratedNotebookPublicRefusesWrite"
+              ]
+            }
+          ],
+          "missing": "No check asks for approval to make a notebook Private again or to delete it, or edits it while a Public approval is pending."
+        },
+        {
+          "id": "single-binary-no-services",
+          "page": "docs/spec/notebook.md",
+          "criterion": "Dependencies",
+          "starts": "Runs from the single Flats binary,",
+          "missing": "No check asserts that a notebook runs from the single Flats binary with no outside service, account or separate server."
+        }
+      ],
+      "speed": [
+        {
+          "id": "create",
+          "action": "create until it answers",
+          "statistic": "p95",
+          "target_ms": 1000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.lifecycle",
+          "kind": "calls",
+          "file": "internal/core/notebook.go"
+        },
+        {
+          "to": "platform.store",
+          "kind": "shares-store",
+          "file": "internal/core/notebook.go"
+        },
+        {
+          "to": "platform.console",
+          "kind": "shares-ui",
+          "file": "internal/console/static/assets/js/list.js"
+        },
+        {
+          "to": "notebook.store-safety",
+          "kind": "calls",
+          "file": "internal/notebook/instance.go"
+        }
+      ]
+    },
+    {
+      "id": "notebook.opening",
+      "name": "Opening and reading large notebooks",
+      "what": "A notebook opens on its first page, loads the rest in parts, and stays usable while large pages and databases are read from disk.",
+      "paths": [
+        "internal/notebook/spill.go",
+        "internal/notebook/reader.go",
+        "internal/notebook/reader_query.go",
+        "internal/notebook/webfs.go",
+        "internal/notebook/http.go",
+        "internal/notebook/live.go",
+        "internal/notebook/history_source.go",
+        "internal/core/notebook_spills.go",
+        "internal/notebook/web/index.html",
+        "internal/notebook/web/app.css",
+        "internal/notebook/web/boot.js",
+        "internal/notebook/web/app.js",
+        "internal/notebook/web/net.js",
+        "internal/notebook/web/state.js",
+        "internal/notebook/web/virtual.js"
+      ],
+      "requirements": [
+        {
+          "id": "first-page-open-time",
+          "page": "docs/spec/notebook.md",
+          "criterion": "Open",
+          "starts": "Warm cache: the reference notebook's first",
+          "missing": "No check measures the warm or cold open time of the reference notebook."
+        }
+      ],
+      "speed": [
+        {
+          "id": "open-cold",
+          "action": "first page interactive, cold cache, reference notebook",
+          "statistic": "median",
+          "target_ms": 3000.0,
+          "source": "docs/spec/notebook.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "open-warm",
+          "action": "first page interactive, warm cache, reference notebook",
+          "statistic": "median",
+          "target_ms": 1500.0,
+          "source": "docs/spec/notebook.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.websocket",
+          "kind": "calls",
+          "file": "internal/notebook/live.go"
+        },
+        {
+          "to": "notebook.views",
+          "kind": "calls",
+          "file": "internal/notebook/reader.go"
+        }
+      ]
+    },
+    {
+      "id": "notebook.layout-accessibility",
+      "name": "Theme, phone layout and accessibility",
+      "what": "People use a notebook in a light or dark theme, on a phone-width screen, with the keyboard alone or with a screen reader.",
+      "paths": [
+        "internal/notebook/web/a11y.js",
+        "internal/notebook/web/theme.js",
+        "internal/notebook/web/app.css",
+        "internal/notebook/web/index.html",
+        "internal/notebook/web/sidebar.js",
+        "internal/notebook/web/dom.js"
+      ],
+      "requirements": [
+        {
+          "id": "light-and-dark-theme",
+          "page": "docs/spec/notebook.md",
+          "under": "Viewing",
+          "rule": "16",
+          "starts": "Theme. The notebook follows the light",
+          "missing": "No check asserts that the notebook follows the light or dark theme or that callout tones, option colors and code stay readable in both."
+        },
+        {
+          "id": "phone-width-layout",
+          "page": "docs/spec/notebook.md",
+          "under": "Viewing",
+          "rule": "17",
+          "starts": "Phone width. At about 400 px",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/app.test.mjs",
+              "tests": [
+                "at phone width the sidebar is a menu and the page cannot scroll sideways",
+                "the stylesheet styles every class the database views use",
+                "the stylesheet styles every class of the History panel and shows it at phone width"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check renders the notebook in a real browser about 400 px wide and sees that only code blocks and tables scroll sideways."
+        },
+        {
+          "id": "keyboard-and-screen-reader",
+          "page": "docs/spec/notebook.md",
+          "under": "Viewing",
+          "rule": "18",
+          "starts": "Accessibility.",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/app.test.mjs",
+              "tests": [
+                "the sidebar is a keyboard tree: arrows move, Right expands, Enter opens"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/db-table.test.mjs",
+              "tests": [
+                "the table exposes row count and row index to assistive technology",
+                "keyboard navigation materializes off-screen rows",
+                "presence names who is editing a cell, not only a color"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/db-kanban.test.mjs",
+              "tests": [
+                "arrow keys move a card across columns as a cell write"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check walks every control with the keyboard alone or reads headings, lists, to-do checkboxes and tables with a screen reader."
+        },
+        {
+          "id": "no-outside-requests-or-scripts",
+          "page": "docs/spec/notebook.md",
+          "under": "Lifecycle and access",
+          "rule": "60",
+          "starts": "No outside requests. The notebook screen",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestLiveHTTPApplication"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/app.test.mjs",
+              "tests": [
+                "the shell has no inline script or style and loads only versioned app files",
+                "user text is never parsed as HTML anywhere in the shell"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/richtext.test.mjs",
+              "tests": [
+                "rendering maps runs to text nodes under mark elements, never markup"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check records the network requests of a running notebook screen; link attributes are not tied to every link the screen draws."
+        }
+      ],
+      "no_speed": "Appearance and keyboard paths; speed is covered by typing and page switching",
+      "scored_by": [
+        "notebook.block-editor",
+        "notebook.pages"
+      ],
+      "links": [
+        {
+          "to": "notebook.pages",
+          "kind": "shares-ui",
+          "file": "internal/notebook/web/app.js"
+        },
+        {
+          "to": "notebook.databases",
+          "kind": "shares-ui",
+          "file": "internal/notebook/web/app.js"
+        }
+      ]
+    },
+    {
+      "id": "notebook.store-safety",
+      "name": "Store guards and backup",
+      "what": "The host refuses to run a notebook whose own database is missing, older than its recorded revisions or from a newer version, and 'flats backup' copies and verifies notebooks.",
+      "paths": [
+        "internal/notebook/db.go",
+        "internal/notebook/outbox.go",
+        "internal/notebook/instance.go",
+        "internal/core/notebook.go",
+        "internal/backup/backup.go",
+        "internal/backup/layout.go",
+        "internal/backup/manifest.go",
+        "internal/backup/outbox.go",
+        "internal/backup/snapshot.go",
+        "internal/backup/survey.go",
+        "internal/backup/verify.go"
+      ],
+      "requirements": [],
+      "no_speed": "Safety only: it works or it does not",
+      "links": [
+        {
+          "to": "platform.backup",
+          "kind": "calls",
+          "file": "internal/backup/outbox.go"
+        },
+        {
+          "to": "platform.store",
+          "kind": "shares-store",
+          "file": "internal/core/notebook.go"
+        },
+        {
+          "to": "platform.revisions",
+          "kind": "shares-store",
+          "file": "internal/notebook/outbox.go"
+        }
+      ]
+    }
+  ]
+}

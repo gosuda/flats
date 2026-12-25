@@ -115,9 +115,9 @@ class ShardListTests(unittest.TestCase):
         # from the key, in the same order, before Test. Job keys other than
         # env, such as runs-on, are not examined.
         every_lane = {
-            # CI: the shared Go setup takes the lane's cache keys, and Tests
-            # runs the lane's shards.
-            "ci.yml": ("lane", [r"uses: \./\.github/actions/setup-go", r"name: Tests"]),
+            # CI: the shared Go setup takes the lane's cache keys, Tests runs
+            # the lane's shards, and the results are kept under its name.
+            "ci.yml": ("lane", [r"uses: \./\.github/actions/setup-go", r"name: Tests", r"name: Keep the results"]),
             # Release: the build cache restore takes the shard's key, and Test
             # runs the shard.
             "release.yml": ("shard", [r"uses: actions/cache/restore@\w+( #.*)?", r"name: Test"]),
@@ -173,7 +173,7 @@ class ShardListTests(unittest.TestCase):
         job = ci.split("\n  notebook-memory:\n", 1)[1].split("\n  # Native Windows", 1)[0]
         groups = re.search(r"for group in (.+); do", job).group(1).split()
         self.assertEqual(groups, case_labels(SCRIPTS / "ci-memory.sh"))
-        self.assertIn('scripts/ci-memory.sh "$group" || failed=1', job)
+        self.assertIn('scripts/ci-memory.sh "$group" -json | ', job)
         self.assertIn('exit "$failed"', job)
         self.assertNotIn("-race", job)
         self.assertIn("github.event_name != 'pull_request'", job)
@@ -197,7 +197,7 @@ class ShardListTests(unittest.TestCase):
         regressions = [step for step in steps if "run: go test " in step]
         self.assertEqual(len(regressions), 8)
         self.assertTrue(regressions[0].startswith("Native path regressions on the system drive\n"))
-        self.assertIn("./internal/site\n", regressions[0])
+        self.assertIn("go test -v -count=1 ./internal/site -json |", regressions[0])
         self.assertNotIn("env:", regressions[0])
         self.assertNotIn("    env:\n", windows.split("    steps:\n", 1)[0])
         for step in regressions[1:]:
@@ -479,22 +479,36 @@ esac
                                         env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 2)
 
-    def test_memory_job_runs_every_group_after_a_failure(self):
+    def test_recorded_runs_continue_after_a_failure_and_report_it(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
-        job = ci.split("\n  notebook-memory:\n", 1)[1].split("\n  # Native Windows", 1)[0]
-        command = job.split("        run: |\n", 1)[1]
-        with tempfile.TemporaryDirectory() as directory:
-            work = Path(directory)
-            stub = work / "scripts/ci-memory.sh"
-            stub.parent.mkdir()
-            stub.write_text('#!/bin/sh\necho "$1"\n[ "$1" != "$FAIL_GROUP" ]\n')
-            stub.chmod(0o755)
-            for failed_group in ("reader", "markdown", "source", "none"):
-                result = subprocess.run(["sh", "-c", command], cwd=work,
-                                        env={**os.environ, "FAIL_GROUP": failed_group},
-                                        capture_output=True, text=True)
-                self.assertEqual(result.stdout.splitlines(), ["reader", "markdown", "source"])
-                self.assertEqual(result.returncode, 0 if failed_group == "none" else 1)
+        for job, step, script, runs in (
+            ("notebook-memory", "Large notebook memory tests", "ci-memory.sh", ["reader", "markdown", "source"]),
+            ("test", "Tests", "ci-test.sh", ["docs-budget", "docs-soak"]),
+        ):
+            body = ci.split(f"\n  {job}:\n", 1)[1].split(f"      - name: {step}\n", 1)[1].split("\n      - ", 1)[0]
+            command = body.split("        run: |\n", 1)[1]
+            with tempfile.TemporaryDirectory() as directory:
+                work = Path(directory)
+                (work / "scripts").mkdir()
+                # The script prints its run and arguments, the recorder copies
+                # its input and prints the file it writes to.
+                stubs = {
+                    work / "scripts" / script: 'echo "$@"\n[ "$1" != "$FAILED_TESTS" ]\n',
+                    work / "scoreboard": 'cat\necho "$3"\n[ "$3" != "$RUNNER_TEMP/results/$FAILED_RECORD.jsonl" ]\n',
+                }
+                for path, text in stubs.items():
+                    path.write_text("#!/bin/sh\n" + text)
+                    path.chmod(0o755)
+                expected = [line for run in runs for line in (f"{run} -json", f"{work}/results/{run}.jsonl")]
+                for failed in ({}, *({key: run} for run in runs for key in ("FAILED_TESTS", "FAILED_RECORD"))):
+                    with self.subTest(job=job, failed=failed):
+                        env = {**os.environ, "RUNNER_TEMP": str(work), "SHARDS": " ".join(runs),
+                               "FAILED_TESTS": "", "FAILED_RECORD": "", **failed}
+                        # The shell of a run step without its own shell setting.
+                        result = subprocess.run(["bash", "-e", "-c", command], cwd=work, env=env,
+                                                capture_output=True, text=True)
+                        self.assertEqual(result.stdout.splitlines(), expected)
+                        self.assertEqual(result.returncode, 1 if failed else 0, result.stderr)
 
     def test_race_job_runs_every_lane_after_a_failure(self) -> None:
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
@@ -668,7 +682,7 @@ class SheetVariableTests(unittest.TestCase):
         # The suites skip when they find no browser. The job must not pass then.
         self.assertRegex(job, r"CHROME=\$\(command -v google-chrome\) \|\| \{[^}]*exit 1; \}")
         self.assertIn("export CHROME", job)
-        self.assertRegex(job, r"FLATS_SHEET_E2E=1 go test -count=1 [^\n]*-run '\^TestBrowser' \./internal/sheet\Z")
+        self.assertRegex(job, r"FLATS_SHEET_E2E=1 go test -count=1 [^\n]*-run '\^TestBrowser' \./internal/sheet \|\n")
         names = set()
         for path in (ROOT / "internal/sheet").glob("*_test.go"):
             text = path.read_text()

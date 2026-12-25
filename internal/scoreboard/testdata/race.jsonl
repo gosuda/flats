@@ -1,0 +1,67 @@
+{"Time":"2026-12-25T02:47:12.524215+09:00","Action":"start","Package":"example.test/rec/race"}
+{"Time":"2026-12-25T02:47:12.617703+09:00","Action":"run","Package":"example.test/rec/race","Test":"TestPassesFirst"}
+{"Time":"2026-12-25T02:47:12.617787+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestPassesFirst","Output":"=== RUN   TestPassesFirst\n","OutputType":"frame"}
+{"Time":"2026-12-25T02:47:12.617844+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestPassesFirst","Output":"=== PAUSE TestPassesFirst\n","OutputType":"frame"}
+{"Time":"2026-12-25T02:47:12.61785+09:00","Action":"pause","Package":"example.test/rec/race","Test":"TestPassesFirst"}
+{"Time":"2026-12-25T02:47:12.617856+09:00","Action":"run","Package":"example.test/rec/race","Test":"TestRacy"}
+{"Time":"2026-12-25T02:47:12.61786+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestRacy","Output":"=== RUN   TestRacy\n","OutputType":"frame"}
+{"Time":"2026-12-25T02:47:12.617872+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestRacy","Output":"=== PAUSE TestRacy\n","OutputType":"frame"}
+{"Time":"2026-12-25T02:47:12.617877+09:00","Action":"pause","Package":"example.test/rec/race","Test":"TestRacy"}
+{"Time":"2026-12-25T02:47:12.617884+09:00","Action":"run","Package":"example.test/rec/race","Test":"TestLast"}
+{"Time":"2026-12-25T02:47:12.617888+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"=== RUN   TestLast\n","OutputType":"frame"}
+{"Time":"2026-12-25T02:47:12.617892+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"=== PAUSE TestLast\n","OutputType":"frame"}
+{"Time":"2026-12-25T02:47:12.617896+09:00","Action":"pause","Package":"example.test/rec/race","Test":"TestLast"}
+{"Time":"2026-12-25T02:47:12.6179+09:00","Action":"cont","Package":"example.test/rec/race","Test":"TestPassesFirst"}
+{"Time":"2026-12-25T02:47:12.617904+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestPassesFirst","Output":"=== CONT  TestPassesFirst\n","OutputType":"frame"}
+{"Time":"2026-12-25T02:47:12.617908+09:00","Action":"cont","Package":"example.test/rec/race","Test":"TestRacy"}
+{"Time":"2026-12-25T02:47:12.617915+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestRacy","Output":"=== CONT  TestRacy\n","OutputType":"frame"}
+{"Time":"2026-12-25T02:47:12.617928+09:00","Action":"cont","Package":"example.test/rec/race","Test":"TestLast"}
+{"Time":"2026-12-25T02:47:12.617932+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"=== CONT  TestLast\n","OutputType":"frame"}
+{"Time":"2026-12-25T02:47:12.617935+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestPassesFirst","Output":"    r_test.go:10: fine\n"}
+{"Time":"2026-12-25T02:47:12.617946+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestPassesFirst","Output":"--- PASS: TestPassesFirst (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-25T02:47:12.628434+09:00","Action":"pass","Package":"example.test/rec/race","Test":"TestPassesFirst","Elapsed":0}
+{"Time":"2026-12-25T02:47:12.628474+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"    r_test.go:19: x\n"}
+{"Time":"2026-12-25T02:47:12.628486+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"--- PASS: TestLast (0.01s)\n","OutputType":"frame"}
+{"Time":"2026-12-25T02:47:12.669296+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"==================\n"}
+{"Time":"2026-12-25T02:47:12.669321+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"WARNING: DATA RACE\n"}
+{"Time":"2026-12-25T02:47:12.669328+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"Read at 0x00010106c230 by goroutine 11:\n"}
+{"Time":"2026-12-25T02:47:12.669335+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"  example.test/rec/race.TestRacy.func1()\n"}
+{"Time":"2026-12-25T02:47:12.669341+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"      /src/race/r_test.go:15 +0x30\n"}
+{"Time":"2026-12-25T02:47:12.669358+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"\n"}
+{"Time":"2026-12-25T02:47:12.669362+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"Previous write at 0x00010106c230 by goroutine 8:\n"}
+{"Time":"2026-12-25T02:47:12.669365+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"  example.test/rec/race.TestRacy()\n"}
+{"Time":"2026-12-25T02:47:12.669369+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"      /src/race/r_test.go:16 +0xcc\n"}
+{"Time":"2026-12-25T02:47:12.669383+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"  testing.tRunner()\n"}
+{"Time":"2026-12-25T02:47:12.669387+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"      /go/src/testing/testing.go:2193 +0x164\n"}
+{"Time":"2026-12-25T02:47:12.669391+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"  testing.(*T).Run.gowrap1()\n"}
+{"Time":"2026-12-25T02:47:12.669394+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"      /go/src/testing/testing.go:2258 +0x34\n"}
+{"Time":"2026-12-25T02:47:12.669404+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"\n"}
+{"Time":"2026-12-25T02:47:12.669407+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"Goroutine 11 (running) created at:\n"}
+{"Time":"2026-12-25T02:47:12.66943+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"  example.test/rec/race.TestRacy()\n"}
+{"Time":"2026-12-25T02:47:12.66946+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"      /src/race/r_test.go:15 +0xa8\n"}
+{"Time":"2026-12-25T02:47:12.669468+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"  testing.tRunner()\n"}
+{"Time":"2026-12-25T02:47:12.669473+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"      /go/src/testing/testing.go:2193 +0x164\n"}
+{"Time":"2026-12-25T02:47:12.669478+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"  testing.(*T).Run.gowrap1()\n"}
+{"Time":"2026-12-25T02:47:12.669482+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"      /go/src/testing/testing.go:2258 +0x34\n"}
+{"Time":"2026-12-25T02:47:12.669486+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"\n"}
+{"Time":"2026-12-25T02:47:12.66949+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"Goroutine 8 (running) created at:\n"}
+{"Time":"2026-12-25T02:47:12.669493+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"  testing.(*T).Run()\n"}
+{"Time":"2026-12-25T02:47:12.669496+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"      /go/src/testing/testing.go:2258 +0x7bc\n"}
+{"Time":"2026-12-25T02:47:12.669499+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"  testing.runTests.func1()\n"}
+{"Time":"2026-12-25T02:47:12.669503+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"      /go/src/testing/testing.go:2742 +0x74\n"}
+{"Time":"2026-12-25T02:47:12.669515+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"  testing.tRunner()\n"}
+{"Time":"2026-12-25T02:47:12.669519+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"      /go/src/testing/testing.go:2193 +0x164\n"}
+{"Time":"2026-12-25T02:47:12.669535+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"  testing.runTests()\n"}
+{"Time":"2026-12-25T02:47:12.669541+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"      /go/src/testing/testing.go:2740 +0x7a0\n"}
+{"Time":"2026-12-25T02:47:12.669544+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"  testing.(*M).Run()\n"}
+{"Time":"2026-12-25T02:47:12.669548+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"      /go/src/testing/testing.go:2600 +0xb38\n"}
+{"Time":"2026-12-25T02:47:12.669551+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"  main.main()\n"}
+{"Time":"2026-12-25T02:47:12.669554+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"      _testmain.go:50 +0x100\n"}
+{"Time":"2026-12-25T02:47:12.669561+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestLast","Output":"==================\n"}
+{"Time":"2026-12-25T02:47:12.669567+09:00","Action":"pass","Package":"example.test/rec/race","Test":"TestLast","Elapsed":0.01}
+{"Time":"2026-12-25T02:47:12.669577+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestRacy","Output":"    testing.go:1865: race detected during execution of test\n","OutputType":"error"}
+{"Time":"2026-12-25T02:47:12.669582+09:00","Action":"output","Package":"example.test/rec/race","Test":"TestRacy","Output":"--- FAIL: TestRacy (0.05s)\n","OutputType":"frame"}
+{"Time":"2026-12-25T02:47:12.669591+09:00","Action":"fail","Package":"example.test/rec/race","Test":"TestRacy","Elapsed":0.05}
+{"Time":"2026-12-25T02:47:12.669594+09:00","Action":"output","Package":"example.test/rec/race","Output":"FAIL\n","OutputType":"frame"}
+{"Time":"2026-12-25T02:47:12.670438+09:00","Action":"output","Package":"example.test/rec/race","Output":"FAIL\texample.test/rec/race\t0.146s\n","OutputType":"frame"}
+{"Time":"2026-12-25T02:47:12.670476+09:00","Action":"fail","Package":"example.test/rec/race","Elapsed":0.146}
