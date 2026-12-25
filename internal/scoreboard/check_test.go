@@ -375,7 +375,7 @@ func TestNodeCases(t *testing.T) {
 		"const words = s.split(/ /); test.skip('another', () => {}); const half = n / 2;\ntest('opens a note', () => {});":                 skips,
 		"const kind = typeof /\\/*/;\ntest.skip('another', () => {});\nconst all = 'lib/**/*.js';\ntest('opens a note', () => {});":        skips,
 		"const quote = typeof /'/; describe('notes', options(), () => {\n  test('opens a note', () => {});\n});":                           skips,
-		"const path = /\\/ test.skip/;\ntest('opens a note', () => {});":                                                                    "",
+		"const path = /\\/ test.skip/;\ntest('opens a note', () => {});":                                                                   "",
 		"const text = 'it\\'s // here'; test.skip('another', () => {});\ntest('opens a note', () => {});":                                  skips,
 		"const re = /describe/// comment\ntest('opens a note', () => {});":                                                                 "",
 		"if (a) {}\n/describe/.test(a);\ntest('opens a note', () => {});":                                                                  "",
