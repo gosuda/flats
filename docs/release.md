@@ -410,8 +410,11 @@ defaults; see
 The installer does not back up data. When the release notes mention data
 changes, back up first: stop the service (`launchctl bootout
 gui/$(id -u)/dev.flats.serve` on macOS, `systemctl --user stop
-flats.service` on Linux, `flats uninstall` on Windows), copy the data directory as described in
-[What to back up](configuration.md#what-to-back-up), then run the installer
+flats.service` on Linux, `flats uninstall` on Windows). On macOS, wait until
+`launchctl print gui/$(id -u)/dev.flats.serve` answers `Could not find service`.
+The host can run for some seconds after `bootout` returns, and a copy from that
+time can be inconsistent. Then copy the data directory as described in
+[What to back up](configuration.md#what-to-back-up), run the installer
 and start the service with the command it prints. The data directory is
 `host.data_dir` in the service's `config.json`, or `FLATS_DATA` or the
 service's `--data` when set, otherwise `~/Library/Application Support/Flats`
