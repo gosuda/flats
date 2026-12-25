@@ -1,6 +1,7 @@
 package scoreboard
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -141,7 +142,7 @@ func TestGate(t *testing.T) {
 	const store = "docs/scoreboard/features/platform.json: platform.store"
 	const dropped = `, and its item, "A note opens at once.", is gone. If the item has new words, keep the id, with checks that prove them. If it was dropped, a maintainer has to accept that`
 	const other = `, and its item, "A note opens at once.", is gone. ` + anotherItem
-	const fewer = `was proven on main, and fewer items than on main say "A note opens at once." now, so the one that it names may be another one. A maintainer has to accept that`
+	const twin = `was proven on main and names an item at another place now. On main, rule %s said "A note opens at once.", too, and it does not any more, so the requirement may name that item now. A maintainer has to accept that`
 	const sameWords = "# Extra\n\nStatus: implemented\n\n## Behavior\n\n1. A note opens at once.\n"
 	const copied = `{"id": "opens-copy", "page": "docs/spec/extra.md", "under": "Behavior", "rule": "1", "starts": "A note opens", "missing": "No check."},`
 	const twice = `{"id": "opens-twice", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "4", "starts": "A note opens", "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]},`
@@ -511,7 +512,7 @@ func TestGate(t *testing.T) {
 				{notesRow, `"rule": "1"`, `"rule": "5"`},
 				{storeRow, `"rule": "4"`, `"rule": "5"`},
 			},
-			want: `25.4 ` + notes + `/opens-at-once: ` + fewer,
+			want: `25.4 ` + notes + `/opens-at-once: ` + fmt.Sprintf(twin, `4 under "Behavior" of docs/spec/notes.md`),
 		},
 		"a dropped rule that another page says under a new number": {
 			pages: map[string]string{"docs/spec/extra.md": sameWords},
@@ -522,7 +523,29 @@ func TestGate(t *testing.T) {
 				{notesRow, `"page": "docs/spec/notes.md", "under": "Behavior", "rule": "1"`, `"page": "docs/spec/extra.md", "under": "Behavior", "rule": "2"`},
 				{storeRow, `"rule": "1", "starts": "A note opens"`, `"rule": "1", "starts": "A note has"`},
 			},
-			want: `25.4 ` + notes + `/opens-at-once: ` + fewer,
+			want: `25.4 ` + notes + `/opens-at-once: ` + fmt.Sprintf(twin, `1 under "Behavior" of docs/spec/extra.md`),
+		},
+		"a dropped rule that another page says under a new number, and a new copy of it": {
+			pages: map[string]string{"docs/spec/extra.md": sameWords},
+			main:  edits{{storeRow, `"requirements": [`, `"requirements": [` + copied}},
+			add:   map[string]string{"docs/names.md": "# Names\n\n## Notes\n\n1. A note opens at once.\n"},
+			edits: edits{
+				{specPage, "1. A note opens at once.\n", ""},
+				{"docs/spec/extra.md", "1. A note opens", "1. A note has a name.\n2. A note opens"},
+				{notesRow, `"page": "docs/spec/notes.md", "under": "Behavior", "rule": "1"`, `"page": "docs/spec/extra.md", "under": "Behavior", "rule": "2"`},
+				{storeRow, `"rule": "1", "starts": "A note opens"`, `"rule": "1", "starts": "A note has"`},
+			},
+			want: `25.4 ` + notes + `/opens-at-once: ` + fmt.Sprintf(twin, `1 under "Behavior" of docs/spec/extra.md`),
+		},
+		"a rule gets a new number while another page changes the same words": {
+			pages: map[string]string{"docs/spec/extra.md": sameWords},
+			main:  edits{{storeRow, `"requirements": [`, `"requirements": [` + copied}},
+			edits: edits{
+				{specPage, "1. A note opens at once.\n", "5. A note opens at once.\n"},
+				{"docs/spec/extra.md", "1. A note opens at once.", "1. A note opens on a phone."},
+				{notesRow, `"rule": "1"`, `"rule": "5"`},
+			},
+			want: `25.4 ` + notes + `/opens-at-once: ` + fmt.Sprintf(twin, `1 under "Behavior" of docs/spec/extra.md`),
 		},
 		"a rule moves to a page that says the same": {
 			pages: map[string]string{"docs/spec/extra.md": sameWords},
@@ -550,6 +573,10 @@ func TestGate(t *testing.T) {
 		"a row whose rule main had renumbered": {
 			main:  edits{{specPage, "1. A note opens at once.", "7. A note opens at once."}},
 			edits: edits{{notesRow, `"rule": "1"`, `"rule": "7"`}},
+		},
+		"a row whose rule main had renumbered, and one more new number": {
+			main:  edits{{specPage, "1. A note opens at once.", "7. A note opens at once."}},
+			edits: edits{{specPage, "7. A note opens at once.", "9. A note opens at once."}, {notesRow, `"rule": "1"`, `"rule": "9"`}},
 		},
 		"a proof on another page while the old page stays": {
 			add: map[string]string{"docs/names.md": "# Names\n\n## Files\n\n- A flat keeps its files.\n"},

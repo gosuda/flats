@@ -251,15 +251,12 @@ func strip(src string, empty func(s string) bool, expressions bool) string {
 		case '\'', '"', '`':
 			end := scanNodeString(src, at)
 			token := src[at:end]
-			if empty(token) {
-				if expressions && src[at] == '`' {
-					out.WriteString(stripTemplateCode(token, empty))
-				} else {
-					out.WriteString("''")
-				}
-			} else if expressions && src[at] == '`' {
+			switch {
+			case empty(token):
+				out.WriteString("''")
+			case expressions && src[at] == '`':
 				out.WriteString(stripTemplateToken(token, empty))
-			} else {
+			default:
 				out.WriteString(token)
 			}
 			shape.WriteString("''")
@@ -292,42 +289,6 @@ func strip(src string, empty func(s string) bool, expressions bool) string {
 			shape.WriteByte(src[at])
 			at++
 		}
-	}
-	return out.String()
-}
-
-// stripTemplateCode strips the code inside template interpolations. The
-// literal text is empty, but the expressions in it are code.
-func stripTemplateCode(token string, empty func(s string) bool) string {
-	if len(token) < 2 || token[len(token)-1] != '`' {
-		return "''"
-	}
-	var out bytes.Buffer
-	for i := 1; i < len(token)-1; {
-		switch token[i] {
-		case '\\':
-			i += 2
-		case '$':
-			if i+1 >= len(token)-1 || token[i+1] != '{' {
-				i++
-				continue
-			}
-			end := jsExpressionEnd(token, i+2)
-			if end <= i+2 || end > len(token) || token[end-1] != '}' {
-				i++
-				continue
-			}
-			if out.Len() > 0 {
-				out.WriteByte(' ')
-			}
-			out.WriteString(strip(token[i+2:end-1], empty, true))
-			i = end
-		default:
-			i++
-		}
-	}
-	if out.Len() == 0 {
-		return "''"
 	}
 	return out.String()
 }
@@ -474,6 +435,9 @@ func jsRegexStart(src []byte, at int) bool {
 	if src[at-1] == '}' {
 		return jsBlockBrace(src, at-1)
 	}
+	if bytes.HasSuffix(src[:at], []byte("...")) {
+		return true
+	}
 	switch src[at-1] {
 	case '+', '-':
 		return at < 2 || src[at-2] != src[at-1]
@@ -484,8 +448,11 @@ func jsRegexStart(src []byte, at int) bool {
 	for at > 0 && jsName(src[at-1]) {
 		at--
 	}
+	if at > 0 && src[at-1] == '.' && !bytes.HasSuffix(src[:at], []byte("...")) {
+		return false // a member can have the name of a keyword
+	}
 	switch string(src[at:end]) {
-	case "await", "case", "delete", "do", "else", "in", "of", "return", "throw", "typeof", "void", "yield":
+	case "await", "case", "default", "delete", "do", "else", "in", "of", "return", "throw", "typeof", "void", "yield":
 		return true
 	}
 	return false
@@ -493,7 +460,8 @@ func jsRegexStart(src []byte, at int) bool {
 
 // jsBlockBrace reports whether the close brace at close ends a block after
 // which a statement can start. A brace pair in an operand position is an
-// object literal, so a slash after it is division.
+// object literal, so a slash after it is division. Behind a colon it counts as
+// a block, as after a case.
 func jsBlockBrace(src []byte, close int) bool {
 	depth := 1
 	for i := close - 1; i >= 0; i-- {
@@ -513,10 +481,8 @@ func jsBlockBrace(src []byte, close int) bool {
 				return true
 			}
 			switch src[at-1] {
-			case '(', '[', ',', ':', '=', '?', '+', '-', '*', '/', '%', '!', '&', '|', '^', '~', '<':
+			case '(', '[', ',', '=', '?', '+', '-', '*', '/', '%', '!', '&', '|', '^', '~', '<':
 				return false
-			case ')', ';', '{', '}':
-				return true
 			}
 			end := at
 			for at > 0 && jsName(src[at-1]) {

@@ -86,9 +86,10 @@ The texts in this example are invented.
   then at its place with the same first words, then where the words moved to on
   another page. The words are the text that `starts` is compared with, to the
   end of its first paragraph. An item that said the same words on `main`, at the
-  same place, is another one. When it has another place now, the gate cannot
-  tell which of them moved. So when the item is not at its own place and fewer
-  items than on `main` say its words, that needs an acceptance, too. When the
+  same place, is another one. When it does not say them there any more, the gate
+  cannot tell which of the two moved. So when the item is at a new place and
+  another item of `main` with the same words is not where it was, that needs an
+  acceptance, too. New copies of the words do not change that. When the
   old words are at none of these places, the item was dropped or rewritten. It
   counts as rewritten when `main` did not have the item that the requirement
   names now as another one: `main` did not say its words, no requirement that

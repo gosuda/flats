@@ -431,6 +431,15 @@ func TestNodeCases(t *testing.T) {
 		"if (/* test.skip */ x) y = (a / b) / c; // test.skip\ntest('opens a note', () => {});":                                            "",
 		"function f() { return /\\/*/; }\ntest.skip('another', () => {});\ntest('opens a note', () => {}); // */":                          skips,
 		"test.only('another', () => {});\ntest('opens a note', () => {});":                                                                 skips,
+		"const s = `\\${`;\ntest('opens a note', () => {});":                                                                               "",
+		"const s = `$${a}$`;\ntest('opens a note', () => {});":                                                                             "",
+		"const s = `${f({ a: 1 }, '`')}`;\ntest('opens a note', () => {});":                                                                "",
+		"const s = `${a ? \"{\" : `{${b}`}`;\ntest('opens a note', () => {});":                                                             "",
+		"const s = `${a /* { */ + 1}`;\ntest('opens a note', () => {});":                                                                   "",
+		"const s = `${a.replace(/{/, '')}`;\ntest('opens a note', () => {});":                                                              "",
+		"const s = `${f({ a: b / 2 }) / 4}`;\ntest('opens a note', () => {});":                                                             "",
+		"const s = `${f('{', test.skip)}`;\ntest('opens a note', () => {});":                                                               skips,
+		"const re = /[/]'/g; // it's here\ntest('opens a note', () => {});":                                                                "",
 		"const { only } = test;\nonly('another', () => {});\ntest('opens a note', f());":                                                   skips,
 	} {
 		files := fixtureFiles()
@@ -438,6 +447,28 @@ func TestNodeCases(t *testing.T) {
 		got := strings.Join(rowFindings(t, files), "\n")
 		if want == "" && got != "" || !strings.Contains(got, want) {
 			t.Errorf("%s\nfindings %q, want %q", source, got, want)
+		}
+	}
+}
+
+func TestRegexStart(t *testing.T) {
+	for want, sources := range map[bool][]string{
+		true: {
+			"", " \n", "f(", "[", "{", "f(a,", "a;", "a ? b :", "!", "a &", "a |", "a ?", "a *", "a /", "a %", "a ^", "~", "a <", "a >",
+			"a =", "() =>", "a +", "a -", "+", "-", "[...", "[...typeof", "await", "case", "export default", "delete", "do", "else", "a in",
+			"a of", "return", "throw", "typeof", "void", "yield",
+			"if (a)", "while (f(a))", "for (;;) ", "with\n(a)", "}", "{}", "if (a) { b = {}; }", "a; {}", "{ {}", "{} {}", "case 1: {}", "else {}",
+		},
+		false: {
+			"a", "1", "$", "_", "A", "a++", "a--", "''", "a[0]", "1.", ")", "(a)", "f(a)", "f(if (a))", "a.in", "a?.of", "a.default",
+			"f({}", "[{}", "f(a, {}", "a = {}", "a = { b: {} }", "a ? {}", "a + {}", "a - {}", "a * {}", "a / {}", "a % {}", "!{}", "a & {}",
+			"a | {}", "a ^ {}", "~{}", "a < {}", "await {}", "case {}", "a in {}", "a of {}", "return {}", "throw {}", "yield {}",
+		},
+	} {
+		for _, src := range sources {
+			if got := jsRegexStart([]byte(src), len(src)); got != want {
+				t.Errorf("a slash after %q starts a regular expression: %v, want %v", src, got, want)
+			}
 		}
 	}
 }
