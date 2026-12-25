@@ -23,6 +23,7 @@ type page struct {
 	rules        []item
 	criteria     []item
 	statements   map[string][]item
+	below        map[int]string // what stands below the first paragraph of an item, by the line it starts on
 	currentState string
 }
 
@@ -57,16 +58,21 @@ type pageParser struct {
 	fence   string
 	block   blockKind
 	content int // column where the text of the current list item starts, or 0
+	item    int // line of the last item of the section, or 0
+	end     int // index of the line after the first paragraph of that item
 	state   []string
 }
 
 func parsePage(path, src string) *page {
 	p := &pageParser{
-		page:  &page{path: path, headings: map[string]int{}, statements: map[string][]item{}},
+		page:  &page{path: path, headings: map[string]int{}, statements: map[string][]item{}, below: map[int]string{}},
 		lines: strings.Split(src, "\n"),
 	}
 	for i, line := range p.lines {
 		p.line(i, line)
+	}
+	for at, text := range p.page.below {
+		p.page.below[at] = plainText(text)
 	}
 	p.page.currentState = plainText(strings.Join(p.state, " "))
 	return p.page
@@ -83,6 +89,7 @@ func (p *pageParser) line(i int, line string) {
 		case m != nil && strings.HasPrefix(strings.TrimSpace(line), p.fence):
 			p.fence = ""
 		}
+		p.more(i, line)
 		return
 	}
 	if m := headingRE.FindStringSubmatch(line); m != nil {
@@ -110,7 +117,7 @@ func (p *pageParser) enter(level int, text string) {
 		p.heading = append(p.heading, "")
 	}
 	p.heading = append(p.heading[:level-1], text)
-	p.block, p.content = noBlock, 0
+	p.block, p.content, p.item = noBlock, 0, 0
 	if under := p.under(); under != "" {
 		p.page.headings[under]++
 	}
@@ -137,6 +144,14 @@ func (p *pageParser) indent(line string) (spaces int, nested bool) {
 	return spaces, spaces > 3 || p.content > 0 && spaces >= p.content || strings.HasPrefix(line[spaces:], "\t")
 }
 
+// more keeps line i when it stands below the first paragraph of an item. A code
+// block belongs to the item before it, because it is no item itself.
+func (p *pageParser) more(i int, line string) {
+	if p.item > 0 && i >= p.end {
+		p.page.below[p.item] += line + "\n"
+	}
+}
+
 // statement records the block that starts on line i, if one does.
 func (p *pageParser) statement(i int, line, under string) {
 	if strings.TrimSpace(line) == "" {
@@ -145,6 +160,7 @@ func (p *pageParser) statement(i int, line, under string) {
 	}
 	spaces, nested := p.indent(line)
 	if nested {
+		p.more(i, line)
 		return
 	}
 	line = line[spaces:]
@@ -158,6 +174,7 @@ func (p *pageParser) statement(i int, line, under string) {
 		p.block = tableRow
 	case strings.HasPrefix(line, "|"):
 		p.block, p.content = tableRow, 0
+		p.item, p.end = i+1, i+1
 		cells := tableCells(line)
 		all[under] = append(all[under], item{under: under, line: i + 1, text: plainCells(cells)})
 		if p.inSection("Success criteria") {
@@ -165,7 +182,7 @@ func (p *pageParser) statement(i int, line, under string) {
 		}
 	case listItemRE.MatchString(line):
 		p.block, p.content = listItem, spaces+len(listItemRE.FindString(line))
-		it := item{under: under, line: i + 1, text: p.text(i)}
+		it := p.start(i, under)
 		all[under] = append(all[under], it)
 		if m := ruleRE.FindStringSubmatch(line); m != nil && !p.inSection("Open questions") {
 			it.number = m[1]
@@ -173,7 +190,9 @@ func (p *pageParser) statement(i int, line, under string) {
 		}
 	case p.block != paragraph && p.block != listItem:
 		p.block, p.content = paragraph, 0
-		all[under] = append(all[under], item{under: under, line: i + 1, text: p.text(i)})
+		all[under] = append(all[under], p.start(i, under))
+	default:
+		p.more(i, line)
 	}
 }
 
@@ -195,8 +214,8 @@ func (p *pageParser) inSection(heading string) bool {
 	return false
 }
 
-// text is the first paragraph of the block that starts on line i.
-func (p *pageParser) text(i int) string {
+// start is the item that starts on line i. Its text is its first paragraph.
+func (p *pageParser) start(i int, under string) item {
 	parts := []string{p.lines[i]}
 	for _, l := range p.lines[i+1:] {
 		if strings.TrimSpace(l) == "" || nestedRE.MatchString(l) || fenceRE.MatchString(l) || strings.HasPrefix(l, "#") || strings.HasPrefix(strings.TrimSpace(l), "|") {
@@ -204,7 +223,8 @@ func (p *pageParser) text(i int) string {
 		}
 		parts = append(parts, strings.TrimSpace(l))
 	}
-	return plainText(strings.Join(parts, " "))
+	p.item, p.end = i+1, i+len(parts)
+	return item{under: under, line: i + 1, text: plainText(strings.Join(parts, " "))}
 }
 
 // tableCells splits a table row at its unescaped bars.

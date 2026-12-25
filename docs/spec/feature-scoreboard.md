@@ -211,10 +211,9 @@ host.
     included. The report names the changed and the linked features, their
     scores before and after, and the hand-run checks that exist for them, so
     that the reviewer knows what else to look at. It also names each requirement
-    that was proven on `main` and whose item has other words in its first
-    paragraph now, so that the reviewer can compare them with the checks.
-    Changes further down in an item, such as in a list below it, are for the
-    reviewer to notice.
+    that was proven on `main` and whose item has other words now, so that the
+    reviewer can compare them with the checks. That includes what stands below
+    the first paragraph of the item, such as a list, a table or a code block.
 27. Speed comparisons are needed for changed features only, not for linked
     ones. A row without a speed score can name the features that measure its
     speed, such as concurrent editing, which is measured under live updates.

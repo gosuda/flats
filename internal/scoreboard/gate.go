@@ -209,14 +209,18 @@ func (g *gate) proof(old *Feature, r *Requirement) {
 	switch {
 	case twin != nil:
 		lost("was proven on main and names an item at another place now. On main, %s said %q, too, and that place does not say it any more, so the requirement may name that item now. A maintainer has to accept that", twin, firstWords(said))
-	case i >= 0 && (places[i].text == said || said == ""):
-		// It names the same item. Without a text, main did not hold the item.
+	case i >= 0 && said == "":
+		// Main did not hold the item, so there is nothing to compare.
+	case i >= 0 && places[i].text == said:
+		if g.now.below(n.Ref) != g.before.below(r.Ref) {
+			g.newWords(old, r, n.Ref, ", below its first paragraph")
+		}
 	case i < 0 && len(places) > 0:
 		lost("was proven on main and %s, but %s still states %s. Put it back under its id, with the checks that prove it", left, places[0].ref.Page, places[0].ref.item())
 	case problem != "":
 		// The row names nothing, which is a finding of 25.1.
 	case n != nil && !g.another(n.Ref, r.Ref):
-		g.newWords(old, r, n.Ref)
+		g.newWords(old, r, n.Ref, "")
 	default:
 		lost("was proven on main and %s, and its item, %q, is gone. %s", left, firstWords(said), advice)
 	}
@@ -239,9 +243,10 @@ func (g *gate) goesOn(old *Feature, r *Requirement, said string) *Requirement {
 	return nil
 }
 
-// newWords notes a proven item that does not say the same as on main.
-func (g *gate) newWords(f *Feature, r *Requirement, now Ref) {
-	g.reworded = append(g.reworded, fmt.Sprintf("- `%s/%s`: %s\n", f.ID, r.ID, escape(now.quoted())))
+// newWords notes a proven item that does not say the same as on main. where ends
+// the line, for a change that the quoted words do not show.
+func (g *gate) newWords(f *Feature, r *Requirement, now Ref, where string) {
+	g.reworded = append(g.reworded, fmt.Sprintf("- `%s/%s`: %s%s\n", f.ID, r.ID, escape(now.quoted()), where))
 }
 
 // stated finds an item of main on the merged pages: at its place with the same
@@ -341,6 +346,16 @@ func (c *inspector) says(r Ref) string {
 func (c *inspector) text(key itemKey, r Ref) string {
 	_, items := c.page(key.page).like(r)
 	return items[slices.IndexFunc(items, func(it item) bool { return it.line == key.line })].text
+}
+
+// below is what stands below the first paragraph of the item that a reference
+// names, such as a list.
+func (c *inspector) below(r Ref) string {
+	key, problem := c.resolve(r)
+	if problem != "" {
+		return ""
+	}
+	return c.page(key.page).below[key.line]
 }
 
 // saying finds the items of a page that say the text and are of the kind that

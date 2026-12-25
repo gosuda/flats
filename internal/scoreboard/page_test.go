@@ -1,6 +1,7 @@
 package scoreboard
 
 import (
+	"maps"
 	"reflect"
 	"slices"
 	"testing"
@@ -101,6 +102,10 @@ func TestParsePage(t *testing.T) {
 		if got := p.statements[under]; !reflect.DeepEqual(got, want) {
 			t.Errorf("statements under %q:\n got %+v\nwant %+v", under, got, want)
 		}
+	}
+	wantBelow := map[int]string{14: "A nested point. A second paragraph of the rule.", 19: "13. Not a rule, this is code."}
+	if !reflect.DeepEqual(p.below, wantBelow) {
+		t.Errorf("below:\n got %v\nwant %v", p.below, wantBelow)
 	}
 	if p.headings["Behavior"] != 1 || p.headings["Nothing"] != 0 {
 		t.Errorf("headings = %v", p.headings)
@@ -211,6 +216,81 @@ A paragraph.
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("rules:\n%q\nwant:\n%q", got, want)
+	}
+}
+
+// TestBelowAnItem checks which lines count with an item, below its first
+// paragraph.
+func TestBelowAnItem(t *testing.T) {
+	p := parsePage("docs/spec/sample.md", `# Sample
+
+Before the first section.
+
+## Behavior
+
+    Code that follows no item.
+
+1. One, on
+   two lines.
+   - A part.
+
+     More of the part.
+2. Two.
+
+   | A | B |
+   | --- | --- |
+   | c | d |
+
+   `+"```"+`
+   code of two
+   `+"```"+`
+3. Three.
+   - A part
+of three, further left.
+4. Four.
+
+`+"```"+`
+code after four
+
+more code
+`+"```"+`
+
+A paragraph.
+
+| E | F |
+| --- | --- |
+| g | h |
+
+`+"```"+`
+code after g
+`+"```"+`
+
+5. Five.
+
+## Empty
+
+`+"```"+`
+code that follows no item
+`+"```"+`
+`)
+	got := map[string]string{}
+	for _, it := range p.statements["Behavior"] {
+		got[it.text] = p.below[it.line]
+	}
+	want := map[string]string{
+		"One, on two lines.": "A part. More of the part.",
+		"Two.":               "| A | B | | --- | --- | | c | d | code of two",
+		"Three.":             "A part of three, further left.",
+		"Four.":              "code after four more code",
+		"A paragraph.":       "",
+		"g | h":              "code after g",
+		"Five.":              "",
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("below:\n got %q\nwant %q", got, want)
+	}
+	if len(p.below) != 5 {
+		t.Errorf("lines that belong to no item are kept: %v", p.below)
 	}
 }
 

@@ -85,20 +85,22 @@ The texts in this example are invented.
   and number) with the same words, then where those words moved to on the page,
   then at its place with the same first words, then where the words moved to on
   another page. The words are the text that `starts` is compared with, to the
-  end of its first paragraph. An item that said the same words on `main`, at the
+  end of its first paragraph. What stands below that, up to the next item or
+  heading, does not decide which item it is. When it changed, the report lists
+  the requirement (rule 26). An item that said the same words on `main`, at the
   same place, is another one. When it does not say them there any more, the gate
   cannot tell which of the two moved. So when the item is at a new place and
   another item of `main` with the same words is not where it was, that needs an
   acceptance, too. After a move on its own page, only the items of that page
-  count. Items that rule 5 does not score, such as the copy of a guide topic in
-  the generated reference, never count, and neither do new copies. When the
-  old words are at none of these places, the item was dropped or rewritten. It
-  counts as rewritten when `main` did not have the item that the requirement
-  names now as another one: `main` did not say its words, no requirement that
-  named another item goes on with it, and it does not have the place of another
-  item that went on nowhere else. A rule that is rewritten into one of these
-  cases looks the same as a dropped one, so it needs an acceptance. So does
-  making one rule out of two proven ones.
+  count. Only items that need a row or a reason (rule 5) count. The copy of a
+  guide topic in the generated reference does not, and neither do new copies.
+  When the old words are at none of these places, the item was dropped or
+  rewritten. It counts as rewritten when `main` did not have the item that the
+  requirement names now as another one: `main` did not say its words, no
+  requirement that named another item goes on with it, and it does not have the
+  place of another item that went on nowhere else. A rule that is rewritten into
+  one of these cases looks the same as a dropped one, so it needs an acceptance.
+  So does making one rule out of two proven ones.
 - The report lists each proven requirement whose words changed, and the reviewer
   compares those lines. A dropped rule whose id and checks go to a new rule, or
   to one that was never proven and gets new words, looks the same there as a

@@ -594,6 +594,24 @@ func TestGate(t *testing.T) {
 				{notesRow, `"page": "docs/spec/notes.md", "under": "Behavior", "rule": "1"`, `"page": "docs/spec/extra.md", "under": "Behavior", "rule": "1"`},
 			},
 		},
+		"a rule moves to another page while a criterion says the same": {
+			main: edits{{specPage, "A note opens within 200 ms", "A note opens at once."}, {notesRow, `"starts": "A note opens within"`, `"starts": "A note opens at"`}},
+			add:  map[string]string{"docs/spec/extra.md": sameWords},
+			edits: edits{
+				{specPage, "1. A note opens at once.\n", ""},
+				{notesRow, `"page": "docs/spec/notes.md", "under": "Behavior", "rule": "1"`, `"page": "docs/spec/extra.md", "under": "Behavior", "rule": "1"`},
+			},
+		},
+		"a rule moves to another page while a criterion stops saying the same": {
+			main: edits{{specPage, "A note opens within 200 ms", "A note opens at once."}, {notesRow, `"starts": "A note opens within"`, `"starts": "A note opens at"`}},
+			add:  map[string]string{"docs/spec/extra.md": sameWords},
+			edits: edits{
+				{specPage, "1. A note opens at once.\n", ""},
+				{specPage, "| Speed | A note opens at once. |", "| Speed | A note opens at night. |"},
+				{notesRow, `"page": "docs/spec/notes.md", "under": "Behavior", "rule": "1"`, `"page": "docs/spec/extra.md", "under": "Behavior", "rule": "1"`},
+			},
+			want: `25.4 ` + notes + `/opens-at-once: ` + strings.Replace(twin, "rule %s", `criterion "Speed" of docs/spec/notes.md`, 1),
+		},
 		"a rule moves to a page that says the same": {
 			pages: map[string]string{"docs/spec/extra.md": sameWords},
 			main:  edits{{storeRow, `"requirements": [`, `"requirements": [` + copied}},
@@ -810,11 +828,40 @@ func TestProvenWithNewWords(t *testing.T) {
 	const dropped = `, and its item, "A note opens at once.", is gone. If the item has new words, keep the id, with checks that prove them. If it was dropped, a maintainer has to accept that`
 	const other = `, and its item, "A note opens at once.", is gone. ` + anotherItem
 	const listed = "- `notebook.notes/opens-at-once`: rule 1 under \"Behavior\" of docs/spec/notes.md, "
+	const list = rule + "\n   - On a phone, too.\n   - Also without a\n     network."
 	for name, c := range map[string]struct {
+		main  [3]string // edit of main
 		edits [][3]string
 		want  string // findings
 		lines string // of the report
 	}{
+		"a list below it changes": {
+			main:  [3]string{specPage, rule, list},
+			edits: [][3]string{{specPage, "On a phone, too.", "Not on a phone."}},
+			lines: listed + `"A note opens", below its first paragraph`,
+		},
+		"it gets a list": {
+			edits: [][3]string{{specPage, rule, list}},
+			lines: listed + `"A note opens", below its first paragraph`,
+		},
+		"it loses its list and gets a new number": {
+			main:  [3]string{specPage, rule, list},
+			edits: [][3]string{{specPage, list, "7. A note opens at once."}, {notesRow, `"rule": "1"`, `"rule": "7"`}},
+			lines: strings.Replace(listed, "rule 1", "rule 7", 1) + `"A note opens", below its first paragraph`,
+		},
+		"it gets a new number, and its list has other line breaks": {
+			main:  [3]string{specPage, rule, list},
+			edits: [][3]string{{specPage, list, "7. A note opens at once.\n\n    - On a phone,\n      too.\n    - Also without a network."}, {notesRow, `"rule": "1"`, `"rule": "7"`}},
+		},
+		"it changes, and so does the list below it": {
+			main:  [3]string{specPage, rule, list},
+			edits: [][3]string{{specPage, rule, "1. A note opens within a second."}, {specPage, "On a phone, too.", "Not on a phone."}},
+			lines: listed + `"A note opens"`,
+		},
+		"a list below a rule that was never proven changes": {
+			main:  [3]string{specPage, "3. The keyboard alone is enough.", "3. The keyboard alone is enough.\n   - In a table, too."},
+			edits: [][3]string{{specPage, "In a table, too.", "Not in a table."}},
+		},
 		"the same id": {
 			edits: [][3]string{{specPage, rule, "1. Every note opens at once."}, {notesRow, `"starts": "A note opens",`, `"starts": "Every note opens",`}},
 			lines: listed + `"Every note opens"`,
@@ -851,7 +898,11 @@ func TestProvenWithNewWords(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			r := pullRequest(t, gateFiles(t), func(files map[string]string) {
+			onMain := gateFiles(t)
+			if c.main[0] != "" {
+				edit(t, onMain, c.main[0], c.main[1], c.main[2])
+			}
+			r := pullRequest(t, onMain, func(files map[string]string) {
 				for _, e := range c.edits {
 					edit(t, files, e[0], e[1], e[2])
 				}
