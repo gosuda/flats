@@ -239,6 +239,7 @@ func (f *forms) nodeProblems(k Check) []string {
 // strip takes the comments and regular expressions out of a source, and
 // empties the strings for which empty reports true. The scan is lexical, so a
 // quote or comment sign inside one kind of token starts no token of another.
+// With expressions, the code in the template strings is read like other code.
 func strip(src string, empty func(s string) bool, expressions bool) string {
 	var out bytes.Buffer
 	// shape is the punctuation stream with every string empty, even when the
@@ -268,18 +269,6 @@ func strip(src string, empty func(s string) bool, expressions bool) string {
 				out.WriteByte(' ')
 				shape.WriteByte(' ')
 				at = jsCommentEnd(src, at)
-				continue
-			}
-			next := at + 1
-			for next < len(src) && (src[next] == ' ' || src[next] == '\t') {
-				next++
-			}
-			if next < len(src) && src[next] == '/' {
-				// One slash cannot be a regular expression whose body is only
-				// space: the second slash starts the expression after division.
-				out.WriteByte(src[at])
-				shape.WriteByte(src[at])
-				at++
 				continue
 			}
 			if !jsRegexStart(shape.Bytes(), shape.Len()) {

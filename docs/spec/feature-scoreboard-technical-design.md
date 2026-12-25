@@ -195,7 +195,7 @@ comments, or follows a `for` loop on that line. After the title comes its
 function, or first an options object that is written out there. A title in a
 comment, in a string of several lines or in other data is no case. The file
 cannot skip when it holds no `skip`, `todo` or `only` of the Node test runner
-outside comments:
+outside comments and regular expressions:
 
 - as a member of `test`, `it`, `describe`, `suite`, or of a test context named
   `t`, `ctx` or `context`, called or handed on under another name;
@@ -212,11 +212,11 @@ cannot see whether the lines run. Examples are a condition around a call, a loop
 without a round, a wrapper that nobody calls, a function that returns early, a
 test context with another name, a `describe` that is handed on as a value, a
 word that is written with escapes, and a `test` imported from a helper that does
-not start it. Nor does it know every regular expression: a `/*` or a quote in
-one that follows a word or a closing bracket can hide what comes after it. Such
-a change stands in the diff of the test file or of a file that it imports, and
-the reviewer of the pull request has to notice it there (rule 9). Two files can
-skip today (`internal/board/web/testdata/geom.test.mjs` and
+not start it. The reading tells a regular expression from a division by what
+stands before the slash, without parsing the file, so unusual code can still be
+misread. Such a change stands in the diff of the test file or of a file that it
+imports, and the reviewer of the pull request has to notice it there (rule 9).
+Two files can skip today (`internal/board/web/testdata/geom.test.mjs` and
 `internal/sheet/web/testdata/structure.test.mjs`). Their cases count only when
 the Go test that starts them checks the condition itself, or they stay unproven.
 
