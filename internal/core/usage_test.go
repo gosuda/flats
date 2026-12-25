@@ -944,10 +944,6 @@ func TestUsageSleepingDocumentStaysAsleep(t *testing.T) {
 	inst := sleepingDocs{m}
 	d := &deployed{version: store.Version{Number: 1, Kind: "server", Manifest: []byte(`{"type":"docs"}`)}, inst: inst, redact: noRedact}
 	d.handler = s.docsDemand("notes", d)
-	// The pass over the documents after a start can come this late, and it
-	// touches the document. It waits for this lock, which the calls below do
-	// not take.
-	defer s.lock("notes")()
 	s.state("notes").cur.Store(d)
 	s.Sweep(ctx)
 	fm := metricsOf(t, s, "notes")
