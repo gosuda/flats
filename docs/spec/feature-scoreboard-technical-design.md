@@ -629,7 +629,7 @@ than 20 (rule 35).
 | `platform/sign-in.mjs` | `platform.sign-in/request-with-token` | Request for the status of the host with a client token | 200 |
 | `platform/cli.mjs` | `platform.cli/list-100-flats` | `flats list`, from its start to its end | 40 |
 | `platform/mcp.mjs` | `platform.mcp/get-flat` | Request with one `get_flat` call | 200 |
-| `platform/config.mjs` | `platform.config/apply-setting` | Save another upload limit in the console, until the status of the host names it | 100 |
+| `platform/config.mjs` | `platform.config/apply-setting` | Save another upload limit in the console, until the status of the host names it, 20 ms after the previous one | 60 |
 | `platform/store.mjs` | `platform.store/start-host` | Start the host with 100 websites, until its status and the last website answer | 5 |
 
 - A preview starts a worker of its own and needs no approval, so it shows a cold
