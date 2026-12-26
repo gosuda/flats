@@ -209,8 +209,13 @@ func setAside() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	priority, err := strconv.Atoi(out)
-	return priority <= backgroundPriority, err
+	return isBackground(out)
+}
+
+// isBackground reads a priority as ps prints it.
+func isBackground(priority string) (bool, error) {
+	p, err := strconv.Atoi(priority)
+	return err == nil && p <= backgroundPriority, err
 }
 
 // discharging reports whether a battery of the computer itself loses charge.

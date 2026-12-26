@@ -129,6 +129,17 @@ func TestThisMachine(t *testing.T) {
 	}
 }
 
+func TestIsBackground(t *testing.T) {
+	for priority, want := range map[string]bool{"0": true, "4": true, "5": false, "31": false} {
+		if got, err := isBackground(priority); err != nil || got != want {
+			t.Errorf("priority %s: %v, %v", priority, got, err)
+		}
+	}
+	if aside, err := isBackground(""); err == nil || aside {
+		t.Errorf("no priority: %v, %v", aside, err)
+	}
+}
+
 func TestDischarging(t *testing.T) {
 	mains := map[string]string{"type": "Mains", "online": "1"}
 	port := map[string]string{"type": "USB", "online": "0"}

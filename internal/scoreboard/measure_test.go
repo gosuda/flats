@@ -397,7 +397,7 @@ func TestCompareStopsOnABusyMachine(t *testing.T) {
 	// The first scenario reads the load at its start, before each of its five
 	// pairs and at its end. The second one is at its third pair.
 	readings := slices.Repeat([]reading{{load: 1}}, 7+3)
-	for name, then := range map[string]reading{"busy": {load: 9}, "on battery": {load: 1, battery: true}} {
+	for name, then := range map[string]reading{"busy": {load: 9}, "on battery": {load: 1, battery: true}, "set aside": {load: 1, aside: true}} {
 		b := newBench(pretend(nil, append(slices.Clone(readings), then)...))
 		_, err := b.c.compareAll(t.Context(), []string{openScenario, syncScenario})
 		if err == nil || !strings.HasPrefix(err.Error(), syncScenario+" gives no result: nothing is measured: ") {
@@ -414,6 +414,11 @@ func TestCompareStopsOnABusyMachine(t *testing.T) {
 		}
 		if got := strings.Join(b.log[len(b.log)-2:], ", "); got != "close old, close new" {
 			t.Errorf("%s: ended with %s", name, got)
+		}
+
+		b = newBench(pretend(nil, append(slices.Clone(readings[:6]), then)...))
+		if _, err := b.c.compareAll(t.Context(), []string{openScenario}); err == nil || len(b.saved) > 0 {
+			t.Errorf("%s during the last pair: %v, and %d results", name, err, len(b.saved))
 		}
 	}
 }

@@ -288,11 +288,12 @@ host.
     for each frame or key press, which does not depend on the display.
 41. The tool refuses to measure on a busy machine, on battery power and when
     macOS runs it as background work. After building, it waits up to five
-    minutes until none of these holds. It looks again before each pair and stops
-    when that has changed. The scenario it was running then gives no result;
-    scenarios it had finished keep theirs. Every result records the kind of
-    machine, the operating system, the browser, the load before and after, the
-    power source and the raw times.
+    minutes until none of these holds and the load is clearly below its limit.
+    It looks again before each pair and after the last one, and stops when that
+    has changed. The scenario it was running then gives no result; scenarios it
+    had finished keep theirs. Every result records the kind of machine, the
+    operating system, the browser, the load before and after, the power source
+    and the raw times.
 42. The times of an action count only after a trial of its scenario: 20 pairs of
     the same build, and 10 pairs in which one side is slowed on purpose by 25%,
     or by 2.5 times the smallest difference that counts when that is more. No

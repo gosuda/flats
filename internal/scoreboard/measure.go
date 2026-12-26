@@ -307,7 +307,7 @@ func (c *comparer) compare(ctx context.Context, scenario string, names []string)
 			}
 		}
 	}
-	after, err := c.machine.load()
+	after, err := c.machine.calm() // or the last pair was disturbed
 	if err != nil {
 		return false, err
 	}
