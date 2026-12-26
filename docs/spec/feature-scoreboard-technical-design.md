@@ -434,7 +434,9 @@ the message, and:
 - `content` is the SHA-256 of the sorted list of path, old blob and new blob of
   every shipped file, every file under `scripts/scoreboard/` and `scripts/lib/`,
   and every file under a `data` directory that the pull request changes, without
-  the `records` of `generated.json`. `gate` recomputes it from Git.
+  the `records` of `generated.json`. `gate` recomputes it from Git. When nothing
+  of that changed, it is empty and no comparison is for it: times that somebody
+  takes on an unchanged `main` only serve as `reference`.
 - `source` is the SHA-256 of the sorted list of path and blob of the files the
   feature owns. It decides the mark "older source".
 - `built_on` is the commit of `main` that the measured source is based on. The
@@ -448,8 +450,8 @@ the message, and:
   showed and `pairs_ms` the work of the main thread.
 - `measure` appends pairs when `content` is unchanged (rule 38) and starts a
   new list when it changed. Pairs without an old time, of an action that the old
-  commit has, come from a call in which the old build failed. The next call in
-  which it runs replaces them.
+  commit has, come from a call in which the old build failed. They do not count as
+  a comparison, and the next call in which the old build runs replaces them.
 - `browser` and `display_hz` are there for scenarios that use a page. The rest
   of `environment` names a kind of machine: no host, person or path.
 - When the pull request is measured on the reference machine, the new side also
@@ -502,8 +504,7 @@ does not reach them, but its load can make them refuse.
 A scenario is a Node module that exports `prepare(host)` and `run(host)`; `run`
 returns the times of one run in milliseconds for each action that names this
 scenario, by the name `<feature id>/<action id>`. It gets the addresses of its
-host and the paths of the binary, the data directory and the temporary
-directory, and drives the host from outside: HTTP, WebSocket, the CLI or a page
+host and the paths of the binary and the data directory, and drives the host from outside: HTTP, WebSocket, the CLI or a page
 in Chrome. It uses the data directory for what an operator does there: read the
 credential of the CLI, and change `config.json` while the host is stopped. The same script therefore measures old
 and new code, and a change inside the code cannot change what is measured. A
@@ -593,8 +594,9 @@ Pages hold no generation date, so the same input always gives the same bytes.
 They use no page and no generated data. A scenario of the Shared platform first
 puts 100 small websites live (rule 20), so that a start has something to restore
 and a list has addresses to show. "Request" is one HTTP request on a connection
-that stays open, from sending it to the last byte of the answer. Each scenario
-raises the limit of requests per second and flat, which would otherwise end it.
+that stays open, from sending it to the last byte of the answer. A scenario
+that sends many requests to one flat raises the limit of requests per second
+and flat, which would otherwise end it.
 A run gives p95 or the maximum of its samples, or their median when it has fewer
 than 20 (rule 35).
 

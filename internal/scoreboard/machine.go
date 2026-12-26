@@ -142,7 +142,9 @@ func field(text, name string) string {
 }
 
 func output(name string, args ...string) (string, error) {
-	out, err := exec.Command(name, args...).Output()
+	cmd := exec.Command(name, args...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C") // some languages write 1,90
+	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", name, err)
 	}
@@ -177,18 +179,25 @@ func onBattery() (bool, error) {
 		out, err := output("pmset", "-g", "batt")
 		return strings.Contains(out, "'Battery Power'"), err
 	case "linux":
-		supplies, err := filepath.Glob("/sys/class/power_supply/*/online")
-		if err != nil {
-			return false, err
-		}
-		for _, s := range supplies {
-			if b, err := os.ReadFile(s); err == nil && strings.TrimSpace(string(b)) == "1" {
-				return false, nil
-			}
-		}
-		return len(supplies) > 0, nil // without an entry it has no battery
+		return discharging("/sys/class/power_supply")
 	}
 	return false, errNoMachine
+}
+
+// discharging reports whether a battery of the computer itself loses charge.
+// Linux lists those of a mouse or a headset in the same directory.
+func discharging(dir string) (bool, error) {
+	supplies, err := filepath.Glob(filepath.Join(dir, "*"))
+	for _, s := range supplies {
+		is := func(name, value string) bool {
+			b, err := os.ReadFile(filepath.Join(s, name))
+			return err == nil && strings.TrimSpace(string(b)) == value
+		}
+		if is("type", "Battery") && is("status", "Discharging") && !is("scope", "Device") {
+			return true, nil
+		}
+	}
+	return false, err
 }
 
 // isReference reports whether the environment is that of the reference

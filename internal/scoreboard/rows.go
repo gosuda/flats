@@ -204,8 +204,11 @@ func (s *Scoreboard) action(name string) (*Feature, *Action) {
 	return f, &f.Speed[i]
 }
 
-// has reports whether the rows name the action.
+// has reports whether the rows, if there are any, name the action.
 func (s *Scoreboard) has(feature, action string) bool {
+	if s == nil {
+		return false
+	}
 	f := s.feature(feature)
 	return f != nil && slices.ContainsFunc(f.Speed, func(a Action) bool { return a.ID == action })
 }

@@ -26,7 +26,7 @@ type side struct {
 
 	node  *exec.Cmd
 	in    io.WriteCloser
-	lines chan answer
+	lines chan answer // closed when the process ended
 	errs  *tail
 }
 
@@ -47,7 +47,6 @@ type addresses struct {
 	Public string `json:"public"` // for a provider that the scenario sets up
 	Flats  string `json:"flats"`  // the binary
 	Data   string `json:"data"`   // the data directory
-	Temp   string `json:"temp"`
 }
 
 // openSide starts a host and the scenario for it. driver is the directory with
@@ -69,7 +68,7 @@ func openSide(ctx context.Context, h *host, driver, scenario string, proxied boo
 		return s, err
 	}
 	at := func(port string) string { return "http://" + net.JoinHostPort(ip, port) }
-	a := addresses{API: at(h.ports.api), Sites: at(h.ports.sites), Public: at(h.ports.public), Flats: h.flats, Data: h.data(), Temp: h.temp()}
+	a := addresses{API: at(h.ports.api), Sites: at(h.ports.sites), Public: at(h.ports.public), Flats: h.flats, Data: h.data()}
 	if err := s.startNode(filepath.Join(driver, filepath.FromSlash(driverFile)), scenario, a); err != nil {
 		return s, err
 	}
@@ -96,15 +95,13 @@ func (s *side) startNode(driver, scenario string, a addresses) error {
 	s.node, s.in = cmd, in
 	go func() {
 		defer close(s.lines)
-		for r := bufio.NewReader(out); ; {
-			line, err := r.ReadBytes('\n')
-			if err != nil {
-				return // the process ended
-			}
+		r := bufio.NewReader(out)
+		for line, err := r.ReadBytes('\n'); err == nil; line, err = r.ReadBytes('\n') {
 			var a answer
 			a.err = json.Unmarshal(line, &a)
 			s.lines <- a
 		}
+		_ = cmd.Wait() // errs is complete now, and says why it ended
 	}()
 	return nil
 }
@@ -178,9 +175,8 @@ func (s *side) close() error {
 	if s.node != nil {
 		s.in.Close()
 		s.node.Process.Kill()
-		for range s.lines { // until the reader is done
+		for range s.lines { // until the process ended
 		}
-		_ = s.node.Wait() // it was killed
 	}
 	err = s.host.stop()
 	for _, p := range s.proxies {

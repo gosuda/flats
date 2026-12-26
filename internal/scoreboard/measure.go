@@ -155,7 +155,7 @@ func (b *branch) choose(s Selection) ([]string, error) {
 		want = slices.Concat(slices.Collect(maps.Values(scenarios(board)))...)
 		want = slices.DeleteFunc(want, func(name string) bool {
 			f, a := board.action(name)
-			return board.Results[f.ID].comparedFor(a.ID, b.impact.Content)
+			return board.Results[f.ID].comparedFor(a.ID, b.impact.Content, b.main.has(f.ID, a.ID))
 		})
 	}
 	if len(s.Features) > 0 {
@@ -256,7 +256,7 @@ func (c *comparer) compare(ctx context.Context, scenario string, names []string)
 	if err != nil {
 		return false, err
 	}
-	now, err := c.warm(ctx, c.now, scenario, false)
+	now, _, err := c.warm(ctx, c.now, scenario, false)
 	if err != nil {
 		return false, err
 	}
@@ -272,7 +272,7 @@ func (c *comparer) compare(ctx context.Context, scenario string, names []string)
 	pairs, samples := map[string][]Pair{}, map[string][][]float64{}
 	for _, name := range names {
 		f, a := c.board.action(name)
-		if earlier := c.board.Results[f.ID].comparison(a.ID); earlier != nil && earlier.Content == c.content {
+		if earlier := c.board.Results[f.ID].comparison(a.ID); earlier.isFor(c.content) {
 			pairs[name] = slices.Clone(earlier.Pairs) // rule 38
 			if old != nil && c.existed(name) {
 				// They come from a call in which the old build failed.
@@ -327,7 +327,7 @@ func (c *comparer) compare(ctx context.Context, scenario string, names []string)
 func describe(v verdict, pairs []Pair, existed bool) string {
 	switch {
 	case v.pairs == 0 && existed:
-		return "the old build gave no times, although it has this action. The gate asks a maintainer to accept that"
+		return "the old build gave no times, although it has this action. Run this again; the gate does not pass without them unless a maintainer accepts it"
 	case v.pairs == 0:
 		var now []float64
 		for _, p := range pairs {
@@ -340,22 +340,24 @@ func describe(v verdict, pairs []Pair, existed bool) string {
 	return "not slower: " + v.String()
 }
 
-// warm opens a side and runs the scenario once without counting it.
-func (r *runner) warm(ctx context.Context, b built, scenario string, proxied bool) (player, error) {
+// warm opens a side and runs the scenario once. The times of that run do not
+// count.
+func (r *runner) warm(ctx context.Context, b built, scenario string, proxied bool) (player, map[string][]float64, error) {
 	p, err := r.open(ctx, b, scenario, proxied)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if _, err := p.run(ctx); err != nil {
-		return nil, errors.Join(err, p.close())
+	times, err := p.run(ctx)
+	if err != nil {
+		return nil, nil, errors.Join(err, p.close())
 	}
-	return p, nil
+	return p, times, nil
 }
 
 // openOld opens the old build with the new scenario or, when it cannot run
 // that, with its own (rule 39). It returns nil when neither works.
 func (c *comparer) openOld(ctx context.Context, scenario string, names []string) (p player, oldScenario bool, err error) {
-	p, err = c.warm(ctx, built{flats: c.old.flats, tree: c.now.tree}, scenario, false)
+	p, _, err = c.warm(ctx, built{flats: c.old.flats, tree: c.now.tree}, scenario, false)
 	if err == nil || ctx.Err() != nil {
 		return p, false, err
 	}
@@ -364,7 +366,7 @@ func (c *comparer) openOld(ctx context.Context, scenario string, names []string)
 	if own == "" {
 		return nil, false, nil
 	}
-	p, err = c.warm(ctx, c.old, own, false)
+	p, _, err = c.warm(ctx, c.old, own, false)
 	if err == nil || ctx.Err() != nil {
 		return p, true, err
 	}
@@ -375,7 +377,7 @@ func (c *comparer) openOld(ctx context.Context, scenario string, names []string)
 // existed reports whether the old rows have the action.
 func (c *comparer) existed(name string) bool {
 	feature, action, _ := strings.Cut(name, "/")
-	return c.main != nil && c.main.has(feature, action)
+	return c.main.has(feature, action)
 }
 
 // ownScenario is the scenario that the old rows name for the first of the

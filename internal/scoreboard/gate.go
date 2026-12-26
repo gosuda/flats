@@ -134,6 +134,7 @@ type comparedAction struct {
 	action     *Action
 	comparison *Comparison
 	verdict    verdict
+	existed    bool // on main
 }
 
 func (g *gate) find(rule string, f *Feature, item, message string, values ...string) {
@@ -438,9 +439,13 @@ func (g *gate) speeds() {
 		f, a := g.now.board.action(name)
 		have := "it has none"
 		if c := g.now.board.Results[f.ID].comparison(a.ID); c != nil {
-			have = fmt.Sprintf("it has %d of %d pairs", len(c.Pairs), pairsPerRound)
-			if c.Content != g.impact.Content {
+			switch {
+			case !c.isFor(g.impact.Content):
 				have = "the one it has belongs to other content"
+			case len(c.Pairs) < pairsPerRound:
+				have = fmt.Sprintf("it has %d of %d pairs", len(c.Pairs), pairsPerRound)
+			default:
+				have = "the one it has lacks times of the old build, which has this action too"
 			}
 		}
 		g.find(ruleCompare, f, a.ID, fmt.Sprintf("needs a speed comparison for what this pull request changes now, and %s. Run `%s measure` on a calm machine and commit %s%s.json", have, tool, resultsDir, f.ID), g.impact.Content)
@@ -456,19 +461,16 @@ func (g *gate) speeds() {
 func (g *gate) slower(f *Feature, a *Action) {
 	r := g.now.board.Results[f.ID]
 	c := r.comparison(a.ID)
-	if c == nil || c.Content != g.impact.Content || r.problem(f) != "" { // 25.1 names the problem
+	if !c.isFor(g.impact.Content) || r.problem(f) != "" { // 25.1 names the problem
 		return
 	}
 	v := judge(a.TargetMS, c.Pairs)
-	g.compared = append(g.compared, comparedAction{f, a, c, v})
-	pairs, err := json.Marshal(c.Pairs)
-	if err != nil {
-		panic(err) // pairs were read from JSON
-	}
-	switch {
-	case v.pairs < len(c.Pairs) && g.main != nil && g.main.has(f.ID, a.ID):
-		g.find(ruleCompare, f, a.ID, "existed on main, so its comparison needs times of the old build too, also when that build has to run the old scenario", g.impact.Content)
-	case v.slower:
+	g.compared = append(g.compared, comparedAction{f, a, c, v, g.main.has(f.ID, a.ID)})
+	if v.slower {
+		pairs, err := json.Marshal(c.Pairs)
+		if err != nil {
+			panic(err) // pairs were read from JSON
+		}
 		g.find(ruleWorse, f, a.ID, fmt.Sprintf("became slower: %s", v), g.impact.Content, string(pairs))
 	}
 }
@@ -647,7 +649,11 @@ func (c comparedAction) cells() []string {
 		for _, p := range c.comparison.Pairs {
 			now = append(now, *p[1])
 		}
-		return []string{name, "", precise(statistic("median", now)), "", "", "", "", "new action"}
+		verdict := "new action"
+		if c.existed {
+			verdict = "no times of the old build"
+		}
+		return []string{name, "", precise(statistic("median", now)), "", "", "", "", verdict}
 	}
 	verdict := "not slower"
 	if v.slower {

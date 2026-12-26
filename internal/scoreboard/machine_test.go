@@ -3,6 +3,9 @@ package scoreboard
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -90,6 +93,7 @@ func TestThisMachine(t *testing.T) {
 		}
 		return
 	}
+	t.Setenv("LC_ALL", "de_DE.UTF-8") // writes 1,90
 	m := thisMachine()
 	if load, err := m.load(); err != nil || load < 0 {
 		t.Errorf("load %v, %v", load, err)
@@ -103,6 +107,39 @@ func TestThisMachine(t *testing.T) {
 	}
 	if e.Chip == "" || e.Cores < 1 || e.MemoryGB < 1 || !strings.Contains(e.OS, " ") || e.Power != "ac" {
 		t.Errorf("environment %+v", e)
+	}
+}
+
+func TestDischarging(t *testing.T) {
+	mains := map[string]string{"type": "Mains", "online": "1"}
+	port := map[string]string{"type": "USB", "online": "0"}
+	mouse := map[string]string{"type": "Battery", "scope": "Device", "status": "Discharging", "online": "1"}
+	battery := func(status string) map[string]string { return map[string]string{"type": "Battery", "status": status} }
+	for name, c := range map[string]struct {
+		supplies []map[string]string
+		want     bool
+	}{
+		"a server":                        {nil, false},
+		"a desktop with a port and mouse": {[]map[string]string{port, mouse}, false},
+		"a laptop with its cable":         {[]map[string]string{mains, battery("Charging")}, false},
+		"a full battery":                  {[]map[string]string{mains, battery("Full")}, false},
+		"a laptop on battery":             {[]map[string]string{port, mouse, battery("Discharging")}, true},
+	} {
+		dir := t.TempDir()
+		for i, files := range c.supplies {
+			supply := filepath.Join(dir, fmt.Sprint(i))
+			if err := os.Mkdir(supply, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for file, text := range files {
+				if err := os.WriteFile(filepath.Join(supply, file), []byte(text+"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if got, err := discharging(dir); err != nil || got != c.want {
+			t.Errorf("%s: %v, %v", name, got, err)
+		}
 	}
 }
 

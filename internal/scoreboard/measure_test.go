@@ -335,7 +335,7 @@ func TestOldBuildWithTheOldScenario(t *testing.T) {
 				return steady(0, 50)(side), nil
 			},
 			open: "-/50 -/50 -/50 -/50 -/50", find: "-/50 -/50 -/50 -/50 -/50",
-			says: "notebook.notes/open: the old build gave no times, although it has this action. The gate asks a maintainer to accept that",
+			says: "notebook.notes/open: the old build gave no times, although it has this action. Run this again; the gate does not pass without them unless a maintainer accepts it",
 		},
 		"no rows on main": {
 			times: func(side, _ string, _ int) (map[string][]float64, error) {
@@ -468,6 +468,20 @@ func TestChooseScenarios(t *testing.T) {
 			t.Errorf("%s: %s, want %s", name, text, c.want)
 		}
 	}
+
+	// A call in which the old build failed has to be repeated.
+	for want, pairs := range map[string][]Pair{
+		"":      pairsOf(1, 1, 1, 1, 1, 1, 1, 1, 1, 1),
+		notesJS: {newPair(nil, 1), newPair(nil, 1), newPair(nil, 1), newPair(nil, 1), newPair(nil, 1)},
+	} {
+		b.merged.board.Results["notebook.notes"] = &Result{Feature: "notebook.notes", Actions: map[string]*ActionResult{
+			"open-note": {Comparison: &Comparison{Content: b.impact.Content, Pairs: pairs}},
+		}}
+		if got, err := b.choose(Selection{All: true}); err != nil || strings.Join(got, " ") != want {
+			t.Errorf("with %d pairs: %q, %v, want %q", len(pairs), got, err, want)
+		}
+	}
+	delete(b.merged.board.Results, "notebook.notes")
 
 	_, notes := b.merged.board.action("notebook.notes/open-note")
 	notes.Data = "internal/notes/benchdata"

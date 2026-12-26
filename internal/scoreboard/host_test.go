@@ -112,7 +112,7 @@ await next();
 const names = Object.keys(prepare).join();
 const own = [prepare.api, prepare.sites, prepare.public].every((a) => /^http:\/\/127\.0\.0\.1:\d+$/.test(a));
 say({ times: { [names + own + (process.env.FLATS_URL === prepare.api) + (process.env.HOME !== '` + os.Getenv("HOME") + `') + Object.keys(process.env).filter((n) => n.startsWith('FLATS'))]: [1] } });`,
-			"map[api,sites,public,flats,data,temptruetruetrueFLATS_URL:[1]]"},
+			"map[api,sites,public,flats,datatruetruetrueFLATS_URL:[1]]"},
 		"an error":              {waits, answers + `say({ error: 'no page' });`, "no page"},
 		"another request":       {waits, answers + `say({ host: 'reboot' });`, `the scenario asked for "reboot"`},
 		"no JSON":               {waits, answers + `process.stdout.write('hello\n'); await next();`, "the scenario sent no valid answer: invalid character 'h' looking for beginning of value"},

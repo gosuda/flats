@@ -35,6 +35,7 @@ func TestGateSpeeds(t *testing.T) {
 	const open = "docs/scoreboard/features/notebook.json: notebook.notes/open-note"
 	const same = `[100, 101], [100, 99], [100, 101], [100, 99], [100, 100]`
 	const slow = `[100, 120], [100, 121], [100, 119], [100, 120], [100, 120]`
+	const lacksOld = "25.5 " + open + ": needs a speed comparison for what this pull request changes now, and the one it has lacks times of the old build, which has this action too" + again
 	newAction := func(files map[string]string) {
 		files["internal/notes/web/app.js"] = "2"
 		edit(t, files, notesRow, `"speed": [`, `"speed": [{"id": "find", "action": "Find", "statistic": "p95", "target_ms": 200, "source": "docs/spec/notes.md", "scenario": "`+notesJS+`"},`)
@@ -76,7 +77,12 @@ func TestGateSpeeds(t *testing.T) {
 		},
 		"no old times of an action on main": {
 			comparison: `"open-note": {"comparison": {"content": "CONTENT", "pairs_ms": [[null, 100], [100, 100], [100, 100], [100, 100], [100, 100]]}}`,
-			want:       "25.5 " + open + ": existed on main, so its comparison needs times of the old build too, also when that build has to run the old scenario",
+			want:       lacksOld,
+		},
+		"no old times at all of an action on main": {
+			comparison: `"open-note": {"comparison": {"content": "CONTENT", "pairs_ms": [[null, 100], [null, 100], [null, 100], [null, 100], [null, 100]]}}`,
+			want:       lacksOld,
+			row:        "| Open a note (`notebook.notes/open-note`) | | 100.00 ms | | | | | no times of the old build |",
 		},
 		"a new action has no old times": {
 			comparison: `"open-note": {"comparison": {"content": "CONTENT", "pairs_ms": [` + same + `]}}, "find": {"comparison": {"content": "CONTENT", "pairs_ms": [[null, 70], [null, 71], [null, 70], [null, 70], [null, 90]]}}`,
@@ -112,6 +118,18 @@ func TestGateSpeeds(t *testing.T) {
 				t.Errorf("report:\n%s\nwithout: %s", g.Text, c.row)
 			}
 		})
+	}
+}
+
+// Times that somebody took on an unchanged main say nothing about a pull
+// request that changes no code either.
+func TestGateWithoutAChangeOfCode(t *testing.T) {
+	t.Parallel()
+	g := compared(t, `"open-note": {"comparison": {"content": "CONTENT", "pairs_ms": [[100, 120], [100, 120], [100, 120], [100, 120], [100, 120]]}}`, func(files map[string]string) {
+		files["docs/other.md"] = "# Other\n"
+	}).gate("")
+	if !g.Passes() || strings.Contains(g.Text, "Speed comparisons") {
+		t.Errorf("report:\n%s", g.Text)
 	}
 }
 

@@ -30,7 +30,7 @@ func proxied(t *testing.T, serve func(net.Listener)) (*proxy, string) {
 }
 
 func TestProxyHoldsEachAnswerOnce(t *testing.T) {
-	const parts, hold = 5, 60 * time.Millisecond
+	const parts, hold = 5, 300 * time.Millisecond
 	part := bytes.Repeat([]byte("x"), 100<<10)
 	p, address := proxied(t, func(l net.Listener) {
 		http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

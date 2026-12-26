@@ -122,12 +122,12 @@ func Trial(ctx context.Context, root, scenario string, out, raw io.Writer) (pass
 // proxy, and the proxy of the second one holds the answers.
 func (r *runner) trial(ctx context.Context, b built, scenario string, targets map[string]*Action) (_ *trialRecord, err error) {
 	start := time.Now()
-	first, err := r.warm(ctx, b, scenario, true)
+	first, returned, err := r.warm(ctx, b, scenario, true)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, first.close()) }()
-	second, err := r.warm(ctx, b, scenario, true)
+	second, _, err := r.warm(ctx, b, scenario, true)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +163,9 @@ func (r *runner) trial(ctx context.Context, b built, scenario string, targets ma
 	}
 
 	record := &trialRecord{Scenario: scenario, Actions: map[string]*trialTimes{}}
-	names := slices.Sorted(maps.Keys(targets))
+	names := slices.DeleteFunc(slices.Sorted(maps.Keys(targets)), func(name string) bool {
+		return targets[name].NotMeasured != "" && len(returned[name]) == 0 // the scenario left it out
+	})
 	for _, name := range names {
 		record.Actions[name] = &trialTimes{}
 	}

@@ -74,9 +74,21 @@ func (r *Result) comparison(action string) *Comparison {
 	return c
 }
 
-func (r *Result) comparedFor(action, content string) bool {
+// comparedFor reports whether the action has the comparison that a branch with
+// this content needs. An action that existed before needs old times in it.
+func (r *Result) comparedFor(action, content string, existed bool) bool {
 	c := r.comparison(action)
-	return c != nil && c.Content == content && len(c.Pairs) >= pairsPerRound
+	return c.isFor(content) && len(c.Pairs) >= pairsPerRound && !(existed && c.lacksOldTimes())
+}
+
+// isFor reports whether the comparison is for this content. None is for a
+// branch that changes nothing a comparison depends on.
+func (c *Comparison) isFor(content string) bool {
+	return c != nil && content != "" && c.Content == content
+}
+
+func (c *Comparison) lacksOldTimes() bool {
+	return slices.ContainsFunc(c.Pairs, func(p Pair) bool { return p[0] == nil })
 }
 
 // hasTimes reports whether the action was measured at all.

@@ -36,7 +36,8 @@ func TestTrialJudgesEachActionByItself(t *testing.T) {
 	targets := map[string]*Action{
 		"notebook.notes/open": {ID: "open", Statistic: "median", TargetMS: 100},
 		"notebook.notes/find": {ID: "find", Statistic: "median", TargetMS: 100},
-		"notebook.notes/save": {ID: "save", Statistic: "median", TargetMS: 100},
+		"notebook.notes/save": {ID: "save", Statistic: "median", TargetMS: 100, NotMeasured: "Its trial failed."},
+		"notebook.notes/left": {ID: "left", Statistic: "median", TargetMS: 100, NotMeasured: "The scenario leaves it out."},
 	}
 	var sides []*waiting
 	r := &runner{out: io.Discard, machine: calmMachine(), open: func(_ context.Context, _ built, _ string, proxied bool) (player, error) {
@@ -69,6 +70,9 @@ func TestTrialJudgesEachActionByItself(t *testing.T) {
 		if len(got.Same) != samePairs || len(got.Slowed) != slowedPairs && want.Delay > 0 {
 			t.Errorf("%s: %d and %d pairs", name, len(got.Same), len(got.Slowed))
 		}
+	}
+	if len(record.Actions) != 3 {
+		t.Errorf("%d actions, want the three that the scenario times", len(record.Actions))
 	}
 	if len(sides) != 2 || !sides[0].closed || !sides[1].closed || sides[0].hold != 0 || sides[1].hold != 0 {
 		t.Errorf("the sides at the end: %+v", sides)
