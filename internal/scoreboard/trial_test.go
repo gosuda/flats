@@ -11,12 +11,12 @@ import (
 )
 
 // waiting is a side whose actions take some milliseconds by themselves and
-// wait for the host some times. A delayed answer comes late by more than asked.
+// wait for the host some times. Each wait hides some milliseconds of a delay.
 type waiting struct {
 	own    map[string]float64
 	waits  map[string]float64
+	hides  float64
 	hold   float64
-	late   float64
 	runs   int
 	closed bool
 }
@@ -24,12 +24,8 @@ type waiting struct {
 func (w *waiting) run(context.Context) (map[string][]float64, error) {
 	w.runs++
 	out := map[string][]float64{}
-	hold := w.hold
-	if hold > 0 {
-		hold += w.late
-	}
 	for name, own := range w.own {
-		out[name] = []float64{own + w.waits[name]*hold}
+		out[name] = []float64{own + w.waits[name]*max(0, w.hold-w.hides)}
 	}
 	return out, nil
 }
@@ -97,9 +93,9 @@ func TestTrialJudgesEachActionByItself(t *testing.T) {
 	}
 }
 
-func TestTrialWithLateAnswers(t *testing.T) {
+func TestTrialCorrectsItsDelay(t *testing.T) {
 	side := func() *waiting {
-		return &waiting{own: map[string]float64{"site.static/upload": 36}, waits: map[string]float64{"site.static/upload": 6}, late: 0.4}
+		return &waiting{own: map[string]float64{"site.static/upload": 36}, waits: map[string]float64{"site.static/upload": 2}, hides: 1}
 	}
 	r := &runner{out: io.Discard, machine: calmMachine(), open: inTurn(side(), side())}
 	record, err := r.trial(t.Context(), built{}, openScenario, map[string]*Action{"site.static/upload": {Statistic: "median", TargetMS: 200}})

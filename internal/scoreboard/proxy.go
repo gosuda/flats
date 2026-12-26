@@ -94,6 +94,18 @@ func closeWrite(c net.Conn) {
 	}
 }
 
+// oversleep is how much later than asked a short sleep can end. On a Mac one of
+// 3 ms can take 5 ms.
+const oversleep = 5 * time.Millisecond
+
+// waitUntil returns at due. A sleep alone would end too late to slow an action
+// by a millisecond or two, so the last part of the wait keeps a core busy.
+func waitUntil(due time.Time) {
+	time.Sleep(time.Until(due) - oversleep)
+	for time.Now().Before(due) {
+	}
+}
+
 // held is a part of an answer and when it may go on.
 type held struct {
 	bytes []byte
@@ -121,7 +133,7 @@ func (p *proxy) answer(client, host net.Conn) {
 	})
 	defer read.Wait()
 	for part := range parts {
-		time.Sleep(time.Until(part.due))
+		waitUntil(part.due)
 		if _, err := client.Write(part.bytes); err != nil {
 			p.drop(host) // ends the reader
 			for range parts {

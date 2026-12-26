@@ -206,8 +206,8 @@ func (r *runner) trial(ctx context.Context, b built, scenario string, targets ma
 			second.slow(0)
 			continue
 		}
-		// The proxy holds an answer a little longer than asked. That weighs
-		// more in the short delay, so its effect is measured once as well.
+		// An action can go on with other work while its answer is held. That
+		// hides more of a short delay, so its effect is measured once as well.
 		answers := reached / probe
 		times.Delay = times.Intended / answers
 		second.slow(duration(times.Delay))
