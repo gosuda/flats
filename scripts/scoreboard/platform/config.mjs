@@ -12,7 +12,7 @@ export async function prepare(host) {
 
 export async function run() {
   return {
-    'platform.config/apply-setting': await repeat(40, async () => {
+    'platform.config/apply-setting': await repeat(100, async () => {
       limit++;
       await flats.set({ upload_max_bytes: String(limit) });
       await until('the limit is in force', async () => (await flats.api.json('GET', '/api/status')).upload_max_bytes === limit);
