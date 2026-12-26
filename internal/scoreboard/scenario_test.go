@@ -31,7 +31,8 @@ func binary(t *testing.T, root string) string {
 }
 
 // A change of the API that breaks a scenario fails here, not in the next
-// measurement. Nothing judges the times. The hosts run one after the other, so
+// measurement. The second run finds what the first one left behind, such as an
+// open preview. Nothing judges the times. The hosts run one after the other, so
 // that they do not slow the tests of other packages.
 func TestScenariosRun(t *testing.T) {
 	unix(t)
@@ -65,9 +66,11 @@ func TestScenariosRun(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			times, err := s.run(t.Context())
-			if err != nil {
-				t.Fatal(err)
+			var times map[string][]float64
+			for range 2 {
+				if times, err = s.run(t.Context()); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if got := slices.Sorted(maps.Keys(times)); !slices.Equal(got, actions) {
 				t.Errorf("times of %q, want those of %q", got, actions)

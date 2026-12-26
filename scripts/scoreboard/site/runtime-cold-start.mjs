@@ -28,7 +28,7 @@ async function start() {
     if (text !== 'draft') throw new Error(`the preview says ${text}`);
   });
   used = performance.now();
-  await flats.api.send('DELETE', `/api/previews/${preview.host}`);
+  await flats.api.json('DELETE', `/api/previews/${preview.host}`);
   return time;
 }
 
