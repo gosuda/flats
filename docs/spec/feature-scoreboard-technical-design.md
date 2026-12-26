@@ -491,9 +491,10 @@ Google Chrome.
 4. The scenario prepares its reference data once for each side through the
    public API and warms up with one run that does not count. The runner then
    alternates the sides, and the side that goes first alternates too. Before
-   each pair it repeats the checks of step 1 on load and power. When one fails,
-   the call stops. The pairs of this scenario are dropped, and the results
-   already written for others stay.
+   each pair and after the last one it repeats the checks of step 1 on load,
+   power and priority. When one fails, the call stops. The pairs of this
+   scenario are dropped, and the results already written for others stay. A
+   disturbance that comes and goes within one pair stays unseen.
 5. It computes the number of each run, applies rule 35, measures the five
    further pairs when needed, writes the results of the scenario's actions and
    stops both hosts. After the last scenario it removes the directories.
@@ -549,12 +550,11 @@ taken from the median of the undisturbed runs of the same trial. An action of
 several requests would be delayed several times, so the runner first measures
 the slowdown it reaches and scales the delay. It does that with three pairs and
 a delay as long as an undisturbed run, or as long as the intended slowdown when
-that is more, because the noise of a run would hide a small one. An action can
-go on with other work while an answer is held, which hides more of a short
-delay. When the ten slowed pairs miss the intended slowdown by more than a
-fifth, the runner therefore corrects the delay from them and runs ten new ones,
-once. The proxy keeps a core busy for the last 5 ms of a delay, because a sleep
-of 1 ms can take 2 ms on a Mac.
+that is more, because the noise of a run would hide a small one. The proxy waits
+with a busy core. On a Mac a sleep of 1 ms can take 2 ms, and an idle core slows
+the next request as well. The slowdown then grew by leaps with the delay, and
+scaling could not reach the intended size. Of a delay above 100 ms it sleeps
+through the first part.
 
 Both sides of a trial go through a proxy, so that the proxy itself is in both.
 It listens on `[::1]`, on the port on which the host listens on `127.0.0.1`. The
@@ -629,7 +629,7 @@ than 20 (rule 35).
 | `platform/sign-in.mjs` | `platform.sign-in/request-with-token` | Request for the status of the host with a client token | 200 |
 | `platform/cli.mjs` | `platform.cli/list-100-flats` | `flats list`, from its start to its end | 40 |
 | `platform/mcp.mjs` | `platform.mcp/get-flat` | Request with one `get_flat` call | 200 |
-| `platform/config.mjs` | `platform.config/apply-setting` | Save another upload limit in the console, until the status of the host names it | 40 |
+| `platform/config.mjs` | `platform.config/apply-setting` | Save another upload limit in the console, until the status of the host names it | 100 |
 | `platform/store.mjs` | `platform.store/start-host` | Start the host with 100 websites, until its status and the last website answer | 5 |
 
 - A preview starts a worker of its own and needs no approval, so it shows a cold
@@ -657,7 +657,7 @@ than 20 (rule 35).
   `approve-until-shown` of `platform.approvals` need a page and come with
   delivery 6.
 
-A Go test runs every scenario once on its own host, without judging the times,
+A Go test runs every scenario twice on its own host, without judging the times,
 so that a change of the API that breaks a scenario fails in the pull request
 that makes it. It skips when Node is missing, like the tests of the web clients.
 
@@ -712,13 +712,13 @@ index of the specs asks.
 | Windows smoke output | The recorded file of the draft pull request holds the `==` lines and the final `PASS` line |
 | Older branches | `gate` on a merge whose second parent predates `docs/scoreboard/` |
 | Old build with the old scenario (rule 39) | A new scenario that the old build cannot run: the old side is measured with the old scenario, the result says so, and an action that existed before still fails without times for the old side |
-| Refusal (rule 41) | The runner with recorded load and power readings: busy at the start, on battery at the start, run as background work at the start, still busy five minutes after the builds, and busy before the third pair of the second of two scenarios. Only the first scenario of the last case writes a result |
+| Refusal (rule 41) | The runner with recorded load and power readings: busy, on battery and run as background work, each at the start, before the third pair of the second of two scenarios and after the last pair of one; still busy five minutes after the builds. Only a scenario that ended before writes a result |
 | What the host and the scenario inherit | With `FLATS_CONFIG`, `FLATS_DATA` and `FLATS_TOKEN` set for the caller, the host gets exactly the variables named above, and the Node process only `FLATS_URL` besides |
 | An early end | A call that is cancelled during a command leaves no host and no Node process. `trial` on the reference machine, ended with each of the three signals in the middle of a pair: no process of the call runs and its directory is gone |
 | The tool's own load | On the reference machine, a comparison of two scenarios that starts with an empty Go build cache ends with results, in the task report |
 | Private data | A run whose user name, host name, home directory and temporary path are planted as marker words. The result files hold no marker, and no field outside the fixed list of the section "Results" |
 | Slowing | The proxy with a host that answers in one part and in several: every answer is late once by the delay, a connection that the host closes is closed for the client, and nothing is left running |
-| Scenarios keep working | The Go test that runs each scenario once |
+| Scenarios keep working | The Go test that runs each scenario twice |
 | Rule 35 | Table tests with recorded pairs at 1%, 8% and 50% of the target, ties, one slow outlier, a missing side, and five pairs added to five |
 | From measuring to the gate | In a temporary clone that is never pushed: one commit that changes the code of a request without slowing it, and a second one that adds a wait of the size of rule 42 to it. `measure` and `gate` run on each. The first passes. The second fails with 25.6 for that action |
 | Scenarios | The trial of rule 42, with its raw times in the task report. Table tests with recorded pairs of a scenario of two actions, of which one passes |

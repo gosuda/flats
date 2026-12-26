@@ -87,7 +87,7 @@ func Trial(ctx context.Context, root, scenario string, out, raw io.Writer) (pass
 	if err != nil {
 		return false, fmt.Errorf("%s gives no result: %w", scenario, err)
 	}
-	after, err := m.load()
+	after, err := m.calm() // or the last pair was disturbed
 	if err != nil {
 		return false, err
 	}
@@ -206,22 +206,10 @@ func (r *runner) trial(ctx context.Context, b built, scenario string, targets ma
 			second.slow(0)
 			continue
 		}
-		answers := reached / probe
-		slowed := func(delay float64) (err error) {
-			times.Delay = max(0, delay)
-			second.slow(duration(times.Delay))
-			times.Slowed, err = pairs(slowedPairs, name)
-			return err
-		}
-		if err := slowed(times.Intended / answers); err != nil {
+		times.Delay = times.Intended * probe / reached
+		second.slow(duration(times.Delay))
+		if times.Slowed, err = pairs(slowedPairs, name); err != nil {
 			return nil, err
-		}
-		// An action can go on with other work while its answer is held, which
-		// hides more of a short delay than of the one of the probe.
-		if reached, right := reaches(target, times.Intended, times.Slowed); !right {
-			if err := slowed(times.Delay + (times.Intended-reached)/answers); err != nil {
-				return nil, err
-			}
 		}
 		second.slow(0)
 		times.Problems = trialProblems(target, times.Intended, times.Same, times.Slowed)

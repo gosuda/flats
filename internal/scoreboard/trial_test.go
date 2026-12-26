@@ -4,18 +4,16 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"math"
 	"strings"
 	"testing"
 	"time"
 )
 
 // waiting is a side whose actions take some milliseconds by themselves and
-// wait for the host some times. Each wait hides some milliseconds of a delay.
+// wait for the host some times.
 type waiting struct {
 	own    map[string]float64
 	waits  map[string]float64
-	hides  float64
 	hold   float64
 	runs   int
 	closed bool
@@ -25,7 +23,7 @@ func (w *waiting) run(context.Context) (map[string][]float64, error) {
 	w.runs++
 	out := map[string][]float64{}
 	for name, own := range w.own {
-		out[name] = []float64{own + w.waits[name]*max(0, w.hold-w.hides)}
+		out[name] = []float64{own + w.waits[name]*w.hold}
 	}
 	return out, nil
 }
@@ -90,26 +88,6 @@ func TestTrialJudgesEachActionByItself(t *testing.T) {
 	}
 	if want := 1 + samePairs + 3*probePairs + 2*slowedPairs; sides[0].runs != want || sides[1].runs != want {
 		t.Errorf("%d and %d runs, want %d", sides[0].runs, sides[1].runs, want)
-	}
-}
-
-func TestTrialCorrectsItsDelay(t *testing.T) {
-	side := func() *waiting {
-		return &waiting{own: map[string]float64{"site.static/upload": 36}, waits: map[string]float64{"site.static/upload": 2}, hides: 2}
-	}
-	first, second := side(), side()
-	r := &runner{out: io.Discard, machine: calmMachine(), open: inTurn(first, second)}
-	record, err := r.trial(t.Context(), built{}, openScenario, map[string]*Action{"site.static/upload": {Statistic: "median", TargetMS: 200}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	times := record.Actions["site.static/upload"]
-	reached := *times.Slowed[0][1] - *times.Slowed[0][0]
-	if len(times.Problems) > 0 || math.Abs(reached-times.Intended) > 0.05*times.Intended {
-		t.Errorf("became %.2f ms slower with a delay of %.2f ms, want %.2f ms: %q", reached, times.Delay, times.Intended, times.Problems)
-	}
-	if want := 1 + samePairs + probePairs + 2*slowedPairs; len(times.Slowed) != slowedPairs || second.runs != want {
-		t.Errorf("%d slowed pairs and %d runs, want %d and %d", len(times.Slowed), second.runs, slowedPairs, want)
 	}
 }
 

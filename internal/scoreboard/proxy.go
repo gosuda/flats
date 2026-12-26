@@ -94,14 +94,13 @@ func closeWrite(c net.Conn) {
 	}
 }
 
-// oversleep is how much later than asked a short sleep can end. On a Mac one of
-// 3 ms can take 5 ms.
-const oversleep = 5 * time.Millisecond
+// busyWait is how long before the end of a delay the proxy stops to sleep.
+const busyWait = 100 * time.Millisecond
 
-// waitUntil returns at due. A sleep alone would end too late to slow an action
-// by a millisecond or two, so the last part of the wait keeps a core busy.
+// waitUntil returns at due. It keeps a core busy instead of sleeping. On a Mac a
+// sleep of 1 ms can take 2 ms, and an idle core slows the next request as well.
 func waitUntil(due time.Time) {
-	time.Sleep(time.Until(due) - oversleep)
+	time.Sleep(time.Until(due) - busyWait)
 	for time.Now().Before(due) {
 	}
 }
