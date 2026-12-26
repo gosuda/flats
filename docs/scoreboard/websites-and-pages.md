@@ -37,8 +37,8 @@ not replace the criterion of a spec that names other conditions.
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| rollback plus explicit approval | max of 10000 ms | not measured: The scenarios of this area are not written yet. | |
-| 10 MB static upload plus explicit approvals until live | max of 30000 ms | not measured: The scenarios of this area are not written yet. | |
+| rollback plus explicit approval | max of 10000 ms | not measured | |
+| 10 MB static upload plus explicit approvals until live | max of 30000 ms | not measured | |
 
 Not proven:
 
@@ -92,7 +92,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| a 1 MiB page | p95 of 50 ms | not measured: The scenarios of this area are not written yet. | |
+| a 1 MiB page | p95 of 50 ms | not measured | |
 
 Not proven:
 
@@ -119,7 +119,7 @@ No speed score: part of the save. Its speed is measured by [Static websites](#st
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| A page or app request, measured at the host | p95 of 50 ms | not measured: The scenarios of this area are not written yet. | |
+| A page or app request, measured at the host | p95 of 50 ms | not measured | |
 
 Not proven:
 
@@ -138,8 +138,8 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| read one row | p95 of 50 ms | not measured: The scenarios of this area are not written yet. | |
-| write one row | p95 of 50 ms | not measured: The scenarios of this area are not written yet. | |
+| read one row | p95 of 50 ms | not measured | |
+| write one row | p95 of 50 ms | not measured | |
 
 Not proven:
 
@@ -156,8 +156,8 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| read one 10 KiB file | p95 of 50 ms | not measured: The scenarios of this area are not written yet. | |
-| write one 10 KiB file | p95 of 50 ms | not measured: The scenarios of this area are not written yet. | |
+| read one 10 KiB file | p95 of 50 ms | not measured | |
+| write one 10 KiB file | p95 of 50 ms | not measured | |
 
 Not proven:
 
@@ -178,7 +178,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| the host part of one call, against a local test server | p95 of 50 ms | not measured: The scenarios of this area are not written yet. | |
+| the host part of one call | p95 of 50 ms | not measured: The host refuses calls of an app to a private or loopback address, and no setting allows one, so the only call that could be timed goes through the internet. | |
 
 Not proven:
 
@@ -262,7 +262,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| one message there and back | p95 of 50 ms | not measured: The scenarios of this area are not written yet. | |
+| one message there and back | p95 of 50 ms | not measured | |
 
 Not proven:
 
@@ -274,7 +274,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| one request to a small program | p95 of 50 ms | not measured: The scenarios of this area are not written yet. | |
+| one request to a small program | p95 of 50 ms | not measured | |
 
 Not proven:
 
@@ -306,7 +306,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| JavaScript server flat: Start until first GET answered, spare ready, 20 samples | p95 of 50 ms | not measured: The scenarios of this area are not written yet. | |
+| start a small server app for a preview, until its first answer, with a pre-started worker ready | p95 of 50 ms | not measured | |
 
 Not proven:
 

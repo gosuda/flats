@@ -29,14 +29,34 @@ type Impact struct {
 	// Content is the hash of everything a comparison depends on.
 	Content string
 
-	paths []string // every changed file
+	paths   []string // every changed file
+	counted []string // those that Content depends on
 }
 
 // Changed lists the changed features.
 func (i *Impact) Changed() []string { return slices.Sorted(maps.Keys(i.Files)) }
 
+// defaultBase is the branch that pull requests merge into.
+const defaultBase = "origin/main"
+
+// branch is the work tree beside the commit where it left its base.
+type branch struct {
+	old, now *Tree
+	main     *Scoreboard // the rows of the old commit, or nil
+	merged   *inspector
+	impact   *Impact
+}
+
 // Affected compares the work tree at root with the point where it left base.
 func Affected(root, base string) (*Impact, error) {
+	b, err := openBranch(root, base)
+	if err != nil {
+		return nil, err
+	}
+	return b.impact, nil
+}
+
+func openBranch(root, base string) (*branch, error) {
 	from, err := mergeBase(root, base, "HEAD")
 	if err != nil {
 		return nil, err
@@ -63,7 +83,8 @@ func Affected(root, base string) (*Impact, error) {
 	if len(unreadable) > 0 {
 		return nil, fmt.Errorf("the earlier rows cannot be read: %s", unreadable[0])
 	}
-	return impact(old, now, main, merged)
+	i, err := impact(old, now, main, merged)
+	return &branch{old, now, main, merged, i}, err
 }
 
 func mergeBase(root, a, b string) (string, error) {
@@ -147,6 +168,7 @@ func impact(old, now *Tree, main *Scoreboard, merged *inspector) (*Impact, error
 			continue
 		}
 		fmt.Fprintf(content, "%s %s %s\n", c.path, c.old, c.now)
+		i.counted = append(i.counted, c.path)
 		features := measured
 		if shipped[c.path] {
 			features = append(features, standing(boards, entries, all, c.path)...)

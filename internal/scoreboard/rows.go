@@ -18,6 +18,8 @@ const (
 	generatedFile = dataDir + "generated.json"
 	resultsDir    = dataDir + "results/"
 	ciFile        = ".github/workflows/ci.yml"
+
+	tool = "go run ./internal/scoreboard/cmd/scoreboard"
 )
 
 // table is one file of rows. Its name is the first part of the ids in it.
@@ -192,6 +194,20 @@ func (s *Scoreboard) feature(id string) *Feature {
 		}
 	}
 	return nil
+}
+
+// action finds a measured action by the name "feature/action", which exists.
+func (s *Scoreboard) action(name string) (*Feature, *Action) {
+	id, action, _ := strings.Cut(name, "/")
+	f := s.feature(id)
+	i := slices.IndexFunc(f.Speed, func(a Action) bool { return a.ID == action })
+	return f, &f.Speed[i]
+}
+
+// has reports whether the rows name the action.
+func (s *Scoreboard) has(feature, action string) bool {
+	f := s.feature(feature)
+	return f != nil && slices.ContainsFunc(f.Speed, func(a Action) bool { return a.ID == action })
 }
 
 // errNoScoreboard says that a tree has no rows, as every commit before the

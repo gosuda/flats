@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/gosuda/flats/internal/doccheck"
@@ -31,6 +32,8 @@ const usage = `usage: scoreboard [-root DIR] COMMAND
   evidence -lanes pr|main DIR                   judge the checks by the recorded results
   accepted -o FILE                              write the codes that maintainers commented (GitHub Actions)
   gate -main REF -head REF [-accepted FILE]     judge the merge of a pull request
+  measure [-base REF] [-all] [FEATURE ...]      compare the speed of this branch with where it left REF
+  trial [-o FILE] SCENARIO                      find out whether a scenario is steady enough to compare
 `
 
 // Exit codes besides 0.
@@ -43,7 +46,7 @@ const (
 var errFindings = errors.New("findings")
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	os.Exit(run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
@@ -72,6 +75,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer
 		"evidence": c.evidence,
 		"accepted": c.accepted,
 		"gate":     c.gate,
+		"measure":  c.measure,
+		"trial":    c.trial,
 	}
 	do := commands[flags.Arg(0)]
 	if do == nil {
@@ -295,6 +300,58 @@ func (c *command) gate(args []string) error {
 		return errFindings
 	}
 	return nil
+}
+
+func (c *command) measure(args []string) error {
+	flags := c.flags("measure")
+	var s scoreboard.Selection
+	flags.StringVar(&s.Base, "base", "origin/main", "the branch or tag to compare with")
+	flags.BoolVar(&s.All, "all", false, "run every scenario that has no comparison for this content")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	s.Features = flags.Args()
+	if s.All && len(s.Features) > 0 {
+		return errors.New("measure takes -all or features, not both")
+	}
+	root, err := c.repository()
+	if err != nil {
+		return err
+	}
+	slower, err := scoreboard.Measure(c.ctx, root, s, c.out)
+	if err != nil {
+		return err
+	}
+	if slower {
+		return errFindings
+	}
+	return nil
+}
+
+func (c *command) trial(args []string) error {
+	flags := c.flags("trial")
+	to := flags.String("o", "", "a file for the raw times")
+	if err := parse(flags, args, 1); err != nil {
+		return err
+	}
+	root, err := c.repository()
+	if err != nil {
+		return err
+	}
+	var passes bool
+	run := func(raw io.Writer) (err error) {
+		passes, err = scoreboard.Trial(c.ctx, root, filepath.ToSlash(filepath.Clean(flags.Arg(0))), c.out, raw)
+		return err
+	}
+	if *to == "" {
+		err = run(nil)
+	} else {
+		err = writeFile(*to, run)
+	}
+	if err == nil && !passes {
+		return errFindings
+	}
+	return err
 }
 
 // writeFile creates a file and its directory for write.

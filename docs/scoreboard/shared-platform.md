@@ -78,7 +78,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| press Approve until the result shows | p95 of 200 ms | not measured: The scenarios of this area are not written yet. | |
+| press Approve until the result shows | p95 of 200 ms | not measured: The scenarios that need a page of the console are not written yet. | |
 
 Not proven:
 
@@ -121,7 +121,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| from approval until the new address answers, local network | p95 of 1000 ms | not measured: The scenarios of this area are not written yet. | |
+| from approval until the new address answers, where a reverse proxy would ask for it | p95 of 1000 ms | not measured | |
 
 Not proven:
 
@@ -228,7 +228,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| a request with a client token | p95 of 50 ms | not measured: The scenarios of this area are not written yet. | |
+| a request with a client token | p95 of 50 ms | not measured | |
 
 Not proven:
 
@@ -555,7 +555,7 @@ Not proven:
 
 `platform.metrics`: Scrape Prometheus metrics of the host, and see each flat's requests, errors, response times, CPU, memory and disk in the console.
 
-No speed score: runs in the background.
+No speed score: Counting is part of every request, which is scored; the rest runs in the background. Its speed is measured by [HTML pages](websites-and-pages.md#html-pages).
 
 Not proven:
 
@@ -578,8 +578,8 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| open the console with 100 flats, cold cache | median of 3000 ms | not measured: The scenarios of this area are not written yet. | |
-| open the console with 100 flats, warm cache | median of 1500 ms | not measured: The scenarios of this area are not written yet. | |
+| open the console with 100 flats, cold cache | median of 3000 ms | not measured: The scenarios that need a page of the console are not written yet. | |
+| open the console with 100 flats, warm cache | median of 1500 ms | not measured: The scenarios that need a page of the console are not written yet. | |
 
 Not proven:
 
@@ -623,7 +623,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| flats list with 100 flats | p95 of 200 ms | not measured: The scenarios of this area are not written yet. | |
+| flats list with 100 flats | p95 of 200 ms | not measured | |
 
 Not proven:
 
@@ -668,7 +668,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| one get\_flat call | p95 of 200 ms | not measured: The scenarios of this area are not written yet. | |
+| one get\_flat call | p95 of 200 ms | not measured | |
 
 Not proven:
 
@@ -759,7 +759,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| apply a changed setting | p95 of 1000 ms | not measured: The scenarios of this area are not written yet. | |
+| apply a changed setting | p95 of 1000 ms | not measured | |
 
 Not proven:
 
@@ -828,7 +828,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| start the host with 100 flats | median of 3000 ms | not measured: The scenarios of this area are not written yet. | |
+| start the host with 100 websites, until the last one answers | median of 3000 ms | not measured | |
 
 Not proven:
 

@@ -70,6 +70,7 @@ func Gate(root, main, head, accepted string) (*GateReport, error) {
 	if rows != nil {
 		g.compare()
 	}
+	g.speeds()
 	report.Findings = append(report.Findings, g.findings...)
 	sortFindings(report.Findings)
 	report.write(g, accepted)
@@ -103,6 +104,7 @@ type gate struct {
 	unread   map[string]bool       // files of main that cannot be read
 	taken    map[*Requirement]bool // requirements that came from another feature
 	reworded []string              // lines about proven items with new words
+	compared []comparedAction      // comparisons for the present content
 	findings []Finding
 }
 
@@ -124,6 +126,14 @@ func (g *gate) unreadable(f Finding) error {
 		Values:  []string{now},
 	})
 	return nil
+}
+
+// comparedAction is an action with a comparison for the present content.
+type comparedAction struct {
+	feature    *Feature
+	action     *Action
+	comparison *Comparison
+	verdict    verdict
 }
 
 func (g *gate) find(rule string, f *Feature, item, message string, values ...string) {
@@ -421,10 +431,55 @@ func actionValues(f *Feature, a *Action) string {
 	return fmt.Sprintf("%v %s %q %q %s", a.TargetMS, a.Statistic, a.Scenario, a.NotMeasured, strings.Join(f.ScoredBy, " "))
 }
 
+// speeds checks the comparisons that the pull request needs (25.5) and what
+// they show (25.6).
+func (g *gate) speeds() {
+	for _, name := range g.impact.Comparisons {
+		f, a := g.now.board.action(name)
+		have := "it has none"
+		if c := g.now.board.Results[f.ID].comparison(a.ID); c != nil {
+			have = fmt.Sprintf("it has %d of %d pairs", len(c.Pairs), pairsPerRound)
+			if c.Content != g.impact.Content {
+				have = "the one it has belongs to other content"
+			}
+		}
+		g.find(ruleCompare, f, a.ID, fmt.Sprintf("needs a speed comparison for what this pull request changes now, and %s. Run `%s measure` on a calm machine and commit %s%s.json", have, tool, resultsDir, f.ID), g.impact.Content)
+	}
+	for _, f := range g.now.board.Features {
+		for i := range f.Speed {
+			g.slower(f, &f.Speed[i])
+		}
+	}
+}
+
+// slower judges the comparison of an action for the present content.
+func (g *gate) slower(f *Feature, a *Action) {
+	r := g.now.board.Results[f.ID]
+	c := r.comparison(a.ID)
+	if c == nil || c.Content != g.impact.Content || r.problem(f) != "" { // 25.1 names the problem
+		return
+	}
+	v := judge(a.TargetMS, c.Pairs)
+	g.compared = append(g.compared, comparedAction{f, a, c, v})
+	pairs, err := json.Marshal(c.Pairs)
+	if err != nil {
+		panic(err) // pairs were read from JSON
+	}
+	switch {
+	case v.pairs < len(c.Pairs) && g.main != nil && g.main.has(f.ID, a.ID):
+		g.find(ruleCompare, f, a.ID, "existed on main, so its comparison needs times of the old build too, also when that build has to run the old scenario", g.impact.Content)
+	case v.slower:
+		g.find(ruleWorse, f, a.ID, fmt.Sprintf("became slower: %s", v), g.impact.Content, string(pairs))
+	}
+}
+
 // times checks that an action that main does not have was measured (25.8).
 func (g *gate) times(old, f *Feature, a *Action) {
 	if slices.ContainsFunc(old.Speed, func(o Action) bool { return o.ID == a.ID }) || g.now.board.Results[f.ID].hasTimes(a.ID) {
 		return
+	}
+	if slices.Contains(g.impact.Comparisons, f.ID+"/"+a.ID) {
+		return // 25.5 asks for its times
 	}
 	message := fmt.Sprintf("the action is new and has no times in %s%s.json. When it cannot be measured yet, a maintainer has to accept that", resultsDir, f.ID)
 	if a.NotMeasured != "" {
@@ -555,6 +610,13 @@ func (g *gate) writeFeatures(b *strings.Builder) {
 			b.WriteString(row(g.scores(id)...))
 		}
 	}
+	if len(g.compared) > 0 {
+		b.WriteString("\n## Speed comparisons\n\nAn action became slower when the ratio is at least 1.10, the difference at least the smallest one that counts, and the new build slower in at least 80% of the pairs.\n\n" +
+			"| Action | Before | Now | Ratio | Difference | Counts from | Slower pairs | Verdict |\n| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n")
+		for _, c := range g.compared {
+			b.WriteString(row(c.cells()...))
+		}
+	}
 	var manual []string
 	for _, id := range slices.Concat(g.impact.Changed(), g.impact.Linked) {
 		f := g.now.features[id]
@@ -574,6 +636,29 @@ func (g *gate) writeFeatures(b *strings.Builder) {
 	}
 	if len(g.impact.Without) > 0 {
 		fmt.Fprintf(b, "\n## Changed without a comparison\n\nThese files need no speed comparison of their own; the full run before the next release covers them: %s\n", codeList(g.impact.Without))
+	}
+}
+
+func (c comparedAction) cells() []string {
+	name := fmt.Sprintf("%s (`%s/%s`)", cell(c.action.Action), c.feature.ID, c.action.ID)
+	v := c.verdict
+	if v.pairs == 0 {
+		var now []float64
+		for _, p := range c.comparison.Pairs {
+			now = append(now, *p[1])
+		}
+		return []string{name, "", precise(statistic("median", now)), "", "", "", "", "new action"}
+	}
+	verdict := "not slower"
+	if v.slower {
+		verdict = "**slower**"
+	}
+	if c.comparison.OldScenario {
+		verdict += "; the old build ran its old scenario"
+	}
+	return []string{
+		name, precise(v.old), precise(v.now), fmt.Sprintf("%.3f", v.ratio), precise(v.diff),
+		precise(smallestDifference(c.action.TargetMS)), fmt.Sprintf("%d of %d", v.slowerPairs, v.pairs), verdict,
 	}
 }
 
