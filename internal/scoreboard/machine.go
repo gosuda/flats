@@ -43,6 +43,9 @@ func sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
+// limit is the highest load at which something is measured.
+func (m *machine) limit() float64 { return float64(m.cores) / 2 }
+
 // busy says why nothing can be measured now, or "". It also returns the load.
 func (m *machine) busy() (why string, load float64, err error) {
 	if load, err = m.load(); err != nil {
@@ -53,7 +56,7 @@ func (m *machine) busy() (why string, load float64, err error) {
 		return "", 0, err
 	}
 	aside, err := m.setAside()
-	switch limit := float64(m.cores) / 2; {
+	switch limit := m.limit(); {
 	case err != nil:
 		return "", 0, err
 	case aside:
@@ -75,11 +78,12 @@ func (m *machine) calm() (float64, error) {
 	return load, err
 }
 
-// waitUntilCalm gives the load of a build time to go down.
+// waitUntilCalm gives the load of a build time to go down. It waits for a fifth
+// less than the limit, because the runs that follow add some load themselves.
 func (m *machine) waitUntilCalm(ctx context.Context) error {
 	for waited := time.Duration(0); ; waited += calmPoll {
-		why, _, err := m.busy()
-		if err != nil || why == "" {
+		why, load, err := m.busy()
+		if err != nil || why == "" && (load <= 0.8*m.limit() || waited >= calmWait) {
 			return err
 		}
 		if waited >= calmWait {

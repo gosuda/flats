@@ -83,6 +83,14 @@ func TestWaitUntilCalm(t *testing.T) {
 		t.Errorf("a load that goes down: %v after %s", err, slept)
 	}
 	slept = 0
+	if err := pretend(&slept, reading{load: 6.9}, reading{load: 5.7}, reading{load: 5.6}).waitUntilCalm(t.Context()); err != nil || slept != 2*calmPoll {
+		t.Errorf("a load just below the limit: %v after %s", err, slept)
+	}
+	slept = 0
+	if err := pretend(&slept, reading{load: 6.9}).waitUntilCalm(t.Context()); err != nil || slept != calmWait {
+		t.Errorf("a load that stays just below the limit: %v after %s", err, slept)
+	}
+	slept = 0
 	err := pretend(&slept, reading{load: 20}).waitUntilCalm(t.Context())
 	if want := "nothing is measured: the load of the last minute is 20.0, above 7, which is half the number of cores, also 5m0s after the builds"; message(err) != want || slept != calmWait {
 		t.Errorf("a load that stays: %v after %s", err, slept)

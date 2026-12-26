@@ -473,10 +473,11 @@ Google Chrome.
    actions then took 2 to 7 times as long, at a load of 3 to 6.
 2. It exports both commits into a temporary directory with `git archive` and
    builds `./cmd/flats` for each. Building can occupy every core, so it then
-   waits until the load is below the limit of step 1 again. After five minutes
-   it gives up without a result. The build can download modules and a Go
-   toolchain that are not on the machine yet; rule 48 is about the hosts and
-   what is measured on them.
+   waits until the load is a fifth below the limit of step 1, because the runs
+   add some load themselves. After five minutes the limit itself is enough, and
+   above it the tool gives up without a result. The build can download modules
+   and a Go toolchain that are not on the machine yet; rule 48 is about the
+   hosts and what is measured on them.
 3. For each scenario it starts one host for each side with `--network local` and
    its own absolute `--data`, `--listen` and `--local-addr` on free loopback
    ports. `flats serve` uses the installed host's data without `--data`, so the
