@@ -206,7 +206,15 @@ func (r *runner) trial(ctx context.Context, b built, scenario string, targets ma
 			second.slow(0)
 			continue
 		}
-		times.Delay = times.Intended * probe / reached
+		// The proxy holds an answer a little longer than asked. That weighs
+		// more in the short delay, so its effect is measured once as well.
+		answers := reached / probe
+		times.Delay = times.Intended / answers
+		second.slow(duration(times.Delay))
+		if probed, err = pairs(probePairs, name); err != nil {
+			return nil, err
+		}
+		times.Delay = max(0, times.Delay-(judge(target, probed).diff-times.Intended)/answers)
 		second.slow(duration(times.Delay))
 		if times.Slowed, err = pairs(slowedPairs, name); err != nil {
 			return nil, err

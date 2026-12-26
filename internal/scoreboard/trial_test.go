@@ -4,17 +4,19 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 	"testing"
 	"time"
 )
 
 // waiting is a side whose actions take some milliseconds by themselves and
-// wait for the host some times.
+// wait for the host some times. A delayed answer comes late by more than asked.
 type waiting struct {
 	own    map[string]float64
 	waits  map[string]float64
 	hold   float64
+	late   float64
 	runs   int
 	closed bool
 }
@@ -22,8 +24,12 @@ type waiting struct {
 func (w *waiting) run(context.Context) (map[string][]float64, error) {
 	w.runs++
 	out := map[string][]float64{}
+	hold := w.hold
+	if hold > 0 {
+		hold += w.late
+	}
 	for name, own := range w.own {
-		out[name] = []float64{own + w.waits[name]*w.hold}
+		out[name] = []float64{own + w.waits[name]*hold}
 	}
 	return out, nil
 }
@@ -86,8 +92,24 @@ func TestTrialJudgesEachActionByItself(t *testing.T) {
 	if len(sides) != 2 || !sides[0].closed || !sides[1].closed || sides[0].hold != 0 || sides[1].hold != 0 {
 		t.Errorf("the sides at the end: %+v", sides)
 	}
-	if want := 1 + samePairs + 3*probePairs + 2*slowedPairs; sides[0].runs != want || sides[1].runs != want {
+	if want := 1 + samePairs + 5*probePairs + 2*slowedPairs; sides[0].runs != want || sides[1].runs != want {
 		t.Errorf("%d and %d runs, want %d", sides[0].runs, sides[1].runs, want)
+	}
+}
+
+func TestTrialWithLateAnswers(t *testing.T) {
+	side := func() *waiting {
+		return &waiting{own: map[string]float64{"site.static/upload": 36}, waits: map[string]float64{"site.static/upload": 6}, late: 0.4}
+	}
+	r := &runner{out: io.Discard, machine: calmMachine(), open: inTurn(side(), side())}
+	record, err := r.trial(t.Context(), built{}, openScenario, map[string]*Action{"site.static/upload": {Statistic: "median", TargetMS: 200}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	times := record.Actions["site.static/upload"]
+	reached := *times.Slowed[0][1] - *times.Slowed[0][0]
+	if len(times.Problems) > 0 || math.Abs(reached-times.Intended) > 0.05*times.Intended {
+		t.Errorf("became %.2f ms slower with a delay of %.2f ms, want %.2f ms: %q", reached, times.Delay, times.Intended, times.Problems)
 	}
 }
 

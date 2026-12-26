@@ -545,7 +545,9 @@ taken from the median of the undisturbed runs of the same trial. An action of
 several requests would be delayed several times, so the runner first measures
 the slowdown it reaches and scales the delay. It does that with three pairs and
 a delay as long as an undisturbed run, or as long as the intended slowdown when
-that is more, because the noise of a run would hide a small one.
+that is more, because the noise of a run would hide a small one. Three more
+pairs with the scaled delay then correct it once: the proxy holds each answer a
+little longer than asked, which weighs more in a short delay.
 
 Both sides of a trial go through a proxy, so that the proxy itself is in both.
 It listens on `[::1]`, on the port on which the host listens on `127.0.0.1`. The
