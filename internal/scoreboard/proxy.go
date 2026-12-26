@@ -94,11 +94,12 @@ func closeWrite(c net.Conn) {
 	}
 }
 
-// busyWait is how long before the end of a delay the proxy stops to sleep.
+// busyWait is how long before the end of a delay the proxy stops sleeping.
 const busyWait = 100 * time.Millisecond
 
-// waitUntil returns at due. It keeps a core busy instead of sleeping. On a Mac a
-// sleep of 1 ms can take 2 ms, and an idle core slows the next request as well.
+// waitUntil returns at due. At the end of the wait it keeps a core busy instead
+// of sleeping. On a Mac a sleep of 1 ms can take 2 ms, and an idle core slows the
+// next request as well.
 func waitUntil(due time.Time) {
 	time.Sleep(time.Until(due) - busyWait)
 	for time.Now().Before(due) {

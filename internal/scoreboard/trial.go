@@ -60,8 +60,7 @@ func Trial(ctx context.Context, root, scenario string, out, raw io.Writer) (pass
 		return false, fmt.Errorf("no row names %s as the scenario of an action without reference data", scenario)
 	}
 	m := thisMachine()
-	before, err := m.calm()
-	if err != nil {
+	if _, err := m.calm(); err != nil {
 		return false, err
 	}
 	env, err := environment()
@@ -87,12 +86,8 @@ func Trial(ctx context.Context, root, scenario string, out, raw io.Writer) (pass
 	if err != nil {
 		return false, fmt.Errorf("%s gives no result: %w", scenario, err)
 	}
-	after, err := m.calm() // or the last pair was disturbed
-	if err != nil {
-		return false, err
-	}
+	env.Load = record.Environment.Load
 	record.Environment = env
-	record.Environment.Load = [2]float64{before, after}
 	if raw != nil {
 		b, err := json.Marshal(record)
 		if err != nil {
@@ -122,6 +117,10 @@ func Trial(ctx context.Context, root, scenario string, out, raw io.Writer) (pass
 // proxy, and the proxy of the second one holds the answers.
 func (r *runner) trial(ctx context.Context, b built, scenario string, targets map[string]*Action) (_ *trialRecord, err error) {
 	start := time.Now()
+	before, err := r.machine.calm()
+	if err != nil {
+		return nil, err
+	}
 	first, returned, err := r.warm(ctx, b, scenario, true)
 	if err != nil {
 		return nil, err
@@ -214,6 +213,11 @@ func (r *runner) trial(ctx context.Context, b built, scenario string, targets ma
 		second.slow(0)
 		times.Problems = trialProblems(target, times.Intended, times.Same, times.Slowed)
 	}
+	after, err := r.machine.calm() // or the last pair was disturbed
+	if err != nil {
+		return nil, err
+	}
+	record.Environment.Load = [2]float64{before, after}
 	record.Seconds = roundTo(time.Since(start).Seconds(), 10)
 	return record, nil
 }

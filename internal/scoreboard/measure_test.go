@@ -420,6 +420,11 @@ func TestCompareStopsOnABusyMachine(t *testing.T) {
 		if _, err := b.c.compareAll(t.Context(), []string{openScenario}); err == nil || len(b.saved) > 0 {
 			t.Errorf("%s during the last pair: %v, and %d results", name, err, len(b.saved))
 		}
+
+		b = newBench(pretend(nil, then))
+		if _, err := b.c.compareAll(t.Context(), []string{openScenario}); err == nil || len(b.log) > 0 || len(b.saved) > 0 {
+			t.Errorf("%s at the start: %v, %q, and %d results", name, err, b.log, len(b.saved))
+		}
 	}
 }
 

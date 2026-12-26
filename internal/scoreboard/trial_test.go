@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -83,6 +84,9 @@ func TestTrialJudgesEachActionByItself(t *testing.T) {
 	if len(record.Actions) != 3 {
 		t.Errorf("%d actions, want the three that the scenario times", len(record.Actions))
 	}
+	if record.Environment.Load != [2]float64{1, 1} {
+		t.Errorf("load %v before and after", record.Environment.Load)
+	}
 	if len(sides) != 2 || !sides[0].closed || !sides[1].closed || sides[0].hold != 0 || sides[1].hold != 0 {
 		t.Errorf("the sides at the end: %+v", sides)
 	}
@@ -104,11 +108,26 @@ func TestTrialWithoutAnAction(t *testing.T) {
 }
 
 func TestTrialStopsOnABusyMachine(t *testing.T) {
-	own := map[string]float64{"notebook.notes/open": 40}
-	first, second := &waiting{own: own}, &waiting{own: own}
-	r := &runner{out: io.Discard, machine: pretend(nil, reading{load: 1}, reading{load: 9}), open: inTurn(first, second)}
-	_, err := r.trial(t.Context(), built{}, openScenario, map[string]*Action{"notebook.notes/open": {Statistic: "median", TargetMS: 100}})
-	if err == nil || !strings.Contains(err.Error(), "above 7") || !first.closed || !second.closed {
-		t.Errorf("%v, closed = %v and %v", err, first.closed, second.closed)
+	const name = "notebook.notes/open"
+	targets := map[string]*Action{name: {Statistic: "median", TargetMS: 100}}
+	// One reading at the start, one before each pair and one at the end.
+	const atEnd = 1 + samePairs + probePairs + slowedPairs
+	for state, then := range map[string]reading{"busy": {load: 9}, "on battery": {load: 1, battery: true}, "set aside": {load: 1, aside: true}} {
+		for calm, runs := range map[int]int{0: 0, 1: 1, atEnd: atEnd} {
+			side := func() *waiting {
+				return &waiting{own: map[string]float64{name: 40}, waits: map[string]float64{name: 1}}
+			}
+			first, second := side(), side()
+			machine := pretend(nil, append(slices.Repeat([]reading{{load: 1}}, calm), then)...)
+			r := &runner{out: io.Discard, machine: machine, open: inTurn(first, second)}
+			record, err := r.trial(t.Context(), built{}, openScenario, targets)
+			if record != nil || !strings.HasPrefix(message(err), "nothing is measured: ") {
+				t.Errorf("%s after %d calm readings: %+v, %v", state, calm, record, err)
+			}
+			opened := runs > 0
+			if first.runs != runs || second.runs != runs || first.closed != opened || second.closed != opened {
+				t.Errorf("%s after %d calm readings: %+v and %+v, want %d runs", state, calm, first, second, runs)
+			}
+		}
 	}
 }
