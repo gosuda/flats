@@ -16,6 +16,7 @@ import (
 type reading struct {
 	load    float64
 	battery bool
+	aside   bool
 }
 
 // pretend is a machine of 14 cores that shows the readings one after the
@@ -29,6 +30,7 @@ func pretend(slept *time.Duration, readings ...reading) *machine {
 			return readings[i].load, nil
 		},
 		onBattery: func() (bool, error) { return readings[max(i, 0)].battery, nil },
+		setAside:  func() (bool, error) { return readings[max(i, 0)].aside, nil },
 		sleep: func(_ context.Context, d time.Duration) error {
 			if slept != nil {
 				*slept += d
@@ -46,6 +48,7 @@ func TestCalm(t *testing.T) {
 		"calm":       {reading{load: 7}, ""},
 		"busy":       {reading{load: 7.1}, "nothing is measured: the load of the last minute is 7.1, above 7, which is half the number of cores"},
 		"on battery": {reading{load: 1, battery: true}, "nothing is measured: the computer runs on battery power"},
+		"set aside":  {reading{load: 1, aside: true}, "nothing is measured: macOS runs this as background work, on its slow cores; keep the window it was started from in front"},
 	} {
 		load, err := pretend(nil, c.reading).calm()
 		if got := message(err); got != c.want {
@@ -59,6 +62,11 @@ func TestCalm(t *testing.T) {
 	broken.onBattery = func() (bool, error) { return false, errors.New("pmset: gone") }
 	if _, err := broken.calm(); message(err) != "pmset: gone" {
 		t.Errorf("a power source that cannot be read: %v", err)
+	}
+	broken = pretend(nil, reading{})
+	broken.setAside = func() (bool, error) { return false, errors.New("ps: gone") }
+	if _, err := broken.calm(); message(err) != "ps: gone" {
+		t.Errorf("a priority that cannot be read: %v", err)
 	}
 }
 
@@ -99,6 +107,9 @@ func TestThisMachine(t *testing.T) {
 		t.Errorf("load %v, %v", load, err)
 	}
 	if _, err := m.onBattery(); err != nil {
+		t.Error(err)
+	}
+	if _, err := m.setAside(); err != nil {
 		t.Error(err)
 	}
 	e, err := environment()

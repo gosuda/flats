@@ -467,7 +467,10 @@ Google Chrome.
 1. It refuses when the one-minute load is above half the core count, on battery
    power, or when a shipped file or scenario is changed but not committed. It
    knows how to read the load and the power source on macOS and Linux only, so
-   it refuses on other systems.
+   it refuses on other systems. On macOS it also refuses when its own priority
+   is 4 or lower. Everything started from an app that macOS put in the
+   background has that priority and gets the efficiency cores only. The same
+   actions then took 2 to 7 times as long, at a load of 3 to 6.
 2. It exports both commits into a temporary directory with `git archive` and
    builds `./cmd/flats` for each. Building can occupy every core, so it then
    waits until the load is below the limit of step 1 again. After five minutes
@@ -546,8 +549,10 @@ several requests would be delayed several times, so the runner first measures
 the slowdown it reaches and scales the delay. It does that with three pairs and
 a delay as long as an undisturbed run, or as long as the intended slowdown when
 that is more, because the noise of a run would hide a small one. Three more
-pairs with the scaled delay then correct it once: the proxy holds each answer a
-little longer than asked, which weighs more in a short delay.
+pairs with the scaled delay then correct it once: an action can go on with other
+work while an answer is held, which hides more of a short delay. The proxy keeps
+a core busy for the last 5 ms of a delay, because a sleep of 1 ms can take 2 ms
+on a Mac.
 
 Both sides of a trial go through a proxy, so that the proxy itself is in both.
 It listens on `[::1]`, on the port on which the host listens on `127.0.0.1`. The
@@ -705,7 +710,7 @@ index of the specs asks.
 | Windows smoke output | The recorded file of the draft pull request holds the `==` lines and the final `PASS` line |
 | Older branches | `gate` on a merge whose second parent predates `docs/scoreboard/` |
 | Old build with the old scenario (rule 39) | A new scenario that the old build cannot run: the old side is measured with the old scenario, the result says so, and an action that existed before still fails without times for the old side |
-| Refusal (rule 41) | The runner with recorded load and power readings: busy at the start, on battery at the start, still busy five minutes after the builds, and busy before the third pair of the second of two scenarios. Only the first scenario of the last case writes a result |
+| Refusal (rule 41) | The runner with recorded load and power readings: busy at the start, on battery at the start, run as background work at the start, still busy five minutes after the builds, and busy before the third pair of the second of two scenarios. Only the first scenario of the last case writes a result |
 | What the host and the scenario inherit | With `FLATS_CONFIG`, `FLATS_DATA` and `FLATS_TOKEN` set for the caller, the host gets exactly the variables named above, and the Node process only `FLATS_URL` besides |
 | An early end | A call that is cancelled during a command leaves no host and no Node process. `trial` on the reference machine, ended with each of the three signals in the middle of a pair: no process of the call runs and its directory is gone |
 | The tool's own load | On the reference machine, a comparison of two scenarios that starts with an empty Go build cache ends with results, in the task report |

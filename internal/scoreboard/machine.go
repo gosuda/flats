@@ -17,18 +17,21 @@ const (
 
 	calmWait = 5 * time.Minute // rule 41
 	calmPoll = 5 * time.Second
+
+	backgroundPriority = 4 // the highest one that macOS gives to background work
 )
 
 // machine answers what rule 41 asks about the computer.
 type machine struct {
 	load      func() (float64, error) // of the last minute
 	onBattery func() (bool, error)
+	setAside  func() (bool, error) // whether the system runs this as background work
 	cores     int
 	sleep     func(ctx context.Context, d time.Duration) error
 }
 
 func thisMachine() *machine {
-	return &machine{load: loadAverage, onBattery: onBattery, cores: runtime.NumCPU(), sleep: sleep}
+	return &machine{load: loadAverage, onBattery: onBattery, setAside: setAside, cores: runtime.NumCPU(), sleep: sleep}
 }
 
 func sleep(ctx context.Context, d time.Duration) error {
@@ -46,9 +49,15 @@ func (m *machine) busy() (why string, load float64, err error) {
 		return "", 0, err
 	}
 	battery, err := m.onBattery()
+	if err != nil {
+		return "", 0, err
+	}
+	aside, err := m.setAside()
 	switch limit := float64(m.cores) / 2; {
 	case err != nil:
 		return "", 0, err
+	case aside:
+		why = "macOS runs this as background work, on its slow cores; keep the window it was started from in front"
 	case battery:
 		why = "the computer runs on battery power"
 	case load > limit:
@@ -182,6 +191,22 @@ func onBattery() (bool, error) {
 		return discharging("/sys/class/power_supply")
 	}
 	return false, errNoMachine
+}
+
+// setAside reports whether macOS gives this process the priority of background
+// work. Everything started from an app that is not in use gets it. It then runs
+// on the efficiency cores only and is several times slower, which the load does
+// not show.
+func setAside() (bool, error) {
+	if runtime.GOOS != "darwin" {
+		return false, nil
+	}
+	out, err := output("ps", "-o", "pri=", "-p", strconv.Itoa(os.Getpid()))
+	if err != nil {
+		return false, err
+	}
+	priority, err := strconv.Atoi(out)
+	return priority <= backgroundPriority, err
 }
 
 // discharging reports whether a battery of the computer itself loses charge.

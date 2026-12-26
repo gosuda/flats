@@ -89,7 +89,9 @@ go run ./internal/scoreboard/cmd/scoreboard measure
 ```
 
 Commit first, close other programs and connect the power: it refuses on a busy
-machine and on battery. A scenario takes about a minute. Then run
+machine and on battery. On macOS keep the window you start it from in front. The
+system runs what belongs to an app in the background on its slow cores, and the
+tool then refuses as well. A scenario takes about a minute. Then run
 `make scoreboard` and commit the results. A new or changed scenario first has to
 pass `scoreboard trial SCENARIO`, which takes up to ten minutes and shows whether
 its times are steady enough to compare.
