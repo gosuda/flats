@@ -2,12 +2,14 @@ package scoreboard
 
 import (
 	"context"
+	"debug/buildinfo"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"os/user"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -520,5 +522,44 @@ func TestUncommittedFiles(t *testing.T) {
 		if got, err := uncommitted(head, b); err != nil || strings.Join(got, " ") != c.want {
 			t.Errorf("%s: %q, %v; want %q", name, got, err, c.want)
 		}
+	}
+}
+
+// The scenarios of a test drive another build, so only this shows that the
+// flags of the measured one work.
+func TestBuildFlats(t *testing.T) {
+	root := t.TempDir()
+	for name, text := range map[string]string{
+		"go.mod":            "module example.com/flats\n\ngo 1.27\n",
+		"cmd/flats/main.go": "package main\n\nfunc main() {}\n",
+	} {
+		to := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(to, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	to := filepath.Join(root, "flats")
+	if err := buildFlats(t.Context(), root, to); err != nil {
+		t.Fatal(err)
+	}
+	info, err := buildinfo.ReadFile(to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, s := range info.Settings {
+		got[s.Key] = s.Value
+	}
+	if got["-trimpath"] != "true" || got["CGO_ENABLED"] != "0" {
+		t.Errorf("built with %v, want the flags of a release", got)
+	}
+	if err := os.WriteFile(filepath.Join(root, "cmd/flats/main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := buildFlats(t.Context(), root, to); err == nil || !strings.Contains(err.Error(), "main is undeclared") {
+		t.Errorf("%v, want what the compiler says", err)
 	}
 }

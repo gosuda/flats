@@ -14,7 +14,8 @@ import (
 
 // binary builds the Flats that the scenarios of a test drive. It uses the flags
 // of go test, whose packages are compiled already. The ones of a release would
-// compile everything again.
+// compile everything again, so a fault that only a build without cgo has shows
+// first in a measurement.
 func binary(t *testing.T, root string) string {
 	t.Helper()
 	if _, err := exec.LookPath("node"); err != nil {

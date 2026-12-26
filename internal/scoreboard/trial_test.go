@@ -32,6 +32,15 @@ func (w *waiting) slow(d time.Duration) { w.hold = float64(d) / float64(time.Mil
 
 func (w *waiting) close() error { w.closed = true; return nil }
 
+// inTurn opens the sides one after the other.
+func inTurn(sides ...*waiting) func(context.Context, built, string, bool) (player, error) {
+	return func(context.Context, built, string, bool) (player, error) {
+		next := sides[0]
+		sides = sides[1:]
+		return next, nil
+	}
+}
+
 func TestTrialJudgesEachActionByItself(t *testing.T) {
 	targets := map[string]*Action{
 		"notebook.notes/open": {ID: "open", Statistic: "median", TargetMS: 100},
@@ -83,21 +92,23 @@ func TestTrialJudgesEachActionByItself(t *testing.T) {
 }
 
 func TestTrialWithoutAnAction(t *testing.T) {
-	side := &waiting{}
-	r := &runner{out: io.Discard, machine: calmMachine(), open: func(context.Context, built, string, bool) (player, error) { return side, nil }}
+	first, second := &waiting{}, &waiting{}
+	r := &runner{out: io.Discard, machine: calmMachine(), open: inTurn(first, second)}
 	_, err := r.trial(t.Context(), built{}, openScenario, map[string]*Action{"notebook.notes/left": {Statistic: "median", TargetMS: 100, NotMeasured: "The scenario leaves it out."}})
-	if message(err) != "the scenario returned no times for any action" || !side.closed {
-		t.Errorf("%v, closed = %v", err, side.closed)
+	if message(err) != "the scenario returned no times for any action" {
+		t.Error(err)
+	}
+	if first.runs != 1 || second.runs != 1 || !first.closed || !second.closed {
+		t.Errorf("%+v and %+v, want one run of each and both closed", first, second)
 	}
 }
 
 func TestTrialStopsOnABusyMachine(t *testing.T) {
-	side := &waiting{own: map[string]float64{"notebook.notes/open": 40}}
-	r := &runner{out: io.Discard, machine: pretend(nil, reading{load: 1}, reading{load: 9}), open: func(context.Context, built, string, bool) (player, error) {
-		return side, nil
-	}}
+	own := map[string]float64{"notebook.notes/open": 40}
+	first, second := &waiting{own: own}, &waiting{own: own}
+	r := &runner{out: io.Discard, machine: pretend(nil, reading{load: 1}, reading{load: 9}), open: inTurn(first, second)}
 	_, err := r.trial(t.Context(), built{}, openScenario, map[string]*Action{"notebook.notes/open": {Statistic: "median", TargetMS: 100}})
-	if err == nil || !strings.Contains(err.Error(), "above 7") || !side.closed {
-		t.Errorf("%v, closed = %v", err, side.closed)
+	if err == nil || !strings.Contains(err.Error(), "above 7") || !first.closed || !second.closed {
+		t.Errorf("%v, closed = %v and %v", err, first.closed, second.closed)
 	}
 }

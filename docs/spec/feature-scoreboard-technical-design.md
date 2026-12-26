@@ -556,9 +556,10 @@ slowed pairs once for each of them, with the delay sized for that action, and
 only that action is judged on them. The 20 undisturbed pairs serve all. An
 action that does not pass keeps `scenario` in its row and gets `not_measured`
 with the reason, and `run` leaves it out; a later trial of the scenario then
-skips it. The gate asks for no comparison of an action that is `not_measured` at
-`main` and in the merge. One that was measured at `main` and is `not_measured`
-in the merge got worse (rule 19).
+skips it, and ends with an error when no action is left. The gate asks for no
+comparison of an action that is `not_measured` at `main` and in the merge. One
+that was measured at `main` and is `not_measured` in the merge got worse (rule
+19).
 
 A sound scenario passes the trial nearly always when its runs vary by about 5%,
 and only about half the time at 10% (simulation during the design review). A
