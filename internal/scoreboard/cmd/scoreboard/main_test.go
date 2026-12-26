@@ -63,6 +63,8 @@ func TestExitCodes(t *testing.T) {
 		{"evidence -lanes all .", exitError},
 		{"evidence -lanes pr", exitError},
 		{"gate -main HEAD", exitError},
+		{"measure -all site.pages", exitError},
+		{"trial", exitError},
 		{"-root " + empty + " check", exitError},
 	} {
 		var out, errOut strings.Builder

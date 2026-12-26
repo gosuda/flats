@@ -59,9 +59,19 @@ clean development build to its commit.
    including the service install smoke on Linux (systemd, in the `container`
    job), macOS (launchd, in the `install-macos` job) and Windows (a scheduled
    task, in the `windows` job).
-2. Pick the version with semantic versioning. Call out data or flag changes
+2. On the reference machine of the [feature scoreboard](scoreboard/README.md),
+   with nothing else running, compare `main` with the previous release:
+
+   ```sh
+   go run ./internal/scoreboard/cmd/scoreboard measure -all -base v1.2.2
+   make scoreboard
+   ```
+
+   Land the new times through a PR. An action that became slower does not block
+   the release by itself; decide with the report at hand.
+3. Pick the version with semantic versioning. Call out data or flag changes
    that operators must act on.
-3. Read the live `main` ref (`git ls-remote origin refs/heads/main`), then tag
+4. Read the live `main` ref (`git ls-remote origin refs/heads/main`), then tag
    exactly the commit you verified and push the tag:
 
    ```sh
@@ -69,7 +79,7 @@ clean development build to its commit.
    git push origin v1.2.3
    ```
 
-4. The `Release` workflow (`.github/workflows/release.yml`) refuses tags that
+5. The `Release` workflow (`.github/workflows/release.yml`) refuses tags that
    are not on `main`, then runs `go vet` and `go test` in read-only jobs split
    into the same shards as CI (`scripts/ci-test.sh`), so the docs tests'
    wall-clock budgets run alone rather than beside every other package. The
@@ -77,7 +87,7 @@ clean development build to its commit.
    binaries whose build info is not clean tagged source, attests the archives
    and creates the release with generated notes. A stable tag becomes latest.
    A last job pushes and attests the container image.
-5. Verify the published release before announcing it:
+6. Verify the published release before announcing it:
 
    ```sh
    gh release view v1.2.3 --repo gosuda/flats    # 4 archives + checksums.txt
@@ -96,7 +106,7 @@ clean development build to its commit.
    gh attestation verify oci://ghcr.io/gosuda/flats:1.2.3 --repo gosuda/flats
    docker run --rm ghcr.io/gosuda/flats:1.2.3 version
    ```
-6. Edit the release notes to add upgrade notes: data migrations, changed
+7. Edit the release notes to add upgrade notes: data migrations, changed
    flags, and whether operators should back up first.
 
 Do not move, delete or re-push a published tag. The Go module proxy caches

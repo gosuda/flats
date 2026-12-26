@@ -26,17 +26,38 @@ type Impact struct {
 	// Without are the changed files that could make something slower and still
 	// need no comparison.
 	Without []string
-	// Content is the hash of everything a comparison depends on.
+	// Content is the hash of everything that changed and that a comparison
+	// depends on, or "" when nothing did.
 	Content string
 
-	paths []string // every changed file
+	paths   []string // every changed file
+	counted []string // those that Content depends on
 }
 
 // Changed lists the changed features.
 func (i *Impact) Changed() []string { return slices.Sorted(maps.Keys(i.Files)) }
 
+// defaultBase is the branch that pull requests merge into.
+const defaultBase = "origin/main"
+
+// branch is the work tree beside the commit where it left its base.
+type branch struct {
+	old, now *Tree
+	main     *Scoreboard // the rows of the old commit, or nil
+	merged   *inspector
+	impact   *Impact
+}
+
 // Affected compares the work tree at root with the point where it left base.
 func Affected(root, base string) (*Impact, error) {
+	b, err := openBranch(root, base)
+	if err != nil {
+		return nil, err
+	}
+	return b.impact, nil
+}
+
+func openBranch(root, base string) (*branch, error) {
 	from, err := mergeBase(root, base, "HEAD")
 	if err != nil {
 		return nil, err
@@ -63,7 +84,8 @@ func Affected(root, base string) (*Impact, error) {
 	if len(unreadable) > 0 {
 		return nil, fmt.Errorf("the earlier rows cannot be read: %s", unreadable[0])
 	}
-	return impact(old, now, main, merged)
+	i, err := impact(old, now, main, merged)
+	return &branch{old, now, main, merged, i}, err
 }
 
 func mergeBase(root, a, b string) (string, error) {
@@ -147,6 +169,7 @@ func impact(old, now *Tree, main *Scoreboard, merged *inspector) (*Impact, error
 			continue
 		}
 		fmt.Fprintf(content, "%s %s %s\n", c.path, c.old, c.now)
+		i.counted = append(i.counted, c.path)
 		features := measured
 		if shipped[c.path] {
 			features = append(features, standing(boards, entries, all, c.path)...)
@@ -158,9 +181,11 @@ func impact(old, now *Tree, main *Scoreboard, merged *inspector) (*Impact, error
 			i.Files[id] = append(i.Files[id], c.path)
 		}
 	}
-	i.Content = "sha256:" + hex.EncodeToString(content.Sum(nil))
+	if len(i.counted) > 0 {
+		i.Content = "sha256:" + hex.EncodeToString(content.Sum(nil))
+	}
 	i.Linked = linkedTo(boards, i.Changed())
-	i.Comparisons = missingComparisons(boards, i.Changed(), i.Content)
+	i.Comparisons = missingComparisons(merged.board, main, i.Changed(), i.Content)
 	return i, nil
 }
 
@@ -214,11 +239,14 @@ func linkedTo(boards []*Scoreboard, changed []string) []string {
 }
 
 // missingComparisons lists the actions of the changed features, and of those
-// that measure their speed, without a comparison for the content. boards[0]
-// holds the present rows.
-func missingComparisons(boards []*Scoreboard, changed []string, content string) []string {
+// that measure their speed, without a comparison for the content. main can be
+// nil.
+func missingComparisons(now, main *Scoreboard, changed []string, content string) []string {
 	need := map[string]bool{}
-	for _, s := range boards {
+	for _, s := range []*Scoreboard{now, main} {
+		if s == nil {
+			continue
+		}
 		for _, id := range changed {
 			need[id] = true
 			if f := s.feature(id); f != nil {
@@ -229,14 +257,13 @@ func missingComparisons(boards []*Scoreboard, changed []string, content string) 
 		}
 	}
 	var out []string
-	now := boards[0]
 	for _, id := range slices.Sorted(maps.Keys(need)) {
 		f := now.feature(id)
 		if f == nil {
 			continue
 		}
 		for _, a := range f.Speed {
-			if a.Scenario != "" && a.NotMeasured == "" && !now.Results[id].comparedFor(a.ID, content) {
+			if a.Scenario != "" && a.NotMeasured == "" && !now.Results[id].comparedFor(a.ID, content, main.has(id, a.ID)) {
 				out = append(out, id+"/"+a.ID)
 			}
 		}

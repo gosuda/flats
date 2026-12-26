@@ -98,18 +98,18 @@ func TestRowFindings(t *testing.T) {
 		},
 		"rule without a row": {
 			change: replacement{"docs/spec/notes.md", "3. The keyboard", "4. Two people write at once.\n3. The keyboard"},
-			want: []string{`docs/spec/notes.md:9: rule 4 under "Behavior" is in no row. Add it to "requirements" of its feature in docs/scoreboard/features/, with "checks" or "missing": ` +
-				`{"id": "...", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "4", "starts": "Two people write at once."}`},
+			want: []string{`docs/spec/notes.md:9: rule 4 under "Behavior" is in no row. Add it to "requirements" of its feature in docs/scoreboard/features/, with "checks" or "missing": ` + "`" +
+				`{"id": "...", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "4", "starts": "Two people write at once."}` + "`"},
 		},
 		"criterion without a row": {
 			change: replacement{"docs/spec/notes.md", "| Speed |", "| Size | At most 1 MB |\n| Speed |"},
-			want: []string{`docs/spec/notes.md:15: criterion "Size" is in no row. Add it to "requirements" of its feature in docs/scoreboard/features/, with "checks" or "missing": ` +
-				`{"id": "...", "page": "docs/spec/notes.md", "criterion": "Size", "starts": "At most 1 MB"}`},
+			want: []string{`docs/spec/notes.md:15: criterion "Size" is in no row. Add it to "requirements" of its feature in docs/scoreboard/features/, with "checks" or "missing": ` + "`" +
+				`{"id": "...", "page": "docs/spec/notes.md", "criterion": "Size", "starts": "At most 1 MB"}` + "`"},
 		},
 		"statement without a row": {
 			change: replacement{"docs/contract.md", "- Names", "A second paragraph.\n\n- Names"},
-			want: []string{`docs/contract.md:7: the statement "A second paragraph." under "Files" is in no row. Add it to "requirements" of its feature in docs/scoreboard/features/, with "checks" or "missing": ` +
-				`{"id": "...", "page": "docs/contract.md", "under": "Files", "starts": "A second paragraph."}`},
+			want: []string{`docs/contract.md:7: the statement "A second paragraph." under "Files" is in no row. Add it to "requirements" of its feature in docs/scoreboard/features/, with "checks" or "missing": ` + "`" +
+				`{"id": "...", "page": "docs/contract.md", "under": "Files", "starts": "A second paragraph."}` + "`"},
 		},
 		"number used twice": {
 			change: replacement{"docs/spec/notes.md", "3. The keyboard", "2. The keyboard"},
@@ -131,13 +131,13 @@ func TestRowFindings(t *testing.T) {
 		},
 		"unknown heading": {
 			change: replacement{storeRow, `"under": "Files"`, `"under": "File"`},
-			want:   []string{`docs/scoreboard/features/platform.json: platform.store/keeps-files: docs/contract.md has no heading "File"`, `docs/contract.md:5: the statement "A flat keeps its files." under "Files" is in no row. Add it to "requirements" of its feature in docs/scoreboard/features/, with "checks" or "missing": {"id": "...", "page": "docs/contract.md", "under": "Files", "starts": "A flat keeps its files."}`},
+			want:   []string{`docs/scoreboard/features/platform.json: platform.store/keeps-files: docs/contract.md has no heading "File"`, `docs/contract.md:5: the statement "A flat keeps its files." under "Files" is in no row. Add it to "requirements" of its feature in docs/scoreboard/features/, with "checks" or "missing": ` + "`" + `{"id": "...", "page": "docs/contract.md", "under": "Files", "starts": "A flat keeps its files."}` + "`"},
 		},
 		"words that fit two statements": {
 			change: replacement{"docs/contract.md", "- Names", "A flat keeps its name.\n\n- Names"},
 			want: []string{
-				`docs/contract.md:5: the statement "A flat keeps its files." under "Files" is in no row. Add it to "requirements" of its feature in docs/scoreboard/features/, with "checks" or "missing": {"id": "...", "page": "docs/contract.md", "under": "Files", "starts": "A flat keeps its files."}`,
-				`docs/contract.md:7: the statement "A flat keeps its name." under "Files" is in no row. Add it to "requirements" of its feature in docs/scoreboard/features/, with "checks" or "missing": {"id": "...", "page": "docs/contract.md", "under": "Files", "starts": "A flat keeps its name."}`,
+				`docs/contract.md:5: the statement "A flat keeps its files." under "Files" is in no row. Add it to "requirements" of its feature in docs/scoreboard/features/, with "checks" or "missing": ` + "`" + `{"id": "...", "page": "docs/contract.md", "under": "Files", "starts": "A flat keeps its files."}` + "`",
+				`docs/contract.md:7: the statement "A flat keeps its name." under "Files" is in no row. Add it to "requirements" of its feature in docs/scoreboard/features/, with "checks" or "missing": ` + "`" + `{"id": "...", "page": "docs/contract.md", "under": "Files", "starts": "A flat keeps its name."}` + "`",
 				`docs/scoreboard/features/platform.json: platform.store/keeps-files: "A flat keeps" fits 2 statements under "Files" of docs/contract.md; quote more words`,
 			},
 		},
