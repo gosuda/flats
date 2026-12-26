@@ -80,6 +80,22 @@ maintainer can accept. To see the features that a branch changes and the ones
 linked to them, run
 `go run ./internal/scoreboard/cmd/scoreboard affected -base origin/main`.
 
+It also lists the comparisons of speed that the branch still needs. This command
+makes them. It builds the branch and the commit where it left `main`, runs both
+in turn on temporary hosts, and writes the times to `docs/scoreboard/results/`:
+
+```sh
+go run ./internal/scoreboard/cmd/scoreboard measure
+```
+
+Commit first, close other programs and connect the power: it refuses on a busy
+machine and on battery. On macOS keep the window you start it from in front. The
+system runs what belongs to an app in the background on its slow cores, and the
+tool then refuses as well. A scenario takes about a minute. Then run
+`make scoreboard` and commit the results. A new or changed scenario first has to
+pass `scoreboard trial SCENARIO`, which takes up to ten minutes and shows whether
+its times are steady enough to compare.
+
 `scripts/ci-test.sh` splits the QuickJS runtime and docs app packages into
 their long soak tests, the serial codec ownership soak and the serial docs
 budget tests (`-run`), and everything else (`-skip` on the same patterns). The

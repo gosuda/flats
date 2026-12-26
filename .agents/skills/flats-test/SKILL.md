@@ -21,7 +21,11 @@ Execute checks appropriate to the actual change; add or correct tests/fixtures
 within verification scope; include the verification steps of the matching
 [playbooks](../flats-dev-workflow/SKILL.md#playbooks). Keep product code and requirements unchanged. Map
 completion criteria to evidence and record environment, commands, actual outcomes,
-failures and unavailable coverage. Test-source inspection, execution and deployment
+failures and unavailable coverage. When
+`go run ./internal/scoreboard/cmd/scoreboard affected -base origin/main` lists
+speed comparisons, run `measure` for the final candidate as
+[Verification gates](../../../docs/gates.md) describes. It needs a calm machine
+for several minutes, so ask first when the machine is somebody's. Test-source inspection, execution and deployment
 validation are separate claims. Never report skipped or timed-out checks as passes.
 
 ## Review and handoff

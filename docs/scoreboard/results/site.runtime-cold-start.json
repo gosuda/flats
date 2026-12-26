@@ -1,0 +1,45 @@
+{
+  "feature": "site.runtime-cold-start",
+  "actions": {
+    "cold-start": {
+      "reference": {
+        "built_on": "15fea499c8ed9aed6334438f67f791d658ad3273",
+        "source": "sha256:4afab2706c0370846575aa1ff20b3bd7f0ebb6ac5db21d89cccad4d710a489c8",
+        "date": "2026-12-26",
+        "environment": {
+          "chip": "Apple M3 Max",
+          "cores": 14,
+          "memory_gb": 36,
+          "os": "macOS 27.3.1",
+          "power": "ac",
+          "load": [3.3, 3.1]
+        },
+        "samples_ms": [
+          [14.8, 33.2, 34.5, 34.2],
+          [36.1, 40.5, 40.1, 39],
+          [22.5, 34.2, 37.1, 38.6],
+          [34.2, 35.2, 35.8, 33.8],
+          [21.9, 42, 34.9, 39.2]
+        ]
+      },
+      "comparison": {
+        "content": "sha256:33508240542696f1bde5829f0bcbce9076ed0783d5c8549bd4fbb7a8910e6670",
+        "environment": {
+          "chip": "Apple M3 Max",
+          "cores": 14,
+          "memory_gb": 36,
+          "os": "macOS 27.3.1",
+          "power": "ac",
+          "load": [3.3, 3.1]
+        },
+        "pairs_ms": [
+          [36.59, 33.68],
+          [33.97, 39.52],
+          [37.98, 35.68],
+          [33.61, 34.72],
+          [35.99, 37.06]
+        ]
+      }
+    }
+  }
+}

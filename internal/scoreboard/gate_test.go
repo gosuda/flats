@@ -161,22 +161,25 @@ func TestGate(t *testing.T) {
 		stale []string
 		want  string
 	}{
-		"nothing worse": {edits: edits{{"internal/notes/notes.go", "var web string", "var web, other string"}}},
+		"changed code without a comparison": {
+			edits: edits{{"internal/notes/notes.go", "var web string", "var web, other string"}},
+			want:  needsTimes,
+		},
 		"missing owner": {
 			edits: edits{{"cmd/flats/main.go", "func main", "import _ \"example.test/app/internal/extra\"\n\nfunc main"}},
 			add:   map[string]string{"internal/extra/extra.go": "package extra\n"},
-			want: `25.1 internal/extra/extra.go: this shipped file belongs to no feature. Add it to "paths" of its feature in docs/scoreboard/features/, or to docs/scoreboard/unscored.json with a reason. ` +
+			want: needsTimes + "\n" + `25.1 internal/extra/extra.go: this shipped file belongs to no feature. Add it to "paths" of its feature in docs/scoreboard/features/, or to docs/scoreboard/unscored.json with a reason. ` +
 				`Files beside it belong to notebook.editor, notebook.notes, notebook.paint, platform.store`,
 		},
 		"missing rule": {
 			edits: edits{{specPage, "3. The keyboard", "4. Two people write.\n3. The keyboard"}},
-			want: `25.1 docs/spec/notes.md:9: rule 4 under "Behavior" is in no row. Add it to "requirements" of its feature in docs/scoreboard/features/, with "checks" or "missing": ` +
-				`{"id": "...", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "4", "starts": "Two people write."}`,
+			want: `25.1 docs/spec/notes.md:9: rule 4 under "Behavior" is in no row. Add it to "requirements" of its feature in docs/scoreboard/features/, with "checks" or "missing": ` + "`" +
+				`{"id": "...", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "4", "starts": "Two people write."}` + "`",
 		},
 		"the same number under another heading": {
 			edits: edits{{specPage, "## Success criteria", "### Sharing\n\n1. Anyone can read.\n\n## Success criteria"}},
-			want: `25.1 docs/spec/notes.md:13: rule 1 under "Behavior > Sharing" is in no row. Add it to "requirements" of its feature in docs/scoreboard/features/, with "checks" or "missing": ` +
-				`{"id": "...", "page": "docs/spec/notes.md", "under": "Behavior > Sharing", "rule": "1", "starts": "Anyone can read."}`,
+			want: `25.1 docs/spec/notes.md:13: rule 1 under "Behavior > Sharing" is in no row. Add it to "requirements" of its feature in docs/scoreboard/features/, with "checks" or "missing": ` + "`" +
+				`{"id": "...", "page": "docs/spec/notes.md", "under": "Behavior > Sharing", "rule": "1", "starts": "Anyone can read."}` + "`",
 		},
 		"stale page": {
 			stale: []string{"docs/scoreboard/map.md"},
@@ -227,8 +230,8 @@ func TestGate(t *testing.T) {
        "checks": [{"go": "./internal/notes", "tests": ["TestNotes"]}]},`, ``},
 			},
 			want: `25.4 ` + notes + `/opens-at-once: was proven on main and left the rows, but docs/spec/notes.md still states rule 1 under "Behavior". Put it back under its id, with the checks that prove it` + "\n" +
-				`25.1 docs/spec/notes.md:7: rule 1 under "Behavior" is in no row. Add it to "requirements" of its feature in docs/scoreboard/features/, with "checks" or "missing": ` +
-				`{"id": "...", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "A note opens at once."}`,
+				`25.1 docs/spec/notes.md:7: rule 1 under "Behavior" is in no row. Add it to "requirements" of its feature in docs/scoreboard/features/, with "checks" or "missing": ` + "`" +
+				`{"id": "...", "page": "docs/spec/notes.md", "under": "Behavior", "rule": "1", "starts": "A note opens at once."}` + "`",
 		},
 		"a proof under a new heading": {
 			edits: edits{
@@ -742,6 +745,7 @@ func TestGate(t *testing.T) {
     ]`, `"no_speed": "Nobody waits."`},
 				{storeRow, `, "scored_by": ["notebook.notes"]`, ``},
 			},
+			drop: []string{notesResult},
 			want: `25.6 ` + notes + `/open-note: the action was removed` + "\n" +
 				`25.6 ` + store + `: "scored_by" does not name notebook.notes any more`,
 		},
@@ -770,7 +774,8 @@ func TestGate(t *testing.T) {
 		"action renamed": {
 			edits: edits{{notesRow, `"id": "open-note"`, `"id": "open-page"`}},
 			want: `25.6 ` + notes + `/open-note: the action was removed` + "\n" +
-				`25.8 ` + notes + `/open-page: the action is new and has no times in docs/scoreboard/results/notebook.notes.json. When it cannot be measured yet, a maintainer has to accept that`,
+				`25.8 ` + notes + `/open-page: the action is new and has no times in docs/scoreboard/results/notebook.notes.json. When it cannot be measured yet, a maintainer has to accept that` + "\n" +
+				`25.1 ` + notesResult + `: holds times of open-note, which the row does not name`,
 		},
 		"new action whose trial failed": {
 			edits: edits{{notesRow, `"speed": [`, `"speed": [{"id": "find", "action": "Find", "statistic": "p95", "target_ms": 200, "source": "docs/spec/notes.md", "scenario": "` + notesJS + `", "not_measured": "The trial failed."},`}},
@@ -1182,8 +1187,8 @@ func TestGateBeforeTheScoreboard(t *testing.T) {
 	t.Run("an older branch", func(t *testing.T) {
 		r := older(map[string]string{"internal/notes/sync.go": "package notes\n\nvar x int\n"})
 		g := r.gate("")
-		if got := g.findingLines(); got != "" {
-			t.Errorf("findings:\n%s", got)
+		if got := g.findingLines(); got != needsTimes {
+			t.Errorf("findings:\n%s\nwant:\n%s", got, needsTimes)
 		}
 		if !strings.Contains(g.Text, "| Store (`platform.store`) |") {
 			t.Errorf("the report does not name the changed feature:\n%s", g.Text)
@@ -1191,7 +1196,7 @@ func TestGateBeforeTheScoreboard(t *testing.T) {
 	})
 	t.Run("an older branch with a new file", func(t *testing.T) {
 		r := older(map[string]string{"internal/notes/web/new.js": "1", "internal/notes/late.go": "package notes\n"})
-		want := `25.1 internal/notes/late.go: this shipped file belongs to no feature. Add it to "paths" of its feature in docs/scoreboard/features/, or to docs/scoreboard/unscored.json with a reason. ` +
+		want := needsTimes + "\n" + `25.1 internal/notes/late.go: this shipped file belongs to no feature. Add it to "paths" of its feature in docs/scoreboard/features/, or to docs/scoreboard/unscored.json with a reason. ` +
 			`Files beside it belong to notebook.notes, platform.store`
 		if got := r.gate("").findingLines(); got != want {
 			t.Errorf("findings:\n%s\nwant:\n%s", got, want)
@@ -1366,10 +1371,11 @@ func TestGateReport(t *testing.T) {
 
 > This pull request changes how it is judged. Read these changes before you trust the result: ` + "`scripts/lib/page.mjs`" + `
 
-**Fails** with 1 finding.
+**Fails** with 2 findings.
 
 ## Findings
 
+- ` + needsTimes + `
 - 25.6 docs/scoreboard/features/notebook.json: notebook.notes/open-note: the target went up from 200 ms to 300 ms
 
 A person with write access can accept this. They comment the line below on the pull request and run this check again.

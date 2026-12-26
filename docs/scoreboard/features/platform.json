@@ -1130,7 +1130,7 @@
           "statistic": "p95",
           "target_ms": 200,
           "source": "docs/spec/feature-scoreboard.md",
-          "not_measured": "The scenarios of this area are not written yet."
+          "not_measured": "The scenarios that need a page of the console are not written yet."
         }
       ],
       "links": [
@@ -2630,11 +2630,11 @@
       "speed": [
         {
           "id": "approve-until-reachable",
-          "action": "from approval until the new address answers, local network",
+          "action": "from approval until the new address answers, where a reverse proxy would ask for it",
           "statistic": "p95",
           "target_ms": 1000,
           "source": "docs/spec/feature-scoreboard.md",
-          "not_measured": "The scenarios of this area are not written yet."
+          "scenario": "scripts/scoreboard/platform/visibility.mjs"
         }
       ],
       "links": [
@@ -6960,7 +6960,7 @@
           "statistic": "p95",
           "target_ms": 50,
           "source": "docs/spec/feature-scoreboard.md",
-          "not_measured": "The scenarios of this area are not written yet."
+          "scenario": "scripts/scoreboard/platform/sign-in.mjs"
         }
       ],
       "links": [
@@ -11816,7 +11816,10 @@
           "missing": "No test sends requests with a query string, user agent and visitor identity and checks that none of them is stored in the usage records."
         }
       ],
-      "no_speed": "runs in the background",
+      "no_speed": "Counting is part of every request, which is scored; the rest runs in the background",
+      "scored_by": [
+        "site.pages"
+      ],
       "links": [
         {
           "to": "site.runtime",
@@ -12501,7 +12504,7 @@
           "statistic": "median",
           "target_ms": 3000,
           "source": "docs/spec/feature-scoreboard.md",
-          "not_measured": "The scenarios of this area are not written yet."
+          "not_measured": "The scenarios that need a page of the console are not written yet."
         },
         {
           "id": "open-warm",
@@ -12509,7 +12512,7 @@
           "statistic": "median",
           "target_ms": 1500,
           "source": "docs/spec/feature-scoreboard.md",
-          "not_measured": "The scenarios of this area are not written yet."
+          "not_measured": "The scenarios that need a page of the console are not written yet."
         }
       ],
       "links": [
@@ -13433,7 +13436,7 @@
           "statistic": "p95",
           "target_ms": 200,
           "source": "docs/spec/feature-scoreboard.md",
-          "not_measured": "The scenarios of this area are not written yet."
+          "scenario": "scripts/scoreboard/platform/cli.mjs"
         }
       ],
       "links": [
@@ -13836,7 +13839,7 @@
           "statistic": "p95",
           "target_ms": 200,
           "source": "docs/spec/feature-scoreboard.md",
-          "not_measured": "The scenarios of this area are not written yet."
+          "scenario": "scripts/scoreboard/platform/mcp.mjs"
         }
       ],
       "links": [
@@ -16145,7 +16148,7 @@
           "statistic": "p95",
           "target_ms": 1000,
           "source": "docs/spec/feature-scoreboard.md",
-          "not_measured": "The scenarios of this area are not written yet."
+          "scenario": "scripts/scoreboard/platform/config.mjs"
         }
       ],
       "links": [
@@ -17321,11 +17324,11 @@
       "speed": [
         {
           "id": "start-host",
-          "action": "start the host with 100 flats",
+          "action": "start the host with 100 websites, until the last one answers",
           "statistic": "median",
           "target_ms": 3000,
           "source": "docs/spec/feature-scoreboard.md",
-          "not_measured": "The scenarios of this area are not written yet."
+          "scenario": "scripts/scoreboard/platform/store.mjs"
         }
       ],
       "links": [

@@ -207,13 +207,15 @@ host.
        When it cannot be measured yet, because its scenario failed the trial or
        its area has no scenarios so far, the row says so, and a maintainer
        decides (rule 31).
-26. Checks run for the whole repository, so linked features are always
-    included. The report names the changed and the linked features, their
-    scores before and after, and the hand-run checks that exist for them, so
-    that the reviewer knows what else to look at. It also names each requirement
-    that was proven on `main` and whose item has other words now, so that the
-    reviewer can compare them with the checks. That includes what stands below
-    the first paragraph of the item, such as a list, a table or a code block.
+26. Checks run for the whole repository, so linked features are always included.
+    The report names the changed and the linked features, their scores before
+    and after, and the hand-run checks that exist for them, so that the reviewer
+    knows what else to look at. It also names each requirement that was proven
+    on `main` and whose item has other words now, so that the reviewer can
+    compare them with the checks. That includes what belongs to the item below
+    its first paragraph: indented text, such as a list or a table, and code
+    blocks. A change of white space, of a link target or of a bold mark does not
+    count.
 27. Speed comparisons are needed for changed features only, not for linked
     ones. A row without a speed score can name the features that measure its
     speed, such as concurrent editing, which is measured under live updates.
@@ -284,12 +286,13 @@ host.
     refresh, so these actions have two numbers. The score uses the time that a
     display of 100 Hz or more shows. The comparison uses the main thread's work
     for each frame or key press, which does not depend on the display.
-41. The tool refuses to measure on a busy machine and on battery power. After
-    building, it waits up to five minutes until the machine is calm again. It
-    looks again before each pair and stops when that has changed. The scenario
-    it was running then gives no result; scenarios it had finished keep theirs.
-    Every result records the kind of machine, the operating system, the browser,
-    the load before and after, the power source and the raw times.
+41. The tool refuses to measure on a busy machine, on battery power and when
+    macOS runs it as background work. After building, it waits up to five
+    minutes until none of these holds. It looks again before each pair and stops
+    when that has changed. The scenario it was running then gives no result;
+    scenarios it had finished keep theirs. Every result records the kind of
+    machine, the operating system, the browser, the load before and after, the
+    power source and the raw times.
 42. The times of an action count only after a trial of its scenario: 20 pairs of
     the same build, and 10 pairs in which one side is slowed on purpose by 25%,
     or by 2.5 times the smallest difference that counts when that is more. No
@@ -354,16 +357,18 @@ host.
 
 ## Current state
 
-The first [delivery](feature-scoreboard-technical-design.md#delivery) is
+The first two [deliveries](feature-scoreboard-technical-design.md#delivery) are
 implemented: the rows of every area, their correctness scores, the tables, the
-map, and the checks of rule 25 that need no comparison of times.
+map, all checks of rule 25, the comparison of two builds, the trial of a
+scenario, and the scenarios of Websites and pages and of the Shared platform
+that need no page.
 
-Nothing measures speed yet. No scenario exists, so every measured action is "not
-measured". These wait for the next deliveries: the times of rule 16, the
-reference data of rule 20, rule 25.5, the part of 25.6 about an action that
-became slower, rules 34 to 45, what rule 48 says about measuring, and the
-criteria "Slower" and "Cost" with the part of "No way around" about changing a
-file after measuring.
+An action of Board, Notebook, Sheet, Design, Documents or the operator console
+has no scenario yet, so it is "not measured". These wait for the next
+deliveries: the reference data of rule 20 except the host with 100 flats, the
+browser and the emulated connection of rule 17, the two numbers of rule 40, and
+the criterion "Cost". One call of an app to another server
+(`site.runtime-fetch`) cannot be measured on loopback and stays "not measured".
 
 `main` has no required checks. Until the repository settings require the
 scoreboard checks, a failing check informs and does not stop a merge.

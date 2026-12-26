@@ -442,6 +442,10 @@ func (c *inspector) strays() {
 		id, isJSON := strings.CutSuffix(strings.TrimPrefix(name, resultsDir), ".json")
 		if !isJSON || c.features[id] == nil {
 			c.find(name, 0, "no feature has this id, so nobody reads the file")
+		} else if r := c.board.Results[id]; r != nil {
+			if problem := r.problem(c.features[id]); problem != "" {
+				c.find(name, 0, "%s", problem)
+			}
 		}
 	}
 }
@@ -604,7 +608,7 @@ func (c *inspector) items() {
 		case len(inRow) > 0 && listed:
 			c.find(unscoredFile, 0, "%s is also in the row of %s; remove one of the two", a.ref, strings.Join(inRow, ", "))
 		case len(inRow) == 0 && !listed && !repeated[a.key]:
-			c.find(a.key.page, a.key.line, `%s is in no row. Add it to "requirements" of its feature in %s, with "checks" or "missing": %s`, a.ref.item(), featuresDir, a.ref.line())
+			c.find(a.key.page, a.key.line, `%s is in no row. Add it to "requirements" of its feature in %s, with "checks" or "missing": `+"`%s`", a.ref.item(), featuresDir, a.ref.line())
 		}
 	}
 }

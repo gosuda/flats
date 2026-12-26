@@ -1,0 +1,45 @@
+{
+  "feature": "platform.store",
+  "actions": {
+    "start-host": {
+      "reference": {
+        "built_on": "15fea499c8ed9aed6334438f67f791d658ad3273",
+        "source": "sha256:8bf749d5f46b1513141f78f9cdb4b0bebe8f6dc39c4d62a4069ed1c74b8f0a97",
+        "date": "2026-12-26",
+        "environment": {
+          "chip": "Apple M3 Max",
+          "cores": 14,
+          "memory_gb": 36,
+          "os": "macOS 27.3.1",
+          "power": "ac",
+          "load": [3.2, 3.3]
+        },
+        "samples_ms": [
+          [46.4, 47.8, 47.4, 50.7, 48.5],
+          [48.8, 53.1, 48.9, 55, 46.9],
+          [50.2, 48.4, 51, 50.9, 51],
+          [50.6, 48, 47.3, 46.7, 50.8],
+          [57.7, 49.3, 50.4, 58.9, 47.3]
+        ]
+      },
+      "comparison": {
+        "content": "sha256:33508240542696f1bde5829f0bcbce9076ed0783d5c8549bd4fbb7a8910e6670",
+        "environment": {
+          "chip": "Apple M3 Max",
+          "cores": 14,
+          "memory_gb": 36,
+          "os": "macOS 27.3.1",
+          "power": "ac",
+          "load": [3.2, 3.3]
+        },
+        "pairs_ms": [
+          [46.95, 47.79],
+          [46.68, 48.9],
+          [46.32, 50.92],
+          [48.66, 47.97],
+          [49.7, 50.42]
+        ]
+      }
+    }
+  }
+}

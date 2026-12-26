@@ -116,7 +116,7 @@
           "statistic": "max",
           "target_ms": 10000.0,
           "source": "docs/gates.md",
-          "not_measured": "The scenarios of this area are not written yet."
+          "scenario": "scripts/scoreboard/site/static.mjs"
         },
         {
           "id": "upload-to-live",
@@ -124,7 +124,7 @@
           "statistic": "max",
           "target_ms": 30000.0,
           "source": "docs/gates.md",
-          "not_measured": "The scenarios of this area are not written yet."
+          "scenario": "scripts/scoreboard/site/static.mjs"
         }
       ],
       "links": [
@@ -713,7 +713,8 @@
         "internal/core/page.go",
         "internal/core/flattype.go",
         "internal/mcpx/page.go",
-        "internal/bundle/bundle.go"
+        "internal/bundle/bundle.go",
+        "internal/site/static.go"
       ],
       "requirements": [
         {
@@ -945,7 +946,7 @@
           "statistic": "p95",
           "target_ms": 50,
           "source": "docs/spec/feature-scoreboard.md",
-          "not_measured": "The scenarios of this area are not written yet."
+          "scenario": "scripts/scoreboard/site/pages.mjs"
         }
       ],
       "links": [
@@ -1211,7 +1212,7 @@
           "statistic": "p95",
           "target_ms": 50.0,
           "source": "docs/spec/feature-scoreboard.md",
-          "not_measured": "The scenarios of this area are not written yet."
+          "scenario": "scripts/scoreboard/site/runtime.mjs"
         }
       ],
       "links": [
@@ -1381,7 +1382,7 @@
           "statistic": "p95",
           "target_ms": 50,
           "source": "docs/spec/feature-scoreboard.md",
-          "not_measured": "The scenarios of this area are not written yet."
+          "scenario": "scripts/scoreboard/site/runtime-db.mjs"
         },
         {
           "id": "write-row",
@@ -1389,7 +1390,7 @@
           "statistic": "p95",
           "target_ms": 50,
           "source": "docs/spec/feature-scoreboard.md",
-          "not_measured": "The scenarios of this area are not written yet."
+          "scenario": "scripts/scoreboard/site/runtime-db.mjs"
         }
       ],
       "links": [
@@ -1598,7 +1599,7 @@
           "statistic": "p95",
           "target_ms": 50,
           "source": "docs/spec/feature-scoreboard.md",
-          "not_measured": "The scenarios of this area are not written yet."
+          "scenario": "scripts/scoreboard/site/runtime-files.mjs"
         },
         {
           "id": "write-file",
@@ -1606,7 +1607,7 @@
           "statistic": "p95",
           "target_ms": 50,
           "source": "docs/spec/feature-scoreboard.md",
-          "not_measured": "The scenarios of this area are not written yet."
+          "scenario": "scripts/scoreboard/site/runtime-files.mjs"
         }
       ],
       "links": [
@@ -2017,11 +2018,11 @@
       "speed": [
         {
           "id": "fetch-host-part",
-          "action": "the host part of one call, against a local test server",
+          "action": "the host part of one call",
           "statistic": "p95",
           "target_ms": 50,
           "source": "docs/spec/feature-scoreboard.md",
-          "not_measured": "The scenarios of this area are not written yet."
+          "not_measured": "The host refuses calls of an app to a private or loopback address, and no setting allows one, so the only call that could be timed goes through the internet."
         }
       ],
       "links": []
@@ -3128,7 +3129,7 @@
           "statistic": "p95",
           "target_ms": 50,
           "source": "docs/spec/feature-scoreboard.md",
-          "not_measured": "The scenarios of this area are not written yet."
+          "scenario": "scripts/scoreboard/site/runtime-websocket.mjs"
         }
       ],
       "links": [
@@ -3183,7 +3184,7 @@
           "statistic": "p95",
           "target_ms": 50,
           "source": "docs/spec/feature-scoreboard.md",
-          "not_measured": "The scenarios of this area are not written yet."
+          "scenario": "scripts/scoreboard/site/runtime-wasi.mjs"
         }
       ],
       "links": [
@@ -3520,11 +3521,11 @@
       "speed": [
         {
           "id": "cold-start",
-          "action": "JavaScript server flat: Start until first GET answered, spare ready, 20 samples",
+          "action": "start a small server app for a preview, until its first answer, with a pre-started worker ready",
           "statistic": "p95",
           "target_ms": 50.0,
           "source": "docs/spec/worker-cold-start.md",
-          "not_measured": "The scenarios of this area are not written yet."
+          "scenario": "scripts/scoreboard/site/runtime-cold-start.mjs"
         }
       ],
       "links": [

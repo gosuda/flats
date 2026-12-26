@@ -17,6 +17,7 @@ refer to that page.
 | `docs/scoreboard/README.md`, one page for each area, `map.md` | Tables and map | the tool |
 | `internal/scoreboard`, `internal/scoreboard/cmd/scoreboard` | Rows, scores, checks, measuring, page generation | |
 | `scripts/scoreboard/<table>/` | Scenarios | |
+| `scripts/scoreboard/run.mjs` | Loads a scenario and answers the runner | |
 | `scripts/lib/` | Helpers that scenarios share with each other and with `scripts/board-perf` | |
 | `benchdata/` in the package of an app, with `cmd/benchdata` | Generator of its reference data, as Board has one today | |
 
@@ -87,13 +88,15 @@ The texts in this example are invented.
   another page. The words are the text that `starts` is compared with, to the
   end of its first paragraph. What stands below that, up to the next item or
   heading, does not decide which item it is. When it changed, the report lists
-  the requirement (rule 26). An item that said the same words on `main`, at the
-  same place, is another one. When it does not say them there any more, the gate
-  cannot tell which of the two moved. So when the item is at a new place and
-  another item of `main` with the same words is not where it was, that needs an
-  acceptance, too. After a move on its own page, only the items of that page
-  count. Only items that need a row or a reason (rule 5) count. The copy of a
-  guide topic in the generated reference does not, and neither do new copies.
+  the requirement (rule 26). That covers lines that are indented so that they
+  belong to the item, and code blocks. A change of white space, of a link target
+  or of a bold mark does not show. An item that said the same words on `main`,
+  at the same place, is another one. When it does not say them there any more,
+  the gate cannot tell which of the two moved. So when the item is at a new
+  place and another item of `main` with the same words is not where it was, that
+  needs an acceptance, too. After a move on its own page, only the items of that
+  page count. Only items that need a row or a reason (rule 5) count. The copy of
+  a guide topic in the generated reference does not, and neither do new copies.
   When the old words are at none of these places, the item was dropped or
   rewritten. It counts as rewritten when `main` did not have the item that the
   requirement names now as another one: `main` did not say its words, no
@@ -285,7 +288,7 @@ an owner fails.
 | `accepted -o FILE` | Reads the event and the token of GitHub Actions and writes the codes that people with write access commented, one on each line. Lines that start with `# ` are notes for the report, such as why nothing could be read | 0, 2 only when the file cannot be written. The job then ends without a report, and nothing is accepted |
 | `gate -main REF -head REF [-accepted FILE]` | 25.1, 25.2, 25.4 to 25.8 and the report | 0, 1, 2 |
 | `measure [-base REF] [-all] [feature ...]` | Runs scenarios and writes result files. Without features it takes the comparisons that `affected` still lists, and with `-all` every scenario that has none for the same `content`. A call that stopped can therefore go on where it ended. Without `-base` the old side is the merge base with `origin/main`; before a release it is the tag of the previous one | 0, 1 when an action became slower, 2 |
-| `trial SCENARIO` | Rule 42 | 0, 1, 2 |
+| `trial [-o FILE] SCENARIO` | Rule 42 for each action of a scenario, with the binary and the scenario of the work tree, committed or not. `-o` writes the raw times | 0, 1 when an action does not pass, 2 |
 
 `check -list` prints one item on each line. The fields are separated by tabs,
 headings and cells are written as in the source of the page, the last field of
@@ -431,17 +434,27 @@ the message, and:
 - `content` is the SHA-256 of the sorted list of path, old blob and new blob of
   every shipped file, every file under `scripts/scoreboard/` and `scripts/lib/`,
   and every file under a `data` directory that the pull request changes, without
-  the `records` of `generated.json`. `gate` recomputes it from Git.
+  the `records` of `generated.json`. `gate` recomputes it from Git. When nothing
+  of that changed, it is empty and no comparison is for it: times that somebody
+  takes on an unchanged `main` only serve as `reference`.
 - `source` is the SHA-256 of the sorted list of path and blob of the files the
   feature owns. It decides the mark "older source".
 - `built_on` is the commit of `main` that the measured source is based on. The
   pull request's own commits disappear when it is squashed.
 - No score and no verdict is stored. `generate` applies the statistic to
-  `samples_ms`, which holds every sample of the five runs, rounded to 0.1 ms.
-  `gate` applies rule 35 to `pairs_ms`. For an action of rule 40, `samples_ms`
-  holds what the display showed and `pairs_ms` the work of the main thread.
-- `measure` appends pairs when `content` is unchanged (rule 38) and starts a
-  new list when it changed.
+  `samples_ms`, which holds every sample of the first five runs of the new side,
+  rounded to 0.1 ms. A second round of rule 35 adds none, so that every
+  reference has the same number of runs. `pairs_ms` is rounded to 0.01 ms, and
+  the runner judges the rounded times, so that the gate comes to the same
+  verdict. `gate` applies rule 35 to `pairs_ms`. For an action of rule 40,
+  `samples_ms` holds what the display showed and `pairs_ms` the work of the main
+  thread.
+- `measure` appends pairs when `content` is unchanged (rule 38) and starts a new
+  list when it changed. Pairs without an old time, of an action that the old
+  commit has, come from a call in which the old build failed. They do not count
+  as a comparison, and the next call in which the old build runs replaces them.
+- `browser` and `display_hz` are there for scenarios that use a page. The rest
+  of `environment` names a kind of machine: no host, person or path.
 - When the pull request is measured on the reference machine, the new side also
   becomes the action's `reference`, once the branch is based on a commit of
   `main`.
@@ -451,49 +464,107 @@ the message, and:
 `measure` needs Go, Node 22 or later and, for scenarios that use a page,
 Google Chrome.
 
-1. It refuses when the one-minute load is above half the core count, on
-   battery power, or when a shipped file or scenario is changed but not
-   committed.
-2. It exports both commits into temporary directories with `git archive` and
+1. It refuses when the one-minute load is above half the core count, on battery
+   power, or when a shipped file or scenario is changed but not committed. It
+   knows how to read the load and the power source on macOS and Linux only, so
+   it refuses on other systems. On macOS it also refuses when its own priority
+   is 4 or lower. Everything started from an app that macOS put in the
+   background has that priority and gets the efficiency cores only. The same
+   actions then took 2 to 7 times as long, at a load of 3 to 6.
+2. It exports both commits into a temporary directory with `git archive` and
    builds `./cmd/flats` for each. Building can occupy every core, so it then
    waits until the load is below the limit of step 1 again. After five minutes
-   it gives up without a result.
-3. For each scenario it starts one host for each side with `--network local`
-   and its own absolute `--data`, `--listen` and `--local-addr` on free loopback
+   it gives up without a result. The build can download modules and a Go
+   toolchain that are not on the machine yet; rule 48 is about the hosts and
+   what is measured on them.
+3. For each scenario it starts one host for each side with `--network local` and
+   its own absolute `--data`, `--listen` and `--local-addr` on free loopback
    ports. `flats serve` uses the installed host's data without `--data`, so the
    runner builds the command line in one place, and a test asserts that all four
    flags are there and that the data directory lies under the temporary
-   directory.
+   directory. The environment of the host holds `PATH`, and a home and a
+   temporary directory below the same one. So settings in
+   the environment of the caller, such as `FLATS_CONFIG`, do not reach it. That
+   directory lies in `/tmp`, because the path of a socket can have about 100
+   characters only and the hosts keep the sockets of their workers in it.
 4. The scenario prepares its reference data once for each side through the
-   public API and warms up. The runner then alternates the sides, and the side
-   that goes first alternates too. Before each pair it repeats the checks of
-   step 1 on load and power. When one fails, the call stops. The pairs of this
-   scenario are dropped, and the results already written for others stay.
+   public API and warms up with one run that does not count. The runner then
+   alternates the sides, and the side that goes first alternates too. Before
+   each pair it repeats the checks of step 1 on load and power. When one fails,
+   the call stops. The pairs of this scenario are dropped, and the results
+   already written for others stay.
 5. It computes the number of each run, applies rule 35, measures the five
    further pairs when needed, writes the results of the scenario's actions and
    stops both hosts. After the last scenario it removes the directories.
 
+`measure` and `trial` also stop the hosts, the Node processes and the proxies
+and remove their directory when they end early: after any error, and when they
+get SIGINT, SIGTERM or SIGHUP. Nothing can clean up after a tool that is killed.
+Its hosts then keep running, on loopback and with their own data. They are the
+processes whose `--data` lies in `/tmp/scoreboard-*`; end them and delete that
+directory. Later calls use directories and ports of their own, so what is left
+does not reach them, but its load can make them refuse.
+
 A scenario is a Node module that exports `prepare(host)` and `run(host)`; `run`
 returns the times of one run in milliseconds for each action that names this
-scenario. It sees only a base address and drives the binary from outside: HTTP,
-WebSocket, the CLI or a page in Chrome. The same script therefore measures old
-and new code, and a change inside the code cannot change what is measured. A
-scenario that needs an approval gives it on its own temporary host, by the
-console request that `scripts/approval-gate.sh` sends.
+scenario, by the name `<feature id>/<action id>`. It gets the addresses of its
+host and the paths of the binary and the data directory, and drives the host
+from outside: HTTP, WebSocket, the CLI or a page in Chrome. It uses the data
+directory for what an operator does there: read the credential of the CLI, and
+change `config.json` while the host is stopped. The same script therefore
+measures old and new code, and a change inside the code cannot change what is
+measured. A scenario that needs an approval gives it on its own temporary host,
+by the console request that `scripts/approval-gate.sh` sends.
+
+Each side has one Node process, which runs `scripts/scoreboard/run.mjs` with the
+path of the scenario. The runner writes one command on a line of its standard
+input, `prepare` or `run`, and reads one line of JSON from its standard output:
+the times or an error. While a command runs, the scenario can ask on the same
+lines for its host to be stopped or started, which the scenario that measures
+the start of a host needs. So only the runner starts hosts, and it ends them
+when a scenario fails, takes longer than two minutes for one command or is
+interrupted. Then the scenario gives no result (rule 45), and neither do the
+actions after it. The Node process has the environment of its host and
+`FLATS_URL` with the address of that host, so a CLI command that talks to a host
+talks to that one. The commands `install`, `uninstall` and `update` do not: they
+change the login service of the user, whatever the environment says. No scenario
+may start them, and a review of a new scenario checks that.
+
+When `prepare` or the first run of the new scenario fails on the old build, the
+old side starts again with an empty data directory and the scenario that the
+rows of the old commit name for the first of these actions, taken from that
+commit with its helpers (rule 39). The driver and the runner are always the new
+ones. An action that only the new scenario knows then has pairs without an old
+time. When the old commit has no scenario for any of them, or the old one fails
+too, every pair is without one. The gate accepts that for new actions only.
 
 ### Slowing a side on purpose
 
-The trial needs no slower product code. The slowed side runs the same build,
-and the runner puts a delay where the action waits: a loopback proxy that holds
-each answer, for HTTP and WebSocket actions; a busy loop in the page, added
-before its own scripts run, for each key press or frame. The size is that of
-rule 42, taken from the median of the undisturbed runs of the same trial. An
-action of several requests would be delayed several times, so the runner first
-measures the slowdown it reaches and scales the delay. A scenario with several
-actions runs its slowed pairs once for each of them, with the delay sized for
-that action, and only that action is judged on them. The 20 undisturbed pairs
-serve all. An action that does not pass keeps `scenario` in its row and gets
-`not_measured` with the reason, and `run` leaves it out. The gate asks for no
+The trial needs no slower product code. The slowed side runs the same build, and
+the runner puts a delay where the action waits: a loopback proxy that holds each
+answer, for HTTP and WebSocket actions; a busy loop in the page, added before
+its own scripts run, for each key press or frame. The size is that of rule 42,
+taken from the median of the undisturbed runs of the same trial. An action of
+several requests would be delayed several times, so the runner first measures
+the slowdown it reaches and scales the delay. It does that with three pairs and
+a delay as long as an undisturbed run, or as long as the intended slowdown when
+that is more, because the noise of a run would hide a small one. An action can
+go on with other work while an answer is held, which hides more of a short
+delay. When the ten slowed pairs miss the intended slowdown by more than a
+fifth, the runner therefore corrects the delay from them and runs ten new ones,
+once. The proxy keeps a core busy for the last 5 ms of a delay, because a sleep
+of 1 ms can take 2 ms on a Mac.
+
+Both sides of a trial go through a proxy, so that the proxy itself is in both.
+It listens on `[::1]`, on the port on which the host listens on `127.0.0.1`. The
+host refuses requests whose `Host` header names another port than its own, which
+protects the console against pages that rebind a name, and accepts both
+addresses. `measure` uses no proxy. A scenario with several actions runs its
+slowed pairs once for each of them, with the delay sized for that action, and
+only that action is judged on them. The 20 undisturbed pairs serve all. An
+action that does not pass keeps `scenario` in its row and gets `not_measured`
+with the reason, and `run` leaves it out; a later trial of the scenario then
+skips it, and ends with an error when no action is left. The gate asks for no
 comparison of an action that is `not_measured` at `main` and in the merge. One
 that was measured at `main` and is `not_measured` in the merge got worse (rule
 19).
@@ -520,8 +591,9 @@ task time between the two for the comparison.
 - `README.md`: how to read the scores and their conditions (rule 17), then one
   line for each area with the number of features, proven and stated
   requirements, features that meet every target, features that miss one,
-  features not fully measured, and features without a speed score. A feature that
-  misses a target counts as missed, also when other actions are not measured.
+  features not fully measured, and features without a speed score. A feature
+  that misses a target counts as missed, also when other actions are not
+  measured.
 - Area pages: a table with feature, correctness, speed, the slowest action
   with its time and target, and links; then for each feature the requirements
   that are not proven. Design and Board share a page with two tables.
@@ -530,6 +602,64 @@ task time between the two for the comparison.
 
 Pages hold no generation date, so the same input always gives the same bytes.
 
+### Scenarios of Websites and pages and of the Shared platform
+
+They use no page and no generated data. A scenario of the Shared platform first
+puts 100 small websites live (rule 20), so that a start has something to restore
+and a list has addresses to show. "Request" is one HTTP request on a connection
+that stays open, from sending it to the last byte of the answer. A scenario
+that sends many requests to one flat raises the limit of requests per second
+and flat, which would otherwise end it.
+A run gives p95 or the maximum of its samples, or their median when it has fewer
+than 20 (rule 35).
+
+| Scenario | Action | What is timed | Samples in a run |
+| --- | --- | --- | --- |
+| `site/static.mjs` | `site.static/upload-to-live` | Save a Draft of 10 MB of random bytes, request its version and approve, request its deployment and approve, until the address answers with the new page | 3 |
+| | `site.static/rollback` | Request a rollback to the version before and approve, until the address answers with the old page | 4 |
+| `site/pages.mjs` | `site.pages/read-page` | Request for a page of 1 MiB | 100 |
+| `site/runtime.mjs` | `site.runtime/small-request` | Request that an app answers with a short text | 200 |
+| `site/runtime-db.mjs` | `read-row`, `write-row` of `site.runtime-db` | Request in which an app reads one of 1,000 rows by its key, or adds a row | 200 each |
+| `site/runtime-files.mjs` | `read-file`, `write-file` of `site.runtime-files` | Request in which an app reads or writes one file of 10 KiB | 200 each |
+| `site/runtime-websocket.mjs` | `site.runtime-websocket/echo-message` | One message of 100 bytes to an app and back on an open connection | 200 |
+| `site/runtime-wasi.mjs` | `site.runtime-wasi/small-request` | Request that a WASI program of less than 1 KiB answers with a short text | 200 |
+| `site/runtime-cold-start.mjs` | `site.runtime-cold-start/cold-start` | Open a preview of a small app whose live version runs, until the preview answered its first request | 4 |
+| `platform/visibility.mjs` | `platform.visibility/approve-until-reachable` | Approve that a Private flat becomes Public, until its Public address answers | 20 |
+| `platform/sign-in.mjs` | `platform.sign-in/request-with-token` | Request for the status of the host with a client token | 200 |
+| `platform/cli.mjs` | `platform.cli/list-100-flats` | `flats list`, from its start to its end | 40 |
+| `platform/mcp.mjs` | `platform.mcp/get-flat` | Request with one `get_flat` call | 200 |
+| `platform/config.mjs` | `platform.config/apply-setting` | Save another upload limit in the console, until the status of the host names it | 40 |
+| `platform/store.mjs` | `platform.store/start-host` | Start the host with 100 websites, until its status and the last website answer | 5 |
+
+- A preview starts a worker of its own and needs no approval, so it shows a cold
+  start from outside. The host has a pre-started worker again about one second
+  after the last one was used ([Fast worker cold start](worker-cold-start.md)).
+  The scenario therefore waits 1.6 seconds between two previews, outside the
+  timed part. That allows four samples in a run and 20 in the reference. The
+  host keeps such a worker only while an app runs, so the scenario has a live
+  one beside the Draft. Opening the preview also copies the live data and sets
+  up an address, so the time is a little longer than the start that the target
+  of [Fast worker cold start](worker-cold-start.md) is about. Nothing outside
+  the host shows whether the worker was ready. A sample that had to do without
+  one counts like the others.
+- A host without a network provider cannot make a flat Public. The scenario of
+  `platform.visibility` uses the `proxy-public` provider, whose listener and
+  address it sets in `config.json`. The listener is on loopback, and the address
+  under `example.org` is only sent as `Host` header. No request leaves the
+  machine.
+- Each run of `site/static.mjs` uses a new flat and deletes it afterwards,
+  because a flat keeps at most 20 versions.
+- `site.runtime-fetch/fetch-host-part` stays "not measured". The host refuses
+  calls of an app to a private or loopback address, and no setting allows one,
+  so the only call that could be timed goes through the internet.
+- The console actions `open-cold` and `open-warm` of `platform.console` and
+  `approve-until-shown` of `platform.approvals` need a page and come with
+  delivery 6.
+
+A Go test runs every scenario once on its own host, without judging the times,
+so that a change of the API that breaks a scenario fails in the pull request
+that makes it. It skips when Node is missing, like the tests of the web clients.
+
 ## Delivery
 
 1. Rows for all areas, pages, map, every command except `measure` and `trial`,
@@ -537,11 +667,15 @@ Pages hold no generation date, so the same input always gives the same bytes.
    workflow instructions that tell agents to add the row first.
 2. `measure`, `trial`, results, the rest of the gate, and the scenarios of
    Websites and pages and of the Shared platform actions that need no browser.
-3. Scenarios of Board. They use the generator in `internal/board/benchdata`.
-   Page helpers of `scripts/board-perf/lib.mjs` that they need move to
-   `scripts/lib/`, and `board-perf` imports them from there. The measuring code
-   is written anew, because `board-perf` prints a report on one host and does
-   not return the times of one run.
+3. Scenarios of Board, and with them what the first scenario of a page needs:
+   reference data from a generator (`data`), Chrome, the fields `browser` and
+   `display_hz`, the two numbers of rule 40 and the slowing inside a page. Until
+   then `measure` and `trial` refuse an action with `data`. The scenarios use
+   the generator in `internal/board/benchdata`. Page helpers of
+   `scripts/board-perf/lib.mjs` that they need move to `scripts/lib/`, and
+   `board-perf` imports them from there. The measuring code is written anew,
+   because `board-perf` prints a report on one host and does not return the
+   times of one run.
 4. Scenarios of Notebook.
 5. Scenarios of Sheet.
 6. Scenarios of Design, Documents and the operator console.
@@ -577,9 +711,13 @@ index of the specs asks.
 | Windows smoke output | The recorded file of the draft pull request holds the `==` lines and the final `PASS` line |
 | Older branches | `gate` on a merge whose second parent predates `docs/scoreboard/` |
 | Old build with the old scenario (rule 39) | A new scenario that the old build cannot run: the old side is measured with the old scenario, the result says so, and an action that existed before still fails without times for the old side |
-| Refusal (rule 41) | The runner with recorded load and power readings: busy at the start, on battery at the start, still busy five minutes after the builds, and busy before the third pair of the second of two scenarios. Only the first scenario of the last case writes a result |
+| Refusal (rule 41) | The runner with recorded load and power readings: busy at the start, on battery at the start, run as background work at the start, still busy five minutes after the builds, and busy before the third pair of the second of two scenarios. Only the first scenario of the last case writes a result |
+| What the host and the scenario inherit | With `FLATS_CONFIG`, `FLATS_DATA` and `FLATS_TOKEN` set for the caller, the host gets exactly the variables named above, and the Node process only `FLATS_URL` besides |
+| An early end | A call that is cancelled during a command leaves no host and no Node process. `trial` on the reference machine, ended with each of the three signals in the middle of a pair: no process of the call runs and its directory is gone |
 | The tool's own load | On the reference machine, a comparison of two scenarios that starts with an empty Go build cache ends with results, in the task report |
 | Private data | A run whose user name, host name, home directory and temporary path are planted as marker words. The result files hold no marker, and no field outside the fixed list of the section "Results" |
+| Slowing | The proxy with a host that answers in one part and in several: every answer is late once by the delay, a connection that the host closes is closed for the client, and nothing is left running |
+| Scenarios keep working | The Go test that runs each scenario once |
 | Rule 35 | Table tests with recorded pairs at 1%, 8% and 50% of the target, ties, one slow outlier, a missing side, and five pairs added to five |
 | From measuring to the gate | In a temporary clone that is never pushed: one commit that changes the code of a request without slowing it, and a second one that adds a wait of the size of rule 42 to it. `measure` and `gate` run on each. The first passes. The second fails with 25.6 for that action |
 | Scenarios | The trial of rule 42, with its raw times in the task report. Table tests with recorded pairs of a scenario of two actions, of which one passes |

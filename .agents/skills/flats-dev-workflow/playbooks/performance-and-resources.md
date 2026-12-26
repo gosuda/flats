@@ -7,7 +7,11 @@
 - [ ] Explain a number before reporting it: what limits it, and what else it
   might be measuring (disk, cache state, a shared VM, the measurement itself).
 - [ ] Compare against a baseline from the same machine and the same setup,
-  interleaving runs when the machine is shared.
+  interleaving runs when the machine is shared. For an action that the
+  [feature scoreboard](../../../../docs/scoreboard/README.md) measures, its
+  `measure` command does that; see
+  [Verification gates](../../../../docs/gates.md#pull-request-baseline). A new
+  scenario passes `trial` before anybody relies on its times.
 
 ## Disk and SQLite
 

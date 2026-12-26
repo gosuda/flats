@@ -11,21 +11,21 @@ not replace the criterion of a spec that names other conditions.
 
 | Feature | Correctness | Speed | Slowest action | Linked features |
 | --- | ---: | ---: | --- | --- |
-| [Static websites](#static-websites) | 20% (1 of 5) | not measured | | [Attachments and app files](documents.md#attachments-and-app-files), [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews), [HTML pages](#html-pages), [Upload a build](#upload-a-build) |
+| [Static websites](#static-websites) | 20% (1 of 5) | 100% | rollback plus explicit approval: 8.2 ms, target 10000 ms | [Attachments and app files](documents.md#attachments-and-app-files), [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews), [HTML pages](#html-pages), [Upload a build](#upload-a-build) |
 | [Upload a build](#upload-a-build) | 56% (9 of 16) | no speed score | | [Size and time limits](documents.md#size-and-time-limits), [Save a document](documents.md#save-a-document), [Command line](shared-platform.md#command-line), [Host configuration and reload](shared-platform.md#host-configuration-and-reload), [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews), [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions), [Save warnings](#save-warnings), [Static websites](#static-websites) |
 | [Save warnings](#save-warnings) | 0% (0 of 14) | no speed score | | [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions), [Page data warnings and guidance](#page-data-warnings-and-guidance), [Upload a build](#upload-a-build) |
-| [HTML pages](#html-pages) | 9% (1 of 11) | not measured | | [Operator console](shared-platform.md#operator-console), [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews), [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions), [Static websites](#static-websites) |
+| [HTML pages](#html-pages) | 9% (1 of 11) | 100% | a 1 MiB page: 0.9 ms, target 50 ms | [Operator console](shared-platform.md#operator-console), [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews), [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions), [Static websites](#static-websites) |
 | [Page data warnings and guidance](#page-data-warnings-and-guidance) | 100% (1 of 1) | no speed score | | [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions), [Save warnings](#save-warnings) |
-| [Server flats](#server-flats) | 0% (0 of 8) | not measured | | [Real-time co-editing](documents.md#real-time-co-editing), [Durable edits](documents.md#durable-edits), [Sleep when unused](documents.md#sleep-when-unused), [Size and time limits](documents.md#size-and-time-limits), [Save a document](documents.md#save-a-document), [Operator approvals](shared-platform.md#operator-approvals), [Host configuration and reload](shared-platform.md#host-configuration-and-reload), [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews), [Host metrics and flat usage](shared-platform.md#host-metrics-and-flat-usage), [Secrets, operator keys and the host key](shared-platform.md#secrets-operator-keys-and-the-host-key), [Portal sign-in, client tokens and operator sign-in](shared-platform.md#portal-sign-in-client-tokens-and-operator-sign-in), [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing), [SQLite database for server apps](#sqlite-database-for-server-apps), [Guarded JavaScript engine](#guarded-javascript-engine), [Environment settings for server apps](#environment-settings-for-server-apps), [Outbound requests from server apps](#outbound-requests-from-server-apps), [File storage for server apps](#file-storage-for-server-apps), [Sandbox and limits](#sandbox-and-limits), [Crash recovery and clean stop](#crash-recovery-and-clean-stop), [Runtime reference and types](#runtime-reference-and-types), [App usage](#app-usage), [WASI programs](#wasi-programs), [WebSockets for server apps](#websockets-for-server-apps) |
-| [SQLite database for server apps](#sqlite-database-for-server-apps) | 0% (0 of 6) | not measured | | [Host backup and verify](shared-platform.md#host-backup-and-verify), [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews), [Server flats](#server-flats) |
-| [File storage for server apps](#file-storage-for-server-apps) | 0% (0 of 10) | not measured | | [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews), [Server flats](#server-flats) |
+| [Server flats](#server-flats) | 0% (0 of 8) | 100% | A page or app request, measured at the host: 0.6 ms, target 50 ms | [Real-time co-editing](documents.md#real-time-co-editing), [Durable edits](documents.md#durable-edits), [Sleep when unused](documents.md#sleep-when-unused), [Size and time limits](documents.md#size-and-time-limits), [Save a document](documents.md#save-a-document), [Operator approvals](shared-platform.md#operator-approvals), [Host configuration and reload](shared-platform.md#host-configuration-and-reload), [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews), [Host metrics and flat usage](shared-platform.md#host-metrics-and-flat-usage), [Secrets, operator keys and the host key](shared-platform.md#secrets-operator-keys-and-the-host-key), [Portal sign-in, client tokens and operator sign-in](shared-platform.md#portal-sign-in-client-tokens-and-operator-sign-in), [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing), [SQLite database for server apps](#sqlite-database-for-server-apps), [Guarded JavaScript engine](#guarded-javascript-engine), [Environment settings for server apps](#environment-settings-for-server-apps), [Outbound requests from server apps](#outbound-requests-from-server-apps), [File storage for server apps](#file-storage-for-server-apps), [Sandbox and limits](#sandbox-and-limits), [Crash recovery and clean stop](#crash-recovery-and-clean-stop), [Runtime reference and types](#runtime-reference-and-types), [App usage](#app-usage), [WASI programs](#wasi-programs), [WebSockets for server apps](#websockets-for-server-apps) |
+| [SQLite database for server apps](#sqlite-database-for-server-apps) | 0% (0 of 6) | 100% | read one row: 0.7 ms, target 50 ms | [Host backup and verify](shared-platform.md#host-backup-and-verify), [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews), [Server flats](#server-flats) |
+| [File storage for server apps](#file-storage-for-server-apps) | 0% (0 of 10) | 100% | read one 10 KiB file: 1.3 ms, target 50 ms | [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews), [Server flats](#server-flats) |
 | [Outbound requests from server apps](#outbound-requests-from-server-apps) | 0% (0 of 15) | not measured | | [Command line](shared-platform.md#command-line), [Server flats](#server-flats), [Injected secrets](#injected-secrets) |
 | [Injected secrets](#injected-secrets) | 5% (2 of 35) | no speed score | | [Secrets, operator keys and the host key](shared-platform.md#secrets-operator-keys-and-the-host-key), [Outbound requests from server apps](#outbound-requests-from-server-apps) |
 | [Environment settings for server apps](#environment-settings-for-server-apps) | 0% (0 of 7) | no speed score | | [Secrets, operator keys and the host key](shared-platform.md#secrets-operator-keys-and-the-host-key), [Server flats](#server-flats) |
-| [WebSockets for server apps](#websockets-for-server-apps) | 0% (0 of 1) | not measured | | [Guest limits and reserved room](documents.md#guest-limits-and-reserved-room), [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing), [Server flats](#server-flats) |
-| [WASI programs](#wasi-programs) | 0% (0 of 1) | not measured | | [Server flats](#server-flats), [Guarded JavaScript engine](#guarded-javascript-engine) |
+| [WebSockets for server apps](#websockets-for-server-apps) | 0% (0 of 1) | 100% | one message there and back: 0.3 ms, target 50 ms | [Guest limits and reserved room](documents.md#guest-limits-and-reserved-room), [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing), [Server flats](#server-flats) |
+| [WASI programs](#wasi-programs) | 0% (0 of 1) | 100% | one request to a small program: 0.2 ms, target 50 ms | [Server flats](#server-flats), [Guarded JavaScript engine](#guarded-javascript-engine) |
 | [Sandbox and limits](#sandbox-and-limits) | 0% (0 of 11) | no speed score | | [Server flats](#server-flats), [Guarded JavaScript engine](#guarded-javascript-engine) |
-| [Fast start](#fast-start) | 0% (0 of 4) | not measured | | [Fast wake](documents.md#fast-wake), [Guarded JavaScript engine](#guarded-javascript-engine) |
+| [Fast start](#fast-start) | 0% (0 of 4) | 100% | start a small server app for a preview, until its first answer, with a pre-started worker ready: 40.5 ms, target 50 ms | [Fast wake](documents.md#fast-wake), [Guarded JavaScript engine](#guarded-javascript-engine) |
 | [Guarded JavaScript engine](#guarded-javascript-engine) | 17% (3 of 17) | no speed score | | [Server flats](#server-flats), [Fast start](#fast-start), [Sandbox and limits](#sandbox-and-limits), [WASI programs](#wasi-programs) |
 | [Crash recovery and clean stop](#crash-recovery-and-clean-stop) | 0% (0 of 1) | no speed score | | [Sleep when unused](documents.md#sleep-when-unused), [Host database and data directory](shared-platform.md#host-database-and-data-directory), [Server flats](#server-flats) |
 | [App usage](#app-usage) | 0% (0 of 2) | no speed score | | [Host metrics and flat usage](shared-platform.md#host-metrics-and-flat-usage), [Server flats](#server-flats) |
@@ -37,8 +37,8 @@ not replace the criterion of a spec that names other conditions.
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| rollback plus explicit approval | max of 10000 ms | not measured: The scenarios of this area are not written yet. | |
-| 10 MB static upload plus explicit approvals until live | max of 30000 ms | not measured: The scenarios of this area are not written yet. | |
+| rollback plus explicit approval | max of 10000 ms | 8.2 ms (2026-12-26, `15fea49`) | 100% |
+| 10 MB static upload plus explicit approvals until live | max of 30000 ms | 32.7 ms (2026-12-26, `15fea49`) | 100% |
 
 Not proven:
 
@@ -92,7 +92,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| a 1 MiB page | p95 of 50 ms | not measured: The scenarios of this area are not written yet. | |
+| a 1 MiB page | p95 of 50 ms | 0.9 ms (2026-12-26, `15fea49`) | 100% |
 
 Not proven:
 
@@ -119,7 +119,7 @@ No speed score: part of the save. Its speed is measured by [Static websites](#st
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| A page or app request, measured at the host | p95 of 50 ms | not measured: The scenarios of this area are not written yet. | |
+| A page or app request, measured at the host | p95 of 50 ms | 0.6 ms (2026-12-26, `15fea49`) | 100% |
 
 Not proven:
 
@@ -138,8 +138,8 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| read one row | p95 of 50 ms | not measured: The scenarios of this area are not written yet. | |
-| write one row | p95 of 50 ms | not measured: The scenarios of this area are not written yet. | |
+| read one row | p95 of 50 ms | 0.7 ms (2026-12-26, `15fea49`) | 100% |
+| write one row | p95 of 50 ms | 0.6 ms (2026-12-26, `15fea49`) | 100% |
 
 Not proven:
 
@@ -156,8 +156,8 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| read one 10 KiB file | p95 of 50 ms | not measured: The scenarios of this area are not written yet. | |
-| write one 10 KiB file | p95 of 50 ms | not measured: The scenarios of this area are not written yet. | |
+| read one 10 KiB file | p95 of 50 ms | 1.3 ms (2026-12-26, `15fea49`) | 100% |
+| write one 10 KiB file | p95 of 50 ms | 1.1 ms (2026-12-26, `15fea49`) | 100% |
 
 Not proven:
 
@@ -178,7 +178,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| the host part of one call, against a local test server | p95 of 50 ms | not measured: The scenarios of this area are not written yet. | |
+| the host part of one call | p95 of 50 ms | not measured: The host refuses calls of an app to a private or loopback address, and no setting allows one, so the only call that could be timed goes through the internet. | |
 
 Not proven:
 
@@ -262,7 +262,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| one message there and back | p95 of 50 ms | not measured: The scenarios of this area are not written yet. | |
+| one message there and back | p95 of 50 ms | 0.3 ms (2026-12-26, `15fea49`) | 100% |
 
 Not proven:
 
@@ -274,7 +274,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| one request to a small program | p95 of 50 ms | not measured: The scenarios of this area are not written yet. | |
+| one request to a small program | p95 of 50 ms | 0.2 ms (2026-12-26, `15fea49`) | 100% |
 
 Not proven:
 
@@ -306,7 +306,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| JavaScript server flat: Start until first GET answered, spare ready, 20 samples | p95 of 50 ms | not measured: The scenarios of this area are not written yet. | |
+| start a small server app for a preview, until its first answer, with a pre-started worker ready | p95 of 50 ms | 40.5 ms (2026-12-26, `15fea49`) | 100% |
 
 Not proven:
 
