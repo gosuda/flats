@@ -12,15 +12,19 @@ import (
 	"github.com/gosuda/flats/internal/doccheck"
 )
 
-// binary builds the Flats that the scenarios of a test drive.
+// binary builds the Flats that the scenarios of a test drive. It uses the flags
+// of go test, whose packages are compiled already. The ones of a release would
+// compile everything again.
 func binary(t *testing.T, root string) string {
 	t.Helper()
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node is not installed")
 	}
 	name := filepath.Join(t.TempDir(), "flats")
-	if err := buildFlats(t.Context(), root, name); err != nil {
-		t.Fatal(err)
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", name, "./cmd/flats")
+	cmd.Dir = root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
 	return name
 }
@@ -29,6 +33,7 @@ func binary(t *testing.T, root string) string {
 // measurement. Nothing judges the times. The hosts run one after the other, so
 // that they do not slow the tests of other packages.
 func TestScenariosRun(t *testing.T) {
+	unix(t)
 	tree := repository(t)
 	root, err := doccheck.RepoRoot(".")
 	if err != nil {

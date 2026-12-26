@@ -2,6 +2,7 @@ package scoreboard
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -72,8 +73,9 @@ func TestProxyHoldsEachAnswerOnce(t *testing.T) {
 	if err := p.close(); err != nil {
 		t.Error(err)
 	}
-	if _, err := client.Get("http://" + address); err == nil {
-		t.Error("the proxy still answers after its end")
+	// Another process can have the port by now, so nothing asks for it.
+	if _, err := p.listener.Accept(); !errors.Is(err, net.ErrClosed) {
+		t.Errorf("the listener after the end of the proxy: %v", err)
 	}
 }
 

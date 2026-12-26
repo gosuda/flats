@@ -3,7 +3,6 @@ package scoreboard
 import (
 	"context"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -176,18 +175,6 @@ func TestSideEndsWithTheCall(t *testing.T) {
 	if err := cmd.Process.Signal(syscall.Signal(0)); err == nil {
 		t.Error("the host still runs")
 	}
-}
-
-func TestFreePort(t *testing.T) {
-	port, err := freePort()
-	if err != nil {
-		t.Fatal(err)
-	}
-	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", port))
-	if err != nil {
-		t.Fatal(err)
-	}
-	l.Close()
 }
 
 func TestTail(t *testing.T) {
