@@ -444,14 +444,15 @@ the message, and:
 - No score and no verdict is stored. `generate` applies the statistic to
   `samples_ms`, which holds every sample of the first five runs of the new side,
   rounded to 0.1 ms. A second round of rule 35 adds none, so that every
-  reference has the same number of runs. `pairs_ms` is rounded to 0.01 ms, and the runner judges the rounded times,
-  so that the gate comes to the same verdict. `gate` applies rule 35 to
-  `pairs_ms`. For an action of rule 40, `samples_ms` holds what the display
-  showed and `pairs_ms` the work of the main thread.
-- `measure` appends pairs when `content` is unchanged (rule 38) and starts a
-  new list when it changed. Pairs without an old time, of an action that the old
-  commit has, come from a call in which the old build failed. They do not count as
-  a comparison, and the next call in which the old build runs replaces them.
+  reference has the same number of runs. `pairs_ms` is rounded to 0.01 ms, and
+  the runner judges the rounded times, so that the gate comes to the same
+  verdict. `gate` applies rule 35 to `pairs_ms`. For an action of rule 40,
+  `samples_ms` holds what the display showed and `pairs_ms` the work of the main
+  thread.
+- `measure` appends pairs when `content` is unchanged (rule 38) and starts a new
+  list when it changed. Pairs without an old time, of an action that the old
+  commit has, come from a call in which the old build failed. They do not count
+  as a comparison, and the next call in which the old build runs replaces them.
 - `browser` and `display_hz` are there for scenarios that use a page. The rest
   of `environment` names a kind of machine: no host, person or path.
 - When the pull request is measured on the reference machine, the new side also
@@ -504,12 +505,13 @@ does not reach them, but its load can make them refuse.
 A scenario is a Node module that exports `prepare(host)` and `run(host)`; `run`
 returns the times of one run in milliseconds for each action that names this
 scenario, by the name `<feature id>/<action id>`. It gets the addresses of its
-host and the paths of the binary and the data directory, and drives the host from outside: HTTP, WebSocket, the CLI or a page
-in Chrome. It uses the data directory for what an operator does there: read the
-credential of the CLI, and change `config.json` while the host is stopped. The same script therefore measures old
-and new code, and a change inside the code cannot change what is measured. A
-scenario that needs an approval gives it on its own temporary host, by the
-console request that `scripts/approval-gate.sh` sends.
+host and the paths of the binary and the data directory, and drives the host
+from outside: HTTP, WebSocket, the CLI or a page in Chrome. It uses the data
+directory for what an operator does there: read the credential of the CLI, and
+change `config.json` while the host is stopped. The same script therefore
+measures old and new code, and a change inside the code cannot change what is
+measured. A scenario that needs an approval gives it on its own temporary host,
+by the console request that `scripts/approval-gate.sh` sends.
 
 Each side has one Node process, which runs `scripts/scoreboard/run.mjs` with the
 path of the scenario. The runner writes one command on a line of its standard
@@ -553,9 +555,10 @@ addresses. `measure` uses no proxy. A scenario with several actions runs its
 slowed pairs once for each of them, with the delay sized for that action, and
 only that action is judged on them. The 20 undisturbed pairs serve all. An
 action that does not pass keeps `scenario` in its row and gets `not_measured`
-with the reason, and `run` leaves it out. The gate asks for no comparison of an
-action that is `not_measured` at `main` and in the merge. One that was measured
-at `main` and is `not_measured` in the merge got worse (rule 19).
+with the reason, and `run` leaves it out; a later trial of the scenario then
+skips it. The gate asks for no comparison of an action that is `not_measured` at
+`main` and in the merge. One that was measured at `main` and is `not_measured`
+in the merge got worse (rule 19).
 
 A sound scenario passes the trial nearly always when its runs vary by about 5%,
 and only about half the time at 10% (simulation during the design review). A
@@ -579,8 +582,9 @@ task time between the two for the comparison.
 - `README.md`: how to read the scores and their conditions (rule 17), then one
   line for each area with the number of features, proven and stated
   requirements, features that meet every target, features that miss one,
-  features not fully measured, and features without a speed score. A feature that
-  misses a target counts as missed, also when other actions are not measured.
+  features not fully measured, and features without a speed score. A feature
+  that misses a target counts as missed, also when other actions are not
+  measured.
 - Area pages: a table with feature, correctness, speed, the slowest action
   with its time and target, and links; then for each feature the requirements
   that are not proven. Design and Board share a page with two tables.
@@ -622,13 +626,13 @@ than 20 (rule 35).
   start from outside. The host has a pre-started worker again about one second
   after the last one was used ([Fast worker cold start](worker-cold-start.md)).
   The scenario therefore waits 1.6 seconds between two previews, outside the
-  timed part. That allows four samples in a run and 20 in the reference. The host
-  keeps such a worker only while an app runs, so the scenario has a live one
-  beside the Draft. Opening the preview also copies the live data and sets up an
-  address, so the time is a little longer than the start that the target of
-  [Fast worker cold start](worker-cold-start.md) is about. Nothing outside the
-  host shows whether the worker was ready. A sample that had to do without one
-  counts like the others.
+  timed part. That allows four samples in a run and 20 in the reference. The
+  host keeps such a worker only while an app runs, so the scenario has a live
+  one beside the Draft. Opening the preview also copies the live data and sets
+  up an address, so the time is a little longer than the start that the target
+  of [Fast worker cold start](worker-cold-start.md) is about. Nothing outside
+  the host shows whether the worker was ready. A sample that had to do without
+  one counts like the others.
 - A host without a network provider cannot make a flat Public. The scenario of
   `platform.visibility` uses the `proxy-public` provider, whose listener and
   address it sets in `config.json`. The listener is on loopback, and the address

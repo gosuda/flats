@@ -82,6 +82,15 @@ func TestTrialJudgesEachActionByItself(t *testing.T) {
 	}
 }
 
+func TestTrialWithoutAnAction(t *testing.T) {
+	side := &waiting{}
+	r := &runner{out: io.Discard, machine: calmMachine(), open: func(context.Context, built, string, bool) (player, error) { return side, nil }}
+	_, err := r.trial(t.Context(), built{}, openScenario, map[string]*Action{"notebook.notes/left": {Statistic: "median", TargetMS: 100, NotMeasured: "The scenario leaves it out."}})
+	if message(err) != "the scenario returned no times for any action" || !side.closed {
+		t.Errorf("%v, closed = %v", err, side.closed)
+	}
+}
+
 func TestTrialStopsOnABusyMachine(t *testing.T) {
 	side := &waiting{own: map[string]float64{"notebook.notes/open": 40}}
 	r := &runner{out: io.Discard, machine: pretend(nil, reading{load: 1}, reading{load: 9}), open: func(context.Context, built, string, bool) (player, error) {

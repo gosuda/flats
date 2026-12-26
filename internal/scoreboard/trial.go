@@ -166,6 +166,9 @@ func (r *runner) trial(ctx context.Context, b built, scenario string, targets ma
 	names := slices.DeleteFunc(slices.Sorted(maps.Keys(targets)), func(name string) bool {
 		return targets[name].NotMeasured != "" && len(returned[name]) == 0 // the scenario left it out
 	})
+	if len(names) == 0 {
+		return nil, errors.New("the scenario returned no times for any action")
+	}
 	for _, name := range names {
 		record.Actions[name] = &trialTimes{}
 	}

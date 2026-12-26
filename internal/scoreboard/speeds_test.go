@@ -35,7 +35,7 @@ func TestGateSpeeds(t *testing.T) {
 	const open = "docs/scoreboard/features/notebook.json: notebook.notes/open-note"
 	const same = `[100, 101], [100, 99], [100, 101], [100, 99], [100, 100]`
 	const slow = `[100, 120], [100, 121], [100, 119], [100, 120], [100, 120]`
-	const lacksOld = "25.5 " + open + ": needs a speed comparison for what this pull request changes now, and the one it has lacks times of the old build, which has this action too" + again
+	const lacksOld = "25.5 " + open + ": needs a speed comparison for what this pull request changes now, and the one it has lacks times of the old build, which has this action too. When that build cannot give any, a maintainer has to accept that" + again
 	newAction := func(files map[string]string) {
 		files["internal/notes/web/app.js"] = "2"
 		edit(t, files, notesRow, `"speed": [`, `"speed": [{"id": "find", "action": "Find", "statistic": "p95", "target_ms": 200, "source": "docs/spec/notes.md", "scenario": "`+notesJS+`"},`)

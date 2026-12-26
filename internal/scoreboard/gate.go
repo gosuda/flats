@@ -445,7 +445,7 @@ func (g *gate) speeds() {
 			case len(c.Pairs) < pairsPerRound:
 				have = fmt.Sprintf("it has %d of %d pairs", len(c.Pairs), pairsPerRound)
 			default:
-				have = "the one it has lacks times of the old build, which has this action too"
+				have = "the one it has lacks times of the old build, which has this action too. When that build cannot give any, a maintainer has to accept that"
 			}
 		}
 		g.find(ruleCompare, f, a.ID, fmt.Sprintf("needs a speed comparison for what this pull request changes now, and %s. Run `%s measure` on a calm machine and commit %s%s.json", have, tool, resultsDir, f.ID), g.impact.Content)
