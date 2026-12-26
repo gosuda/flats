@@ -118,10 +118,17 @@ func trialProblems(target, intended float64, same, slowed []Pair) []string {
 			break
 		}
 	}
-	if reached := judge(target, slowed).diff; math.Abs(reached-intended) > reachedWithin*intended {
+	if reached, right := reaches(target, intended, slowed); !right {
 		out = append(out, fmt.Sprintf("the slowed side became %s slower instead of %s", precise(reached), precise(intended)))
 	}
 	return out
+}
+
+// reaches says how much slower the slowed side became and whether that is close
+// enough to the intended amount.
+func reaches(target, intended float64, slowed []Pair) (reached float64, right bool) {
+	reached = judge(target, slowed).diff
+	return reached, math.Abs(reached-intended) <= reachedWithin*intended
 }
 
 // precise shows a time with two decimals, because a comparison can turn on

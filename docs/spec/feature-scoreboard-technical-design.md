@@ -548,11 +548,12 @@ taken from the median of the undisturbed runs of the same trial. An action of
 several requests would be delayed several times, so the runner first measures
 the slowdown it reaches and scales the delay. It does that with three pairs and
 a delay as long as an undisturbed run, or as long as the intended slowdown when
-that is more, because the noise of a run would hide a small one. Three more
-pairs with the scaled delay then correct it once: an action can go on with other
-work while an answer is held, which hides more of a short delay. The proxy keeps
-a core busy for the last 5 ms of a delay, because a sleep of 1 ms can take 2 ms
-on a Mac.
+that is more, because the noise of a run would hide a small one. An action can
+go on with other work while an answer is held, which hides more of a short
+delay. When the ten slowed pairs miss the intended slowdown by more than a
+fifth, the runner therefore corrects the delay from them and runs ten new ones,
+once. The proxy keeps a core busy for the last 5 ms of a delay, because a sleep
+of 1 ms can take 2 ms on a Mac.
 
 Both sides of a trial go through a proxy, so that the proxy itself is in both.
 It listens on `[::1]`, on the port on which the host listens on `127.0.0.1`. The

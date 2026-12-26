@@ -206,18 +206,22 @@ func (r *runner) trial(ctx context.Context, b built, scenario string, targets ma
 			second.slow(0)
 			continue
 		}
-		// An action can go on with other work while its answer is held. That
-		// hides more of a short delay, so its effect is measured once as well.
 		answers := reached / probe
-		times.Delay = times.Intended / answers
-		second.slow(duration(times.Delay))
-		if probed, err = pairs(probePairs, name); err != nil {
+		slowed := func(delay float64) (err error) {
+			times.Delay = max(0, delay)
+			second.slow(duration(times.Delay))
+			times.Slowed, err = pairs(slowedPairs, name)
+			return err
+		}
+		if err := slowed(times.Intended / answers); err != nil {
 			return nil, err
 		}
-		times.Delay = max(0, times.Delay-(judge(target, probed).diff-times.Intended)/answers)
-		second.slow(duration(times.Delay))
-		if times.Slowed, err = pairs(slowedPairs, name); err != nil {
-			return nil, err
+		// An action can go on with other work while its answer is held, which
+		// hides more of a short delay than of the one of the probe.
+		if reached, right := reaches(target, times.Intended, times.Slowed); !right {
+			if err := slowed(times.Delay + (times.Intended-reached)/answers); err != nil {
+				return nil, err
+			}
 		}
 		second.slow(0)
 		times.Problems = trialProblems(target, times.Intended, times.Same, times.Slowed)
