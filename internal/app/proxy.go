@@ -126,19 +126,17 @@ func newRetainedProxyTemplate(id provider.ID, snapshot func() (config.Template, 
 // template when there is one, and the current template when there is not.
 // When retain is not set it always returns the current template.
 func (r *retainedProxyTemplate) template() config.Template {
-	cur, split, permitted := r.snapshot()
 	if !r.retain {
-		return cur
-	}
-	if split || permitted {
-		r.mu.Lock()
-		r.last = cur
-		r.seen = true
-		r.mu.Unlock()
+		cur, _, _ := r.snapshot()
 		return cur
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	cur, split, permitted := r.snapshot()
+	if split || permitted {
+		r.last = cur
+		r.seen = true
+	}
 	if r.seen {
 		return r.last
 	}

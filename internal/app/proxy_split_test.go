@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -390,6 +391,63 @@ func TestSplitProxyPrivateBindFailureStillRegistersPublic(t *testing.T) {
 	}
 	if p := providerByID(t, h, client, "proxy"); !strings.Contains(p.BindError, "cannot bind proxy.addr "+takenAddr) {
 		t.Fatalf("proxy bind error info: %+v", p)
+	}
+}
+
+func TestRetainedProxyTemplateOrdersOverlappingReads(t *testing.T) {
+	old, err := config.ParseTemplate("https://{host}.old.example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := config.ParseTemplate("https://{host}.new.example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sampled, release := make(chan struct{}), make(chan struct{})
+	var phase atomic.Int32
+	holder := newRetainedProxyTemplate(provider.ProxyPublic, func() (config.Template, bool, bool) {
+		switch phase.Load() {
+		case 0:
+			close(sampled)
+			<-release
+			return old, false, true
+		case 1:
+			return updated, false, true
+		default:
+			return config.Template{}, false, false
+		}
+	})
+	inFlight := make(chan config.Template, 1)
+	go func() {
+		inFlight <- holder.template()
+	}()
+	<-sampled
+	phase.Store(1)
+	refreshed := make(chan config.Template, 1)
+	started := make(chan struct{})
+	go func() {
+		close(started)
+		value, _ := holder.retainedTemplate()
+		refreshed <- value
+	}()
+	<-started
+	var captured config.Template
+	select {
+	case captured = <-refreshed:
+		close(release)
+	case <-time.After(100 * time.Millisecond):
+		close(release)
+		captured = <-refreshed
+	}
+	if got := <-inFlight; got.URL("blog") != old.URL("blog") {
+		t.Fatalf("in-flight template = %q, want old %q", got.URL("blog"), old.URL("blog"))
+	}
+	if captured.URL("blog") != updated.URL("blog") {
+		t.Fatalf("refreshed retained template = %q, want new %q", captured.URL("blog"), updated.URL("blog"))
+	}
+	phase.Store(2)
+	if got := holder.template().URL("blog"); got != "https://blog.new.example.org" {
+		t.Fatalf("template after permission removal = %q, want %q", got, "https://blog.new.example.org")
 	}
 }
 
