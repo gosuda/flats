@@ -121,7 +121,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| from approval until the new address answers, where a reverse proxy would ask for it | p95 of 1000 ms | 1.6 ms (2026-12-26, `15fea49`) | 100% |
+| from approval until the new address answers, where a reverse proxy would ask for it | p95 of 1000 ms | 1.6 ms (2026-12-26, `15fea49`, older source) | 100% |
 
 Not proven:
 
@@ -174,10 +174,10 @@ Not proven:
 - [docs/spec/reverse-proxy-sites.md](../spec/reverse-proxy-sites.md), rule 6 under "Providers", "Reachability is the proxy's. Flats cannot": No console test renders a Public flat whose only public route is proxy-public to check that the detail appears beside it.
 - [docs/spec/reverse-proxy-sites.md](../spec/reverse-proxy-sites.md), rule 8 under "Configuration", "Who sets them. The operator, in": No test tries to change proxy.addr through the API, and none checks that no MCP tool changes either key or turns a proxy provider on.
 - [docs/spec/reverse-proxy-sites.md](../spec/reverse-proxy-sites.md), rule 9 under "Configuration", "Template validation. The template is an": No test checks that the refusal of a default port carries the hint to omit it.
-- [docs/spec/reverse-proxy-sites.md](../spec/reverse-proxy-sites.md), rule 12 under "Configuration", "When changes apply. A template change": No test changes proxy.addr while the listener is running and checks that the listener stays on the old address until it binds again.
-- [docs/spec/reverse-proxy-sites.md](../spec/reverse-proxy-sites.md), rule 13 under "Configuration", "Approvals. The approval policy covers the": No test changes the template or kind with a deployment or visibility approval pending and checks that it becomes stale.
+- [docs/spec/reverse-proxy-sites.md](../spec/reverse-proxy-sites.md), rule 12 under "Configuration", "When changes apply. Each template change": No test changes proxy.addr while the listener is running and checks that the listener stays on the old address until it binds again.
+- [docs/spec/reverse-proxy-sites.md](../spec/reverse-proxy-sites.md), rule 13 under "Configuration", "Approvals. The approval policy covers each": No test changes the template or kind with a deployment or visibility approval pending and checks that it becomes stale.
 - [docs/spec/reverse-proxy-sites.md](../spec/reverse-proxy-sites.md), rule 14 under "Listener lifecycle", "On and off. Turning a proxy": No test revokes the proxy from a renamed flat and checks that the old name's redirect on the proxy stops too.
-- [docs/spec/reverse-proxy-sites.md](../spec/reverse-proxy-sites.md), rule 15 under "Listener lifecycle", "Start. At start a permitted proxy": No test tries to turn the provider off while its listener has failed to bind and a flat allows it, or checks that a renamed flat's redirect route reports the bind error.
+- [docs/spec/reverse-proxy-sites.md](../spec/reverse-proxy-sites.md), rule 15 under "Listener lifecycle", "Start. At start each permitted proxy": No test tries to turn the provider off while its listener has failed to bind and a flat allows it, or checks that a renamed flat's redirect route reports the bind error.
 - [docs/spec/reverse-proxy-sites.md](../spec/reverse-proxy-sites.md), rule 20 under "Routing", "External host and scheme. Flats does": No test saves a design or board edit through a proxy that ends TLS or drops the port; only document edits are tried.
 - [docs/spec/reverse-proxy-sites.md](../spec/reverse-proxy-sites.md), rule 22 under "Grants and defaults", "Per-flat grant. Each flat allows a": No test revokes proxy from a renamed flat and checks that the redirect from its old slug stops on the proxy.
 - [docs/spec/reverse-proxy-sites.md](../spec/reverse-proxy-sites.md), rule 24 under "Reported addresses", "Endpoints. A flat's endpoints list a": No test checks that a preview route on the proxy gets its own entry in the flat's endpoints.
@@ -759,7 +759,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| apply a changed setting | p95 of 1000 ms | 26.8 ms (2026-12-26, `15fea49`) | 100% |
+| apply a changed setting | p95 of 1000 ms | 26.8 ms (2026-12-26, `15fea49`, older source) | 100% |
 
 Not proven:
 
@@ -828,7 +828,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| start the host with 100 websites, until the last one answers | median of 3000 ms | 49.6 ms (2026-12-26, `15fea49`) | 100% |
+| start the host with 100 websites, until the last one answers | median of 3000 ms | 49.6 ms (2026-12-26, `15fea49`, older source) | 100% |
 
 Not proven:
 

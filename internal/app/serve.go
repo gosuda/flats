@@ -269,8 +269,7 @@ type Host struct {
 	// testReloadGate, when set, runs in Close at the reload gate, before
 	// Close waits out an in-flight reload.
 	testReloadGate func()
-	// testProxyBound, when set, sees each reverse proxy listener a console
-	// turn-on binds. h.pmu is held.
+	// testProxyBound, when set, sees each reverse proxy listener a turn-on binds, for either kind. h.pmu is held.
 	testProxyBound func(*proxy.Net)
 	// testNetbirdConsole replaces netbirdNet for console peers in tests.
 	testNetbirdConsole netbirdConsoleNet
@@ -278,12 +277,9 @@ type Host struct {
 	zrokNet            *zrok.Net
 	quickNet           *cfquick.Net
 	netbirdNet         provider.NetbirdNet
-	// proxyNet is the reverse proxy listener while a proxy provider is on:
-	// a *proxy.Net, or a failedProxy when it could not bind at start.
-	proxyNet provider.ProxyNet
-	// proxyTemplate returns proxy.url_template as it is in effect.
-	proxyTemplate func() config.Template
-	workers       *runtime.Manager // nil without server flats
+	// proxyNets is each kind's reverse proxy listener while that kind is on: a *proxy.Net, or a failedProxy when it could not bind at start. In shared mode at most one entry exists, keyed by the kind that is on.
+	proxyNets map[provider.ID]provider.ProxyNet
+	workers   *runtime.Manager // nil without server flats
 	// For providers the console turns on while the host runs.
 	logf           func(string, ...any)
 	legacy         bool
@@ -530,16 +526,25 @@ func Start(ctx context.Context, o Options) (*Host, error) {
 	}
 	// The reverse proxy listener binds before core restores flat routes. A
 	// taken address must not keep the console down: proxy routes report it.
-	h.proxyTemplate = func() config.Template { return settings.Proxy().Template }
-	if permits(provider.Proxy) || permits(provider.ProxyPublic) {
-		if !loopbackAddr(cfg.Proxy.Addr) {
-			logf("warning: the reverse proxy listener uses proxy.addr %s, which is not a loopback address; a client that reaches it directly skips your proxy", cfg.Proxy.Addr)
+	h.proxyNets = map[provider.ID]provider.ProxyNet{}
+	proxies := map[provider.ID]provider.ProxyNet{}
+	for _, id := range []provider.ID{provider.Proxy, provider.ProxyPublic} {
+		if !permits(id) {
+			continue
 		}
-		if n, err := listenProxy(cfg.Proxy.Addr, h.proxyTemplate); err != nil {
+		eff := settings.Proxy(core.ProviderID(id))
+		kind := id
+		addrKey := proxyAddrKey(id, settings.SplitProxy())
+		if !loopbackAddr(eff.Addr) {
+			logf("warning: the reverse proxy listener uses %s %s, which is not a loopback address; a client that reaches it directly skips your proxy", addrKey, eff.Addr)
+		}
+		if n, err := listenProxy(addrKey, eff.Addr, func() config.Template { return settings.Proxy(core.ProviderID(kind)).Template }); err != nil {
 			logf("warning: %v; proxy routes report this error until a restart binds it", err)
-			h.proxyNet = failedProxy{err}
+			h.proxyNets[id] = failedProxy{err}
+			proxies[id] = h.proxyNets[id]
 		} else {
-			h.proxyNet = n
+			h.proxyNets[id] = n
+			proxies[id] = n
 		}
 	}
 	var tail provider.Tailnet
@@ -552,7 +557,7 @@ func Start(ctx context.Context, o Options) (*Host, error) {
 	}
 	backends := provider.Options{Local: loop, Tailscale: tail, TailscaleStateDir: filepath.Join(dataDir, "tsnet"), Configuration: providerConfiguration(portalOptions, zrokConfiguration(cfg, h.zrokNet), netbirdConfiguration(cfg, h.currentNetbirdKey())), Grants: grants, Permission: func(ctx context.Context, slug string, id provider.ID) (bool, error) {
 		return st.ProviderPermitted(ctx, slug, string(id))
-	}, Proxy: h.proxyNet, ProxyTemplate: func() string { return h.proxyTemplate().String() }}
+	}, Proxies: proxies, ProxyTemplate: func(id provider.ID) string { return settings.Proxy(core.ProviderID(id)).Template.String() }}
 	if h.portalNet != nil {
 		backends.Portal = h.portalNet
 	}
@@ -934,10 +939,17 @@ func (h *Host) Close() error {
 			collect("provider routes", h.Providers.Close())
 		}
 		h.pmu.Lock()
-		tsNet, portalNet, zrokNet, quickNet, netbirdNet, proxyNet := h.tsNet, h.portalNet, h.zrokNet, h.quickNet, h.netbirdNet, h.proxyNet
+		tsNet, portalNet, zrokNet, quickNet, netbirdNet := h.tsNet, h.portalNet, h.zrokNet, h.quickNet, h.netbirdNet
+		var proxyNets []provider.ProxyNet
+		if n := h.proxyNets[provider.Proxy]; n != nil {
+			proxyNets = append(proxyNets, n)
+		}
+		if n := h.proxyNets[provider.ProxyPublic]; n != nil {
+			proxyNets = append(proxyNets, n)
+		}
 		h.pmu.Unlock()
-		if proxyNet != nil {
-			collect("reverse proxy shutdown", proxyNet.Close())
+		for _, n := range proxyNets {
+			collect("reverse proxy shutdown", n.Close())
 		}
 		if h.Public != nil {
 			collect("public network shutdown", h.Public.Close())

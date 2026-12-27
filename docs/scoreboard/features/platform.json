@@ -3104,11 +3104,12 @@
           "page": "docs/spec/reverse-proxy-sites.md",
           "under": "Configuration",
           "rule": "7",
-          "starts": "Keys. Two new keys, both with",
+          "starts": "Keys. Four keys, all with defaults,",
           "checks": [
             {
               "go": "./internal/config",
               "tests": [
+                "TestProxyPublicSplitKeys",
                 "TestProxyKeys",
                 "TestSetUnset"
               ]
@@ -3154,7 +3155,7 @@
           "page": "docs/spec/reverse-proxy-sites.md",
           "under": "Configuration",
           "rule": "10",
-          "starts": "No overlap with the console. A",
+          "starts": "No overlap with the console. Each",
           "checks": [
             {
               "go": "./internal/config",
@@ -3175,7 +3176,7 @@
           "page": "docs/spec/reverse-proxy-sites.md",
           "under": "Configuration",
           "rule": "11",
-          "starts": "Cross-key checks. Turning on proxy or",
+          "starts": "Cross-key checks. Turning on proxy requires",
           "checks": [
             {
               "go": "./internal/config",
@@ -3186,6 +3187,7 @@
             {
               "go": "./internal/app",
               "tests": [
+                "TestSplitProxyTurnOnTakenPublicAddrRefused",
                 "TestProxyAddrSharedWithoutProxy",
                 "TestProxyProviderTurnsOnAndOff"
               ]
@@ -3197,12 +3199,13 @@
           "page": "docs/spec/reverse-proxy-sites.md",
           "under": "Configuration",
           "rule": "12",
-          "starts": "When changes apply. A template change",
+          "starts": "When changes apply. Each template change",
           "checks": [
             {
               "go": "./internal/app",
               "tests": [
                 "TestProxyEndToEnd",
+                "TestSplitProxyReloadKeepsActivePublicListenerAddress",
                 "TestProxyAddrChangeAppliesOnNextTurnOn",
                 "TestProxyNonLoopbackWarning"
               ]
@@ -3227,7 +3230,7 @@
           "page": "docs/spec/reverse-proxy-sites.md",
           "under": "Configuration",
           "rule": "13",
-          "starts": "Approvals. The approval policy covers the",
+          "starts": "Approvals. The approval policy covers each",
           "checks": [
             {
               "go": "./internal/app",
@@ -3279,11 +3282,12 @@
           "page": "docs/spec/reverse-proxy-sites.md",
           "under": "Listener lifecycle",
           "rule": "15",
-          "starts": "Start. At start a permitted proxy",
+          "starts": "Start. At start each permitted proxy",
           "checks": [
             {
               "go": "./internal/app",
               "tests": [
+                "TestSplitProxyPerKindBindErrorAtStart",
                 "TestProxyStartWithTakenAddress"
               ]
             },
@@ -3301,11 +3305,13 @@
           "page": "docs/spec/reverse-proxy-sites.md",
           "under": "Listener lifecycle",
           "rule": "16",
-          "starts": "Switching kinds. Because turning a kind",
+          "starts": "Switching kinds. In shared mode (proxy-public.addr",
           "checks": [
             {
               "go": "./internal/app",
               "tests": [
+                "TestSplitProxyIndependentLifecycle",
+                "TestSplitProxyListenersServePerKind",
                 "TestProxyKindSwitchWithPublicFlat",
                 "TestProxyEndToEnd"
               ]
@@ -3371,7 +3377,7 @@
           "page": "docs/spec/reverse-proxy-sites.md",
           "under": "Routing",
           "rule": "19",
-          "starts": "Nothing else on that listener. The",
+          "starts": "Nothing else on either listener. The",
           "checks": [
             {
               "go": "./internal/expose/proxy",

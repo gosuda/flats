@@ -71,8 +71,10 @@ const (
 	ProviderNetbird       ProviderID = "netbird"
 	ProviderNetbirdExpose ProviderID = "netbird-expose"
 	// ProviderProxy and ProviderProxyPublic are the operator's reverse proxy,
-	// as a Private and a Public provider. They share one listener, so the
-	// host permits at most one of them.
+	// as a Private and a Public provider. With proxy-public.addr set each
+	// kind owns its listener and template and both may be on; while it is
+	// empty they share one listener and template, so the host permits at
+	// most one.
 	ProviderProxy       ProviderID = "proxy"
 	ProviderProxyPublic ProviderID = "proxy-public"
 )

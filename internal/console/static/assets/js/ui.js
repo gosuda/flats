@@ -481,6 +481,7 @@ const SERVER_ONLY_TEXT = {
   '': 'Opens only on the Flats host machine. To open it from other devices, allow Tailscale or NetBird in this flat’s Settings → Networks → Private (turning one on in host Settings is not enough).',
   proxy: 'Opens only on the Flats host machine. To open it from other devices, allow Tailscale, NetBird or Reverse proxy in this flat’s Settings → Networks → Private (turning one on in host Settings is not enough).',
   'proxy-public': 'Opens only on the Flats host machine. To open it from other devices, allow Tailscale or NetBird in this flat’s Settings → Networks → Private, or, while the flat is public, Reverse proxy (public) under Public (turning one on in host Settings is not enough).',
+  'proxy+proxy-public': 'Opens only on the Flats host machine. To open it from other devices, allow Tailscale, NetBird or Reverse proxy in this flat’s Settings → Networks → Private (turning one on in host Settings is not enough), or, while the flat is public, Reverse proxy (public) under Public.',
 };
 export let SERVER_ONLY = SERVER_ONLY_TEXT[''];
 
@@ -488,8 +489,10 @@ export let SERVER_ONLY = SERVER_ONLY_TEXT[''];
 // GET /console/api/providers, for the server-only explanation. Links drawn
 // before it changed get the new explanation.
 export function setHostProviders(providers) {
-  const proxy = (providers || []).find((p) => (p.id === 'proxy' || p.id === 'proxy-public') && p.enabled);
-  const next = SERVER_ONLY_TEXT[proxy ? proxy.id : ''];
+  const ids = ['proxy', 'proxy-public'].filter((id) =>
+    (providers || []).some((p) => p.id === id && p.enabled));
+  const key = ids.join('+');
+  const next = SERVER_ONLY_TEXT[key] || SERVER_ONLY_TEXT[''];
   if (next === SERVER_ONLY) return;
   const prev = SERVER_ONLY;
   SERVER_ONLY = next;

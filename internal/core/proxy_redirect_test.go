@@ -52,12 +52,12 @@ func TestProxyPublicRenameRedirect(t *testing.T) {
 	}
 	portal := readyPortal{local.NewPublic(pubLn)}
 	var svc *core.Service
-	n, err := proxy.Listen("127.0.0.1:0", func() config.Template { return svc.ProxyConfig().Template })
+	n, err := proxy.Listen("127.0.0.1:0", func() config.Template { return svc.ProxyConfig(core.ProviderProxyPublic).Template })
 	if err != nil {
 		t.Fatal(err)
 	}
-	mgr, err := provider.New(filepath.Join(dir, "providers"), provider.Options{Local: loop, Portal: portal, Proxy: n,
-		ProxyTemplate: func() string { return svc.ProxyConfig().Template.String() },
+	mgr, err := provider.New(filepath.Join(dir, "providers"), provider.Options{Local: loop, Portal: portal, Proxies: map[provider.ID]provider.ProxyNet{provider.ProxyPublic: n},
+		ProxyTemplate: func(id provider.ID) string { return svc.ProxyConfig(id).Template.String() },
 		Grants:        &provider.File{Permitted: []provider.ID{provider.Portal, provider.ProxyPublic}}})
 	if err != nil {
 		t.Fatal(err)

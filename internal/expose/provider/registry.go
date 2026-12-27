@@ -40,18 +40,20 @@ type backendView struct {
 	missingDetail string
 }
 
-func tailnetConfigured(m *Manager) bool      { return m.tailnet() != nil }
-func netbirdConfigured(m *Manager) bool      { return m.netbirdNet() != nil }
-func proxyBackendConfigured(m *Manager) bool { return m.proxyNet() != nil }
+func tailnetConfigured(m *Manager) bool { return m.tailnet() != nil }
+func netbirdConfigured(m *Manager) bool { return m.netbirdNet() != nil }
 
-// proxyBackendView is the shared wiring of the proxy and proxy-public
-// providers: one listener serves both, and a route's endpoint is reported
-// under its own provider id.
-func proxyBackendView() backendView {
+// proxyBackendView is the wiring of one proxy kind: its endpoint is
+// re-read from that kind's own backend, loaded once per view.
+func proxyBackendView(kind ID) backendView {
 	return backendView{
-		configured: proxyBackendConfigured,
+		configured: func(m *Manager) bool { return m.proxyNet(kind) != nil },
 		view: func(m *Manager, id ID, host string) ExposureEndpoint {
-			return fromStatus(id, m.proxyNet().Status(), host, m.proxyNet().URL(host))
+			p := m.proxyNet(id)
+			if p == nil {
+				return refused(id, "the reverse proxy is not configured")
+			}
+			return fromStatus(id, p.Status(), host, p.URL(host))
 		},
 		missingDetail: "the reverse proxy is not configured",
 	}
@@ -113,8 +115,8 @@ var backendViews = map[ID]backendView{
 		},
 		missingDetail: "netbird is not configured",
 	},
-	Proxy:       proxyBackendView(),
-	ProxyPublic: proxyBackendView(),
+	Proxy:       proxyBackendView(Proxy),
+	ProxyPublic: proxyBackendView(ProxyPublic),
 }
 
 // unconfiguredRefusal is the open refusal while a provider is permitted but
@@ -176,7 +178,7 @@ func (m *Manager) stopPrivateBackend(id ID, host string) error {
 			return n.StopPrivate(host)
 		}
 	} else if id == Proxy {
-		if p := m.proxyNet(); p != nil {
+		if p := m.proxyNet(id); p != nil {
 			return p.Stop(host)
 		}
 	}

@@ -510,6 +510,8 @@ written; `flats config unset KEY` removes it.
 | `netbird.console_hosts` | `[]`; lowercase DNS labels, each its own NetBird peer serving the console over HTTP; needs `netbird` in `network.permitted` | immediately when changed from the console (Settings → Console); a SIGHUP reload or restart from the file |
 | `proxy.url_template` | `""` (none); the reverse proxy's address pattern, such as `https://{host}.site.example.org` | immediately from Settings → Networks → Reverse proxy; a SIGHUP reload or restart from the file |
 | `proxy.addr` | `127.0.0.1:7880`; the listener the reverse proxy forwards to | offline `flats config set` only; when the listener next binds (at start, or when a reverse proxy kind is turned on) |
+| `proxy-public.url_template` | `""` (none); the public reverse proxy's address pattern, used only while `proxy-public.addr` is set | immediately from Settings → Networks → Reverse proxy picks; a SIGHUP reload or restart from the file |
+| `proxy-public.addr` | `""` (unset: `proxy-public` shares `proxy.addr` and its template); set for the dedicated public listener | offline `flats config set` only; when the public listener next binds (at start, or when `proxy-public` is turned on) |
 | `console.external_origins` | `[]`; explicit HTTP/HTTPS origins with lowercase DNS names and optional ports | immediately from Settings → Console; a SIGHUP reload or restart from the file |
 | `console.preferred_host` | `""` (no preference); `local`, `tailscale:NAME` or `netbird:NAME` with NAME in that list | immediately when changed from the console (Settings → Console); a SIGHUP reload or restart from the file |
 | `credentials.operator_file` | none; ignored (the operator credential is no longer used) | — |
@@ -557,8 +559,10 @@ next start but keeps each flat's provider permission and visibility in
 `flats.db`; it never publishes a flat or changes visibility. A SIGHUP reload
 applies the removal at once only to a provider no flat allows; one that flats
 still allow keeps its routes until the next start, and the reload logs that.
-While such a reverse proxy kind stays on, the other kind is not turned on,
-because the two share one listener; it is turned on once the first is off.
+While `proxy-public.addr` is unset, such a reverse proxy kind stays on alone:
+the other kind is not turned on, because the two share one listener, and it
+is turned on once the first is off. With `proxy-public.addr` set, each kind
+is permitted, turned on and turned off independently.
 
 `portal.hide: true` keeps public flats out of the Portal relays' lists of
 sites. It is not access control: anyone with a flat's URL can still open it.
@@ -618,12 +622,15 @@ are deleted with the flat. How both providers serve flats is in
 
 ### Reverse proxy keys
 
-`proxy.url_template` and `proxy.addr` belong to the reverse proxy providers
-`proxy` and `proxy-public`; how they serve flats is in
+`proxy.url_template`, `proxy.addr`, `proxy-public.url_template` and
+`proxy-public.addr` belong to the reverse proxy providers `proxy` and
+`proxy-public`; how they serve flats is in
 [Serving flats behind a reverse proxy](networking.md#serving-flats-behind-a-reverse-proxy).
-The operator sets them in Settings → Networks → Reverse proxy (the template
-only) or with offline `flats config`. MCP, agents and API routes outside the
-console cannot change either key or turn a reverse proxy kind on.
+The operator sets the templates (both, in split mode) in
+Settings → Networks → Reverse proxy, and the addresses only with offline
+`flats config`. Neither listener signs visitors in; authentication is the
+operator proxy's. MCP, agents and API routes outside the console cannot
+change any of these keys or turn a reverse proxy kind on.
 
 The template is an `http` or `https` URL whose host is `{host}`, a dot and a
 lowercase DNS name, with an optional port:
@@ -641,21 +648,31 @@ lowercase DNS name, with an optional port:
 Checks across keys, applied to the whole document whenever it is saved or
 loaded:
 
-- `network.permitted` lists at most one of `proxy` and `proxy-public`.
-- Either one needs a template, and the template cannot be cleared while one is
-  permitted.
-- While either one is permitted, `proxy.addr` differs from `host.console_addr`
-  and `host.local_addr` (two ephemeral `:0` ports never collide). While
-  neither is, the address is never bound, so a configuration that already uses
-  `127.0.0.1:7880` for another listener keeps starting. The check compares
-  the addresses as written: `localhost:7880` and `127.0.0.1:7880` pass it, and
-  the clash then shows up as a bind error when the listener starts.
+- While `proxy-public.addr` is unset, `network.permitted` lists at most one
+  of `proxy` and `proxy-public`, and the shared template is required: either
+  kind needs `proxy.url_template`, and it cannot be cleared while either kind
+  is permitted.
+- With `proxy-public.addr` set, both kinds may be permitted. Each needs its
+  own valid template: `proxy` needs `proxy.url_template` and `proxy-public`
+  needs `proxy-public.url_template`, and neither template can be cleared
+  while its kind is permitted. The two templates must not be able to produce
+  the same hostname, even under different ports or schemes; a nested domain
+  is valid only when the exact one-label grammars are disjoint.
+- While either kind is permitted, every set bind address differs from
+  `host.console_addr` and `host.local_addr`, and from the other kind's
+  address when `proxy-public.addr` is set (two ephemeral `:0` ports never
+  collide). While neither kind is permitted no proxy address is bound, so a
+  configuration that already uses `127.0.0.1:7880` for another listener keeps
+  starting; existing behavior is unchanged. The check compares the addresses
+  as written: `localhost:7880` and `127.0.0.1:7880` pass it, and the clash
+  then shows up as a bind error when the listener starts.
 - `network.default_private` can be `proxy` and `network.default_public` can be
   `proxy-public` only while the host permits that kind.
-- No `console.external_origins` entry may be an address the template can
-  produce, that is one DNS label followed by the template's domain. The check
-  runs on the whole document, so whichever of the two is saved second is
-  refused.
+- No `console.external_origins` entry may be an address either template in
+  effect can produce, that is one DNS label followed by that template's
+  domain. In split mode (`proxy-public.addr` set), both templates are in
+  effect for this check. The check runs on the whole document, so whichever
+  of the two is saved second is refused.
 
 Adding both keys with defaults and widening the defaults' allowed values kept
 `schema_version` at 5.

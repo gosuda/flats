@@ -18,27 +18,30 @@ import (
 // proxyFixture is a Manager with a real reverse proxy listener whose
 // template a test can change.
 type proxyFixture struct {
-	m        *Manager
-	net      *proxy.Net
-	mu       sync.Mutex
-	template string
+	m         *Manager
+	net       *proxy.Net
+	pubNet    *proxy.Net
+	mu        sync.Mutex
+	templates map[ID]string
 }
 
-func (f *proxyFixture) setTemplate(s string) {
+func (f *proxyFixture) setTemplate(id ID, s string) {
 	f.mu.Lock()
-	f.template = s
+	f.templates[id] = s
 	f.mu.Unlock()
 }
 
-func (f *proxyFixture) current() string {
+func (f *proxyFixture) current(id ID) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.template
+	return f.templates[id]
 }
 
-func (f *proxyFixture) parsed() config.Template {
-	t, _ := config.ParseTemplate(f.current())
-	return t
+func (f *proxyFixture) parsedFor(id ID) func() config.Template {
+	return func() config.Template {
+		t, _ := config.ParseTemplate(f.current(id))
+		return t
+	}
 }
 
 func newProxyFixture(t *testing.T, granted ...ID) *proxyFixture {
@@ -53,26 +56,31 @@ func newProxyFixture(t *testing.T, granted ...ID) *proxyFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { portalLn.Close() })
-	f := &proxyFixture{template: "https://{host}.site.example.org"}
-	f.net, err = proxy.Listen("127.0.0.1:0", f.parsed)
+	f := &proxyFixture{templates: map[ID]string{Proxy: "https://{host}.site.example.org", ProxyPublic: "https://{host}.pub.example.org"}}
+	f.net, err = proxy.Listen("127.0.0.1:0", f.parsedFor(Proxy))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { f.net.Close() })
+	f.pubNet, err = proxy.Listen("127.0.0.1:0", f.parsedFor(ProxyPublic))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.pubNet.Close() })
 	f.m, err = New(t.TempDir(), Options{Local: ln, Portal: &fakePortal{Public: local.NewPublic(portalLn)},
-		Proxy: f.net, ProxyTemplate: f.current, Grants: &File{Permitted: granted}})
+		Proxies: map[ID]ProxyNet{Proxy: f.net, ProxyPublic: f.pubNet}, ProxyTemplate: f.current, Grants: &File{Permitted: granted}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return f
 }
 
-// proxyGet sends a request for host label to the proxy listener as a
+// getOn sends a request for host to the given proxy listener as a
 // reverse proxy would, and returns the status and body.
-func (f *proxyFixture) proxyGet(t *testing.T, label string) (int, string) {
+func (f *proxyFixture) getOn(t *testing.T, ln *proxy.Net, host string) (int, string) {
 	t.Helper()
-	req, _ := http.NewRequest(http.MethodGet, "http://"+f.net.Addr()+"/", nil)
-	req.Host = label + ".site.example.org"
+	req, _ := http.NewRequest(http.MethodGet, "http://"+ln.Addr()+"/", nil)
+	req.Host = host
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -80,6 +88,18 @@ func (f *proxyFixture) proxyGet(t *testing.T, label string) (int, string) {
 	defer res.Body.Close()
 	b, _ := io.ReadAll(res.Body)
 	return res.StatusCode, string(b)
+}
+
+// proxyGet sends a request for host label to the proxy listener as a
+// reverse proxy would, and returns the status and body.
+func (f *proxyFixture) proxyGet(t *testing.T, label string) (int, string) {
+	t.Helper()
+	return f.getOn(t, f.net, label+".site.example.org")
+}
+
+func (f *proxyFixture) proxyPublicGet(t *testing.T, label string) (int, string) {
+	t.Helper()
+	return f.getOn(t, f.pubNet, label+".pub.example.org")
 }
 
 // marked answers with its name and the provider the request arrived on.
@@ -146,7 +166,7 @@ func TestProxyServesPrivateRoutes(t *testing.T) {
 		t.Fatalf("status: %+v", st)
 	}
 	// A template change applies to reported addresses at once.
-	f.setTemplate("http://{host}.lan.example:8080")
+	f.setTemplate(Proxy, "http://{host}.lan.example:8080")
 	st, _ = f.m.ExposureStatus(ctx, "notes")
 	if ep, _ := endpointOf(st, Proxy); ep.URL != "http://notes.lan.example:8080" {
 		t.Fatalf("after a template change: %+v", ep)
@@ -163,10 +183,10 @@ func TestProxyPublicServesPublicFlatsOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ep, ok := endpointOf(res, ProxyPublic); !ok || ep.URL != "https://site.site.example.org" || !ep.Ready {
+	if ep, ok := endpointOf(res, ProxyPublic); !ok || ep.URL != "https://site.pub.example.org" || !ep.Ready {
 		t.Fatalf("proxy-public endpoint: %+v", res.Endpoints)
 	}
-	if code, body := f.proxyGet(t, "site"); code != 200 || body != "public via proxy-public" {
+	if code, body := f.proxyPublicGet(t, "site"); code != 200 || body != "public via proxy-public" {
 		t.Fatalf("public flat: %d %q", code, body)
 	}
 	for name, req := range map[string]ExposureRequest{
@@ -179,7 +199,7 @@ func TestProxyPublicServesPublicFlatsOnly(t *testing.T) {
 		if _, err := f.m.ServeExposure(ctx, req); !errors.Is(err, ErrProviderNotPermitted) {
 			t.Errorf("%s: %v", name, err)
 		}
-		if code, _ := f.proxyGet(t, req.Host); code != http.StatusNotFound {
+		if code, _ := f.proxyPublicGet(t, req.Host); code != http.StatusNotFound {
 			t.Errorf("%s served: %d", name, code)
 		}
 	}
@@ -187,7 +207,7 @@ func TestProxyPublicServesPublicFlatsOnly(t *testing.T) {
 	if err != nil || !slices.Contains(stop.Stopped, ProxyPublic) || len(stop.Unconfirmed) != 0 {
 		t.Fatalf("stop public: %+v %v", stop, err)
 	}
-	if code, _ := f.proxyGet(t, "site"); code != http.StatusNotFound {
+	if code, _ := f.proxyPublicGet(t, "site"); code != http.StatusNotFound {
 		t.Fatalf("after the public stop: %d", code)
 	}
 	if active, _ := f.m.HasProviderRoute(ctx, "site", ProxyPublic); active {
@@ -222,7 +242,7 @@ func TestProxyStops(t *testing.T) {
 		t.Fatalf("StopExposure: %v", err)
 	}
 	serve("notes", "notes-abcdefgh", true)
-	if f.m.DetachProxy() {
+	if f.m.DetachProxy(Proxy) {
 		t.Fatal("detached under registered routes")
 	}
 	if err := f.m.StopProviderRoutes(ctx, "notes", Proxy); err != nil || served("notes") || served("notes-abcdefgh") {
@@ -236,7 +256,7 @@ func TestProxyStops(t *testing.T) {
 	if err := f.m.StopSlug(ctx, "blog"); err != nil || served("blog") || served("blog-abcdefgh") {
 		t.Fatalf("StopSlug: %v", err)
 	}
-	if !f.m.DetachProxy() {
+	if !f.m.DetachProxy(Proxy) {
 		t.Fatal("detach refused without routes")
 	}
 	res, err := f.m.ServeExposure(ctx, ExposureRequest{Slug: "notes", Host: "notes", Visibility: "private",
@@ -257,7 +277,7 @@ func TestProxyServeErrorIsReported(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
-	m, err := New(t.TempDir(), Options{Local: ln, Proxy: brokenProxy{}, Grants: &File{Permitted: []ID{Proxy}}})
+	m, err := New(t.TempDir(), Options{Local: ln, Proxies: map[ID]ProxyNet{Proxy: brokenProxy{}}, Grants: &File{Permitted: []ID{Proxy}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +313,8 @@ func TestProxyPolicyToken(t *testing.T) {
 	}
 	t.Cleanup(func() { ln.Close() })
 	ctx := context.Background()
-	template := "https://{host}.site.example.org"
+	privateTemplate := "https://{host}.site.example.org"
+	publicTemplate := "https://{host}.pub.example.org"
 	token := func(opts Options, granted ...ID) string {
 		t.Helper()
 		opts.Local, opts.Grants = ln, &File{Permitted: granted}
@@ -307,7 +328,12 @@ func TestProxyPolicyToken(t *testing.T) {
 		}
 		return tok
 	}
-	withProxy := Options{Proxy: brokenProxy{}, ProxyTemplate: func() string { return template }}
+	withProxy := Options{Proxies: map[ID]ProxyNet{Proxy: brokenProxy{}, ProxyPublic: brokenProxy{}}, ProxyTemplate: func(id ID) string {
+		if id == ProxyPublic {
+			return publicTemplate
+		}
+		return privateTemplate
+	}}
 	if token(Options{}, Portal) != token(withProxy, Portal) {
 		t.Fatal("a proxy template changed the token of a host without a proxy provider")
 	}
@@ -316,12 +342,189 @@ func TestProxyPolicyToken(t *testing.T) {
 	if private == public {
 		t.Fatal("the token does not name the proxy kind")
 	}
-	template = "https://{host}.other.example.org"
+	privateTemplate = "https://{host}.other.example.org"
 	if token(withProxy, Proxy) == private {
-		t.Fatal("a template change kept the token")
+		t.Fatal("a private template change kept the private token")
 	}
-	template = "https://{host}.site.example.org"
+	if token(withProxy, ProxyPublic) != public {
+		t.Fatal("a private template change changed the public token")
+	}
+	privateTemplate = "https://{host}.site.example.org"
 	if token(withProxy, Proxy) != private {
-		t.Fatal("the token is not stable")
+		t.Fatal("the private token is not stable")
+	}
+	publicTemplate = "https://{host}.other.example.org"
+	if token(withProxy, ProxyPublic) == public {
+		t.Fatal("a public template change kept the public token")
+	}
+	if token(withProxy, Proxy) != private {
+		t.Fatal("a public template change changed the private token")
+	}
+	publicTemplate = "https://{host}.pub.example.org"
+	if token(withProxy, ProxyPublic) != public {
+		t.Fatal("the public token is not stable")
+	}
+	both := token(withProxy, Proxy, ProxyPublic)
+	privateTemplate = "https://{host}.other.example.org"
+	if token(withProxy, Proxy, ProxyPublic) == both {
+		t.Fatal("a private template change kept the combined token")
+	}
+	privateTemplate = "https://{host}.site.example.org"
+	publicTemplate = "https://{host}.other.example.org"
+	if token(withProxy, Proxy, ProxyPublic) == both {
+		t.Fatal("a public template change kept the combined token")
+	}
+	publicTemplate = "https://{host}.pub.example.org"
+	if token(withProxy, Proxy, ProxyPublic) != both {
+		t.Fatal("the combined token is not stable")
+	}
+}
+
+// Both kinds serve the same slug at once, each on its own listener with its
+// own handler; stopping or detaching one kind leaves the other serving.
+func TestProxyBothKindsServeSameSlugIndependently(t *testing.T) {
+	f := newProxyFixture(t, Proxy, ProxyPublic)
+	ctx := context.Background()
+	res, err := f.m.ServeExposure(ctx, ExposureRequest{Slug: "site", Host: "site", Visibility: "public",
+		Audience: AudienceCurrent, Handler: marked("public"), PrivateHandler: marked("private"), Permitted: []ID{Proxy, ProxyPublic}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ep, ok := endpointOf(res, Proxy); !ok || ep.URL != "https://site.site.example.org" || !ep.Ready {
+		t.Fatalf("proxy endpoint: %+v", res.Endpoints)
+	}
+	if ep, ok := endpointOf(res, ProxyPublic); !ok || ep.URL != "https://site.pub.example.org" || !ep.Ready {
+		t.Fatalf("proxy-public endpoint: %+v", res.Endpoints)
+	}
+	if code, body := f.proxyGet(t, "site"); code != 200 || body != "private via proxy" {
+		t.Fatalf("private listener: %d %q", code, body)
+	}
+	if code, body := f.proxyPublicGet(t, "site"); code != 200 || body != "public via proxy-public" {
+		t.Fatalf("public listener: %d %q", code, body)
+	}
+	if code, _ := f.getOn(t, f.net, "site.pub.example.org"); code != http.StatusNotFound {
+		t.Fatalf("public host on the private listener: %d", code)
+	}
+	if code, _ := f.getOn(t, f.pubNet, "site.site.example.org"); code != http.StatusNotFound {
+		t.Fatalf("private host on the public listener: %d", code)
+	}
+	f.setTemplate(Proxy, "http://{host}.lan.example:8080")
+	st, err := f.m.ExposureStatus(ctx, "site")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ep, _ := endpointOf(st, Proxy); ep.URL != "http://site.lan.example:8080" {
+		t.Fatalf("refreshed private endpoint: %+v", ep)
+	}
+	if ep, _ := endpointOf(st, ProxyPublic); ep.URL != "https://site.pub.example.org" {
+		t.Fatalf("refreshed public endpoint: %+v", ep)
+	}
+	f.setTemplate(Proxy, "https://{host}.site.example.org")
+	if _, err := f.m.ServeExposure(ctx, ExposureRequest{Slug: "site", Host: "site", Visibility: "private",
+		Audience: AudienceCurrent, Handler: marked("replaced"), Permitted: []ID{Proxy}}); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := f.proxyGet(t, "site"); code != 200 || body != "replaced via proxy" {
+		t.Fatalf("replaced private handler: %d %q", code, body)
+	}
+	if code, body := f.proxyPublicGet(t, "site"); code != 200 || body != "public via proxy-public" {
+		t.Fatalf("public handler after the private replacement: %d %q", code, body)
+	}
+	stop, err := f.m.StopPublicRoutes(ctx, "site")
+	if err != nil || !slices.Contains(stop.Stopped, ProxyPublic) || slices.Contains(stop.Stopped, Proxy) || len(stop.Unconfirmed) != 0 {
+		t.Fatalf("stop public: %+v %v", stop, err)
+	}
+	if code, _ := f.proxyPublicGet(t, "site"); code != http.StatusNotFound {
+		t.Fatalf("public listener after the public stop: %d", code)
+	}
+	if code, body := f.proxyGet(t, "site"); code != 200 || body != "replaced via proxy" {
+		t.Fatalf("retained private route after the public stop: %d %q", code, body)
+	}
+	if !f.m.DetachProxy(ProxyPublic) {
+		t.Fatal("public backend did not detach after its stop")
+	}
+	if f.m.DetachProxy(Proxy) {
+		t.Fatal("private backend detached under its route")
+	}
+	if code, _ := f.proxyGet(t, "site"); code != 200 {
+		t.Fatalf("private listener after the refused detach: %d", code)
+	}
+	if err := f.m.StopProviderRoutes(ctx, "site", Proxy); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := f.proxyGet(t, "site"); code != http.StatusNotFound {
+		t.Fatalf("private listener after the private withdrawal: %d", code)
+	}
+	f.m.AttachProxy(ProxyPublic, f.pubNet)
+	if _, err := f.m.ServeExposure(ctx, ExposureRequest{Slug: "site", Host: "site", Visibility: "public",
+		Audience: AudienceCurrent, Handler: marked("public"), Permitted: []ID{ProxyPublic}}); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := f.proxyPublicGet(t, "site"); code != 200 || body != "public via proxy-public" {
+		t.Fatalf("public listener after reattach: %d %q", code, body)
+	}
+	if err := f.m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if active, _ := f.m.HasProviderRoute(ctx, "site", ProxyPublic); active {
+		t.Fatal("public route still registered after Close")
+	}
+	if !f.m.DetachProxy(ProxyPublic) || !f.m.DetachProxy(Proxy) {
+		t.Fatal("detach refused after Close")
+	}
+}
+
+// A kind with no backend of its own is not configured; the other kind's
+// listener is never substituted for it.
+func TestProxyBackendDoesNotSubstituteBetweenKinds(t *testing.T) {
+	for _, c := range []struct{ attached, wanted ID }{
+		{Proxy, ProxyPublic},
+		{ProxyPublic, Proxy},
+	} {
+		t.Run(string(c.attached)+" backend, "+string(c.wanted)+" wanted", func(t *testing.T) {
+			ln, err := local.Listen("127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { ln.Close() })
+			pn, err := proxy.Listen("127.0.0.1:0", func() config.Template {
+				tmpl, _ := config.ParseTemplate("https://{host}.site.example.org")
+				return tmpl
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { pn.Close() })
+			m, err := New(t.TempDir(), Options{Local: ln, Proxies: map[ID]ProxyNet{c.attached: pn},
+				Grants: &File{Permitted: []ID{Proxy, ProxyPublic}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := ExposureRequest{Slug: "site", Host: "site", Audience: AudienceCurrent,
+				Handler: marked("site"), Permitted: []ID{c.wanted}}
+			if c.wanted == ProxyPublic {
+				req.Visibility = "public"
+				req.PrivateHandler = marked("private")
+			} else {
+				req.Visibility = "private"
+			}
+			res, err := m.ServeExposure(context.Background(), req)
+			if !errors.Is(err, ErrNotConfigured) {
+				t.Fatalf("err = %v", err)
+			}
+			if ep, ok := endpointOf(res, c.wanted); !ok || ep.Configured || ep.State == stateReady {
+				t.Fatalf("endpoint: %+v", res.Endpoints)
+			}
+			httpReq, _ := http.NewRequest(http.MethodGet, "http://"+pn.Addr()+"/", nil)
+			httpReq.Host = "site.site.example.org"
+			httpRes, err := http.DefaultClient.Do(httpReq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			httpRes.Body.Close()
+			if httpRes.StatusCode != http.StatusNotFound {
+				t.Fatalf("attached listener served the other kind: %d", httpRes.StatusCode)
+			}
+		})
 	}
 }

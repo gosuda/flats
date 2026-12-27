@@ -31,7 +31,7 @@ type ProviderInfo struct {
 	Flats       []string        `json:"flats"`                    // flats that allow it
 	Status      *core.NetStatus `json:"status,omitempty"`         // backend hosts
 	Address     string          `json:"address,omitempty"`        // local and reverse proxy listener
-	Template    string          `json:"template,omitempty"`       // proxy: proxy.url_template in effect
+	Template    string          `json:"template,omitempty"`       // proxy: the kind's url_template in effect
 	BindError   string          `json:"bind_error,omitempty"`     // proxy: why the listener did not bind at start
 	AuthKey     bool            `json:"auth_key,omitempty"`       // tailscale: an auth key is stored
 	ConsoleOn   bool            `json:"console_on,omitempty"`     // tailscale: the console or private routes use it
@@ -68,8 +68,13 @@ func legacyNetworkPins(o Options) map[provider.ID]string {
 func (h *Host) NetworkProviders(ctx context.Context) any {
 	flats := h.flatsAllowing(ctx)
 	h.pmu.Lock()
-	ts, pn, zn, qn, nn, px := h.tsNet, h.portalNet, h.zrokNet, h.quickNet, h.netbirdNet, h.proxyNet
-	proxyAddr, bindErr := h.proxyAddressLocked(), h.proxyBindErrorLocked()
+	ts, pn, zn, qn, nn := h.tsNet, h.portalNet, h.zrokNet, h.quickNet, h.netbirdNet
+	proxies := make(map[provider.ID]provider.ProxyNet, len(h.proxyNets))
+	for id, px := range h.proxyNets {
+		proxies[id] = px
+	}
+	proxyAddrs := map[provider.ID]string{provider.Proxy: h.proxyAddressLocked(provider.Proxy), provider.ProxyPublic: h.proxyAddressLocked(provider.ProxyPublic)}
+	proxyBindErrs := map[provider.ID]string{provider.Proxy: h.proxyBindErrorLocked(provider.Proxy), provider.ProxyPublic: h.proxyBindErrorLocked(provider.ProxyPublic)}
 	h.pmu.Unlock()
 	var grants provider.File
 	if h.Providers != nil {
@@ -166,12 +171,12 @@ func (h *Host) NetworkProviders(ctx context.Context) any {
 			if id == provider.ProxyPublic {
 				p.Scope = "public"
 			}
-			// Both kinds share one listener; it belongs to the one turned on.
+			px := proxies[id]
 			p.Configured = px != nil && p.Enabled
-			p.Address = "http://" + proxyAddr
-			p.Template = h.proxyTemplate().String()
+			p.Address = "http://" + proxyAddrs[id]
+			p.Template = h.proxyTemplateFor(id).String()
 			if p.Configured {
-				p.BindError = bindErr
+				p.BindError = proxyBindErrs[id]
 				st := px.Status()
 				p.Status = &st
 			}
@@ -207,7 +212,7 @@ func (h *Host) SetNetworkProvider(ctx context.Context, raw string, enabled bool,
 	// below refuses the second while the list names the first. A config
 	// reload can remove the first from the list while flats allow it, and
 	// its grant then stays on until the next start.
-	if other := otherProxyKind(id); enabled && proxyKind(id) && h.Providers.HostAllows(other) && !slices.Contains(previous, string(other)) {
+	if other := otherProxyKind(id); enabled && proxyKind(id) && !h.Svc.SplitProxy() && h.Providers.HostAllows(other) && !slices.Contains(previous, string(other)) {
 		return "", fmt.Errorf("%w: %s stays on until the next start because flats still allow it, and it shares its listener with %s; stop allowing %s on every flat and turn it off first", core.ErrConflict, other, id, other)
 	}
 	permitted := slices.Clone(previous)
@@ -220,20 +225,16 @@ func (h *Host) SetNetworkProvider(ctx context.Context, raw string, enabled bool,
 	}
 	// A listener this call binds is closed again if the change is not saved.
 	var bound provider.ProxyNet
-	if enabled && proxyKind(id) && h.proxyNet == nil {
+	if enabled && proxyKind(id) && h.proxyNets[id] == nil {
 		// Check the other kind and the template before binding anything.
 		if err := h.Svc.CheckPermittedNetworks(permitted); err != nil {
 			return "", err
 		}
-		n, err := listenProxy(h.Svc.ProxyConfig().Addr, h.proxyTemplate)
+		n, err := h.bindProxyLocked(id)
 		if err != nil {
 			return "", fmt.Errorf("%w: %v", core.ErrConflict, err)
 		}
-		bound, h.proxyNet = n, n
-		if h.testProxyBound != nil {
-			h.testProxyBound(n)
-		}
-		h.Providers.AttachProxy(n)
+		bound = n
 	}
 	if enabled {
 		if err := h.attachLocked(id); err != nil {
@@ -257,7 +258,7 @@ func (h *Host) SetNetworkProvider(ctx context.Context, raw string, enabled bool,
 		etag, err := h.Svc.SetPermittedNetworks(permitted, ifMatch)
 		if err != nil {
 			if bound != nil {
-				h.closeProxyLocked()
+				h.closeProxyLocked(id)
 			}
 			return "", err
 		}
@@ -267,7 +268,7 @@ func (h *Host) SetNetworkProvider(ctx context.Context, raw string, enabled bool,
 				err = fmt.Errorf("%w; restoring network.permitted also failed: %v", err, rerr)
 			}
 			if bound != nil {
-				h.closeProxyLocked()
+				h.closeProxyLocked(id)
 			}
 			return "", err
 		}
@@ -280,10 +281,10 @@ func (h *Host) SetNetworkProvider(ctx context.Context, raw string, enabled bool,
 		return "", err
 	}
 	detached := false
-	if proxyKind(id) && h.proxyNet != nil {
+	if proxyKind(id) && h.proxyNets[id] != nil {
 		// Revoking every flat's grant stopped every proxy route, so a route
 		// left here is a defect; keep its listener rather than close it.
-		if !h.Providers.DetachProxy() {
+		if !h.Providers.DetachProxy(id) {
 			h.restoreGrantLocked(id, was)
 			return "", fmt.Errorf("a reverse proxy route is still registered, so %s stays on and its listener open; restart Flats to clear it", id)
 		}
@@ -292,16 +293,16 @@ func (h *Host) SetNetworkProvider(ctx context.Context, raw string, enabled bool,
 	etag, err := h.Svc.SetPermittedNetworks(permitted, ifMatch)
 	if err != nil {
 		if detached {
-			h.Providers.AttachProxy(h.proxyNet)
+			h.Providers.AttachProxy(id, h.proxyNets[id])
 		}
 		h.restoreGrantLocked(id, was)
 		return "", err
 	}
 	if detached {
-		if err := h.proxyNet.Close(); err != nil {
+		if err := h.proxyNets[id].Close(); err != nil {
 			h.logf("reverse proxy listener shutdown: %v", err)
 		}
-		h.proxyNet = nil
+		delete(h.proxyNets, id)
 	}
 	return h.providerChangedLocked(id, enabled, etag, "from the console"), nil
 }
@@ -335,16 +336,6 @@ func (h *Host) restoreGrantLocked(id provider.ID, permitted bool) {
 	if _, err := h.Providers.SetGrant(id, permitted); err != nil {
 		h.logf("restore the %s grant after a refused change: %v", id, err)
 	}
-}
-
-// closeProxyLocked detaches and closes the reverse proxy listener, freeing
-// its address. h.pmu is held.
-func (h *Host) closeProxyLocked() {
-	h.Providers.DetachProxy()
-	if err := h.proxyNet.Close(); err != nil {
-		h.logf("reverse proxy listener shutdown: %v", err)
-	}
-	h.proxyNet = nil
 }
 
 // attachLocked starts the backend id needs, if this process has none yet.

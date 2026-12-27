@@ -429,14 +429,20 @@ the names.
 ## Reverse proxy
 
 `internal/expose/proxy` is the listener an operator's reverse proxy forwards
-to. `proxy.Listen(addr, template)` binds `proxy.addr`; one `Net` serves the
-`proxy` or the `proxy-public` provider, whichever the host grants, from one
-map of route host labels to handlers. It imports no console, API or MCP
-package, and only the Manager registers handlers on it, so the console, the
-management API, MCP and `/metrics` are never served there.
+to. `proxy.Listen(addr, template)` binds the address it is given. In shared
+mode one `Net` serves whichever kind the host grants; in split mode
+(`proxy-public.addr` set) the host binds one listener per kind. The Manager
+selects one kind at a time through `AttachProxy(id, p)` and
+`DetachProxy(id)`; only the active ID receives its backend, with no fallback
+to the other kind. Options carry `Proxies map[ID]ProxyNet` and
+`ProxyTemplate func(ID) string` for the effective per-kind configuration.
+It imports no console, API or MCP package, and only the Manager registers
+handlers on it, so the console, the management API, MCP and `/metrics` are
+never served there.
 
-`template` returns the `config.Template` in effect. The listener reads it on
-every request and every `URL` call, so a template saved in Settings applies to
+Each listener reads the template in effect for its kind through
+`ProxyTemplate(id)` on every request and every `URL` call, so a template
+saved in Settings applies to
 the next request. `ServeHTTP` resolves `Template.Label(r.Host)`, which
 lowercases, drops a port and a trailing dot, requires the template's domain
 and accepts one label in the slug character set. An unknown or unregistered
@@ -460,8 +466,9 @@ Manager paths:
 - `StopProviderRoutes`, `StopPublicRoutes`, `StopExposure` and `StopSlug`
   remove matching routes. A proxy route has no remote side and no state on
   disk, so its stop is confirmed once it leaves the route map.
-- `AttachProxy` keeps a backend already attached. `DetachProxy` refuses while
-  any proxy route is registered and waits for opens in flight.
+- `AttachProxy(id, p)` attaches `p` for that ID only. `DetachProxy(id)`
+  refuses while that kind's routes are registered and waits for that kind's
+  opens in flight.
 
 Core treats `proxy` like Tailscale and NetBird wherever it means "a Private
 route besides Local" (`core.PrivateRouteProvider`): a grant on a live flat
@@ -475,22 +482,23 @@ existing `network.default_public` grant.
 
 The app (`internal/app`) owns the listener:
 
-- **Start.** When a reverse proxy kind is permitted, the listener binds before
-  `provider.New`, so it exists before core restores flat routes. A bind error
-  is logged and a stand-in backend is attached whose `Serve` returns that
-  error: every proxy route reports `error`, the providers response carries
-  `bind_error`, and the host keeps starting. A non-loopback `proxy.addr` logs
-  a warning.
-- **Turning on.** The candidate `network.permitted` is validated first, which
-  refuses the other kind and a missing template. Then the listener binds at
-  the `proxy.addr` saved at that moment and is attached, and
-  `SetPermittedNetworks` saves. If the bind or the save fails, the change is
-  refused and a listener this call bound is detached and closed.
+- **Start.** Each permitted kind binds its own listener before
+  `provider.New` (two listeners in split mode), so they exist before core
+  restores flat routes. A bind error is per kind and names that kind's
+  address: that kind's routes report `error`, the providers response carries
+  `bind_error`, and the host keeps starting. A non-loopback address for that
+  kind logs a warning.
+- **Turning on.** The candidate `network.permitted` is validated first (that
+  kind's template; the other-kind refusal only in shared mode). Then that
+  kind's listener binds at its saved effective address and is attached under
+  its ID, and `SetPermittedNetworks` saves. If the bind or the save fails, the
+  change is refused and only the listener that call bound is detached and
+  closed.
 - **Turning off.** The usual refusal while a flat allows the provider runs
   first. Revoking each flat's grant already stopped its proxy routes, so the
-  app saves, detaches and closes the listener. If `DetachProxy` still finds a
-  route, the app reports an error and keeps the listener until restart rather
-  than close a live route.
+  app saves, detaches that ID and closes only that kind's listener. If
+  `DetachProxy(id)` still finds a route of that kind, the app reports an error
+  and keeps that listener until restart rather than close a live route.
 
 ## Request provider tagging, addresses and redirects
 

@@ -101,7 +101,22 @@ func boundProxies(h *Host) func() []*proxy.Net {
 func (h *Host) proxyBackend() any {
 	h.pmu.Lock()
 	defer h.pmu.Unlock()
-	return h.proxyNet
+	if n := h.proxyNets[provider.Proxy]; n != nil {
+		return n
+	}
+	if n := h.proxyNets[provider.ProxyPublic]; n != nil {
+		return n
+	}
+	return nil
+}
+
+func (h *Host) proxyBackendFor(id provider.ID) any {
+	h.pmu.Lock()
+	defer h.pmu.Unlock()
+	if n := h.proxyNets[id]; n != nil {
+		return n
+	}
+	return nil
 }
 
 // deploySite saves html as slug's Draft and makes it the live version,
@@ -579,7 +594,7 @@ func TestProxyTemplateOnlyConsoleSettings(t *testing.T) {
 			t.Fatalf("agent turned a proxy provider on at %s", path)
 		}
 	}
-	if h.Svc.ProxyConfig().Template.String() != "" || h.Providers.HostAllows("proxy") {
+	if h.Svc.ProxyConfig(core.ProviderProxy).Template.String() != "" || h.Providers.HostAllows("proxy") {
 		t.Fatal("an agent changed the proxy configuration")
 	}
 }

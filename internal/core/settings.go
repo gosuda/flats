@@ -47,28 +47,32 @@ const (
 	// SetProxyTemplate is the address pattern of the reverse proxy that
 	// serves flats, such as https://{host}.site.example.org; "" for none.
 	SetProxyTemplate = "proxy_url_template"
+	// SetProxyPublicTemplate is the public kind's own address pattern
+	// while proxy-public.addr is set; "" for none.
+	SetProxyPublicTemplate = "proxy_public_url_template"
 )
 
 // settingKeys maps each setting to its config.json key.
 var settingKeys = map[string]string{
-	SetExternalOrigins: config.ExternalOriginsKey,
-	SetUploadMaxBytes:  "system.upload_max_bytes",
-	SetVersionQuota:    "system.version_quota",
-	SetDiskQuotaBytes:  "system.disk_quota_bytes",
-	SetPreviewTTL:      "system.preview_ttl_seconds",
-	SetRateLimit:       "system.rate_limit_rps",
-	SetRedirectDays:    "system.redirect_days",
-	SetEventsKeep:      "system.events_keep",
-	SetRevisionQuota:   "system.revision_quota",
-	SetPinQuota:        "system.pin_quota",
-	SetPortalRelays:    "portal.relays",
-	SetPortalDiscover:  "portal.discovery",
-	SetPortalMaxRelay:  "portal.max_active_relays",
-	SetPortalHide:      "portal.hide",
-	SetRequireAuth:     "portal.require_auth",
-	SetDefaultPrivate:  "network.default_private",
-	SetDefaultPublic:   "network.default_public",
-	SetProxyTemplate:   config.ProxyTemplateKey,
+	SetExternalOrigins:     config.ExternalOriginsKey,
+	SetUploadMaxBytes:      "system.upload_max_bytes",
+	SetVersionQuota:        "system.version_quota",
+	SetDiskQuotaBytes:      "system.disk_quota_bytes",
+	SetPreviewTTL:          "system.preview_ttl_seconds",
+	SetRateLimit:           "system.rate_limit_rps",
+	SetRedirectDays:        "system.redirect_days",
+	SetEventsKeep:          "system.events_keep",
+	SetRevisionQuota:       "system.revision_quota",
+	SetPinQuota:            "system.pin_quota",
+	SetPortalRelays:        "portal.relays",
+	SetPortalDiscover:      "portal.discovery",
+	SetPortalMaxRelay:      "portal.max_active_relays",
+	SetPortalHide:          "portal.hide",
+	SetRequireAuth:         "portal.require_auth",
+	SetDefaultPrivate:      "network.default_private",
+	SetDefaultPublic:       "network.default_public",
+	SetProxyTemplate:       config.ProxyTemplateKey,
+	SetProxyPublicTemplate: config.ProxyPublicTemplateKey,
 }
 
 // RestartSettings returns the editable settings that apply after a restart
@@ -128,9 +132,10 @@ type SettingsSource struct {
 	// portalDeferred is true while Portal has not attached in this process yet;
 	// Portal relay edits apply when Portal turns on rather than awaiting restart.
 	portalDeferred bool
-	// proxy is the proxy section in effect, published after each commit so
-	// readers never wait for a save that holds mu.
-	proxy atomic.Pointer[config.ProxyConfig]
+	// proxy is the whole effective config published after each commit so
+	// both proxy kinds are read from one coherent state. Readers never
+	// wait for a save that holds mu.
+	proxy atomic.Pointer[config.Config]
 	// requireAuth is portal.require_auth in effect, published with proxy, so
 	// the check of each request on the Portal route never waits for a save.
 	requireAuth atomic.Bool
@@ -239,7 +244,7 @@ func (s *SettingsSource) refresh() error {
 		values[k] = settingString(v)
 	}
 	s.values = values
-	s.proxy.Store(&c.Proxy)
+	s.proxy.Store(c)
 	s.requireAuth.Store(c.Portal.RequireAuth)
 	return nil
 }
@@ -422,7 +427,13 @@ func (s *SettingsSource) network() config.NetworkConfig {
 // Proxy returns the proxy section in effect. The proxy listener reads its
 // template on every request, so this neither parses the document nor waits
 // for a settings save in progress.
-func (s *SettingsSource) Proxy() config.ProxyConfig { return *s.proxy.Load() }
+func (s *SettingsSource) Proxy(id ProviderID) config.ProxyConfig {
+	return s.proxy.Load().ProxyFor(string(id))
+}
+
+// SplitProxy reports whether a separate public proxy is configured in
+// effect, without waiting for a settings save in progress.
+func (s *SettingsSource) SplitProxy() bool { return s.proxy.Load().ProxyPublic.Addr != "" }
 
 // RequireAuth reports portal.require_auth, without waiting for a save.
 func (s *SettingsSource) RequireAuth() bool { return s.requireAuth.Load() }
@@ -734,6 +745,11 @@ type ConfigView struct {
 	Proxy struct {
 		Addr string `json:"addr"`
 	} `json:"proxy"`
+	// ProxyPublic.Addr is the raw optional public address; "" shares Proxy.
+	// Only offline config changes it; it applies when its listener binds.
+	ProxyPublic struct {
+		Addr string `json:"addr"`
+	} `json:"proxy_public"`
 	// Credentials reports only whether each file is configured.
 	Credentials struct {
 		OperatorFile         bool `json:"operator_file"`
@@ -773,6 +789,7 @@ func (s *SettingsSource) viewLocked() (*ConfigView, error) {
 	v.Tailscale.ConsoleHosts = slices.Clone(c.Tailscale.ConsoleHosts)
 	v.Network.Permitted, v.Network.PrivateBackend = c.Network.Permitted, c.Network.PrivateBackend
 	v.Proxy.Addr = c.Proxy.Addr
+	v.ProxyPublic.Addr = c.ProxyPublic.Addr
 	v.Credentials.OperatorFile = c.Credentials.OperatorFile != ""
 	v.Credentials.TailscaleAuthKeyFile = c.Credentials.TailscaleAuthKeyFile != ""
 	for _, k := range config.Keys() {
@@ -822,9 +839,12 @@ func (s *Service) SetPermittedNetworks(ids []string, ifMatch string) (string, er
 // proxy provider without a template. It saves nothing.
 func (s *Service) CheckPermittedNetworks(ids []string) error { return s.settings.checkPermitted(ids) }
 
-// ProxyConfig returns the proxy section in effect. A template change saved
-// through the settings applies at once.
-func (s *Service) ProxyConfig() config.ProxyConfig { return s.settings.Proxy() }
+// ProxyConfig returns the proxy section in effect for id. A template change
+// saved through the settings applies at once.
+func (s *Service) ProxyConfig(id ProviderID) config.ProxyConfig { return s.settings.Proxy(id) }
+
+// SplitProxy reports whether a separate public proxy is configured in effect.
+func (s *Service) SplitProxy() bool { return s.settings.SplitProxy() }
 
 // clampInt converts a setting to int, saturating where int is narrower.
 func clampInt(n int64) int {
@@ -992,7 +1012,7 @@ func cleanSettings(in map[string]string) (map[string]string, error) {
 // normalizeSetting validates one setting value and returns the form to store.
 func normalizeSetting(k, v string) (string, error) {
 	switch k {
-	case SetExternalOrigins, SetProxyTemplate:
+	case SetExternalOrigins, SetProxyTemplate, SetProxyPublicTemplate:
 		d, err := config.New(config.NewInstanceID(), config.ScratchDataDir())
 		if err != nil {
 			return "", err

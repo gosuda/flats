@@ -132,7 +132,7 @@ type spec struct {
 }
 
 // sections lists the top-level objects in file order.
-var sections = []string{"host", "network", "tailscale", "system", "portal", "zrok", "netbird", "proxy", "console", "metrics", "credentials"}
+var sections = []string{"host", "network", "tailscale", "system", "portal", "zrok", "netbird", "proxy", "proxy-public", "console", "metrics", "credentials"}
 
 // specs lists every key in file order. The defaults are frozen.
 var specs = []spec{
@@ -211,6 +211,10 @@ var specs = []spec{
 		hint: `use http:// or https:// followed by {host}. and a lowercase DNS name, such as https://{host}.site.example.org, or "" for none`},
 	{key: "proxy.addr", kind: kindString, def: "127.0.0.1:7880", check: checkAddr,
 		hint: "use host:port with a port from 0 to 65535, such as 127.0.0.1:7880"},
+	{key: ProxyPublicTemplateKey, kind: kindString, def: "", check: checkProxyPublicTemplate,
+		hint: "use http:// or https:// followed by {host}. and a lowercase DNS name, such as https://{host}.pub.example.org, or \"\" for none"},
+	{key: "proxy-public.addr", kind: kindString, def: "", check: checkAddrAllowEmpty,
+		hint: "use host:port with a port from 0 to 65535, such as 127.0.0.1:7881, or \"\" to share proxy.addr"},
 	// Origins declared by the operator for reverse proxy access.
 	{key: ExternalOriginsKey, kind: kindList, def: []string{}, check: checkExternalOrigins,
 		hint: "list exact http:// or https:// DNS origins, without a path, once each"},
@@ -537,6 +541,14 @@ func checkAddr(v any) (any, error) {
 	return s, nil
 }
 
+// checkAddrAllowEmpty is checkAddr, except that "" is allowed and kept.
+func checkAddrAllowEmpty(v any) (any, error) {
+	if v.(string) == "" {
+		return "", nil
+	}
+	return checkAddr(v)
+}
+
 // ephemeralPort reports whether addr picks a free port.
 func ephemeralPort(addr string) bool {
 	_, port, err := net.SplitHostPort(addr)
@@ -777,6 +789,7 @@ type Config struct {
 	Zrok          ZrokConfig
 	Netbird       NetbirdConfig
 	Proxy         ProxyConfig
+	ProxyPublic   ProxyConfig
 	Console       ConsoleConfig
 	Metrics       MetricsConfig
 	Credentials   CredentialsConfig
@@ -855,6 +868,15 @@ type NetbirdConfig struct {
 type ProxyConfig struct {
 	Template Template // the zero Template while proxy.url_template is ""
 	Addr     string
+}
+
+// ProxyFor returns the proxy configuration for a provider id: ProxyPublic
+// for "proxy-public" when it has its own address, and Proxy otherwise.
+func (c *Config) ProxyFor(id string) ProxyConfig {
+	if id == "proxy-public" && c.ProxyPublic.Addr != "" {
+		return c.ProxyPublic
+	}
+	return c.Proxy
 }
 
 // ConsoleConfig is the console section.
@@ -1027,6 +1049,10 @@ func (c *Config) fill() error {
 	if s := str(ProxyTemplateKey); s != "" {
 		c.Proxy.Template, _ = ParseTemplate(s) // checked by checkURLTemplate
 	}
+	c.ProxyPublic = ProxyConfig{Addr: str("proxy-public.addr")}
+	if s := str(ProxyPublicTemplateKey); s != "" {
+		c.ProxyPublic.Template, _ = parseTemplate(s, ProxyPublicTemplateKey) // checked by checkProxyPublicTemplate
+	}
 	c.Console = ConsoleConfig{PreferredHost: str(PreferredHostKey), ExternalOrigins: list(ExternalOriginsKey)}
 	c.Metrics = MetricsConfig{
 		Enabled: flag("metrics.enabled"), ExposeOn: list("metrics.expose_on"), PerFlat: flag("metrics.per_flat"),
@@ -1073,32 +1099,70 @@ func (c *Config) fill() error {
 }
 
 // checkProxy checks the rules that span the proxy keys: one proxy kind at a
-// time, a template and a listener address of its own while either kind is
-// permitted, and no console origin the template can produce.
+// time while proxy-public.addr is empty (shared listener and template),
+// each kind's own template and listener address while split, no two active
+// templates producing the same host name, and no console origin either
+// effective template can produce.
 func (c *Config) checkProxy() []error {
 	var errs []error
 	private, public := slices.Contains(c.Network.Permitted, "proxy"), slices.Contains(c.Network.Permitted, "proxy-public")
-	if private && public {
-		errs = append(errs, fieldErr("network.permitted", `remove "proxy" or "proxy-public"; they share one listener and template`,
+	split := c.ProxyPublic.Addr != ""
+	if private && public && !split {
+		errs = append(errs, fieldErr("network.permitted", `remove "proxy" or "proxy-public", or set proxy-public.addr and proxy-public.url_template to run both on separate listeners`,
 			"proxy and proxy-public cannot both be permitted"))
 	}
-	if (private || public) && c.Proxy.Template == (Template{}) {
+	if !split && c.ProxyPublic.Template != (Template{}) {
+		errs = append(errs, fieldErr("proxy-public.addr", `set proxy-public.addr to serve proxy-public on its own listener, or clear proxy-public.url_template to share proxy.addr and proxy.url_template`,
+			"proxy-public.url_template is set while proxy-public.addr is empty, so proxy-public would be served by proxy.url_template"))
+	}
+	if (private || (public && !split)) && c.Proxy.Template == (Template{}) {
 		errs = append(errs, fieldErr(ProxyTemplateKey, `set an address pattern such as https://{host}.site.example.org, or remove "proxy" and "proxy-public" from network.permitted`,
 			"is required while a proxy provider is permitted"))
+	}
+	if public && split && c.ProxyPublic.Template == (Template{}) {
+		errs = append(errs, fieldErr(ProxyPublicTemplateKey, `set proxy-public.url_template such as https://{host}.pub.example.org, or clear proxy-public.addr to share proxy.url_template`,
+			"is required while proxy-public is permitted with proxy-public.addr set"))
 	}
 	// Without a proxy provider the address is never bound, so a host that
 	// already uses it for another listener keeps starting. Two free ports
 	// never collide.
 	for _, other := range []struct{ key, addr string }{{"host.console_addr", c.Host.ConsoleAddr}, {"host.local_addr", c.Host.LocalAddr}} {
-		if (private || public) && other.addr == c.Proxy.Addr && !ephemeralPort(other.addr) {
+		if (private || (public && !split)) && other.addr == c.Proxy.Addr && !ephemeralPort(other.addr) {
 			errs = append(errs, fieldErr("proxy.addr", "use a port different from "+other.key, "%s is also %s", other.addr, other.key))
 		}
 	}
+	if public && split {
+		for _, other := range []struct{ key, addr string }{{"host.console_addr", c.Host.ConsoleAddr}, {"host.local_addr", c.Host.LocalAddr}} {
+			if other.addr == c.ProxyPublic.Addr && !ephemeralPort(other.addr) {
+				errs = append(errs, fieldErr("proxy-public.addr", "use a port different from "+other.key, "%s is also %s", c.ProxyPublic.Addr, other.key))
+			}
+		}
+	}
+	if private && public && split && c.ProxyPublic.Addr == c.Proxy.Addr && !ephemeralPort(c.ProxyPublic.Addr) {
+		errs = append(errs, fieldErr("proxy-public.addr", "use a port different from proxy.addr", "%s is also proxy.addr", c.ProxyPublic.Addr))
+	}
+	if private && public && split && c.Proxy.Template != (Template{}) && c.ProxyPublic.Template != (Template{}) && c.Proxy.Template.suffix == c.ProxyPublic.Template.suffix {
+		errs = append(errs, fieldErr(ProxyPublicTemplateKey, "change "+ProxyPublicTemplateKey+" to a domain "+ProxyTemplateKey+" cannot produce", "both templates can produce the same host names, such as blog.%s", c.Proxy.Template.suffix))
+	}
+	templates := []struct {
+		key string
+		t   Template
+	}{{ProxyTemplateKey, c.Proxy.Template}}
+	if split {
+		templates = append(templates, struct {
+			key string
+			t   Template
+		}{ProxyPublicTemplateKey, c.ProxyPublic.Template})
+	}
 	for i, origin := range c.Console.ExternalOrigins {
-		if u, err := url.Parse(origin); err == nil && c.Proxy.Template.produces(u.Hostname()) {
-			errs = append(errs, fieldErr(fmt.Sprintf("%s[%d]", ExternalOriginsKey, i),
-				"remove the origin or change "+ProxyTemplateKey,
-				"%q is an address %s can produce", origin, ProxyTemplateKey))
+		if u, err := url.Parse(origin); err == nil {
+			for _, entry := range templates {
+				if entry.t.produces(u.Hostname()) {
+					errs = append(errs, fieldErr(fmt.Sprintf("%s[%d]", ExternalOriginsKey, i),
+						"remove the origin or change "+entry.key,
+						"%q is an address %s can produce", origin, entry.key))
+				}
+			}
 		}
 	}
 	return errs

@@ -38,13 +38,19 @@ where a rename redirect sends a visitor.
 ## Providers
 
 1. **Two provider IDs.** `proxy` is a Private provider. `proxy-public` is a
-   Public provider. They share one listener and one address template, so the
-   host turns on at most one of them at a time. Turning on the other one is
-   refused until the first is off. This holds for the host grants in
+   Public provider. While `proxy-public.addr` is unset, both kinds share one
+   listener (`proxy.addr`) and one address template (`proxy.url_template`),
+   so the host turns on at most one of them at a time. Turning on the other
+   one is refused until the first is off. This holds for the host grants in
    effect, not only the saved `network.permitted`: a config reload that
    removes a kind flats still allow keeps it on until the next start
    ([config reload](config-reload.md), requirement 6), and the other kind
-   waits until the first is off.
+   waits until the first is off. While `proxy-public.addr` is set,
+   each kind has its own listener and template (`proxy.addr` /
+   `proxy.url_template` for `proxy`, `proxy-public.addr` /
+   `proxy-public.url_template` for `proxy-public`), and both may be on
+   at once. The Manager selects one kind per listener at a time, with
+   no fallback to the other kind.
 2. **Same rules as the other providers.** A proxy provider serves a flat only
    when the host permits it (`network.permitted`) and the flat allows it, as
    for every non-local provider ([networking](../networking.md#providers)).
@@ -81,15 +87,19 @@ where a rename redirect sends a visitor.
 
 ## Configuration
 
-7. **Keys.** Two new keys, both with defaults, so `schema_version` stays 5
+7. **Keys.** Four keys, all with defaults, so `schema_version` stays 5
    ([schema rules](../configuration.md#configjson-schema-rules)):
    - `proxy.url_template`, default `""`. The address pattern, for example
      `https://{host}.site.example.org`.
    - `proxy.addr`, default `127.0.0.1:7880`. The listener the proxy forwards
      to.
+   - `proxy-public.addr`, default `""`. Unset means the public kind shares
+     `proxy.addr` and the shared template.
+   - `proxy-public.url_template`, default `""`. The public kind's template,
+     used only while `proxy-public.addr` is set.
 8. **Who sets them.** The operator, in Settings → Networks or with offline
    `flats config`. MCP, the API outside console routes, and agents cannot
-   change either key or turn a proxy provider on.
+   change any of these keys or turn a proxy provider on.
 9. **Template validation.** The template is an `http` or `https` URL whose
    host is `{host}` followed by a dot and a lowercase DNS name, with an
    optional port. A port equal to the scheme's default (`:443` for `https`,
@@ -100,55 +110,78 @@ where a rename redirect sends a visitor.
    `localhost` or a `.localhost` name is refused, with the same checks as
    `console.external_origins`. The host must stay a valid DNS name for the
    longest route label (63 characters, a preview of a 54-character slug), so
-   the suffix is at most 189 characters.
-10. **No overlap with the console.** A template is refused when it can
-    produce the host of a `console.external_origins` entry, that is when an
-    origin's host is one DNS label followed by the template's suffix. Adding
-    such an origin while that template is set is refused the same way,
-    whichever of the two is saved first.
-11. **Cross-key checks.** Turning on `proxy` or `proxy-public` requires a
-    valid template; clearing the template is refused while either is on.
-    While a proxy provider is permitted, `proxy.addr` must differ from
-    `host.console_addr` and `host.local_addr`. Without one the address is
-    never bound, so an existing configuration that already uses the default
-    port for another listener keeps starting (rule 30).
+   the suffix is at most 189 characters. This validation applies per kind.
+   In split mode, when `proxy-public.addr` is set, the two templates
+   must not be able to produce the same hostname, even under different
+   ports or schemes; a nested domain is valid only when the exact
+   one-label grammars are disjoint.
+10. **No overlap with the console.** Each template in effect (both
+    templates in split mode) is refused when it can produce the host of a
+    `console.external_origins` entry, that is when an origin's host is one
+    DNS label followed by that template's suffix. Adding such an origin
+    while an in-effect template can produce its host is refused the same
+    way, whichever of the two is saved first.
+11. **Cross-key checks.** Turning on `proxy` requires a valid
+    `proxy.url_template`; turning on `proxy-public` requires a valid
+    `proxy-public.url_template` in split mode and a valid shared
+    `proxy.url_template` otherwise. Clearing a template is refused while
+    its kind is permitted. Each permitted kind's bind address must differ
+    from `host.console_addr` and `host.local_addr`, and in split mode
+    `proxy.addr` and `proxy-public.addr` must differ from each other.
+    While no kind is permitted the addresses are never bound, so an
+    existing configuration that already uses the default port for another
+    listener keeps starting (rule 30).
     A host default may name a proxy provider only while the host permits it,
     as for the other defaults.
-12. **When changes apply.** A template change applies at once, to routing
-    and to every reported address. A changed `proxy.addr` applies the next time
-    the listener binds: at start, or when a proxy provider is turned on. The
-    console shows it read-only and offline `flats config` changes it. A non-loopback `proxy.addr` logs a warning at
-    start, because a client that reaches that port directly skips the proxy.
-13. **Approvals.** The approval policy covers the proxy configuration while
-    a proxy provider is on: the provider kind and the template, which
-    decide the addresses an approval shows. Changing either therefore makes
-    every pending approval stale, including version
-    deployments and visibility changes, as a changed zrok account does. That
-    is intended: an approval shows the addresses it was granted for. The
-    Settings confirmation for a template or kind change says so.
+12. **When changes apply.** Each template change applies at once, to
+    routing and to every reported address for its kind. Each changed
+    address (`proxy.addr`, and `proxy-public.addr` in split mode) applies
+    the next time its listener binds: at start, or when its kind is turned
+    on. Settings shows each address read-only (both addresses in split
+    mode) and offline `flats config` changes them. The non-loopback
+    warning applies per set proxy address: a non-loopback `proxy.addr`,
+    and in split mode a non-loopback `proxy-public.addr`, logs a warning
+    at start, because a client that reaches that port directly skips the
+    proxy.
+13. **Approvals.** The approval policy covers each proxy kind that is on:
+    that kind and its template, including `proxy-public`'s own
+    `proxy-public.url_template` in split mode, which decide the addresses
+    an approval shows. Changing either therefore makes every pending
+    approval stale, including version deployments and visibility changes,
+    as a changed zrok account does. That is intended: an approval shows
+    the addresses it was granted for. The Settings confirmation for a
+    template or kind change says so.
 
 ## Listener lifecycle
 
-14. **On and off.** Turning a proxy provider on first checks the change
-    against rules 1 and 11, then binds the listener at `proxy.addr`, then
-    saves. A refused check, a taken address or a failed save refuses the
-    change, saves nothing and leaves no listener bound. Turning it off is
-    refused while any flat allows it, as for every provider. Revoking a
+14. **On and off.** Turning a proxy kind on first checks the change
+    against rules 1 and 11, then binds that kind's listener at its
+    effective address (`proxy-public.addr` for the public kind in split
+    mode, `proxy.addr` otherwise), then saves. A refused check, a taken
+    address or a failed save refuses the change, saves nothing and
+    leaves that kind's listener unbound. Turning a kind off is refused
+    while any flat allows that kind, as for every provider. Revoking a
     flat's grant has already stopped its current, preview and redirect
-    routes on the proxy (rule 22), so no proxy route remains; Flats saves
-    the change and then closes the listener.
-15. **Start.** At start a permitted proxy provider binds its listener before
-    Flats restores flat routes. If binding fails, the host still starts, and
-    every proxy route reports `error` with the bind error. Settings shows the
-    error. A restart retries the bind; while flats allow the provider it
-    cannot be turned off and on to retry.
-16. **Switching kinds.** Because turning a kind off needs no flat to allow
-    it (rule 14), switching from `proxy` to `proxy-public` or back means
-    removing the old kind from every flat, turning it off, turning the new
-    kind on and allowing it per flat. No grant is left waiting on a kind
-    that is off. Removing `proxy-public` from a Public flat needs an
-    approved change to Private first (rule 22), so leaving the Public kind
-    takes one approval per Public flat that allows it.
+    routes on that kind's listener (rule 22), so no route of that kind
+    remains; Flats saves the change and then closes that kind's
+    listener.
+15. **Start.** At start each permitted proxy kind binds its own listener
+    before Flats restores flat routes. If binding that kind's listener
+    fails, the host still starts, and every route of that kind reports
+    `error` with the bind error. Settings shows the error and names that
+    kind's address. A restart retries the bind; while flats allow that
+    kind it cannot be turned off and on to retry.
+16. **Switching kinds.** In shared mode (`proxy-public.addr` unset),
+    because turning a kind off needs no flat to allow it (rule 14),
+    switching from `proxy` to `proxy-public` or back means removing the
+    old kind from every flat, turning it off, turning the new kind on
+    and allowing it per flat. No grant is left waiting on a kind that
+    is off. Removing `proxy-public` from a Public flat needs an
+    approved change to Private first (rule 22), so leaving the Public
+    kind takes one approval per Public flat that allows it. In split
+    mode (`proxy-public.addr` set), the kinds are granted, turned on
+    and turned off independently, so switching one kind leaves the
+    other kind, its listener and its grants untouched.
 
 ## Routing
 
@@ -161,9 +194,9 @@ where a rename redirect sends a visitor.
 18. **One label.** `<label>` is a single DNS label: a slug for the current
     site and redirects, `<slug>-<8 random>` for a preview. A single-label
     wildcard certificate therefore covers every route.
-19. **Nothing else on that listener.** The console, the management API, MCP
-    and `/metrics` are never served on the proxy listener, whatever the
-    `Host`.
+19. **Nothing else on either listener.** The console, the management
+    API, MCP and `/metrics` are never served on either proxy listener,
+    whatever the `Host`.
 20. **External host and scheme.** Flats does not use forwarded headers to
     route a request or to build a reported address. It does compare the
     browser's `Origin` with the request's scheme and `Host` before accepting
@@ -287,7 +320,8 @@ remove the response rewriting.
 - No action allows the proxy on every existing flat at once; existing flats
   are allowed one by one, consistent with defaults never applying to
   existing flats (rule 23).
-- One proxy at a time (rule 1).
+- One proxy at a time in shared mode; one listener per kind, both on at
+  once, once `proxy-public.addr` is set (rule 1).
 
 ## Out of scope
 
@@ -298,7 +332,6 @@ remove the response rewriting.
 - A per-flat address that is not derived from the route host, such as
   `blog.example.com` for one flat. It would fit later as a per-flat setting
   of the proxy provider.
-- Two proxies at once, for example one Private and one Public.
 - TLS, DNS and the proxy itself. Flats does not configure or probe them.
 - Browser isolation between flats under one parent domain. Flats under
   `*.site.example.org` share a registrable domain unless the operator's
@@ -314,7 +347,10 @@ The feature is complete when tests or recorded runs show each of these:
   A template and a console origin that overlap (rule 10) are refused in both
   save orders. The cross-key checks of rule 11 hold in Settings and in
   offline `flats config`. MCP and non-console API calls cannot change the
-  keys or turn a proxy provider on.
+  keys or turn a proxy provider on. In split mode, both templates are
+  validated per kind, templates that can produce the same hostname are
+  refused across ports and schemes, and disjoint nested domains are
+  accepted.
 - **Address checks.** A configuration that permits no proxy and uses
   `127.0.0.1:7880` for `host.local_addr` or `host.console_addr` validates
   and starts with no proxy listener. Turning a proxy kind on in it is
@@ -333,7 +369,10 @@ The feature is complete when tests or recorded runs show each of these:
   A changed `proxy.addr` is used when the provider is next turned on. A restart with granted flats
   serves them through the proxy, and a restart with the address taken starts
   the host with proxy routes in `error`. A non-loopback `proxy.addr` logs
-  the warning.
+  the warning. With `proxy-public.addr` set, both kinds can be on at once on
+  distinct addresses, each binds only its own routes, and turning one off
+  closes only its listener; while it is unset the shared refusals and
+  switch above hold unchanged.
 - **Routing.** Through a real HTTP reverse proxy that forwards the original
   `Host` to the proxy listener:
   - with `proxy`, a granted Private flat, its preview and its rename redirect

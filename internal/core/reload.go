@@ -20,7 +20,7 @@ var restartKeys = []string{
 	"network.private_backend",
 	"portal.relays", "portal.discovery", "portal.max_active_relays",
 	"zrok.environment", "zrok.namespace", "netbird.management_url",
-	"proxy.addr", authKeyFileKey,
+	"proxy.addr", "proxy-public.addr", authKeyFileKey,
 }
 
 // periodicSettings are the settings a reload adopts for their next occasion:
