@@ -668,7 +668,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| one get\_flat call | p95 of 200 ms | 0.9 ms (2026-12-26, `15fea49`) | 100% |
+| one get\_flat call | p95 of 200 ms | 0.9 ms (2026-12-26, `15fea49`, older source) | 100% |
 
 Not proven:
 

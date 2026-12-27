@@ -196,6 +196,21 @@
           "missing": "No check refuses a 20,001st upload file or a special file such as a named pipe or a device."
         },
         {
+          "id": "source-notes-follow-live-build",
+          "page": "docs/agent/topics/static.md",
+          "under": "Static sites > Save",
+          "starts": "Keep the source in a durable repository or",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSaveVersionAndDeploy"
+              ]
+            }
+          ],
+          "missing": "The check follows saved source notes across a new draft and rollback. It cannot check whether the person who built the site kept the source."
+        },
+        {
           "id": "draft-replaced-whole",
           "page": "docs/agent/topics/static.md",
           "under": "Static sites > Save",
@@ -1032,6 +1047,13 @@
         "internal/core/service.go"
       ],
       "requirements": [
+        {
+          "id": "server-build-source",
+          "page": "docs/agent/topics/server.md",
+          "under": "Server flats",
+          "starts": "Keep the source and build instructions outside the",
+          "missing": "No check follows a saved source location through a WASI deployment."
+        },
         {
           "id": "server-entry-and-publish",
           "page": "docs/agent/topics/server.md",
