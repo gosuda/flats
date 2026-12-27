@@ -278,8 +278,10 @@ type Host struct {
 	quickNet           *cfquick.Net
 	netbirdNet         provider.NetbirdNet
 	// proxyNets is each kind's reverse proxy listener while that kind is on: a *proxy.Net, or a failedProxy when it could not bind at start. In shared mode at most one entry exists, keyed by the kind that is on.
-	proxyNets map[provider.ID]provider.ProxyNet
-	workers   *runtime.Manager // nil without server flats
+	proxyNets        map[provider.ID]provider.ProxyNet
+	proxyTemplatesMu sync.Mutex
+	proxyTemplates   map[provider.ID]*retainedProxyTemplate
+	workers          *runtime.Manager // nil without server flats
 	// For providers the console turns on while the host runs.
 	logf           func(string, ...any)
 	legacy         bool
@@ -538,11 +540,13 @@ func Start(ctx context.Context, o Options) (*Host, error) {
 		if !loopbackAddr(eff.Addr) {
 			logf("warning: the reverse proxy listener uses %s %s, which is not a loopback address; a client that reaches it directly skips your proxy", addrKey, eff.Addr)
 		}
-		if n, err := listenProxy(addrKey, eff.Addr, func() config.Template { return settings.Proxy(core.ProviderID(kind)).Template }); err != nil {
+		holder := newRetainedProxyTemplate(kind, func() config.Template { return settings.Proxy(core.ProviderID(kind)).Template }, settings.SplitProxy)
+		if n, err := listenProxy(addrKey, eff.Addr, holder.template); err != nil {
 			logf("warning: %v; proxy routes report this error until a restart binds it", err)
 			h.proxyNets[id] = failedProxy{err}
 			proxies[id] = h.proxyNets[id]
 		} else {
+			h.setProxyTemplateHolder(id, holder)
 			h.proxyNets[id] = n
 			proxies[id] = n
 		}
@@ -557,7 +561,7 @@ func Start(ctx context.Context, o Options) (*Host, error) {
 	}
 	backends := provider.Options{Local: loop, Tailscale: tail, TailscaleStateDir: filepath.Join(dataDir, "tsnet"), Configuration: providerConfiguration(portalOptions, zrokConfiguration(cfg, h.zrokNet), netbirdConfiguration(cfg, h.currentNetbirdKey())), Grants: grants, Permission: func(ctx context.Context, slug string, id provider.ID) (bool, error) {
 		return st.ProviderPermitted(ctx, slug, string(id))
-	}, Proxies: proxies, ProxyTemplate: func(id provider.ID) string { return settings.Proxy(core.ProviderID(id)).Template.String() }}
+	}, Proxies: proxies, ProxyTemplate: func(id provider.ID) string { return h.proxyTemplateFor(id).String() }}
 	if h.portalNet != nil {
 		backends.Portal = h.portalNet
 	}

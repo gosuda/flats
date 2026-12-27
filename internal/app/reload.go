@@ -27,6 +27,7 @@ func (h *Host) ReloadConfig(ctx context.Context) error {
 	h.reloadWG.Add(1)
 	h.reloadMu.Unlock()
 	defer h.reloadWG.Done()
+	h.refreshRetainedProxyTemplates()
 	rep, err := h.Svc.ReloadConfig(ctx)
 	if err != nil {
 		h.logf("config.json reload refused: %v", err)
@@ -210,6 +211,7 @@ func (h *Host) providerOffReloadLocked(id provider.ID) {
 			h.logf("reverse proxy listener shutdown: %v", err)
 		}
 		delete(h.proxyNets, id)
+		h.clearProxyTemplateHolder(id)
 	}
 	h.providerChangedLocked(id, false, "", "by config reload")
 }

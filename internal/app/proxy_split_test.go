@@ -347,3 +347,113 @@ func TestSplitProxyReloadKeepsActivePublicListenerAddress(t *testing.T) {
 		t.Fatalf("public route after proxy on: %d", code)
 	}
 }
+
+func TestSplitProxyPrivateBindFailureStillRegistersPublic(t *testing.T) {
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	takenAddr := taken.Addr().String()
+	h, client := startConfigHost(t, proxyConfig(t,
+		"proxy.addr", takenAddr, "proxy.url_template", testProxyTemplate,
+		"proxy-public.addr", "127.0.0.1:0", "proxy-public.url_template", testProxyPublicTemplate,
+		"network.permitted", "proxy,proxy-public"))
+	pubAddr := h.proxyBackendFor(provider.ProxyPublic).(*proxy.Net).Addr()
+	ctx := t.Context()
+	deploySite(t, h.Svc, "site", "<p>site content</p>")
+	splitAllow(t, h.Svc, "site", core.ProviderProxyPublic)
+	if err := h.Svc.SetProviderPermission(ctx, "site", "proxy", true, core.ViaConsole); !errors.Is(err, core.ErrProviderNotReady) {
+		t.Fatalf("grant proxy over a failed listener: %v", err)
+	}
+	if ok, err := h.Store.ProviderPermitted(ctx, "site", "proxy"); err != nil || !ok {
+		t.Fatalf("proxy grant recorded: %v %v", ok, err)
+	}
+	splitVisibility(t, h.Svc, "site", store.Public)
+	if code, body := proxyGet(t, pubAddr, "site.pub.example.org"); code != 200 || !strings.Contains(body, "site content") {
+		t.Fatalf("public route over failed private listener: %d %.200q", code, body)
+	}
+	if code := proxyStatus(t, pubAddr, "site.site.example.org"); code != 404 {
+		t.Fatalf("private route exposed on the public listener: %d", code)
+	}
+	if ep := splitEndpoint(t, h, "site", core.ProviderProxy); ep.State != "error" || ep.Ready || !strings.Contains(ep.Detail, takenAddr) {
+		t.Fatalf("failed proxy endpoint: %+v", ep)
+	}
+	if ep := splitEndpoint(t, h, "site", core.ProviderProxyPublic); !ep.Ready || ep.URL != "https://site.pub.example.org" {
+		t.Fatalf("public endpoint: %+v", ep)
+	}
+	if err := h.Svc.SetProviderPermission(ctx, "site", "proxy", true, core.ViaConsole); !errors.Is(err, core.ErrProviderNotReady) {
+		t.Fatalf("re-grant proxy over a failed listener: %v", err)
+	}
+	if code, body := proxyGet(t, pubAddr, "site.pub.example.org"); code != 200 || !strings.Contains(body, "site content") {
+		t.Fatalf("public route after re-grant: %d %.200q", code, body)
+	}
+	if p := providerByID(t, h, client, "proxy"); !strings.Contains(p.BindError, "cannot bind proxy.addr "+takenAddr) {
+		t.Fatalf("proxy bind error info: %+v", p)
+	}
+}
+
+func TestSplitProxyReloadToSharedKeepsRetainedPublicTemplate(t *testing.T) {
+	h, client := startConfigHost(t, proxyConfig(t,
+		"proxy.addr", "127.0.0.1:0", "proxy.url_template", testProxyTemplate,
+		"proxy-public.addr", "127.0.0.1:0", "proxy-public.url_template", testProxyPublicTemplate,
+		"network.permitted", "proxy,proxy-public"))
+	ctx := t.Context()
+	privNet := h.proxyBackendFor(provider.Proxy).(*proxy.Net)
+	pubNet := h.proxyBackendFor(provider.ProxyPublic).(*proxy.Net)
+	privAddr, pubAddr := privNet.Addr(), pubNet.Addr()
+	deploySite(t, h.Svc, "site", "<p>site content</p>")
+	splitAllow(t, h.Svc, "site", core.ProviderProxy)
+	splitAllow(t, h.Svc, "site", core.ProviderProxyPublic)
+	splitVisibility(t, h.Svc, "site", store.Public)
+	if code := proxyStatus(t, pubAddr, "site.pub.example.org"); code != 200 {
+		t.Fatalf("public route before reload: %d", code)
+	}
+	editHostConfig(t, h, func(d *config.Document) error {
+		if err := d.Unset("proxy-public.addr"); err != nil {
+			return err
+		}
+		if err := d.Unset("proxy-public.url_template"); err != nil {
+			return err
+		}
+		return d.Set("network.permitted", "proxy")
+	})
+	if err := h.ReloadConfig(ctx); err != nil {
+		t.Fatal(err)
+	}
+	still := h.proxyBackendFor(provider.ProxyPublic).(*proxy.Net)
+	if still != pubNet || still.Addr() != pubAddr || ostest.ListenerClosed(t, pubNet.Listener()) {
+		t.Fatalf("the reload replaced the retained public listener: %s", still.Addr())
+	}
+	if code := proxyStatus(t, pubAddr, "site.pub.example.org"); code != 200 {
+		t.Fatalf("retained public route after reload to shared: %d", code)
+	}
+	if code := proxyStatus(t, pubAddr, "site.site.example.org"); code != 404 {
+		t.Fatalf("retained public listener switched to the shared template: %d", code)
+	}
+	if p := providerByID(t, h, client, "proxy-public"); p.Template != testProxyPublicTemplate {
+		t.Fatalf("proxy-public template after reload to shared: %+v", p)
+	}
+	if ep := splitEndpoint(t, h, "site", core.ProviderProxyPublic); ep.URL != "https://site.pub.example.org" {
+		t.Fatalf("public endpoint url after reload to shared: %+v", ep)
+	}
+	if code := proxyStatus(t, privAddr, "site.site.example.org"); code != 200 {
+		t.Fatalf("private route after reload: %d", code)
+	}
+	splitVisibility(t, h.Svc, "site", store.Private)
+	if err := h.Svc.SetProviderPermission(ctx, "site", "proxy-public", false, core.ViaConsole); err != nil {
+		t.Fatalf("revoke proxy-public: %v", err)
+	}
+	if code, out := setHost(t, h, client, "proxy-public", false); code != 200 {
+		t.Fatalf("turn proxy-public off: %d %v", code, out)
+	}
+	if !ostest.ListenerClosed(t, pubNet.Listener()) {
+		t.Fatal("turning proxy-public off left the retained listener open")
+	}
+	if p := providerByID(t, h, client, "proxy-public"); p.Enabled || p.Configured || p.Template != testProxyTemplate {
+		t.Fatalf("proxy-public info after genuine turn-off: %+v", p)
+	}
+	if code := proxyStatus(t, privAddr, "site.site.example.org"); code != 200 {
+		t.Fatalf("private route after proxy-public off: %d", code)
+	}
+}

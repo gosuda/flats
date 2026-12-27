@@ -294,6 +294,63 @@ func TestProxyServeErrorIsReported(t *testing.T) {
 	}
 }
 
+func TestProxyPrivateServeFailureDoesNotFailPublicOpen(t *testing.T) {
+	ln, err := local.Listen("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	template, _ := config.ParseTemplate("https://{host}.pub.example.org")
+	pubNet, err := proxy.Listen("127.0.0.1:0", func() config.Template { return template })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pubNet.Close() })
+	m, err := New(t.TempDir(), Options{Local: ln, Proxies: map[ID]ProxyNet{Proxy: brokenProxy{}, ProxyPublic: pubNet}, Permission: func(_ context.Context, _ string, id ID) (bool, error) { return id == Proxy || id == ProxyPublic, nil }, Grants: &File{Permitted: []ID{Proxy, ProxyPublic}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.Close() })
+	ctx := context.Background()
+	res, err := m.ServeExposure(ctx, ExposureRequest{Slug: "site", Host: "site", Visibility: "public", Audience: AudienceCurrent, Handler: marked("public"), PrivateHandler: marked("private"), Permitted: []ID{Proxy, ProxyPublic}})
+	if err != nil {
+		t.Fatalf("public open over failed private proxy: %v", err)
+	}
+	if ep, ok := endpointOf(res, Proxy); !ok || ep.State != stateError || ep.Detail != "address already in use" {
+		t.Fatalf("private proxy endpoint: %+v %v", ep, ok)
+	}
+	if ep, ok := endpointOf(res, ProxyPublic); !ok || ep.State != stateReady || !ep.Ready || ep.URL != "https://site.pub.example.org" {
+		t.Fatalf("public proxy endpoint: %+v %v", ep, ok)
+	}
+	get := func(host string) (int, string) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, "http://"+pubNet.Addr()+"/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.StatusCode, string(body)
+	}
+	if code, body := get("site.pub.example.org"); code != 200 || body != "public via proxy-public" {
+		t.Fatalf("public route: %d %q", code, body)
+	}
+	if code, _ := get("site.site.example.org"); code != 404 {
+		t.Fatalf("private route on the public listener: %d", code)
+	}
+	if _, err := m.ServeExposure(ctx, ExposureRequest{Slug: "notes", Host: "notes", Visibility: "private", Audience: AudienceCurrent, Handler: marked("notes"), Permitted: []ID{Proxy}}); !errors.Is(err, core.ErrProviderNotReady) {
+		t.Fatalf("private-only open over failed private proxy: %v", err)
+	}
+}
+
 type brokenProxy struct{}
 
 func (brokenProxy) Serve(context.Context, string, http.Handler) (string, error) {

@@ -853,9 +853,11 @@ func (m *Manager) servePublic(ctx context.Context, req ExposureRequest) (Exposur
 		mesh, err := m.retainPrivate(ctx, privateReq, Netbird)
 		eps, errs = collectOpen(eps, errs, mesh, err)
 	}
+	var proxyErr error
 	if listed(req.Permitted, Proxy) {
 		proxy, err := m.retainPrivate(ctx, privateReq, Proxy)
-		eps, errs = collectOpen(eps, errs, proxy, err)
+		eps = append(eps, proxy)
+		proxyErr = err
 	}
 	opened := 0
 	var refusals []error // routes that portal.require_auth refuses, which fail no other provider
@@ -868,7 +870,13 @@ func (m *Manager) servePublic(ctx context.Context, req ExposureRequest) (Exposur
 		}
 		if err == nil && (ep.State == stateReady || ep.State == stateStarting || ep.State == "needs-login" || ep.State == "key-expiring") {
 			opened++
+			if id == ProxyPublic && errors.Is(proxyErr, core.ErrProviderNotReady) {
+				proxyErr = nil
+			}
 		}
+	}
+	if proxyErr != nil {
+		errs = append(errs, proxyErr)
 	}
 	if opened == 0 {
 		// When no public route opens, the refusal is the reason, with the text that names the next action.
@@ -880,7 +888,10 @@ func (m *Manager) servePublic(ctx context.Context, req ExposureRequest) (Exposur
 	}
 	// A sibling that was itself permitted may be up while another failed.
 	// The error stays attached so the caller can see the failure; nothing
-	// unpermitted was started in its place.
+	// unpermitted was started in its place. The only exception is the retained
+	// private proxy failure dropped above: only an opened public proxy makes
+	// its private sibling's bind failure nonfatal, and that endpoint still
+	// reports it.
 	return ExposureResult{Endpoints: eps}, errors.Join(errs...)
 }
 

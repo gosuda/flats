@@ -303,6 +303,7 @@ func (h *Host) SetNetworkProvider(ctx context.Context, raw string, enabled bool,
 			h.logf("reverse proxy listener shutdown: %v", err)
 		}
 		delete(h.proxyNets, id)
+		h.clearProxyTemplateHolder(id)
 	}
 	return h.providerChangedLocked(id, enabled, etag, "from the console"), nil
 }

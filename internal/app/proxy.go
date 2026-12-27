@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"sync"
 
 	"github.com/gosuda/flats/internal/config"
 	"github.com/gosuda/flats/internal/core"
@@ -90,8 +91,96 @@ func (h *Host) proxyConfigFor(id provider.ID) config.ProxyConfig {
 	return h.Svc.ProxyConfig(core.ProviderID(id))
 }
 
+// retainedProxyTemplate resolves a reverse proxy listener's template,
+// retaining the last template seen while the proxies are split for
+// ProxyPublic so switching to the shared listener keeps serving it.
+type retainedProxyTemplate struct {
+	source func() config.Template
+	split  func() bool
+	mu     sync.Mutex
+	last   config.Template
+	seen   bool
+}
+
+// newRetainedProxyTemplate returns a retainedProxyTemplate resolving id's
+// template from source. Only ProxyPublic retains a template; every other
+// provider gets a nil split resolver and always serves the current template.
+func newRetainedProxyTemplate(id provider.ID, source func() config.Template, split func() bool) *retainedProxyTemplate {
+	if id != provider.ProxyPublic {
+		split = nil
+	}
+	return &retainedProxyTemplate{source: source, split: split}
+}
+
+// template returns the current template from source. While the proxies are
+// split it records that template as the last one seen; otherwise it returns
+// the last recorded template when there is one, and the current template
+// when there is not.
+func (r *retainedProxyTemplate) template() config.Template {
+	cur := r.source()
+	if r.split != nil && r.split() {
+		r.mu.Lock()
+		r.last = cur
+		r.seen = true
+		r.mu.Unlock()
+		return cur
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.seen {
+		return r.last
+	}
+	return cur
+}
+
+// proxyTemplateHolder returns id's retained proxy template resolver, or nil
+// when id has none.
+func (h *Host) proxyTemplateHolder(id provider.ID) *retainedProxyTemplate {
+	h.proxyTemplatesMu.Lock()
+	defer h.proxyTemplatesMu.Unlock()
+	return h.proxyTemplates[id]
+}
+
+// setProxyTemplateHolder records holder as id's retained proxy template
+// resolver.
+func (h *Host) setProxyTemplateHolder(id provider.ID, holder *retainedProxyTemplate) {
+	h.proxyTemplatesMu.Lock()
+	defer h.proxyTemplatesMu.Unlock()
+	if h.proxyTemplates == nil {
+		h.proxyTemplates = make(map[provider.ID]*retainedProxyTemplate)
+	}
+	h.proxyTemplates[id] = holder
+}
+
+// clearProxyTemplateHolder forgets id's retained proxy template resolver.
+func (h *Host) clearProxyTemplateHolder(id provider.ID) {
+	h.proxyTemplatesMu.Lock()
+	defer h.proxyTemplatesMu.Unlock()
+	delete(h.proxyTemplates, id)
+}
+
+// refreshRetainedProxyTemplates snapshots every retained proxy template
+// resolver and calls template on each, so a template seen while the proxies
+// are split is recorded before the mode changes.
+func (h *Host) refreshRetainedProxyTemplates() {
+	h.proxyTemplatesMu.Lock()
+	holders := make([]*retainedProxyTemplate, 0, len(h.proxyTemplates))
+	for _, holder := range h.proxyTemplates {
+		holders = append(holders, holder)
+	}
+	h.proxyTemplatesMu.Unlock()
+	for _, holder := range holders {
+		if holder != nil {
+			holder.template()
+		}
+	}
+}
+
 // proxyTemplateFor is the effective proxy template for id.
 func (h *Host) proxyTemplateFor(id provider.ID) config.Template {
+	if holder := h.proxyTemplateHolder(id); holder != nil {
+		return holder.template()
+	}
 	return h.proxyConfigFor(id).Template
 }
 
@@ -113,13 +202,13 @@ func (h *Host) setProxyNetLocked(id provider.ID, n provider.ProxyNet) {
 // config, stores it, and attaches it to the providers. h.pmu is held.
 func (h *Host) bindProxyLocked(id provider.ID) (*proxy.Net, error) {
 	cfg := h.proxyConfigFor(id)
-	n, err := listenProxy(proxyAddrKey(id, h.splitProxy()), cfg.Addr, func() config.Template {
-		return h.proxyTemplateFor(id)
-	})
+	holder := newRetainedProxyTemplate(id, func() config.Template { return h.proxyConfigFor(id).Template }, h.splitProxy)
+	n, err := listenProxy(proxyAddrKey(id, h.splitProxy()), cfg.Addr, holder.template)
 	if err != nil {
 		return nil, err
 	}
 	h.setProxyNetLocked(id, n)
+	h.setProxyTemplateHolder(id, holder)
 	if h.testProxyBound != nil {
 		h.testProxyBound(n)
 	}
@@ -137,6 +226,7 @@ func (h *Host) closeProxyLocked(id provider.ID) {
 		}
 	}
 	delete(h.proxyNets, id)
+	h.clearProxyTemplateHolder(id)
 }
 
 // loopbackAddr reports whether host:port addr names a loopback address.
