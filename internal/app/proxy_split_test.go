@@ -79,11 +79,13 @@ func proxyGet(t *testing.T, addr, host string) (int, string) {
 }
 
 func TestSplitProxyListenersServePerKind(t *testing.T) {
-	privAddr, pubAddr := freeAddr(t), freeAddr(t)
 	h, client := startConfigHost(t, proxyConfig(t,
-		"proxy.addr", privAddr, "proxy.url_template", testProxyTemplate,
-		"proxy-public.addr", pubAddr, "proxy-public.url_template", testProxyPublicTemplate,
+		"proxy.addr", "127.0.0.1:0", "proxy.url_template", testProxyTemplate,
+		"proxy-public.addr", "127.0.0.1:0", "proxy-public.url_template", testProxyPublicTemplate,
 		"network.permitted", "proxy,proxy-public"))
+	privNet := h.proxyBackendFor(provider.Proxy).(*proxy.Net)
+	pubNet := h.proxyBackendFor(provider.ProxyPublic).(*proxy.Net)
+	privAddr, pubAddr := privNet.Addr(), pubNet.Addr()
 	ctx := t.Context()
 	deploySite(t, h.Svc, "site", "<p>site content</p>")
 	splitAllow(t, h.Svc, "site", core.ProviderProxy)
@@ -142,8 +144,6 @@ func TestSplitProxyListenersServePerKind(t *testing.T) {
 		t.Fatalf("proxy-public info: %+v", p)
 	}
 
-	privNet := h.proxyBackendFor(provider.Proxy).(*proxy.Net)
-	pubNet := h.proxyBackendFor(provider.ProxyPublic).(*proxy.Net)
 	if err := h.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -153,10 +153,9 @@ func TestSplitProxyListenersServePerKind(t *testing.T) {
 }
 
 func TestSplitProxyIndependentLifecycle(t *testing.T) {
-	privAddr, pubAddr := freeAddr(t), freeAddr(t)
 	h, client := startConfigHost(t, proxyConfig(t,
-		"proxy.addr", privAddr, "proxy.url_template", testProxyTemplate,
-		"proxy-public.addr", pubAddr, "proxy-public.url_template", testProxyPublicTemplate))
+		"proxy.addr", "127.0.0.1:0", "proxy.url_template", testProxyTemplate,
+		"proxy-public.addr", "127.0.0.1:0", "proxy-public.url_template", testProxyPublicTemplate))
 	ctx := t.Context()
 	if code, out := setHost(t, h, client, "proxy", true); code != 200 {
 		t.Fatalf("turn on proxy: %d %v", code, out)
@@ -164,6 +163,9 @@ func TestSplitProxyIndependentLifecycle(t *testing.T) {
 	if code, out := setHost(t, h, client, "proxy-public", true); code != 200 {
 		t.Fatalf("turn on proxy-public beside proxy: %d %v", code, out)
 	}
+	privNet := h.proxyBackendFor(provider.Proxy).(*proxy.Net)
+	pubNet := h.proxyBackendFor(provider.ProxyPublic).(*proxy.Net)
+	privAddr, pubAddr := privNet.Addr(), pubNet.Addr()
 	deploySite(t, h.Svc, "site", "<p>site content</p>")
 	splitAllow(t, h.Svc, "site", core.ProviderProxy)
 	splitAllow(t, h.Svc, "site", core.ProviderProxyPublic)
@@ -181,7 +183,7 @@ func TestSplitProxyIndependentLifecycle(t *testing.T) {
 	if code, out := setHost(t, h, client, "proxy", false); code != 200 {
 		t.Fatalf("turn off proxy: %d %v", code, out)
 	}
-	if listening(privAddr) {
+	if !ostest.ListenerClosed(t, privNet.Listener()) {
 		t.Fatal("the private listener stayed open")
 	}
 	if h.proxyBackendFor(provider.Proxy) != nil {
@@ -193,7 +195,9 @@ func TestSplitProxyIndependentLifecycle(t *testing.T) {
 	if code, out := setHost(t, h, client, "proxy", true); code != 200 {
 		t.Fatalf("turn proxy back on: %d %v", code, out)
 	}
-	if !listening(privAddr) || proxyStatus(t, privAddr, "site.site.example.org") != 404 {
+	privNet = h.proxyBackendFor(provider.Proxy).(*proxy.Net)
+	privAddr = privNet.Addr()
+	if proxyStatus(t, privAddr, "site.site.example.org") != 404 {
 		t.Fatal("the private listener did not come back without the route")
 	}
 	if code := proxyStatus(t, pubAddr, "site.pub.example.org"); code != 200 {
@@ -210,10 +214,10 @@ func TestSplitProxyIndependentLifecycle(t *testing.T) {
 	if code, out := setHost(t, h, client, "proxy-public", false); code != 200 {
 		t.Fatalf("turn off proxy-public: %d %v", code, out)
 	}
-	if listening(pubAddr) || h.proxyBackendFor(provider.ProxyPublic) != nil {
+	if !ostest.ListenerClosed(t, pubNet.Listener()) || h.proxyBackendFor(provider.ProxyPublic) != nil {
 		t.Fatal("the public listener stayed open")
 	}
-	if !listening(privAddr) {
+	if ostest.ListenerClosed(t, privNet.Listener()) {
 		t.Fatal("turning proxy-public off closed the private listener")
 	}
 }
@@ -225,11 +229,11 @@ func TestSplitProxyPerKindBindErrorAtStart(t *testing.T) {
 	}
 	defer taken.Close()
 	takenAddr := taken.Addr().String()
-	pubAddr := freeAddr(t)
 	h, client := startConfigHost(t, proxyConfig(t,
 		"proxy.addr", takenAddr, "proxy.url_template", testProxyTemplate,
-		"proxy-public.addr", pubAddr, "proxy-public.url_template", testProxyPublicTemplate,
+		"proxy-public.addr", "127.0.0.1:0", "proxy-public.url_template", testProxyPublicTemplate,
 		"network.permitted", "proxy,proxy-public"))
+	pubAddr := h.proxyBackendFor(provider.ProxyPublic).(*proxy.Net).Addr()
 	ctx := t.Context()
 	if p := providerByID(t, h, client, "proxy"); !p.Enabled || !p.Configured || !strings.Contains(p.BindError, "cannot bind proxy.addr "+takenAddr) || p.Status == nil || !strings.Contains(p.Status.Detail, takenAddr) {
 		t.Fatalf("proxy info: %+v", p)
@@ -264,13 +268,13 @@ func TestSplitProxyTurnOnTakenPublicAddrRefused(t *testing.T) {
 	}
 	defer taken.Close()
 	takenAddr := taken.Addr().String()
-	privAddr := freeAddr(t)
 	h, client := startConfigHost(t, proxyConfig(t,
-		"proxy.addr", privAddr, "proxy.url_template", testProxyTemplate,
+		"proxy.addr", "127.0.0.1:0", "proxy.url_template", testProxyTemplate,
 		"proxy-public.addr", takenAddr, "proxy-public.url_template", testProxyPublicTemplate))
 	if code, out := setHost(t, h, client, "proxy", true); code != 200 {
 		t.Fatalf("turn on proxy: %d %v", code, out)
 	}
+	privAddr := h.proxyBackendFor(provider.Proxy).(*proxy.Net).Addr()
 	deploySite(t, h.Svc, "site", "<p>site content</p>")
 	splitAllow(t, h.Svc, "site", core.ProviderProxy)
 	if code, out := setHost(t, h, client, "proxy-public", true); code != http.StatusConflict || !strings.Contains(out["error"].(string), "proxy-public.addr "+takenAddr) {
@@ -291,7 +295,6 @@ func TestSplitProxyTurnOnTakenPublicAddrRefused(t *testing.T) {
 }
 
 func TestSplitProxyReloadKeepsActivePublicListenerAddress(t *testing.T) {
-	pubAddr := freeAddr(t)
 	h, client := startConfigHost(t, proxyConfig(t,
 		"proxy.addr", "127.0.0.1:0", "proxy.url_template", testProxyTemplate,
 		"network.permitted", "proxy-public"))
@@ -308,7 +311,7 @@ func TestSplitProxyReloadKeepsActivePublicListenerAddress(t *testing.T) {
 		t.Fatalf("shared public route: %d", code)
 	}
 	editHostConfig(t, h, func(d *config.Document) error {
-		if err := d.Set("proxy-public.addr", pubAddr); err != nil {
+		if err := d.Set("proxy-public.addr", "127.0.0.1:0"); err != nil {
 			return err
 		}
 		return d.Set("proxy-public.url_template", testProxyPublicTemplate)
@@ -317,7 +320,7 @@ func TestSplitProxyReloadKeepsActivePublicListenerAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	still := h.proxyBackendFor(provider.ProxyPublic).(*proxy.Net)
-	if still.Addr() != sharedAddr || !listening(sharedAddr) {
+	if still != shared || still.Addr() != sharedAddr || ostest.ListenerClosed(t, shared.Listener()) {
 		t.Fatalf("the reload moved the active public listener to %s", still.Addr())
 	}
 	if p := providerByID(t, h, client, "proxy-public"); p.Address != "http://"+sharedAddr || p.Template != testProxyPublicTemplate {
