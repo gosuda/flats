@@ -122,6 +122,9 @@ func (s *SettingsSource) reload() (*ConfigReload, error) {
 	if err := s.checkPins(oldRun, newRun); err != nil {
 		return nil, err
 	}
+	if err := s.checkRetainedOriginsLocked(newPlain); err != nil {
+		return nil, err
+	}
 
 	rep := &ConfigReload{ETag: l.Hash,
 		TailscaleHostsBefore: slices.Clone(oldRun.Tailscale.ConsoleHosts), TailscaleHostsAfter: slices.Clone(newRun.Tailscale.ConsoleHosts),

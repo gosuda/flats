@@ -246,6 +246,7 @@ type Host struct {
 	Config     *config.Config // effective configuration of this run
 	ConfigPath string
 	Svc        *core.Service
+	settings   *core.SettingsSource
 	Store      *store.Store
 	Private    core.PrivateNet
 	Public     core.PublicNet
@@ -526,6 +527,8 @@ func Start(ctx context.Context, o Options) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
+	h.settings = settings
+	settings.SetRetainedProxyTemplates(h.retainedProxyTemplates)
 	// The reverse proxy listener binds before core restores flat routes. A
 	// taken address must not keep the console down: proxy routes report it.
 	h.proxyNets = map[provider.ID]provider.ProxyNet{}
@@ -540,7 +543,10 @@ func Start(ctx context.Context, o Options) (*Host, error) {
 		if !loopbackAddr(eff.Addr) {
 			logf("warning: the reverse proxy listener uses %s %s, which is not a loopback address; a client that reaches it directly skips your proxy", addrKey, eff.Addr)
 		}
-		holder := newRetainedProxyTemplate(kind, func() config.Template { return settings.Proxy(core.ProviderID(kind)).Template }, settings.SplitProxy)
+		holder := newRetainedProxyTemplate(kind, func() (config.Template, bool, bool) {
+			cfg, split, permitted := settings.ProxyEffective(core.ProviderID(kind))
+			return cfg.Template, split, permitted
+		})
 		if n, err := listenProxy(addrKey, eff.Addr, holder.template); err != nil {
 			logf("warning: %v; proxy routes report this error until a restart binds it", err)
 			h.proxyNets[id] = failedProxy{err}
@@ -561,7 +567,12 @@ func Start(ctx context.Context, o Options) (*Host, error) {
 	}
 	backends := provider.Options{Local: loop, Tailscale: tail, TailscaleStateDir: filepath.Join(dataDir, "tsnet"), Configuration: providerConfiguration(portalOptions, zrokConfiguration(cfg, h.zrokNet), netbirdConfiguration(cfg, h.currentNetbirdKey())), Grants: grants, Permission: func(ctx context.Context, slug string, id provider.ID) (bool, error) {
 		return st.ProviderPermitted(ctx, slug, string(id))
-	}, Proxies: proxies, ProxyTemplate: func(id provider.ID) string { return h.proxyTemplateFor(id).String() }}
+	}, Proxies: proxies, ProxyTemplate: func(id provider.ID) string {
+		if holder := h.proxyTemplateHolder(id); holder != nil {
+			return holder.template().String()
+		}
+		return settings.Proxy(core.ProviderID(id)).Template.String()
+	}}
 	if h.portalNet != nil {
 		backends.Portal = h.portalNet
 	}

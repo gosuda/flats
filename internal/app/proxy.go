@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"sync"
 
 	"github.com/gosuda/flats/internal/config"
@@ -85,40 +86,51 @@ func (h *Host) proxyBindErrorLocked(id provider.ID) string {
 // proxyConfigFor is the effective proxy config for id, or the zero config
 // when no service is configured.
 func (h *Host) proxyConfigFor(id provider.ID) config.ProxyConfig {
-	if h.Svc == nil {
-		return config.ProxyConfig{}
+	cfg, _, _ := h.proxySnapshotFor(id)
+	return cfg
+}
+
+// proxySnapshotFor is the effective proxy config snapshot for id, or the
+// zero config when neither the service nor the settings are available.
+func (h *Host) proxySnapshotFor(id provider.ID) (config.ProxyConfig, bool, bool) {
+	if h.Svc != nil {
+		return h.Svc.ProxyEffective(core.ProviderID(id))
 	}
-	return h.Svc.ProxyConfig(core.ProviderID(id))
+	if h.settings != nil {
+		return h.settings.ProxyEffective(core.ProviderID(id))
+	}
+	return config.ProxyConfig{}, false, false
 }
 
 // retainedProxyTemplate resolves a reverse proxy listener's template,
 // retaining the last template seen while the proxies are split for
 // ProxyPublic so switching to the shared listener keeps serving it.
 type retainedProxyTemplate struct {
-	source func() config.Template
-	split  func() bool
-	mu     sync.Mutex
-	last   config.Template
-	seen   bool
+	snapshot func() (config.Template, bool, bool)
+	retain   bool
+	mu       sync.Mutex
+	last     config.Template
+	seen     bool
 }
 
 // newRetainedProxyTemplate returns a retainedProxyTemplate resolving id's
-// template from source. Only ProxyPublic retains a template; every other
-// provider gets a nil split resolver and always serves the current template.
-func newRetainedProxyTemplate(id provider.ID, source func() config.Template, split func() bool) *retainedProxyTemplate {
-	if id != provider.ProxyPublic {
-		split = nil
-	}
-	return &retainedProxyTemplate{source: source, split: split}
+// template from snapshot. Only ProxyPublic retains a template; every other
+// provider always serves the current template.
+func newRetainedProxyTemplate(id provider.ID, snapshot func() (config.Template, bool, bool)) *retainedProxyTemplate {
+	return &retainedProxyTemplate{snapshot: snapshot, retain: id == provider.ProxyPublic}
 }
 
-// template returns the current template from source. While the proxies are
-// split it records that template as the last one seen; otherwise it returns
-// the last recorded template when there is one, and the current template
-// when there is not.
+// template returns the current template from snapshot. When retain is set
+// and the proxies are split or the template is permitted, it records that
+// template as the last one seen; otherwise it returns the last recorded
+// template when there is one, and the current template when there is not.
+// When retain is not set it always returns the current template.
 func (r *retainedProxyTemplate) template() config.Template {
-	cur := r.source()
-	if r.split != nil && r.split() {
+	cur, split, permitted := r.snapshot()
+	if !r.retain {
+		return cur
+	}
+	if split || permitted {
 		r.mu.Lock()
 		r.last = cur
 		r.seen = true
@@ -131,6 +143,35 @@ func (r *retainedProxyTemplate) template() config.Template {
 		return r.last
 	}
 	return cur
+}
+
+// retainedTemplate returns the last retained template and whether one has
+// been seen.
+func (r *retainedProxyTemplate) retainedTemplate() (config.Template, bool) {
+	if !r.retain {
+		return config.Template{}, false
+	}
+	r.template()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.last, r.seen
+}
+
+// retainedProxyTemplates returns the retained ProxyPublic template for
+// candidate when switching to the shared listener would otherwise lose it,
+// or nil when there is no such template. It does not take h.pmu.
+func (h *Host) retainedProxyTemplates(candidate *config.Config) []config.Template {
+	if candidate == nil || candidate.ProxyPublic.Addr != "" || slices.Contains(candidate.Network.Permitted, "proxy-public") {
+		return nil
+	}
+	holder := h.proxyTemplateHolder(provider.ProxyPublic)
+	if holder == nil {
+		return nil
+	}
+	if tmpl, ok := holder.retainedTemplate(); ok && tmpl != (config.Template{}) {
+		return []config.Template{tmpl}
+	}
+	return nil
 }
 
 // proxyTemplateHolder returns id's retained proxy template resolver, or nil
@@ -187,7 +228,13 @@ func (h *Host) proxyTemplateFor(id provider.ID) config.Template {
 // splitProxy reports whether the two reverse proxy providers each have
 // their own listener, rather than sharing one.
 func (h *Host) splitProxy() bool {
-	return h.Svc != nil && h.Svc.SplitProxy()
+	if h.Svc != nil {
+		return h.Svc.SplitProxy()
+	}
+	if h.settings != nil {
+		return h.settings.SplitProxy()
+	}
+	return false
 }
 
 // setProxyNetLocked records n as id's reverse proxy listener. h.pmu is held.
@@ -202,7 +249,10 @@ func (h *Host) setProxyNetLocked(id provider.ID, n provider.ProxyNet) {
 // config, stores it, and attaches it to the providers. h.pmu is held.
 func (h *Host) bindProxyLocked(id provider.ID) (*proxy.Net, error) {
 	cfg := h.proxyConfigFor(id)
-	holder := newRetainedProxyTemplate(id, func() config.Template { return h.proxyConfigFor(id).Template }, h.splitProxy)
+	holder := newRetainedProxyTemplate(id, func() (config.Template, bool, bool) {
+		cfg, split, permitted := h.proxySnapshotFor(id)
+		return cfg.Template, split, permitted
+	})
 	n, err := listenProxy(proxyAddrKey(id, h.splitProxy()), cfg.Addr, holder.template)
 	if err != nil {
 		return nil, err

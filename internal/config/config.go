@@ -1157,7 +1157,7 @@ func (c *Config) checkProxy() []error {
 	for i, origin := range c.Console.ExternalOrigins {
 		if u, err := url.Parse(origin); err == nil {
 			for _, entry := range templates {
-				if entry.t.produces(u.Hostname()) {
+				if entry.t.Produces(u.Hostname()) {
 					errs = append(errs, fieldErr(fmt.Sprintf("%s[%d]", ExternalOriginsKey, i),
 						"remove the origin or change "+entry.key,
 						"%q is an address %s can produce", origin, entry.key))

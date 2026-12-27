@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -136,6 +137,8 @@ type SettingsSource struct {
 	// both proxy kinds are read from one coherent state. Readers never
 	// wait for a save that holds mu.
 	proxy atomic.Pointer[config.Config]
+	// retainedProxyTemplates reports retained proxy listener templates, when set.
+	retainedProxyTemplates func(*config.Config) []config.Template
 	// requireAuth is portal.require_auth in effect, published with proxy, so
 	// the check of each request on the Portal route never waits for a save.
 	requireAuth atomic.Bool
@@ -383,6 +386,13 @@ func (s *SettingsSource) commit(ifMatch string, apply func(*config.Document) err
 	if err := apply(next); err != nil {
 		return invalid(err)
 	}
+	nextCfg, err := next.Effective(nil)
+	if err != nil {
+		return invalid(err)
+	}
+	if err := s.checkRetainedOriginsLocked(nextCfg); err != nil {
+		return err
+	}
 	if s.file != nil {
 		h, err := s.file.Save(s.file.Hash, apply)
 		if err != nil {
@@ -434,6 +444,43 @@ func (s *SettingsSource) Proxy(id ProviderID) config.ProxyConfig {
 // SplitProxy reports whether a separate public proxy is configured in
 // effect, without waiting for a settings save in progress.
 func (s *SettingsSource) SplitProxy() bool { return s.proxy.Load().ProxyPublic.Addr != "" }
+
+// ProxyEffective returns the proxy config, split state and permitted state for id from one atomic load.
+func (s *SettingsSource) ProxyEffective(id ProviderID) (config.ProxyConfig, bool, bool) {
+	c := s.proxy.Load()
+	return c.ProxyFor(string(id)), c.ProxyPublic.Addr != "", slices.Contains(c.Network.Permitted, string(id))
+}
+
+// SetRetainedProxyTemplates sets the callback reporting retained proxy templates.
+// The callback runs under s.mu during saves and reloads and must not take s.mu or the host provider mutex.
+func (s *SettingsSource) SetRetainedProxyTemplates(f func(*config.Config) []config.Template) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.retainedProxyTemplates = f
+}
+
+// checkRetainedOriginsLocked reports whether a retained reverse proxy listener
+// still serves one of the config's console external origins. s.mu is held.
+func (s *SettingsSource) checkRetainedOriginsLocked(c *config.Config) error {
+	if s.retainedProxyTemplates == nil || c == nil {
+		return nil
+	}
+	for _, tmpl := range s.retainedProxyTemplates(c) {
+		if tmpl == (config.Template{}) {
+			continue
+		}
+		for _, origin := range c.Console.ExternalOrigins {
+			u, err := url.Parse(origin)
+			if err != nil || u.Hostname() == "" {
+				continue
+			}
+			if tmpl.Produces(u.Hostname()) {
+				return invalidf("external origin %q: a retained reverse proxy listener still serves it", origin)
+			}
+		}
+	}
+	return nil
+}
 
 // RequireAuth reports portal.require_auth, without waiting for a save.
 func (s *SettingsSource) RequireAuth() bool { return s.requireAuth.Load() }
@@ -842,6 +889,11 @@ func (s *Service) CheckPermittedNetworks(ids []string) error { return s.settings
 // ProxyConfig returns the proxy section in effect for id. A template change
 // saved through the settings applies at once.
 func (s *Service) ProxyConfig(id ProviderID) config.ProxyConfig { return s.settings.Proxy(id) }
+
+// ProxyEffective returns the proxy config, split state and permitted state for id from one atomic load.
+func (s *Service) ProxyEffective(id ProviderID) (config.ProxyConfig, bool, bool) {
+	return s.settings.ProxyEffective(id)
+}
 
 // SplitProxy reports whether a separate public proxy is configured in effect.
 func (s *Service) SplitProxy() bool { return s.settings.SplitProxy() }

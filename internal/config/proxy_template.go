@@ -145,9 +145,8 @@ func (t Template) Label(host string) (string, bool) {
 	return label, true
 }
 
-// produces reports whether host is one DNS label followed by the template's
-// domain, an address the template can produce.
-func (t Template) produces(host string) bool {
+// Produces reports whether host is one DNS label followed by the template's domain, an address the template can produce.
+func (t Template) Produces(host string) bool {
 	label, ok := strings.CutSuffix(host, "."+t.suffix)
 	return t.suffix != "" && ok && label != "" && !strings.Contains(label, ".")
 }

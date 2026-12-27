@@ -457,3 +457,196 @@ func TestSplitProxyReloadToSharedKeepsRetainedPublicTemplate(t *testing.T) {
 		t.Fatalf("private route after proxy-public off: %d", code)
 	}
 }
+
+func TestSplitProxyReloadToSharedPermittedPublicUsesSharedTemplate(t *testing.T) {
+	h, client := startConfigHost(t, proxyConfig(t,
+		"proxy.addr", "127.0.0.1:0", "proxy.url_template", testProxyTemplate,
+		"proxy-public.addr", "127.0.0.1:0", "proxy-public.url_template", testProxyPublicTemplate,
+		"network.permitted", "proxy,proxy-public"))
+	ctx := t.Context()
+	privNet := h.proxyBackendFor(provider.Proxy).(*proxy.Net)
+	pubNet := h.proxyBackendFor(provider.ProxyPublic).(*proxy.Net)
+	privAddr, pubAddr := privNet.Addr(), pubNet.Addr()
+	deploySite(t, h.Svc, "site", "<p>site content</p>")
+	splitAllow(t, h.Svc, "site", core.ProviderProxy)
+	splitAllow(t, h.Svc, "site", core.ProviderProxyPublic)
+	splitVisibility(t, h.Svc, "site", store.Public)
+	if code := proxyStatus(t, pubAddr, "site.pub.example.org"); code != 200 {
+		t.Fatalf("public route before reload: %d", code)
+	}
+	editHostConfig(t, h, func(d *config.Document) error {
+		if err := d.Unset("proxy-public.addr"); err != nil {
+			return err
+		}
+		if err := d.Unset("proxy-public.url_template"); err != nil {
+			return err
+		}
+		return d.Set("network.permitted", "proxy-public")
+	})
+	if err := h.ReloadConfig(ctx); err != nil {
+		t.Fatal(err)
+	}
+	still := h.proxyBackendFor(provider.ProxyPublic).(*proxy.Net)
+	if still != pubNet || still.Addr() != pubAddr || ostest.ListenerClosed(t, pubNet.Listener()) {
+		t.Fatalf("the reload replaced the retained public listener: %s", still.Addr())
+	}
+	if code := proxyStatus(t, pubAddr, "site.site.example.org"); code != 200 {
+		t.Fatalf("public route at the shared template after reload to shared permitted: %d", code)
+	}
+	if code := proxyStatus(t, pubAddr, "site.pub.example.org"); code != 404 {
+		t.Fatalf("retained public listener kept its split template: %d", code)
+	}
+	if p := providerByID(t, h, client, "proxy-public"); p.Template != testProxyTemplate {
+		t.Fatalf("proxy-public template after reload to shared permitted: %+v", p)
+	}
+	if ep := splitEndpoint(t, h, "site", core.ProviderProxyPublic); ep.URL != "https://site.site.example.org" {
+		t.Fatalf("public endpoint url after reload to shared permitted: %+v", ep)
+	}
+	if code := proxyStatus(t, privAddr, "site.site.example.org"); code != 200 {
+		t.Fatalf("private route after reload: %d", code)
+	}
+	const shared2Template = "https://{host}.shared2.example.org"
+	if _, err := h.Svc.UpdateSettings(ctx, map[string]string{core.SetProxyTemplate: shared2Template}); err != nil {
+		t.Fatal(err)
+	}
+	if code := proxyStatus(t, pubAddr, "site.shared2.example.org"); code != 200 {
+		t.Fatalf("public route at shared2 after UpdateSettings: %d", code)
+	}
+	if code := proxyStatus(t, pubAddr, "site.site.example.org"); code != 404 {
+		t.Fatalf("public route at the old shared template after UpdateSettings: %d", code)
+	}
+	if p := providerByID(t, h, client, "proxy-public"); p.Template != shared2Template {
+		t.Fatalf("proxy-public template after UpdateSettings: %+v", p)
+	}
+	if ep := splitEndpoint(t, h, "site", core.ProviderProxyPublic); ep.URL != "https://site.shared2.example.org" {
+		t.Fatalf("public endpoint url after UpdateSettings: %+v", ep)
+	}
+}
+
+func TestRetainedProxyTemplateBlocksConsoleOriginUntilRetired(t *testing.T) {
+	h, client := startConfigHost(t, proxyConfig(t,
+		"proxy.addr", "127.0.0.1:0", "proxy.url_template", testProxyTemplate,
+		"proxy-public.addr", "127.0.0.1:0", "proxy-public.url_template", testProxyPublicTemplate,
+		"network.permitted", "proxy,proxy-public"))
+	ctx := t.Context()
+	pubNet := h.proxyBackendFor(provider.ProxyPublic).(*proxy.Net)
+	pubAddr := pubNet.Addr()
+	deploySite(t, h.Svc, "site", "<p>site content</p>")
+	splitAllow(t, h.Svc, "site", core.ProviderProxy)
+	splitAllow(t, h.Svc, "site", core.ProviderProxyPublic)
+	splitVisibility(t, h.Svc, "site", store.Public)
+	editHostConfig(t, h, func(d *config.Document) error {
+		if err := d.Unset("proxy-public.addr"); err != nil {
+			return err
+		}
+		if err := d.Unset("proxy-public.url_template"); err != nil {
+			return err
+		}
+		return d.Set("network.permitted", "proxy")
+	})
+	if err := h.ReloadConfig(ctx); err != nil {
+		t.Fatal(err)
+	}
+	still := h.proxyBackendFor(provider.ProxyPublic).(*proxy.Net)
+	if still != pubNet || still.Addr() != pubAddr || ostest.ListenerClosed(t, pubNet.Listener()) {
+		t.Fatalf("the reload replaced the retained public listener: %s", still.Addr())
+	}
+	if code := proxyStatus(t, pubAddr, "site.pub.example.org"); code != 200 {
+		t.Fatalf("retained public route after reload to shared: %d", code)
+	}
+	if code := proxyStatus(t, pubAddr, "site.site.example.org"); code != 404 {
+		t.Fatalf("retained public listener switched to the shared template: %d", code)
+	}
+	if _, err := h.Svc.UpdateSettings(ctx, map[string]string{core.SetExternalOrigins: "https://console.example.org"}); err != nil {
+		t.Fatalf("set console origin: %v", err)
+	}
+	if got := h.Svc.ExternalConsoleOrigins(); len(got) != 1 || got[0] != "https://console.example.org" {
+		t.Fatalf("external console origins: %v", got)
+	}
+	etagBefore := h.Svc.SettingsETag()
+	originsBefore := h.Svc.ExternalConsoleOrigins()
+	if _, err := h.Svc.UpdateSettings(ctx, map[string]string{core.SetExternalOrigins: "https://site.pub.example.org"}); err == nil || !strings.Contains(err.Error(), "retained") {
+		t.Fatalf("overlapping retained origin: %v", err)
+	}
+	if got := h.Svc.ExternalConsoleOrigins(); len(got) != len(originsBefore) || (len(got) > 0 && got[0] != originsBefore[0]) {
+		t.Fatalf("external console origins after refusal: %v", got)
+	}
+	if got := h.Svc.SettingsETag(); got != etagBefore {
+		t.Fatalf("settings etag changed on refusal: %q -> %q", etagBefore, got)
+	}
+	splitVisibility(t, h.Svc, "site", store.Private)
+	if err := h.Svc.SetProviderPermission(ctx, "site", "proxy-public", false, core.ViaConsole); err != nil {
+		t.Fatalf("revoke proxy-public: %v", err)
+	}
+	if code, out := setHost(t, h, client, "proxy-public", false); code != 200 {
+		t.Fatalf("turn proxy-public off: %d %v", code, out)
+	}
+	if !ostest.ListenerClosed(t, pubNet.Listener()) {
+		t.Fatal("turning proxy-public off left the retained listener open")
+	}
+	if _, err := h.Svc.UpdateSettings(ctx, map[string]string{core.SetExternalOrigins: "https://site.pub.example.org"}); err != nil {
+		t.Fatalf("set overlapping origin after retired: %v", err)
+	}
+	if got := h.Svc.ExternalConsoleOrigins(); len(got) != 1 || got[0] != "https://site.pub.example.org" {
+		t.Fatalf("external console origins after retired: %v", got)
+	}
+}
+
+func TestRetainedProxyTemplateBlocksReloadWithOverlappingOrigin(t *testing.T) {
+	h, client := startConfigHost(t, proxyConfig(t,
+		"proxy.addr", "127.0.0.1:0", "proxy.url_template", testProxyTemplate,
+		"proxy-public.addr", "127.0.0.1:0", "proxy-public.url_template", testProxyPublicTemplate,
+		"network.permitted", "proxy,proxy-public"))
+	ctx := t.Context()
+	privNet := h.proxyBackendFor(provider.Proxy).(*proxy.Net)
+	pubNet := h.proxyBackendFor(provider.ProxyPublic).(*proxy.Net)
+	privAddr, pubAddr := privNet.Addr(), pubNet.Addr()
+	deploySite(t, h.Svc, "site", "<p>site content</p>")
+	splitAllow(t, h.Svc, "site", core.ProviderProxy)
+	splitAllow(t, h.Svc, "site", core.ProviderProxyPublic)
+	splitVisibility(t, h.Svc, "site", store.Public)
+	etagBefore := h.Svc.SettingsETag()
+	editHostConfig(t, h, func(d *config.Document) error {
+		if err := d.Unset("proxy-public.addr"); err != nil {
+			return err
+		}
+		if err := d.Unset("proxy-public.url_template"); err != nil {
+			return err
+		}
+		if err := d.Set("network.permitted", "proxy"); err != nil {
+			return err
+		}
+		return d.Set("console.external_origins", "https://site.pub.example.org")
+	})
+	if err := h.ReloadConfig(ctx); err == nil || !strings.Contains(err.Error(), "retained") {
+		t.Fatalf("reload with overlapping retained origin: %v", err)
+	}
+	if !h.Svc.SplitProxy() {
+		t.Fatal("split proxy should still be enabled after the refused reload")
+	}
+	if got := strings.Join(h.Svc.PermittedNetworks(), ","); got != "proxy,proxy-public" {
+		t.Fatalf("permitted networks after the refused reload: %q", got)
+	}
+	if got := h.Svc.SettingsETag(); got != etagBefore {
+		t.Fatalf("settings etag changed on refused reload: %q -> %q", etagBefore, got)
+	}
+	if got := h.Svc.ExternalConsoleOrigins(); len(got) != 0 {
+		t.Fatalf("external console origins after refused reload: %v", got)
+	}
+	still := h.proxyBackendFor(provider.ProxyPublic).(*proxy.Net)
+	if still != pubNet || still.Addr() != pubAddr || ostest.ListenerClosed(t, pubNet.Listener()) {
+		t.Fatalf("the refused reload replaced the public listener: %s", still.Addr())
+	}
+	if code := proxyStatus(t, pubAddr, "site.pub.example.org"); code != 200 {
+		t.Fatalf("public route after refused reload: %d", code)
+	}
+	if code := proxyStatus(t, pubAddr, "site.site.example.org"); code != 404 {
+		t.Fatalf("public listener template after refused reload: %d", code)
+	}
+	if code := proxyStatus(t, privAddr, "site.site.example.org"); code != 200 {
+		t.Fatalf("private route after refused reload: %d", code)
+	}
+	if p := providerByID(t, h, client, "proxy-public"); p.Template != testProxyPublicTemplate {
+		t.Fatalf("proxy-public template after refused reload: %+v", p)
+	}
+}
