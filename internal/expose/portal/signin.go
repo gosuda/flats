@@ -391,10 +391,8 @@ func (n *Net) RenewPortalIdentity(ctx context.Context, slug string) (string, boo
 	if e == nil {
 		return path, true, nil
 	}
-	// renewTokenSecret has already written the file with the base name.
-	// Rebind only the served route's in-memory identity to the new token
-	// secret, keeping the registered name it had; that name carries the
-	// suffix when it is on.
+	// Renewal preserves the name on disk. Keep the route's registered
+	// name in memory even when a legacy file stores a different name.
 	id.Name = e.id.Name
 	e.id = id
 	e.gate.kept = true

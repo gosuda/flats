@@ -393,9 +393,12 @@ func TestReloadPortalPendingRestartOnLiveHost(t *testing.T) {
 		t.Fatalf("after deferred reload = %+v", v)
 	}
 
-	// Reload changing portal.relays AND permitting portal simultaneously adopts the new relay cleanly.
+	// The reload that first permits Portal supplies its new relay and suffix setting.
 	editHostConfig(t, h, func(d *config.Document) error {
 		if err := d.Set("portal.relays", "https://second.example.com"); err != nil {
+			return err
+		}
+		if err := d.Set("portal.name_suffix", "true"); err != nil {
 			return err
 		}
 		return d.Set("network.permitted", "portal")
@@ -408,34 +411,46 @@ func TestReloadPortalPendingRestartOnLiveHost(t *testing.T) {
 	}
 	h.pmu.Lock()
 	relays := slices.Clone(h.portalOptions.Relays)
+	suffix := h.portalOptions.NameSuffix
 	h.pmu.Unlock()
-	if !slices.Equal(relays, []string{"https://second.example.com"}) {
-		t.Fatalf("attached relays = %v", relays)
+	if !slices.Equal(relays, []string{"https://second.example.com"}) || !suffix {
+		t.Fatalf("attached relays = %v, name suffix = %t", relays, suffix)
+	}
+	const keys = "portal.relays, portal.name_suffix"
+	if !strings.Contains(logs(), "applying when its provider turns on (or at the next start): "+keys) ||
+		strings.Contains(logs(), "applying at the next start:") {
+		t.Fatalf("reload+attach logs = %q", logs())
 	}
 	if v := getSettingsView(t, h, client); len(v.PendingRestart) != 0 || len(v.ApplyOnProviderStart) != 0 {
 		t.Fatalf("after reload+attach = %+v", v)
 	}
 
-	// Reload changing portal.relays AFTER attach marks pending_restart; reverting via SIGHUP clears it.
+	// After attach, only values that differ from the running options await restart.
 	editHostConfig(t, h, func(d *config.Document) error {
-		return d.Set("portal.relays", "https://third.example.com")
+		if err := d.Set("portal.relays", "https://third.example.com"); err != nil {
+			return err
+		}
+		return d.Set("portal.name_suffix", "false")
 	})
 	if err := h.ReloadConfig(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(logs(), "applying at the next start: portal.relays") != 1 {
+	if !strings.Contains(logs(), "applying at the next start: "+keys) {
 		t.Fatalf("post-attach reload logs = %q", logs())
 	}
-	if v := getSettingsView(t, h, client); !slices.Equal(v.PendingRestart, []string{"portal_relays"}) {
+	if v := getSettingsView(t, h, client); !slices.Equal(v.PendingRestart, []string{"portal_name_suffix", "portal_relays"}) {
 		t.Fatalf("after post-attach reload = %+v", v)
 	}
 	editHostConfig(t, h, func(d *config.Document) error {
-		return d.Set("portal.relays", "https://second.example.com")
+		if err := d.Set("portal.relays", "https://second.example.com"); err != nil {
+			return err
+		}
+		return d.Set("portal.name_suffix", "true")
 	})
 	if err := h.ReloadConfig(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(logs(), "applying at the next start: portal.relays") != 1 {
+	if strings.Count(logs(), "applying at the next start:") != 1 {
 		t.Fatalf("revert reload logged stale AwaitRestart = %q", logs())
 	}
 	if v := getSettingsView(t, h, client); len(v.PendingRestart) != 0 {

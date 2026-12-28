@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gosuda/portal-tunnel/v2/portal/identity"
 	"github.com/gosuda/portal-tunnel/v2/portal/namespace"
@@ -16,6 +17,7 @@ import (
 	"github.com/gosuda/portal-tunnel/v2/types"
 	"github.com/gosuda/portal-tunnel/v2/utils"
 
+	"github.com/gosuda/flats/internal/core"
 	"github.com/gosuda/flats/internal/ostest"
 )
 
@@ -79,14 +81,13 @@ func registered(t *testing.T, n *Net, ff *fakeFactory, slug string) string {
 	return ff.last(t).id.Name
 }
 
-// storedName is the name that the identity file of slug holds.
-func storedName(t *testing.T, dir, slug string) string {
+func storedIdentity(t *testing.T, dir, slug string) types.Identity {
 	t.Helper()
 	id, err := identity.Parse([]byte(readFile(t, filepath.Join(dir, slug+".json"))))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return id.Name
+	return id
 }
 
 // C1 (rules 7, 9 and 10): the name is the slug, a hyphen and the content of the suffix file, for the shortest slug, the
@@ -115,7 +116,7 @@ func TestNameSuffixRegistersTheSlugWithItsSuffix(t *testing.T) {
 			if got, err := namespace.NormalizeServiceName(name); err != nil || got != name {
 				t.Fatalf("NormalizeServiceName(%q) = %q, %v", name, got, err)
 			}
-			if got := storedName(t, dir, slug); got != "" {
+			if got := storedIdentity(t, dir, slug).Name; got != "" {
 				t.Fatalf("the identity file holds the service name %q, want none", got)
 			}
 		})
@@ -203,7 +204,7 @@ func TestNameSuffixSurvivesStopAndRenewal(t *testing.T) {
 		if got := readFile(t, path); got != "keep0001\n" {
 			t.Fatalf("after %s the suffix file holds %q", after, got)
 		}
-		if got := storedName(t, dir, "blog"); got != "" {
+		if got := storedIdentity(t, dir, "blog").Name; got != "" {
 			t.Fatalf("after %s the identity file holds the service name %q, want none", after, got)
 		}
 	}
@@ -233,13 +234,12 @@ func TestNameSuffixSurvivesStopAndRenewal(t *testing.T) {
 	}
 }
 
-// C8 (rule 17): the write that keeps the token secret (sign-in rule 36) stores the base name, never the suffix. The
-// gate and the access links of the route use the identity under the name it registered, because the SDK derives
-// their keys from the name and the address. So a session survives a restart that keeps the suffix, and a change of
-// the key ends it (rule 25).
+// C8 (rules 17 and 25): saving a token secret preserves a legacy name even when
+// it differs from the slug. Test credentials exercise the gate on a fixed fake
+// alias and lease epoch. The host cannot issue a link for that alias.
 func TestNameSuffixWithSignIn(t *testing.T) {
 	dir := t.TempDir()
-	old := writeIdentityWithoutSecret(t, dir, "app")
+	old := writeIdentityWithoutSecret(t, dir, "app", "legacy")
 	pinSuffix(t, "gate0001")
 	n, ff := suffixNet(t, dir, true)
 	var flat flatRecorder
@@ -253,17 +253,22 @@ func TestNameSuffixWithSignIn(t *testing.T) {
 		t.Helper()
 		address, secret := storedTokenSecret(t, filepath.Join(dir, "app.json"))
 		if secret == "" || address != old.Address {
-			t.Fatalf("after %s the identity file has the address %q and the token secret %q", after, address, secret)
+			t.Fatalf("after %s the identity file lost its token secret or changed its address", after)
 		}
-		if got := storedName(t, dir, "app"); got != "app" {
-			t.Fatalf("after %s the identity file holds the name %q, want the base name", after, got)
+		got := storedIdentity(t, dir, "app")
+		if got.Name != old.Name || got.PrivateKey != old.PrivateKey {
+			t.Fatalf("after %s the identity file changed its name or signing key", after)
 		}
 	}
 	stored("the first open")
+	link, err := n.IssuePortalCredential(t.Context(), "app", "guest", time.Now().Add(time.Hour))
+	if !errors.Is(err, core.ErrNoCanonicalHost) || link != (core.PortalCredential{}) {
+		t.Fatalf("IssuePortalCredential = %v, want ErrNoCanonicalHost and no link", err)
+	}
 	signInWith(t, n, v, "guest")
 	wantFlat(t, v, "/", "flat /")
 
-	// A restart with the key on keeps the name, so the session from before it is accepted.
+	// The new gate accepts the session while the registered name and alias epoch stay the same.
 	if err := n.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -273,16 +278,19 @@ func TestNameSuffixWithSignIn(t *testing.T) {
 	v2.Cookies = v.Cookies
 	wantFlat(t, v2, "/", "restarted /")
 
-	// A renewal ends the session, a new link works, and the file still holds the base name.
+	// Renewal ends the session. A fresh test credential works.
 	if _, renewed, err := n.RenewPortalIdentity(t.Context(), "app"); err != nil || !renewed {
 		t.Fatalf("RenewPortalIdentity = %v, %v", renewed, err)
 	}
 	stored("the renewal")
+	if got := n.entry("app").id.Name; got != id.Name {
+		t.Fatalf("renewal changed the registration from %q to %q", id.Name, got)
+	}
 	wantLogin(t, v2, "/")
 	signInWith(t, n, v2, "guest")
 	wantFlat(t, v2, "/", "restarted /")
 
-	// A start with the key off registers the base name: the session of the name with the suffix is refused.
+	// A start with the key off registers the slug: the session of the name with the suffix is refused.
 	if err := n.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +304,7 @@ func TestNameSuffixWithSignIn(t *testing.T) {
 	stored("the start with the key off")
 }
 
-// C5 and C12 (rules 6 and 15): a backend with the key off registers the base name and leaves the file alone, so the
+// C5 and C12 (rules 6 and 15): a backend with the key off registers the slug and leaves the file alone, so the
 // key on again gives the first name.
 func TestNameSuffixOffKeepsTheFile(t *testing.T) {
 	dir := t.TempDir()
@@ -327,7 +335,7 @@ func TestNameSuffixOffKeepsTheFile(t *testing.T) {
 	}
 }
 
-// C12 (rules 6 and 15): with the key off the name is the slug, and the backend makes no suffix file and reads none.
+// C12 (rules 6 and 15): the default ignores an invalid suffix and creates no file.
 func TestNameSuffixOffByDefault(t *testing.T) {
 	dir := t.TempDir()
 	noDraw(t)
@@ -335,7 +343,7 @@ func TestNameSuffixOffByDefault(t *testing.T) {
 	if name := registered(t, n, ff, "blog"); name != "blog" {
 		t.Fatalf("registered %q", name)
 	}
-	// A file that the key would refuse is not read.
+	// An invalid suffix cannot prevent registration while the key is off.
 	writeFile(t, suffixFile(dir, "docs"), "NOT A SUFFIX")
 	if name := registered(t, n, ff, "docs"); name != "docs" {
 		t.Fatalf("registered %q", name)
@@ -390,6 +398,9 @@ func TestNameSuffixRefusesAnUnusableFile(t *testing.T) {
 			if ff.count() != 0 || n.entry("blog") != nil {
 				t.Fatalf("the refused open made %d exposures", ff.count())
 			}
+			if tc.name != "a write that fails" && !strings.Contains(err.Error(), "delete it to draw a new suffix") {
+				t.Fatalf("missing recovery instructions: %v", err)
+			}
 			if tc.kept {
 				if got := readFile(t, path); got != tc.content {
 					t.Fatalf("the backend replaced the file with %q", got)
@@ -409,7 +420,7 @@ func TestNameSuffixRefusesAnUnusableFile(t *testing.T) {
 
 // writeIdentityNamed writes the identity file of slug with name as the name of the identity, as an operator who edits
 // the file can.
-func writeIdentityNamed(t *testing.T, dir, slug, name string) {
+func writeIdentityNamed(t *testing.T, dir, slug, name string) types.Identity {
 	t.Helper()
 	id, err := identity.Generate(name)
 	if err != nil {
@@ -422,66 +433,66 @@ func writeIdentityNamed(t *testing.T, dir, slug, name string) {
 	if err := utils.CreatePrivateFile(filepath.Join(dir, slug+".json"), raw); err != nil {
 		t.Fatal(err)
 	}
+	return id
 }
 
-// C7 (rules 8 and 10): the base name is a legacy identity file's service name, or the slug when the file stores
-// none as SDK v2.8 files do. A base name that leaves no room for the suffix fails the open.
+// C7 (rules 6–8, 10 and 11): a stored name never overrides the slug.
 func TestNameSuffixBaseName(t *testing.T) {
-	long := "a" + strings.Repeat("b", 54) // 55 characters: one more than a slug can have
-	t.Run("a base name of 55 characters", func(t *testing.T) {
-		dir := t.TempDir()
-		writeIdentityNamed(t, dir, "blog", long)
-		pinSuffix(t, "long0001")
-		n, ff := suffixNet(t, dir, true)
-		_, err := n.Serve(t.Context(), "blog", hello("x"), false)
-		if err == nil || !strings.Contains(err.Error(), long+"-long0001") || !strings.Contains(err.Error(), "portal.name_suffix") {
-			t.Fatalf("Serve = %v, want an error that names the name and the key", err)
+	long := "a" + strings.Repeat("b", 54)
+	for _, stored := range []string{"", "blog", "journal", long} {
+		for _, on := range []bool{false, true} {
+			t.Run(fmt.Sprintf("stored=%q/on=%t", stored, on), func(t *testing.T) {
+				dir := t.TempDir()
+				id := writeIdentityNamed(t, dir, "blog", stored)
+				path := filepath.Join(dir, "blog.json")
+				before := readFile(t, path)
+				pinSuffix(t, "base0001")
+				n, ff := suffixNet(t, dir, on)
+				want := "blog"
+				if on {
+					want += "-base0001"
+				}
+				if got := registered(t, n, ff, "blog"); got != want {
+					t.Fatalf("registered %q, want %q", got, want)
+				}
+				if ff.last(t).id.PrivateKey != id.PrivateKey || readFile(t, path) != before {
+					t.Fatal("opening the route changed its signing identity or the identity file")
+				}
+				if on && readFile(t, suffixFile(dir, "blog")) != "base0001\n" {
+					t.Fatal("the suffix was not stored under the slug")
+				}
+			})
 		}
-		if ff.count() != 0 || n.entry("blog") != nil {
+	}
+
+	t.Run("equal suffixes on different slugs", func(t *testing.T) {
+		pinSuffix(t, "base0001")
+		n, ff := suffixNet(t, t.TempDir(), true)
+		for _, slug := range []string{"blog", "docs"} {
+			if got := registered(t, n, ff, slug); got != slug+"-base0001" {
+				t.Fatalf("registered %q for %q", got, slug)
+			}
+		}
+	})
+
+	t.Run("a route longer than a valid slug", func(t *testing.T) {
+		pinSuffix(t, "long0001")
+		n, ff := suffixNet(t, t.TempDir(), true)
+		name := long + "-long0001"
+		_, reason := namespace.NormalizeServiceName(name)
+		_, err := n.Serve(t.Context(), long, hello("x"), false)
+		if reason == nil || err == nil || !strings.Contains(err.Error(), name) ||
+			!strings.Contains(err.Error(), "portal.name_suffix") || !strings.Contains(err.Error(), reason.Error()) {
+			t.Fatalf("Serve = %v, want the registration name, key and SDK error %v", err, reason)
+		}
+		if ff.count() != 0 || n.entry(long) != nil {
 			t.Fatalf("the refused open made %d exposures", ff.count())
 		}
 	})
-	t.Run("the same base name with the key off", func(t *testing.T) {
-		dir := t.TempDir()
-		writeIdentityNamed(t, dir, "blog", long)
-		n, ff := suffixNet(t, dir, false)
-		if name := registered(t, n, ff, "blog"); name != long {
-			t.Fatalf("registered %q, want the name of the identity file", name)
-		}
-	})
-	t.Run("an edited base name", func(t *testing.T) {
-		dir := t.TempDir()
-		writeIdentityNamed(t, dir, "blog", "journal")
-		pinSuffix(t, "base0001")
-		n, ff := suffixNet(t, dir, true)
-		if name := registered(t, n, ff, "blog"); name != "journal-base0001" {
-			t.Fatalf("registered %q, want the name of the identity file with the suffix", name)
-		}
-		if got := readFile(t, suffixFile(dir, "blog")); got != "base0001\n" {
-			t.Fatalf("the suffix file of the slug holds %q", got)
-		}
-	})
-	t.Run("no stored service name", func(t *testing.T) {
-		dir := t.TempDir()
-		writeIdentityNamed(t, dir, "blog", "")
-		writeIdentityNamed(t, dir, "docs", "")
-		pinSuffix(t, "base0001")
-		n, ff := suffixNet(t, dir, true)
-		if name := registered(t, n, ff, "blog"); name != "blog-base0001" {
-			t.Fatalf("registered %q for an identity without a stored service name", name)
-		}
-		if name := registered(t, n, ff, "docs"); name != "docs-base0001" {
-			t.Fatalf("registered %q for an identity without a stored service name", name)
-		}
-		if got := storedName(t, dir, "blog"); got != "" {
-			t.Fatalf("the backend wrote service name %q into the identity file", got)
-		}
-	})
 }
 
-// C9 (rules 18 and 19): Flats shows the host that a relay reports for the name it registered. The relay status is set
-// by the test from the name that the backend handed to the SDK. That a relay derives the host from the name is a fact
-// of the relay, which TestE2ENameSuffix covers.
+// C9 (rules 18 and 19): the test supplies a relay status for the name the
+// backend registered. Only the optional C11 check uses a public relay.
 func TestNameSuffixShowsTheReportedHost(t *testing.T) {
 	dir := t.TempDir()
 	pinSuffix(t, "show0001")
@@ -489,6 +500,9 @@ func TestNameSuffixShowsTheReportedHost(t *testing.T) {
 	name := registered(t, n, ff, "blog")
 	if name != "blog-show0001" {
 		t.Fatalf("registered %q", name)
+	}
+	if got := ff.last(t).metadata()[0].Description; got != "Flats: blog" {
+		t.Fatalf("relay description = %q", got)
 	}
 	alias := "https://" + name + ".relay.example"
 	ff.last(t).set(sdk.RelayStatus{RelayURL: "https://relay.example", PublicURL: alias, AliasURL: alias, State: sdk.RelayReady})

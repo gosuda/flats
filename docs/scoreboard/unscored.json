@@ -87,6 +87,21 @@
       "reason": "Principles; the rules of the page state each promise"
     },
     {
+      "page": "docs/spec/portal-name-suffix.md",
+      "under": "Decisions",
+      "reason": "Reasons for the choices made in the rules of this page"
+    },
+    {
+      "page": "docs/spec/portal-name-suffix.md",
+      "under": "Changes to other specs",
+      "reason": "Changes to other pages whose rules are scored there"
+    },
+    {
+      "page": "docs/spec/portal-name-suffix.md",
+      "under": "Docs",
+      "reason": "Which documentation the change updates"
+    },
+    {
       "page": "docs/spec/portal-require-auth.md",
       "under": "Decisions",
       "reason": "Reasons for decisions; the rules of the page state the outcome"

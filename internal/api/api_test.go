@@ -346,6 +346,19 @@ func TestDecisionRecordsTailnetLogin(t *testing.T) {
 	}
 }
 
+func TestNameSuffixIsConsoleOnly(t *testing.T) {
+	srv, _ := setup(t)
+	const change = `{"portal_name_suffix":"true"}`
+	if code, _ := req(t, "PUT", srv.URL+"/api/settings", strings.NewReader(change), nil); code != 404 && code != 405 {
+		t.Fatalf("agent settings change = %d", code)
+	}
+	hdr := consoleHdr(t, srv)
+	hdr["X-Flats-Client"] = "cli"
+	if code, _ := req(t, "PUT", srv.URL+"/console/api/settings", strings.NewReader(change), hdr); code != 403 {
+		t.Fatalf("console change with client header = %d, want 403", code)
+	}
+}
+
 func TestSettingsReportRestartRequired(t *testing.T) {
 	srv, _ := setup(t)
 	code, out := req(t, "GET", srv.URL+"/console/api/settings", nil, map[string]string{"X-Flats-Console": "1"})
@@ -365,7 +378,9 @@ func TestSettingsReportRestartRequired(t *testing.T) {
 		t.Fatalf("reverted relays: %d %v", code, out)
 	}
 	code, out = req(t, "PUT", srv.URL+"/console/api/settings", strings.NewReader(`{"portal_name_suffix":"true"}`), consoleHdr(t, srv))
-	if code != 200 || fmt.Sprint(out["restart_required"]) != "[portal_name_suffix]" || fmt.Sprint(out["pending_restart"]) != "[portal_name_suffix]" || out["note"] == nil {
+	if code != 200 || fmt.Sprint(out["applied"]) != "[]" || fmt.Sprint(out["restart_required"]) != "[portal_name_suffix]" ||
+		fmt.Sprint(out["pending_restart"]) != "[portal_name_suffix]" || fmt.Sprint(out["apply_on_provider_start"]) != "[]" ||
+		out["note"] != "portal relay and name settings are saved to config.json and apply after `flats serve` restarts" {
 		t.Fatalf("name suffix change: %d %v", code, out)
 	}
 	code, out = req(t, "PUT", srv.URL+"/console/api/settings", strings.NewReader(`{"portal_name_suffix":"false"}`), consoleHdr(t, srv))

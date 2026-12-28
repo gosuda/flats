@@ -808,8 +808,8 @@ publishing: they run once saved.
   error from start. A template change while a kind is on, and every kind
   change, asks for confirmation and says that pending approvals become stale.
   The Portal page holds the relay settings and three switches: `Add a random
-  suffix to Portal names` (`portal.name_suffix`, which applies after a
-  restart), hide public flats from relay listings, and `Serve flats on Portal
+  suffix to Portal names` (`portal.name_suffix`, which applies when the Portal
+  backend starts), hide public flats from relay listings, and `Serve flats on Portal
   only with sign-in` (`portal.require_auth`, which applies at once). Console: the console's addresses on
   every network, the address for links, external reverse-proxy origins and the
   read-only host values. Limits:

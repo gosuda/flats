@@ -574,9 +574,8 @@ Implementation notes that the provider docs do not repeat:
   identity holds that name. The alias is the only host name of the flat on
   that relay: since Portal SDK v2.8 such a registration has no host name
   bound to its identity. With `portal.name_suffix` on, the flat registers as
-  `<base name>-<suffix>` instead of the base name, so the alias is
-  `<base name>-<suffix>.<relay>`. The base name is the service name of a legacy
-  identity file, or the slug when the file stores none. The suffix has 8 random
+  `<slug>-<suffix>`, so the alias is `<slug>-<suffix>.<relay>`. A name in
+  a legacy identity file stays on disk. The suffix has 8 random
   characters, which Flats draws one time for each slug and keeps in
   `portal/<slug>.suffix`. The key applies when the Portal backend starts
   ([Portal name suffix](spec/portal-name-suffix.md)). A relay that gave the

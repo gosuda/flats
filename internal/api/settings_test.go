@@ -114,6 +114,7 @@ type settingsBody struct {
 	Applied              []string          `json:"applied"`
 	RestartRequired      []string          `json:"restart_required"`
 	PendingRestart       []string          `json:"pending_restart"`
+	ApplyOnRestart       []string          `json:"apply_on_restart"`
 	ApplyOnProviderStart []string          `json:"apply_on_provider_start"`
 	Note                 string            `json:"note"`
 	ETag                 string            `json:"etag"`
@@ -598,16 +599,25 @@ func TestSettingsPendingRestartAPI(t *testing.T) {
 	dh := &configHost{dir: ddir, path: dpath, src: dsrc, srv: dsrv}
 	code, detag, raw := settingsCall(t, dh, "GET", "/settings", "", read)
 	b = decodeSettings(t, raw)
-	if code != 200 || !slices.Equal(b.ApplyOnProviderStart, core.RestartSettings()) || !strings.Contains(b.Note, "when Portal turns on") {
+	if code != 200 || !slices.Equal(b.ApplyOnProviderStart, core.RestartSettings()) ||
+		b.Note != "portal relay and name settings are saved to config.json and apply when Portal turns on, or after `flats serve` restarts once Portal has started" {
 		t.Fatalf("deferred GET: %d %s", code, raw)
 	}
 	assertRawJSON(t, raw, map[string]string{"pending_restart": "[]"})
 	dhdr := map[string]string{"X-Flats-Console": "1", "Origin": dsrv.URL, "Sec-Fetch-Site": "same-origin", "If-Match": detag}
-	code, _, raw = settingsCall(t, dh, "PUT", "/settings", `{"portal_relays":"https://deferred.example"}`, dhdr)
+	code, _, raw = settingsCall(t, dh, "PUT", "/settings", `{"portal_relays":"https://deferred.example","portal_name_suffix":"true"}`, dhdr)
 	b = decodeSettings(t, raw)
-	if code != 200 || !slices.Equal(b.Applied, []string{"portal_relays"}) ||
+	if code != 200 || !slices.Equal(b.Applied, []string{"portal_name_suffix", "portal_relays"}) ||
 		!slices.Equal(b.ApplyOnProviderStart, core.RestartSettings()) || b.Note != "" {
 		t.Fatalf("deferred PUT: %d %s", code, raw)
 	}
 	assertRawJSON(t, raw, map[string]string{"restart_required": "[]", "pending_restart": "[]"})
+	code, _, raw = settingsCall(t, dh, "GET", "/settings", "", read)
+	b = decodeSettings(t, raw)
+	if code != 200 || b.Settings[core.SetNameSuffix] != "true" || b.Config == nil ||
+		b.Config.Keys[core.SetNameSuffix] != "portal.name_suffix" ||
+		!slices.Contains(b.ApplyOnRestart, core.SetNameSuffix) || !slices.Contains(b.ApplyOnProviderStart, core.SetNameSuffix) {
+		t.Fatalf("deferred GET after save: %d %s", code, raw)
+	}
+	assertRawJSON(t, raw, map[string]string{"pending_restart": "[]"})
 }

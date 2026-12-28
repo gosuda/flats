@@ -1851,7 +1851,7 @@ await tick();
 assert.equal(puts().length, putCount + 1);
 assert.deepEqual(JSON.parse(puts().at(-1).body), { portal_require_auth: 'true' });
 
-// portal.name_suffix is a switch of the same page, after Active relays, that applies after a restart
+// Once Portal has started, changing portal.name_suffix requires a restart
 // (docs/spec/portal-name-suffix.md, rules 21 and 22).
 routes['PUT /console/api/settings'] = { settings: SETTINGS, applied: [], restart_required: ['portal_name_suffix'], pending_restart: ['portal_name_suffix'], apply_on_provider_start: [], etag: 'etag-4' };
 page = await mountSettings(['networks', 'portal']);
@@ -1957,6 +1957,7 @@ routes['PUT /console/api/providers/portal'] = () => {
 };
 page = await mountSettings(['networks', 'portal']);
 assert.ok(byId(page, 'row-portal_max_relays').textContent.includes('Applies when Portal turns on'));
+assert.ok(byId(page, 'row-portal_name_suffix').textContent.includes('Applies when Portal turns on'));
 byText(page, 'Turn on')[0].dispatch('click');
 await tick();
 const portalTurnOn = all(document.body, (e) => e.tagName === 'DIALOG').pop();
@@ -1964,6 +1965,7 @@ assert.ok(portalTurnOn && portalTurnOn.textContent.includes('Turn on Portal?'));
 portalTurnOn.close('ok');
 await tick();
 assert.ok(byId(page, 'row-portal_max_relays').textContent.includes('Changes apply after restart'), 'turning Portal on transitions tags immediately via reload');
+assert.ok(byId(page, 'row-portal_name_suffix').textContent.includes('Changes apply after restart'));
 assert.equal(byId(page, 'pending-restart-notice'), undefined);
 assert.equal(all(byId(page, 'row-portal_max_relays'), (e) => e.className.includes('pill-busy')).length, 0);
 

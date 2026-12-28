@@ -41,7 +41,7 @@ const (
 	// (docs/spec/portal-require-auth.md).
 	SetRequireAuth = "portal_require_auth"
 	// SetNameSuffix is "true" while flats register on Portal as
-	// <base name>-<suffix> (docs/spec/portal-name-suffix.md). It applies when
+	// <slug>-<suffix> (docs/spec/portal-name-suffix.md). It applies when
 	// the Portal backend starts.
 	SetNameSuffix = "portal_name_suffix"
 	// The providers new flats inherit, one per mode. "" for private follows

@@ -1,14 +1,11 @@
 // Package portal exposes public flats through Portal relays
 // (github.com/gosuda/portal-tunnel). Each served slug gets one Portal
-// exposure under a persisted identity. Its registration name is the service
-// name stored in a legacy identity file, or the slug for a file without one.
-// Flats registers without Local TLS, and a relay then grants the
-// <name>.<relay host> alias while no other identity holds that name. The
-// alias is the only host name of the route: since SDK v2.8 such a
-// registration has no host name bound to the identity address. With
-// Config.NameSuffix the exposure registers as <base>-<suffix> instead, where
-// base is that registration name, with 8 random characters kept in
-// <Dir>/<slug>.suffix, so the alias is <base>-<suffix>.<relay host>. A relay
+// exposure under a persisted identity. Flats registers the slug without
+// Local TLS. A relay grants the <slug>.<relay host> alias while no other
+// identity holds that name. Since SDK v2.8 this alias is the only host
+// name of the route. With Config.NameSuffix the registration name is
+// <slug>-<suffix>, with 8 random characters kept in <Dir>/<slug>.suffix.
+// The alias is then <slug>-<suffix>.<relay host>. A relay
 // that gave the name to another identity rejects the registration with a
 // hostname conflict (ConflictHint). With discovery on, the SDK keeps that
 // relay out for 1 to 5 minutes. An explicit relay then registers again, so
@@ -64,7 +61,7 @@ type Config struct {
 	Discovery bool
 	// MaxActiveRelays caps the relays discovery adds (default 3).
 	MaxActiveRelays int
-	// NameSuffix registers each slug as <name>-<suffix>, with a random suffix
+	// NameSuffix registers each slug as <slug>-<suffix>, with a random suffix
 	// kept in <Dir>/<slug>.suffix (docs/spec/portal-name-suffix.md).
 	NameSuffix bool
 	// Logf receives SDK warnings and relay state changes. Nil discards them.
@@ -153,11 +150,7 @@ type entry struct {
 	// id is the Portal identity of the slug, which the sign-in gate and its
 	// credentials are built from (docs/spec/portal-sign-in.md, rule 33). The
 	// slug lock guards it and gate; front is what RunHTTP serves through.
-	id types.Identity
-	// base is the name of the identity as the SDK loaded it, which the
-	// identity file keeps. id.Name adds the name suffix to it when
-	// Config.NameSuffix is on (docs/spec/portal-name-suffix.md, rule 17).
-	base  string
+	id    types.Identity
 	gate  gateState
 	front atomic.Pointer[frontHandler]
 
@@ -288,35 +281,30 @@ func identityFile(dir, slug string) (string, error) {
 	return filepath.Join(dir, slug+".json"), nil
 }
 
-// loadIdentity loads <Dir>/<slug>.json or creates it. An existing file wins,
-// which keeps the public hostname stable. It returns the identity under the
-// service name it registers with, and the base service name: the name a legacy
-// identity file holds, or the slug for a new-style file without one. The
-// registered and base names differ by the name suffix when Config.NameSuffix
-// is on.
-func (n *Net) loadIdentity(slug string) (types.Identity, string, error) {
+// loadIdentity loads or creates <Dir>/<slug>.json. Passing the slug to the
+// SDK leaves a legacy name in the file and sets the registration name in
+// memory. Only that registration name can take a suffix.
+func (n *Net) loadIdentity(slug string) (types.Identity, error) {
 	path, err := n.identityPath(slug)
 	if err != nil {
-		return types.Identity{}, "", err
+		return types.Identity{}, err
 	}
-	id, err := identity.LoadOrCreate("", path, "")
+	id, err := identity.LoadOrCreate(slug, path, "")
 	if err != nil {
-		return types.Identity{}, "", fmt.Errorf("portal: identity for %s: %w", slug, err)
+		return types.Identity{}, fmt.Errorf("portal: identity for %s: %w", slug, err)
 	}
 	// LoadOrCreate writes new files 0600 but does not change the mode of an
 	// existing file. On Windows it sets the access list of the file instead
 	// (Windows support spec, rule 18), and Chmod changes only its read-only bit.
 	if err := os.Chmod(path, 0o600); err != nil {
-		return types.Identity{}, "", fmt.Errorf("portal: identity for %s: %w", slug, err)
+		return types.Identity{}, fmt.Errorf("portal: identity for %s: %w", slug, err)
 	}
-	base := id.Name
-	if base == "" {
-		base = slug
+	if n.cfg.NameSuffix {
+		if id.Name, err = n.suffixedName(slug); err != nil {
+			return types.Identity{}, err
+		}
 	}
-	if id.Name, err = n.portalName(slug, base); err != nil {
-		return types.Identity{}, "", err
-	}
-	return id, base, nil
+	return id, nil
 }
 
 func metadata(slug string, hidden bool) types.LeaseMetadata {
@@ -406,14 +394,13 @@ func (n *Net) serve(ctx context.Context, slug string, h http.Handler, hidden boo
 		return n.URL(slug), nil
 	}
 
-	id, base, err := n.loadIdentity(slug)
+	id, err := n.loadIdentity(slug)
 	if err != nil {
 		return "", err
 	}
 	e = &entry{
 		slug:    slug,
 		id:      id,
-		base:    base,
 		handler: &handlerBox{h: h},
 		done:    make(chan struct{}),
 		hidden:  hidden,

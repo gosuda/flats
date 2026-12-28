@@ -159,11 +159,11 @@ table; a key's bucket follows the table's Applies column.
    (requirement 2), and `credentials.operator_file` stays ignored. The
    running host keeps its current values and logs each changed key that
    awaits a restart. While Portal has not started in this process yet, changes
-   to `portal.relays`, `portal.discovery` and `portal.max_active_relays` apply
-   when Portal turns on (or at the next start) and are logged as applying when
-   their provider turns on rather than awaiting a restart
+   to `portal.relays`, `portal.discovery`, `portal.max_active_relays` and
+   `portal.name_suffix` apply when Portal turns on (or at the next start).
+   The log says that they apply when their provider turns on
    ([Settings pending restart](settings-pending-restart.md)). After Portal
-   has started, a change that returns one of these three keys to the value the
+   has started, a change that returns one of these four keys to the value the
    running host uses awaits nothing: the key is in none of the logged lists.
 
 9. **Run overrides and pins.** Values set for this run by service flags

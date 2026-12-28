@@ -503,7 +503,7 @@ written; `flats config unset KEY` removes it.
 | `portal.relays` | `[]` (Portal defaults) | restart once Portal has started, or when Portal is turned on from the console |
 | `portal.discovery` | `true`; `false` needs relays | restart once Portal has started, or when Portal is turned on from the console |
 | `portal.max_active_relays` | `3` | restart once Portal has started, or when Portal is turned on from the console |
-| `portal.name_suffix` | `false` (a flat registers on Portal under its base name: a legacy identity service name, or its slug when the file stores none) | restart once Portal has started, or when Portal is turned on from the console |
+| `portal.name_suffix` | `false` (register the slug) | when the Portal backend starts, at host startup or the first time Portal turns on |
 | `portal.hide` | `false` (public flats appear in relay listings) | immediately; relays follow at their next lease renewal |
 | `portal.require_auth` | `false` (Portal serves every Public flat that allows it) | immediately; a Public flat without sign-in stops being served on Portal |
 | `zrok.environment` | none (Flats manages `zrok-environment/` in the data directory) | restart, or when zrok is turned on from the console |
@@ -575,12 +575,12 @@ seconds). If that update fails, the choice stays saved, the flat logs the
 error and the next activation of the route retries it.
 
 `portal.name_suffix: true` makes Flats register each flat on Portal as
-`<base name>-<suffix>`. The base name is the service name of a legacy Portal
-identity file, or the slug when the file stores none (the ordinary SDK v2.8
-form). The Portal address is then `https://<base name>-<suffix>.<relay>`. The
+`<slug>-<suffix>`. The address is then `https://<slug>-<suffix>.<relay>`.
+A name in an older Portal identity file stays in the file. Flats always
+uses the slug for the registration, even when that stored name differs. The
 suffix has 8 random characters of `a-z` and `0-9`. Flats draws it one time for
 each slug and stores it in `portal/<slug>.suffix`. A restart and an upgrade
-keep the file, and `flats backup` copies it, so the address stays the same. The suffix makes the address
+keep the file, and `flats backup` copies it. The suffix makes the address
 hard to guess, and another Portal user rarely holds the name. It is not access
 control. Anyone with the URL can open the flat, and a relay lists the full
 name unless `portal.hide` hides it. Use
@@ -596,15 +596,16 @@ moves the Portal address of every flat on the host:
 - A link to the old address stops working. Flats no longer registers the old
   name, so another Portal user can hold it.
 - An `oidc` sign-in needs the new callback URLs at the provider.
-- A session and an access link of the old host names do not work on the new
-  ones.
+- Visitors must sign in again. A clean restart can also end a session on
+  the same name because the relay grants a new lease. The host issues no
+  access links for aliases.
 - An approval that was pending before the restart is stale.
 
 The suffix belongs to the slug. A renamed flat draws a new suffix for its new
 slug, and the redirect of the old slug keeps the old name. A deleted flat
 leaves its file, so a later flat with the same slug gets the same address. To
 give a slug a new suffix, stop the host and delete `portal/<slug>.suffix`.
-With the key off again, Flats registers the base name alone and keeps the
+With the key off again, Flats registers the slug alone and keeps the
 files, so the key on again gives the earlier addresses. If Flats cannot use a suffix
 file, the Portal route of that flat does not open, and the error names the
 file. Only the operator changes the key, from the console (Settings), with an

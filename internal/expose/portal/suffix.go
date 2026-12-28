@@ -13,13 +13,6 @@ import (
 	"github.com/gosuda/flats/internal/slug"
 )
 
-// The name suffix (docs/spec/portal-name-suffix.md). With Config.NameSuffix, a
-// slug registers on Portal as <base name>-<suffix>, where the base name is the
-// name of the identity as the SDK loaded it. The suffix is drawn once for the
-// slug and kept in <Dir>/<slug>.suffix, so the name survives restarts. With the
-// setting off the file is not read, written or deleted, so turning the setting
-// on again gives the same name.
-
 // nameSuffixHint is added to ConflictHint while the name suffix is off.
 const nameSuffixHint = ", or turn on portal.name_suffix"
 
@@ -46,19 +39,14 @@ func validSuffix(s string) bool {
 	return true
 }
 
-// portalName returns the name the slug sl registers under, for an identity whose
-// base name is base. An empty base stays empty defensively and its suffix file
-// is not touched; loadIdentity normally substitutes the slug for a file that
-// stores no service name (rule 8).
-func (n *Net) portalName(sl, base string) (string, error) {
-	if !n.cfg.NameSuffix || base == "" {
-		return base, nil
-	}
+// suffixedName builds the registration name for the slug sl. The suffix
+// belongs to the slug across restarts (docs/spec/portal-name-suffix.md).
+func (n *Net) suffixedName(sl string) (string, error) {
 	suffix, err := n.loadSuffix(sl)
 	if err != nil {
 		return "", err
 	}
-	name := base + "-" + suffix
+	name := sl + "-" + suffix
 	if _, err := namespace.NormalizeServiceName(name); err != nil {
 		return "", fmt.Errorf("portal: %s: %q, the name with the suffix of portal.name_suffix, is not a Portal name: %w", sl, name, err)
 	}
