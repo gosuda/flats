@@ -302,18 +302,19 @@ Tests with the key on:
 - C5 (rule 15). Three backends run in turn on one directory, with the key on, off and on. They register the name
   with the suffix, the slug alone, and the first name again. The backend with the key off leaves the bytes of the
   file as they were.
-- C6 (rules 12 and 13). A suffix with 7 or 9 characters, an uppercase letter, an empty file, a directory at the
-  file path and a failed write all fail the open before any exposure. The error names the file. For an unusable
-  existing file it tells the operator how to draw a replacement.
+- C6 (rules 12 and 13). A suffix with 7 or 9 characters, an uppercase letter, an empty file, a directory, a
+  dangling symlink and a failed write all fail the open before any exposure. The error names the file.
+  A dangling link stays in place. For an unusable existing file the error explains how to draw a replacement.
 - C7 (rules 6–8, 10 and 11). With the key off and on, an empty stored name, the slug, another name and a
   55-character legacy name all give the same slug-based registration and leave the signing key and file intact.
   Two slugs with the same pinned suffix register different names. A synthetic 55-character route with the suffix
   exceeds the SDK limit. The error names the attempted registration and the reason, and the fake gets no call.
-- C8 (rules 17, 19 and 25). On a route whose legacy service name differs from its slug, saving and renewing a
-  token secret preserve that name and signing key. The served entry keeps its suffixed name on renewal. The host
-  refuses to issue a link. A test-only credential exercises sign-in with a fixed fake alias and epoch. The gate
-  accepts the session after reopening with the same name and epoch. Renewal ends it, and switching off the
-  suffix ends the session made with a fresh test credential. This does not exercise a real relay restart.
+- C8 (rules 17, 19 and 25). The first save of a token secret and both online and offline renewal preserve the
+  signing key and the stored name, including case, spaces, an empty string or an absent field. The served entry
+  keeps its suffixed name and uses the new secret. The host refuses to issue a link. A test-only credential
+  exercises sign-in with a fixed fake alias and epoch. The gate accepts the session after reopening with the
+  same name and epoch. Renewal ends it, and switching off the suffix ends the session made with a fresh test
+  credential. This does not exercise a real relay restart.
 - C9 (rules 18 and 19). The test supplies a ready relay status with an alias built from the recorded name.
   `URL`, `URLs`, `Status` and `PortalHosts` report that alias. The description still uses the plain slug.
   A second test runs a host with the provider manager, the core service and a local OIDC provider. The sign-in

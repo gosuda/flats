@@ -59,7 +59,7 @@ func (n *Net) suffixedName(sl string) (string, error) {
 func (n *Net) loadSuffix(sl string) (string, error) {
 	path := n.suffixPath(sl)
 	b, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) && suffixPathMissing(path) {
 		suffix := drawSuffix()
 		if err := writeSuffixFile(path, []byte(suffix+"\n")); err != nil {
 			return "", fmt.Errorf("portal: %s: the suffix file %s cannot be written: %w; make the folder writable, then deploy again or restart", sl, path, err)
@@ -74,6 +74,13 @@ func (n *Net) loadSuffix(sl string) (string, error) {
 		return "", fmt.Errorf("portal: %s: the suffix file %s does not hold %d characters of a-z and 0-9; delete it to draw a new suffix, which changes the Portal address", sl, path, slug.RandomLen)
 	}
 	return suffix, nil
+}
+
+// A dangling symlink also gives ReadFile a not-exist error. Replacing
+// that link would silently change the address when the target comes back.
+func suffixPathMissing(path string) bool {
+	_, err := os.Lstat(path)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // conflictHint is ConflictHint, plus the name suffix as a second fix while

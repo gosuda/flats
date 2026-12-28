@@ -1,6 +1,7 @@
 package portal
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -304,6 +305,75 @@ func TestNameSuffixWithSignIn(t *testing.T) {
 	stored("the start with the key off")
 }
 
+// C8 (rule 17): compare the JSON field before the SDK normalizes its value.
+func TestNameSuffixKeepsStoredNameOnRenewal(t *testing.T) {
+	for _, tc := range []struct{ label, name string }{
+		{"legacy", `" Journal "`},
+		{"empty", `""`},
+		{"absent", ""},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			dir := t.TempDir()
+			old := writeIdentityWithoutSecret(t, dir, "app", "")
+			path := filepath.Join(dir, "app.json")
+			fields := func() map[string]json.RawMessage {
+				t.Helper()
+				var m map[string]json.RawMessage
+				if err := json.Unmarshal([]byte(readFile(t, path)), &m); err != nil {
+					t.Fatal(err)
+				}
+				return m
+			}
+			if tc.name != "" {
+				m := fields()
+				m["name"] = json.RawMessage(tc.name)
+				b, err := json.Marshal(m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, path, string(b))
+			}
+			pinSuffix(t, "gate0001")
+			n, ff := suffixNet(t, dir, true)
+			var previous string
+			check := func(after string, serving bool) {
+				t.Helper()
+				if got := string(fields()["name"]); got != tc.name {
+					t.Errorf("after %s the stored name is %q, want %q", after, got, tc.name)
+				}
+				if storedIdentity(t, dir, "app").PrivateKey != old.PrivateKey {
+					t.Errorf("after %s the signing key changed", after)
+				}
+				_, secret := storedTokenSecret(t, path)
+				if secret == "" || secret == previous {
+					t.Errorf("after %s the file lacks a fresh token secret", after)
+				}
+				previous = secret
+				if serving {
+					id := n.entry("app").id
+					if id.Name != "app-gate0001" || id.PrivateKey != old.PrivateKey || id.TokenSecret != secret {
+						t.Errorf("after %s the route lost its registered name, key or current token secret", after)
+					}
+				}
+			}
+			var flat flatRecorder
+			serveGated(t, n, ff, flat.handler("flat"), credentialGate(1, "guest"))
+			check("the first save", true)
+			if _, renewed, err := n.RenewPortalIdentity(t.Context(), "app"); err != nil || !renewed {
+				t.Fatalf("RenewPortalIdentity = %v, %v", renewed, err)
+			}
+			check("online renewal", true)
+			if err := n.Stop("app"); err != nil {
+				t.Fatal(err)
+			}
+			if _, renewed, err := RenewTokenSecretFile(dir, "app"); err != nil || !renewed {
+				t.Fatalf("RenewTokenSecretFile = %v, %v", renewed, err)
+			}
+			check("offline renewal", false)
+		})
+	}
+}
+
 // C5 and C12 (rules 6 and 15): a backend with the key off registers the slug and leaves the file alone, so the
 // key on again gives the first name.
 func TestNameSuffixOffKeepsTheFile(t *testing.T) {
@@ -415,6 +485,28 @@ func TestNameSuffixRefusesAnUnusableFile(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// C6 (rule 12): a missing symlink target does not mean the suffix path is free.
+func TestNameSuffixKeepsDanglingLink(t *testing.T) {
+	dir := t.TempDir()
+	path := suffixFile(dir, "blog")
+	target := filepath.Join(dir, "missing")
+	if err := ostest.Symlink(t, target, path); err != nil {
+		t.Fatal(err)
+	}
+	draws := pinSuffix(t, "never001")
+	n, ff := suffixNet(t, dir, true)
+	_, err := n.Serve(t.Context(), "blog", hello("x"), false)
+	if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "delete it to draw a new suffix") {
+		t.Errorf("Serve = %v, want the path and recovery instructions", err)
+	}
+	if *draws != 0 || ff.count() != 0 || n.entry("blog") != nil {
+		t.Errorf("the refused open made %d draws and %d exposures", *draws, ff.count())
+	}
+	if got, err := os.Readlink(path); err != nil || got != target {
+		t.Errorf("Readlink = %q, %v, want the original link to %q", got, err, target)
 	}
 }
 

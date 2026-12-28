@@ -262,27 +262,46 @@ func (n *Net) keepTokenSecret(e *entry) error {
 		return fmt.Errorf("the identity file %s cannot be read: %v; deploy again or restart when it can", path, err)
 	}
 	var stored struct {
-		Name        string `json:"name"`
 		TokenSecret string `json:"token_secret"`
 	}
 	if json.Unmarshal(raw, &stored) == nil && strings.TrimSpace(stored.TokenSecret) != "" {
 		e.gate.kept = true
 		return nil
 	}
-	// The file keeps the service name it stored (possibly empty, as SDK v2.8
-	// writes new files): the name suffix is never stored in it
-	// (docs/spec/portal-name-suffix.md, rule 17).
-	keep := e.id
-	keep.Name = stored.Name
-	data, err := identity.Marshal(keep)
-	if err == nil {
-		err = writePrivateFile(path, data, n.logf)
-	}
-	if err != nil {
+	if err := writeTokenSecret(path, e.id, raw, n.logf); err != nil {
 		return fmt.Errorf("the identity file %s has no token secret, and it cannot be written with one: %v; make it writable, then deploy again or restart", path, err)
 	}
 	e.gate.kept = true
 	return nil
+}
+
+// writeTokenSecret uses the SDK's encoding for the loaded identity and
+// restores the file's name field (rule 17 of portal-name-suffix). The SDK
+// normalizes it on load, and the serving route can use a different name.
+func writeTokenSecret(path string, id types.Identity, raw []byte, logf func(string, ...any)) error {
+	var stored struct {
+		Name json.RawMessage `json:"name"`
+	}
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return err
+	}
+	id.Name = ""
+	data, err := identity.Marshal(id)
+	if err != nil {
+		return err
+	}
+	if stored.Name != nil {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(data, &fields); err != nil {
+			return err
+		}
+		fields["name"] = stored.Name
+		data, err = json.MarshalIndent(fields, "", "  ")
+		if err != nil {
+			return err
+		}
+	}
+	return writePrivateFile(path, data, logf)
 }
 
 // syncDir syncs the folder of an identity file after the rename of a write; tests replace it to fail.
@@ -341,11 +360,7 @@ func renewTokenSecret(path string, logf func(string, ...any)) (types.Identity, b
 	var secret [32]byte
 	_, _ = rand.Read(secret[:])
 	id.TokenSecret = base64.RawURLEncoding.EncodeToString(secret[:])
-	data, err := identity.Marshal(id)
-	if err != nil {
-		return types.Identity{}, false, err
-	}
-	if err := writePrivateFile(path, data, logf); err != nil {
+	if err := writeTokenSecret(path, id, raw, logf); err != nil {
 		return types.Identity{}, false, err
 	}
 	return id, true, nil

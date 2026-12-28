@@ -4224,6 +4224,7 @@
               "tests": [
                 "TestNameSuffixFile",
                 "TestNameSuffixRefusesAnUnusableFile",
+                "TestNameSuffixKeepsDanglingLink",
                 "TestNameSuffixSignInHostsAndCallbackURLs"
               ]
             }
@@ -4309,6 +4310,7 @@
               "tests": [
                 "TestNameSuffixSurvivesStopAndRenewal",
                 "TestNameSuffixWithSignIn",
+                "TestNameSuffixKeepsStoredNameOnRenewal",
                 "TestSignInKeepsTheTokenSecret"
               ]
             }
@@ -6774,7 +6776,8 @@
                 "TestSignInKeepsTheTokenSecret",
                 "TestSignInTokenSecretCannotBeWritten",
                 "TestSignInTokenSecretCannotBeWrittenOnTheHost",
-                "TestNameSuffixWithSignIn"
+                "TestNameSuffixWithSignIn",
+                "TestNameSuffixKeepsStoredNameOnRenewal"
               ]
             },
             {
