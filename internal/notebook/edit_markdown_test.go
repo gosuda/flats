@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -302,6 +303,9 @@ func TestEditMarkdownCallWideNamesAndTable(t *testing.T) {
 	if database.Block != e.refs["$md5"].ID || !reflect.DeepEqual(database.PropertyOrder, []ID{e.refs["$md4.title"].ID, e.refs["$md6"].ID}) {
 		t.Fatalf("database=%+v", database)
 	}
+	if view := f.record(e.refs["$md4.view"].ID).Item.Data.(View).Definition; view.Name != "Table" || !slices.Equal(view.Display.Visible, database.PropertyOrder) {
+		t.Fatalf("view=%+v want every column", view)
+	}
 	var value string
 	if err := f.s.db.QueryRowContext(t.Context(), `SELECT value FROM cells WHERE row_id=? AND property_id=?`, e.refs["$md7"].ID, e.refs["$md6"].ID).Scan(&value); err != nil || !strings.Contains(value, "hello") {
 		t.Fatalf("cell=%s err=%v", value, err)
@@ -366,6 +370,68 @@ func TestEditMarkdownBrowserProposedIDs(t *testing.T) {
 				if err := f.s.db.QueryRowContext(t.Context(), `SELECT inc FROM created WHERE session='a' AND id=?`, item.ProposedID).Scan(&inc); err != nil || inc != sequenceString(f.seq) {
 					t.Fatalf("created inc=%s err=%v", inc, err)
 				}
+			}
+		})
+	}
+}
+
+func TestEditMarkdownPastedTableShowsEveryColumn(t *testing.T) {
+	t.Parallel()
+	f := newUndoTestStore(t)
+	database, view := vocabID(DatabaseKind, 40), vocabID(ViewKind, 40)
+	name, note, due := vocabID(PropertyKind, 40), vocabID(PropertyKind, 41), vocabID(PropertyKind, 42)
+	f.execute("a", &MarkdownToBlocksOp{Place: Placement{Page: editTarget(f.record(vocabID(PageKind, 1)).Item.Ref)},
+		Markdown: "| Name | Note | Due |\n| --- | --- | --- |\n| Alice | hello | today |\n| Bob | bye | Friday |", ProposedIDs: []ProposedItem{
+			{Ref: "$md1", ProposedID: database}, {Ref: "$md2", ProposedID: vocabID(BlockKind, 40)},
+			{Ref: "$md1.title", ProposedID: name}, {Ref: "$md1.view", ProposedID: view},
+			{Ref: "$md3", ProposedID: note}, {Ref: "$md4", ProposedID: due},
+			{Ref: "$md5", ProposedID: vocabID(RowKind, 40)}, {Ref: "$md6", ProposedID: vocabID(RowKind, 41)},
+		}})
+	shown := func() {
+		t.Helper()
+		if !f.record(vocabID(RowKind, 40)).Alive || !f.record(vocabID(RowKind, 41)).Alive {
+			t.Fatal("a row is missing")
+		}
+		if record := f.record(view); !record.Alive || !slices.Equal(record.Item.Data.(View).Definition.Display.Visible, []ID{name, note, due}) {
+			t.Fatalf("view=%+v", record)
+		}
+	}
+	shown()
+	if summary := f.undo("a", false); summary.Skipped != 0 || f.record(database).Alive || f.record(view).Alive || f.record(vocabID(RowKind, 40)).Alive {
+		t.Fatalf("undo left the table: applied=%d skipped=%d", summary.Applied, summary.Skipped)
+	}
+	if summary := f.undo("a", true); summary.Skipped != 0 {
+		t.Fatalf("redo: applied=%d skipped=%d", summary.Applied, summary.Skipped)
+	}
+	shown()
+}
+
+func TestEditMarkdownPasteIsUndoneWholeOrNotAtAll(t *testing.T) {
+	t.Parallel()
+	database, row := vocabID(DatabaseKind, 40), vocabID(RowKind, 40)
+	for name, edited := range map[string]bool{"untouched": false, "row edited by another person": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newUndoTestStore(t)
+			item := vocabID(BlockKind, 41)
+			f.execute("a", &MarkdownToBlocksOp{Place: Placement{Page: editTarget(f.record(vocabID(PageKind, 1)).Item.Ref)},
+				Markdown: "- item\n\n  | Name |\n  | --- |\n  | Alice |", ProposedIDs: []ProposedItem{
+					{Ref: "$md1", ProposedID: item}, {Ref: "$md2", ProposedID: database}, {Ref: "$md3", ProposedID: vocabID(BlockKind, 40)},
+					{Ref: "$md2.title", ProposedID: vocabID(PropertyKind, 40)}, {Ref: "$md2.view", ProposedID: vocabID(ViewKind, 40)},
+					{Ref: "$md4", ProposedID: row},
+				}})
+			if edited {
+				text := "Bob"
+				f.execute("b", &SetCellOp{Row: editTarget(f.record(row).Item.Ref), Cell: CellInput{Property: editTarget(f.record(vocabID(PropertyKind, 40)).Item.Ref), Value: CellInputValue{Text: &text}}})
+			}
+			summary := f.undo("a", false)
+			for _, id := range []ID{item, database, row} {
+				if f.record(id).Alive != edited {
+					t.Errorf("%s alive=%v", id, !edited)
+				}
+			}
+			if edited && summary.LaterEdits != 1 || !edited && summary.Skipped != 0 {
+				t.Fatalf("summary=%+v", summary)
 			}
 		})
 	}

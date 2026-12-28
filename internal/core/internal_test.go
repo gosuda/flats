@@ -164,8 +164,19 @@ func newTestService(t *testing.T) (*Service, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	endLoops(s)
 	t.Cleanup(func() { s.Close(); st.Close() })
 	return s, dir
+}
+
+// endLoops ends the background loops of a new service, so that only the test
+// itself works on its flats. The maintenance loop begins with a pass over the
+// documents, and on a busy machine that pass can begin after the test has
+// stored one.
+func endLoops(s *Service) {
+	close(s.stop)
+	s.wg.Wait()
+	s.stop = make(chan struct{})
 }
 
 // Regression (correctness C2): two renames to one target that both passed

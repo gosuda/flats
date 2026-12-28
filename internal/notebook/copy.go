@@ -260,9 +260,6 @@ func (e *edit) duplicateSubtrees(roots []itemRecord, page ID, parent *ID, anchor
 		}
 	}
 	// A duplicate is one inverse component, including every owned database.
-	for id, change := range e.changes {
-		change.Component = ""
-		e.changes[id] = change
-	}
+	e.joinComponents()
 	return e.validateStructure()
 }

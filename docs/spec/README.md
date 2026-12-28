@@ -30,6 +30,8 @@ list.
 | Spec | Status | Covers |
 | --- | --- | --- |
 | [Development workflow](dev-workflow.md) | implemented | Instruction-based design, implementation and testing stages with cross-model adversarial review, and a review evidence helper |
+| [Feature scoreboard](feature-scoreboard.md) | partly implemented | Development tooling: a row for every Flats feature with a correctness score and a speed score, a map of linked features, and the checks that stop a pull request without a row, with a broken check or with a slower feature |
+| [Feature scoreboard technical design](feature-scoreboard-technical-design.md) | partly implemented | Files, row and result formats, the command, the CI jobs, measuring old and new builds in turn, and the delivery order |
 | [Config reload on SIGHUP](config-reload.md) | implemented | SIGHUP reloads config.json on a running host: live-applied keys take effect, restart-required keys wait for the next start |
 | [Idle document workers](docs-worker-idle.md) | implemented | Automatic idle sleep and demand-driven recovery of built-in document workers |
 | [Content data models](content-models.md) | implemented | The Version model (websites, pages) and the Revision model (documents, designs, boards, notebooks, sheets) |

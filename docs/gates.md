@@ -48,7 +48,7 @@ lanes; main/manual race lanes run sequentially in one job:
 ```sh
 go mod tidy                         # CI requires no go.mod/go.sum diff
 go vet ./...
-make docs-check                     # Markdown links and anchors, uncached
+make docs-check                     # Markdown links and anchors, scoreboard rows and pages, uncached
 go test ./...                       # as eleven shards: scripts/ci-test.sh <shard>
 scripts/ci-race.sh core-1           # go test -race, twelve lanes in one main/manual job
 scripts/ci-race.sh core-2
@@ -68,6 +68,33 @@ scripts/ci-memory.sh source
 FLATS_SHEET_E2E=1 go test -run '^TestBrowser' ./internal/sheet   # in headless Chrome
 (cd internal/apps/docs/_web && npm ci && npm test)
 ```
+
+The jobs `test`, `netbird`, `sheet-browser`, `windows` and `notebook-memory`
+record the result of every test, and the install, Compose and container smoke
+runs keep their output. The job `scoreboard-evidence` compares both with the
+[feature scoreboard](scoreboard/README.md): it fails when a check that a row
+names did not run or did not pass, even if the job that should have run it is
+green. The workflow `scoreboard.yml` judges the rows themselves on every pull
+request; [the spec](spec/feature-scoreboard.md) says what stops one and what a
+maintainer can accept. To see the features that a branch changes and the ones
+linked to them, run
+`go run ./internal/scoreboard/cmd/scoreboard affected -base origin/main`.
+
+It also lists the comparisons of speed that the branch still needs. This command
+makes them. It builds the branch and the commit where it left `main`, runs both
+in turn on temporary hosts, and writes the times to `docs/scoreboard/results/`:
+
+```sh
+go run ./internal/scoreboard/cmd/scoreboard measure
+```
+
+Commit first, close other programs and connect the power: it refuses on a busy
+machine and on battery. On macOS keep the window you start it from in front. The
+system runs what belongs to an app in the background on its slow cores, and the
+tool then refuses as well. A scenario takes about a minute. Then run
+`make scoreboard` and commit the results. A new or changed scenario first has to
+pass `scoreboard trial SCENARIO`, which takes up to ten minutes and shows whether
+its times are steady enough to compare.
 
 `scripts/ci-test.sh` splits the QuickJS runtime and docs app packages into
 their long soak tests, the serial codec ownership soak and the serial docs
@@ -275,9 +302,10 @@ service stays stopped on upgrade, and uninstall removes it.
 The `windows` job uses `depot-windows-2025` and builds its Windows archive
 within the same job attempt. It neither waits for Linux/container checks nor
 downloads an archive produced by another attempt. It runs the full site,
-configuration and `internal/wsconn` packages, the two Windows-only open-file
-storage regressions, the backup junction regression,
-`TestBackupOfARunningHostRestoresToAWorkingHost`, and the seven WebSocket
+configuration, `internal/backup` and `internal/wsconn` packages, the two
+Windows-only open-file storage regressions, the tests of `internal/app` and
+`internal/cli` whose names start with `TestBackup`, the two tests of
+`internal/store` for the write lock of `flats.db`, and the seven WebSocket
 close and stop regressions of `internal/runtime`. Every native test command
 uses `-count=1`. The site package keeps the default system-drive temp location
 because its short-name tests require it.

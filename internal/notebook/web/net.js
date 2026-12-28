@@ -83,6 +83,8 @@ export class Net {
     this.open = false;
     this.stopped = null;       // {code, detail} once editing stopped for good
     this.access = null;
+    this.readOnly = null;      // why a Private notebook takes no edits from this tab
+    this.noRoom = 0;           // refusals in a row for lack of disk quota
     this.session = null;       // resume token, in memory only
     this.sessionId = null;
     this.name = null;
@@ -106,7 +108,9 @@ export class Net {
   get status() {
     if (this.stopped) return 'stopped';
     if (!this.open) return 'offline';
-    return this.store.pending.size ? 'saving' : 'saved';
+    if (!this.store.pending.size) return 'saved';
+    // The first refusal may be a short overrun, the second is worth a warning.
+    return this.noRoom > 1 ? 'unsaved' : 'saving';
   }
 
   start() {
@@ -221,15 +225,18 @@ export class Net {
   #send(m) { if (this.ws) this.ws.send(JSON.stringify(m)); }
 
   #welcome(m) {
-    const resumed = this.session != null;
-    if (resumed && m.session && m.session !== this.session) {
-      // The server no longer knows this tab's session, so unconfirmed
+    const pending = this.store.pending;
+    if (m.session && m.session !== this.session) {
+      // The server no longer knows the session this tab had, so unconfirmed
       // actions cannot be replayed safely; never renumber them (rule 40).
-      if (this.store.pending.size) { this.stop('session_expired'); return; }
-      this.store.pending.nextN = 1n;
+      if (this.session != null && pending.size) { this.stop('session_expired'); return; }
+      // A new session counts from 1, also after refusals without a session.
+      // Actions typed since the hello already count from 1.
+      if (!pending.size) pending.nextN = 1n;
     }
     this.open = true;
     this.access = m.access;
+    this.readOnly = m.read_only || null;
     if (m.session) this.session = m.session;
     if (m.session_id) this.sessionId = m.session_id;
     // Go starts the hello subscription at generation 1 and ignores watches
@@ -332,6 +339,7 @@ export class Net {
     if (this.inflight === m.n) this.inflight = null;
     const a = this.store.pending.remove(m.n);
     this.retryDelay = RETRY_MIN;
+    this.noRoom = 0;
     if (a) {
       // Receipt hydration has no attributed delta; confirm before any ack observer renders.
       for (const g of m.outcomes || []) {
@@ -354,18 +362,20 @@ export class Net {
     if (m.retry) {
       // A retryable admission failure does not consume n: resend the same
       // action, and everything later waits behind it.
+      this.noRoom = m.detail?.reason === 'receipt_headroom' ? this.noRoom + 1 : 0;
       this.timers.clearTimeout(this.retryTimer);
       this.retryTimer = this.timers.setTimeout(() => { this.retryTimer = null; this.flush(); }, this.retryDelay);
       this.retryDelay = Math.min(this.retryDelay * 2, RETRY_MAX);
       this.h.status?.();
       return;
     }
-    if (m.code === 'expired' || m.code === 'conflict' || m.code === 'session') {
+    if (m.code === 'conflict') {
       this.stop(m.code, m.detail);
       return;
     }
     // A permanent refusal consumes n; the action's optimistic display is
     // removed and its text offered back.
+    this.noRoom = 0;
     if (a) { this.store.pending.remove(a.n); this.h.reject?.(a, m); }
     this.h.changed?.();
     this.flush();

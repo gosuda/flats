@@ -1,0 +1,42 @@
+name: Scoreboard
+
+# Judges a pull request by the feature scoreboard (docs/spec/feature-scoreboard.md).
+# It is apart from ci.yml, so that running it again after a maintainer accepted
+# a finding does not repeat the test suite.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: read # the comments that accept a finding
+
+concurrency:
+  group: scoreboard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  scoreboard:
+    runs-on: depot-ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # The merge of the pull request into main. The tool is there even when
+      # the branch is older than the scoreboard.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+        with:
+          cache-key: test-other
+          save-build: "false"
+      - name: Build the tool
+        run: go build -o "$RUNNER_TEMP/scoreboard" ./internal/scoreboard/cmd/scoreboard
+      - name: Read what maintainers accepted
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          "$RUNNER_TEMP/scoreboard" accepted -o "$RUNNER_TEMP/accepted"
+      - name: Judge the pull request
+        run: |
+          set -o pipefail
+          "$RUNNER_TEMP/scoreboard" gate -main HEAD^1 -head HEAD^2 -accepted "$RUNNER_TEMP/accepted" | tee "$GITHUB_STEP_SUMMARY"

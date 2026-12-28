@@ -331,7 +331,7 @@ test('stopped editing offers the unconfirmed text to copy', async () => {
   const { app, socket, timers } = await startApp(twoPages);
   beforeinput(caretAt(app, 'x', 0), 'insertText', 'Z');
   timers.advance(200);
-  socket().recv({ t: 'reject', n: '1', code: 'expired', retry: false, detail: {} });
+  socket().recv({ t: 'reject', n: '1', code: 'conflict', retry: false, detail: { reason: 'receipt_expired', message: '' } });
   assert.equal(app.statusEl.textContent, 'Editing stopped');
   const ta = app.banners.querySelector('textarea');
   assert.equal(ta.textContent, 'Zhello world');
@@ -421,8 +421,8 @@ const dbItems = [
   { kind: 'view', ref: { id: vid, inc: '5' }, ver: '5', v: {}, database: did, definition: { name: 'Table', display: { layout: 'table', visible: [tid, nid], widths: [] }, sort: [], filter: [] } },
 ].map((i) => ({ ...i, page: i.page || pid('a') }));
 
-async function startDatabase({ access = 'private', rows = [dbRow(1, 'One'), dbRow(2, 'Two'), dbRow(3, 'Three')] } = {}) {
-  const t = await startApp({ access, pages: twoPages.pages, blocks: dbItems });
+async function startDatabase({ access = 'private', readOnly = null, rows = [dbRow(1, 'One'), dbRow(2, 'Two'), dbRow(3, 'Three')] } = {}) {
+  const t = await startApp({ access, readOnly, pages: twoPages.pages, blocks: dbItems });
   t.window = (window, items, final) => {
     const watch = t.socket().frames('watch').at(-1);
     t.socket().recv({ t: 'snapshot', generation: watch ? watch.generation : 0, seq: '10', scope: { kind: 'database', id: did }, spill: 's', window, rows: items.filter((i) => i.kind === 'row').length, final_window: final, spill_part: 2 + window, part: 0, parts: 1, data: { items } });
@@ -501,6 +501,14 @@ test('focusing a database cell sends cell presence, and others show by name', as
   assert.match(t.cell(3).textContent, /Minji editing/);
 });
 
+test('focusing a cell of a read-only notebook shows no edit to others', async () => {
+  const t = await startDatabase({ readOnly: 'disk_quota' });
+  t.cell(2, nid).focus();
+  t.timers.advance(50);
+  assert.deepEqual(t.socket().frames('presence').at(-1), { type: 'presence', page: pid('a'), edit: null });
+  assert.equal(t.el().querySelectorAll('button').find((b) => b.textContent === 'New row'), undefined);
+});
+
 test('a view repair notice names what the schema change removed', async () => {
   const t = await startDatabase();
   t.socket().recv({ t: 'view_adjustment', view: vid, notice_seq: '11', removed: ['sort:' + nid, 'filter:pr_' + 'x'.repeat(26)] });
@@ -538,4 +546,21 @@ test('the stylesheet styles every class the database views use', () => {
   const phone = css.slice(css.indexOf('@media (max-width: 720px)'));
   assert.match(phone, /\.kanban \{[^}]*flex-direction: column/);
   assert.match(css, /\.tablewrap \{[^}]*overflow-x: auto/);
+});
+
+test('the stylesheet styles every class of the History panel and shows it at phone width', () => {
+  const css = readFileSync(new URL('../app.css', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../history.js', import.meta.url), 'utf8');
+  const used = new Set();
+  for (const m of src.matchAll(/class: ['`]([^'`]+)['`]/g)) for (const c of m[1].match(/\bhistory[\w-]*/g) || []) used.add(c);
+  assert.ok(used.has('history-body') && used.has('history-revision'));
+  const styled = new Set([...css.matchAll(/\.([a-z][\w-]*)/g)].map((m) => m[1]));
+  assert.deepEqual([...used].filter((c) => !styled.has(c)).sort(), []);
+  assert.match(css, /^\.history-body \{[^}]*overflow-y: auto; scrollbar-gutter: stable;/m);
+  assert.match(css, /^\.history-table \{[^}]*overflow-x: auto/m);
+  const disabled = css.indexOf('\n.btn:disabled { background: none;');
+  assert.ok(disabled > css.indexOf('\n.btn.primary {') && disabled > css.indexOf('\n.btn.danger {'), 'a disabled button of any kind looks disabled');
+  // The panel is also a .side, which phone width hides.
+  const start = css.indexOf('@media (max-width: 720px)');
+  assert.match(css.slice(start, css.indexOf('\n}', start)), /\.hist:not\(\[hidden\]\) \{ display: flex; position: fixed; inset: 0;/);
 });

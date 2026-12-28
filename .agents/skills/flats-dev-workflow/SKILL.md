@@ -26,9 +26,14 @@ first; it owns review independence, evidence, correction and completion rules.
 4. Route product defects back to implementation and requirement defects back to
    design. Validate the returned evidence, update the affected result, and renew
    affected reviews and checks. Do not reset budgets on a return.
-5. Where independent units are delegated, preserve their scope and ownership,
+5. Keep the [feature scoreboard](../../../docs/scoreboard/README.md) in step
+   with the change: edit the rows in `docs/scoreboard/features/`, run
+   `make scoreboard`, and verify the linked features that
+   `go run ./internal/scoreboard/cmd/scoreboard affected -base origin/main`
+   lists together with the changed ones.
+6. Where independent units are delegated, preserve their scope and ownership,
    then review and verify the integrated candidate at the feature boundary.
-6. Report stage states separately from candidate verdicts, including current
+7. Report stage states separately from candidate verdicts, including current
    identities, accepted impact assessments, limitations and follow-up. Stop at
    the authorized publication boundary; readiness is not merge authorization.
 

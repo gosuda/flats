@@ -13,8 +13,8 @@ import (
 )
 
 // stoppedHostWithAWalFile returns a data directory as a crashed host leaves it: flats.db and a flats.db-wal
-// that holds one commit (the table wal_marker), and no -shm file.
-func stoppedHostWithAWalFile(t *testing.T, f *fixture) string {
+// that holds one commit (the table wal_marker), no -shm file, and a copy of each database rel of f.
+func stoppedHostWithAWalFile(t *testing.T, f *fixture, rels ...string) string {
 	t.Helper()
 	live := filepath.Join(f.data, nameFlatsDB)
 	db, err := sql.Open("sqlite", sqliteuri.File(live)+"?_pragma=wal_autocheckpoint(0)")
@@ -33,12 +33,16 @@ func stoppedHostWithAWalFile(t *testing.T, f *fixture) string {
 	if err := os.Mkdir(stopped, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, n := range []string{nameFlatsDB, nameFlatsDB + "-wal"} {
-		b, err := os.ReadFile(filepath.Join(f.data, n))
+	for _, n := range append([]string{nameFlatsDB, nameFlatsDB + "-wal"}, rels...) {
+		b, err := os.ReadFile(filepath.Join(f.data, filepath.FromSlash(n)))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(stopped, n), b, 0o600); err != nil {
+		p := filepath.Join(stopped, filepath.FromSlash(n))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, b, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

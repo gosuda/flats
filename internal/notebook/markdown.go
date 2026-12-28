@@ -650,6 +650,9 @@ func (p *markdownParser) table(table *ext.Table, parents []Target) error {
 		props = append(props, Target{Tmp: prop})
 		p.ops = append(p.ops, CreatePropertyOp{CreateFields: CreateFields{Ref: prop}, Database: Target{Tmp: ref}, Definition: PropertyDef{Name: name, Type: TextType}})
 	}
+	// create_database makes a view that shows only the title.
+	p.ops = append(p.ops, SetViewOp{View: Target{Tmp: ref + ".view"}, Definition: ViewDef{
+		Name: "Table", Display: Display{Layout: "table", Visible: props, Widths: []Width{}}, Sort: []Sort{}, Filter: []Filter{}}})
 	for _, row := range rows[1:] {
 		cells := []CellInput{}
 		for i, prop := range props {

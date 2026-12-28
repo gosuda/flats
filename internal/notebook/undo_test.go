@@ -15,19 +15,32 @@ type undoTestStore struct {
 	now time.Time
 }
 
-func newUndoTestStore(t *testing.T) *undoTestStore {
+// openTrackedStore opens a store and adds the tables and the trigger that a
+// running notebook adds, so that edits meet the same constraints here. A running
+// notebook empties the table of first pages before each action; here it only grows.
+func openTrackedStore(t *testing.T, path string) *store {
 	t.Helper()
-	s, _, err := openStore(filepath.Join(t.TempDir(), dbName))
+	s, _, err := openStore(path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := (&Instance{db: s}).initLiveTracking(t.Context()); err != nil {
+		_ = s.close()
+		t.Fatal(err)
+	}
+	return s
+}
+
+func newUndoTestStore(t *testing.T) *undoTestStore {
+	t.Helper()
+	s := openTrackedStore(t, filepath.Join(t.TempDir(), dbName))
 	f := &undoTestStore{t: t, s: s, seq: 1, now: time.Unix(1000, 0)}
 	t.Cleanup(func() {
 		if err := f.s.close(); err != nil {
 			t.Error(err)
 		}
 	})
-	err = s.transaction(t.Context(), func(tx *sql.Tx) error {
+	err := s.transaction(t.Context(), func(tx *sql.Tx) error {
 		for _, session := range []string{"a", "b", "c"} {
 			if _, err := tx.ExecContext(t.Context(), `INSERT INTO sessions(token_hash,editor,label,verified,max_n,last_at) VALUES(?,?,?,0,'0',0)`, session, session, session); err != nil {
 				return err
@@ -590,11 +603,7 @@ func TestUndoTypingCoalescingClosureAndDurability(t *testing.T) {
 	if err := f.s.close(); err != nil {
 		t.Fatal(err)
 	}
-	s, _, err := openStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.s = s
+	f.s = openTrackedStore(t, path)
 	if got := f.undo("a", false); got.Applied != 1 {
 		t.Fatalf("reopened undo=%+v", got)
 	}

@@ -1,0 +1,85 @@
+{
+  "feature": "site.static",
+  "actions": {
+    "rollback": {
+      "reference": {
+        "built_on": "15fea499c8ed9aed6334438f67f791d658ad3273",
+        "source": "sha256:314319a2a0cf77a4ff5563d495f11f47511ec9f395448b0470f4d9a69c1522d0",
+        "date": "2026-12-26",
+        "environment": {
+          "chip": "Apple M3 Max",
+          "cores": 14,
+          "memory_gb": 36,
+          "os": "macOS 27.3.1",
+          "power": "ac",
+          "load": [2.9, 2.9]
+        },
+        "samples_ms": [
+          [7.6, 7.7, 7.5, 7.2],
+          [7.7, 7.8, 7.3, 7.2],
+          [7.5, 7.8, 7.9, 7.7],
+          [7.9, 7.4, 7.5, 7.6],
+          [7.3, 7.3, 7.1, 6.9]
+        ]
+      },
+      "comparison": {
+        "content": "sha256:34006f26384f6990b92bdb9d7a86b977f0bf2fdb5c337b673a45d2f3428ef87c",
+        "environment": {
+          "chip": "Apple M3 Max",
+          "cores": 14,
+          "memory_gb": 36,
+          "os": "macOS 27.3.1",
+          "power": "ac",
+          "load": [2.9, 2.9]
+        },
+        "pairs_ms": [
+          [7.92, 7.54],
+          [7.49, 7.54],
+          [7.83, 7.74],
+          [7.25, 7.54],
+          [6.84, 7.18]
+        ]
+      }
+    },
+    "upload-to-live": {
+      "reference": {
+        "built_on": "15fea499c8ed9aed6334438f67f791d658ad3273",
+        "source": "sha256:314319a2a0cf77a4ff5563d495f11f47511ec9f395448b0470f4d9a69c1522d0",
+        "date": "2026-12-26",
+        "environment": {
+          "chip": "Apple M3 Max",
+          "cores": 14,
+          "memory_gb": 36,
+          "os": "macOS 27.3.1",
+          "power": "ac",
+          "load": [2.9, 2.9]
+        },
+        "samples_ms": [
+          [31.8, 32.2, 30.3],
+          [30.9, 28.8, 31.6],
+          [31.5, 30, 31.5],
+          [31.7, 30.2, 33.6],
+          [32.4, 31.1, 30.5]
+        ]
+      },
+      "comparison": {
+        "content": "sha256:34006f26384f6990b92bdb9d7a86b977f0bf2fdb5c337b673a45d2f3428ef87c",
+        "environment": {
+          "chip": "Apple M3 Max",
+          "cores": 14,
+          "memory_gb": 36,
+          "os": "macOS 27.3.1",
+          "power": "ac",
+          "load": [2.9, 2.9]
+        },
+        "pairs_ms": [
+          [31.95, 31.82],
+          [30.6, 30.92],
+          [30.5, 31.45],
+          [30.88, 31.66],
+          [28.96, 31.07]
+        ]
+      }
+    }
+  }
+}

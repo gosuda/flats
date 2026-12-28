@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -465,6 +467,97 @@ func TestLiveCrossPageMoveUsesCommittedLocations(t *testing.T) {
 	}
 }
 
+// A block that crosses several pages in one update left only its first page.
+func TestLiveSeveralMovesKeepTheFirstPage(t *testing.T) {
+	f := newWriterFixture(t)
+	first := Target{Ref: &f.page}
+	content := Content{Kind: Paragraph, Text: []Run{{Text: "Moved", Marks: []Mark{}}}}
+	setup := liveReadUpdate(t, f, "setup",
+		CreatePageOp{CreateFields: CreateFields{Ref: "second"}, Title: "Second"},
+		CreatePageOp{CreateFields: CreateFields{Ref: "third"}, Title: "Third"},
+		CreateBlockOp{CreateFields: CreateFields{Ref: "gone"}, Place: Placement{Page: first}, Content: content},
+		CreateBlockOp{CreateFields: CreateFields{Ref: "back"}, Place: Placement{Page: first}, Content: content})
+	second, third := setup.Refs["second"].Ref, setup.Refs["third"].Ref
+	gone, back := setup.Refs["gone"].Ref, setup.Refs["back"].Ref
+	tabs := map[ID]*wsconn.Conn{}
+	for _, page := range []ID{f.page.ID, second.ID, third.ID} {
+		ws, _ := liveDial(t, f.in, "private", nil)
+		liveHelloSend(t, ws, f.session.Token, page)
+		liveUntil(t, ws, "welcome")
+		liveUntil(t, ws, "snapshot")
+		tabs[page] = ws
+	}
+	move := func(block Ref, page Target) Operation {
+		return MoveBlocksOp{Blocks: []Target{{Ref: &block}}, Place: Placement{Page: page}}
+	}
+	liveReadUpdate(t, f, "moves",
+		move(gone, Target{Ref: &second}), move(gone, Target{Ref: &third}),
+		move(back, Target{Ref: &second}), move(back, first))
+	type change struct {
+		Page    ID
+		Deleted bool
+	}
+	want := map[ID]map[ID]change{
+		f.page.ID: {gone.ID: {Deleted: true}, back.ID: {Page: f.page.ID}},
+		second.ID: {},
+		third.ID:  {gone.ID: {Page: third.ID}},
+	}
+	for page, ws := range tabs {
+		var changes []struct {
+			Ref     Ref  `json:"ref"`
+			Deleted bool `json:"deleted"`
+			Page    ID   `json:"page"`
+		}
+		if err := json.Unmarshal(liveUntil(t, ws, "delta")["changes"], &changes); err != nil {
+			t.Fatal(err)
+		}
+		got := map[ID]change{}
+		for _, c := range changes {
+			got[c.Ref.ID] = change{c.Page, c.Deleted}
+		}
+		if !maps.Equal(got, want[page]) {
+			t.Errorf("tab on %s: got %v, want %v", page, got, want[page])
+		}
+	}
+}
+
+// Each update and each action starts with the page its block is on now.
+func TestLiveMovesInTurnStartFromTheCurrentPage(t *testing.T) {
+	f := newWriterFixture(t)
+	setup := liveReadUpdate(t, f, "setup",
+		CreatePageOp{CreateFields: CreateFields{Ref: "second"}, Title: "Second"},
+		CreatePageOp{CreateFields: CreateFields{Ref: "third"}, Title: "Third"},
+		CreateBlockOp{CreateFields: CreateFields{Ref: "block"}, Place: Placement{Page: Target{Ref: &f.page}}, Content: Content{Kind: Paragraph, Text: []Run{}}})
+	second, third, block := setup.Refs["second"].Ref, setup.Refs["third"].Ref, setup.Refs["block"].Ref
+	from := f.page.ID
+	for i, step := range []struct {
+		page   Ref
+		action Sequence
+	}{{page: second}, {page: third}, {page: second, action: 1}, {page: f.page, action: 2}, {page: third}} {
+		name := fmt.Sprintf("move-%d", i)
+		move := MoveBlocksOp{Blocks: []Target{{Ref: &block}}, Place: Placement{Page: Target{Ref: &step.page}}}
+		if step.action != 0 {
+			undoBrowserSubmit(t, f, Action{N: step.action, ActionID: name, Ops: []Operation{move}})
+		} else {
+			liveReadUpdate(t, f, name, move)
+		}
+		var effects string
+		if err := f.in.readers.QueryRowContext(t.Context(), `SELECT effects FROM deltas ORDER BY seq DESC LIMIT 1`).Scan(&effects); err != nil {
+			t.Fatal(err)
+		}
+		var delta struct {
+			Locations map[ID]deltaLocation `json:"locations"`
+		}
+		if err := json.Unmarshal([]byte(effects), &delta); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := delta.Locations[block.ID], (deltaLocation{PreviousPage: from, Page: step.page.ID}); got != want {
+			t.Fatalf("%s: got %+v, want %+v", name, got, want)
+		}
+		from = step.page.ID
+	}
+}
+
 func TestLiveQueueOverflowResyncThenClose(t *testing.T) {
 	f := newWriterFixture(t)
 	ws, _ := liveDial(t, f.in, "private", nil)
@@ -491,7 +584,223 @@ func TestLiveQueueOverflowResyncThenClose(t *testing.T) {
 	liveUntil(t, ws, "snapshot")
 	add(3)
 	fatal := liveUntil(t, ws, "fatal")
-	if string(fatal["code"]) != `"live_backpressure"` {
+	if string(fatal["code"]) != `"unavailable"` {
 		t.Fatalf("second overflow %s", fatal)
+	}
+}
+
+// loseMeasurement leaves the instance without a directory measurement until
+// the returned function is called. Its own failing pass waits for one that
+// still runs, so no earlier result can arrive later.
+func (f writerFixture) loseMeasurement(t *testing.T) (measure func()) {
+	t.Helper()
+	f.b.measureErr.Store(true)
+	if err := f.in.Remeasure(t.Context()); err == nil {
+		t.Fatal("the measurement did not fail")
+	}
+	return func() {
+		t.Helper()
+		f.b.measureErr.Store(false)
+		if err := f.in.Remeasure(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestLiveSessionWithoutMeasurementCanConnectAgain(t *testing.T) {
+	f := newWriterFixture(t)
+	measure := f.loseMeasurement(t)
+	refused, server := liveDial(t, f.in, "private", nil)
+	liveHelloSend(t, refused, "", f.page.ID)
+	if fatal := liveUntil(t, refused, "fatal"); string(fatal["code"]) != `"unavailable"` {
+		t.Fatalf("a session without a measurement ended with %s, want unavailable", fatal)
+	}
+	measure()
+	ws, err := liveConnect(t.Context(), server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ws.Close(1000, ""); <-ws.Done() })
+	liveHelloSend(t, ws, "", f.page.ID)
+	liveUntil(t, ws, "welcome")
+}
+
+func TestLiveRefusedActionKeepsTheConnection(t *testing.T) {
+	f := newWriterFixture(t)
+	ws, _ := liveDial(t, f.in, "private", nil)
+	liveHelloSend(t, ws, f.session.Token, f.page.ID)
+	liveUntil(t, ws, "welcome")
+	measure := f.loseMeasurement(t)
+	a := writerAction(f.page, "Sent twice")
+	sendLiveAction(t, ws, a)
+	reject := liveUntil(t, ws, "reject")
+	var detail struct{ Reason string }
+	if err := json.Unmarshal(reject["detail"], &detail); err != nil {
+		t.Fatal(err)
+	}
+	if string(reject["n"]) != `"1"` || string(reject["code"]) != `"unavailable"` || string(reject["retry"]) != "true" || detail.Reason != "measurement" {
+		t.Fatalf("the refused action was answered with %s", reject)
+	}
+	measure()
+	sendLiveAction(t, ws, a)
+	if ack := liveUntil(t, ws, "ack"); string(ack["n"]) != `"1"` {
+		t.Fatalf("the same action was answered with %s", ack)
+	}
+}
+
+func TestLiveOverTheQuotaReadsWithoutASession(t *testing.T) {
+	f := newWriterFixture(t)
+	stored := func() string {
+		t.Helper()
+		var seq string
+		if err := f.in.readers.QueryRowContext(t.Context(), `SELECT seq FROM meta`).Scan(&seq); err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("sessions %d, receipts %d, deltas %d, seq %s", writerCount(t, f.in, "sessions"), writerCount(t, f.in, "receipts"), writerCount(t, f.in, "deltas"), seq)
+	}
+	before := stored()
+	f.b.quota.Store(1)
+	ws, server := liveDial(t, f.in, "private", nil)
+	liveSend(t, ws, map[string]any{"type": "hello", "version": 1, "pending": map[string]any{"count": 0}, "name": "Reader", "page": f.page.ID})
+	welcome := liveUntil(t, ws, "welcome")
+	if string(welcome["access"]) != `"private"` || string(welcome["read_only"]) != `"disk_quota"` || string(welcome["me"]) != `{"label":"Reader","verified":false}` {
+		t.Fatalf("welcome over the quota: %s", mustLiveEnvelope("frame", welcome))
+	}
+	for _, field := range []string{"session", "session_id", "expires"} {
+		if welcome[field] != nil {
+			t.Fatalf("welcome over the quota has %s", field)
+		}
+	}
+	for range 2 { // the tree and the page
+		liveUntil(t, ws, "snapshot")
+	}
+
+	refused := func(n string) {
+		t.Helper()
+		reject := liveUntil(t, ws, "reject")
+		var detail struct{ Reason string }
+		if err := json.Unmarshal(reject["detail"], &detail); err != nil {
+			t.Fatal(err)
+		}
+		if string(reject["n"]) != n || string(reject["code"]) != `"notebook_capacity"` || string(reject["retry"]) != "false" || detail.Reason != "disk_quota" {
+			t.Fatalf("action %s over the quota was answered with %s", n, mustLiveEnvelope("frame", reject))
+		}
+	}
+	sendLiveAction(t, ws, writerAction(f.page, "Refused"))
+	refused(`"1"`)
+	for part := range 3 {
+		liveSend(t, ws, map[string]any{"type": "action_part", "n": "2", "part": part, "parts": 3, "data": "x"})
+	}
+	refused(`"2"`)
+	last := writerAction(f.page, "Refused")
+	last.N = 3
+	sendLiveAction(t, ws, last)
+	refused(`"3"`) // the later parts of action 2 got no answer of their own
+	// The clock of the fixture stands still, so the rate gives out after 60 actions.
+	for n := Sequence(4); n <= 61; n++ {
+		last.N = n
+		sendLiveAction(t, ws, last)
+		if n <= 60 {
+			refused(fmt.Sprintf("%q", sequenceString(n)))
+		}
+	}
+	if limited := liveUntil(t, ws, "reject"); string(limited["code"]) != `"unavailable"` || string(limited["retry"]) != "true" {
+		t.Fatalf("action 61 at once was answered with %s", mustLiveEnvelope("frame", limited))
+	}
+	if after := stored(); after != before {
+		t.Fatalf("a tab over the quota changed what is stored from %s to %s", before, after)
+	}
+
+	f.b.quota.Store(0)
+	editor, err := liveConnect(t.Context(), server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { editor.Close(1000, ""); <-editor.Done() })
+	liveHelloSend(t, editor, "", f.page.ID)
+	if welcome := liveUntil(t, editor, "welcome"); welcome["session"] == nil || welcome["read_only"] != nil {
+		t.Fatalf("welcome with room: %s", mustLiveEnvelope("frame", welcome))
+	}
+	liveSend(t, ws, map[string]any{"type": "presence", "page": f.page.ID, "edit": nil})
+	for {
+		var editors []livePresence
+		if err := json.Unmarshal(liveUntil(t, editor, "presence")["editors"], &editors); err != nil {
+			t.Fatal(err)
+		}
+		if len(editors) > 0 {
+			if editors[0].Label != "Reader" || editors[0].Verified || editors[0].Page != f.page.ID {
+				t.Fatalf("presence of the reader: %+v", editors)
+			}
+			break
+		}
+	}
+	sendLiveAction(t, editor, writerAction(f.page, "Seen by the reader"))
+	liveUntil(t, editor, "ack")
+	if delta := liveUntil(t, ws, "delta"); !strings.Contains(string(delta["tree"]), "Seen by the reader") {
+		t.Fatalf("delta of the reader: %s", mustLiveEnvelope("frame", delta))
+	}
+}
+
+func TestLiveSnapshotRefusedByABusyWriter(t *testing.T) {
+	f := newWriterFixture(t)
+	ws, _ := liveDial(t, f.in, "private", nil)
+	liveHelloSend(t, ws, f.session.Token, f.page.ID)
+	liveUntil(t, ws, "welcome")
+	for range 2 { // the tree and the page
+		liveUntil(t, ws, "snapshot")
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	queue := func(barrier func() error) {
+		f.in.queue <- &writerWork{ctx: context.Background(), done: make(chan error, 1), barrier: barrier}
+	}
+	queue(func() error { close(entered); <-release; return nil })
+	await(t, entered, "the writer did not start the work that blocks it")
+	for range cap(f.in.queue) {
+		queue(func() error { return nil })
+	}
+	liveSend(t, ws, liveWatch{Type: "watch", Generation: 2, Page: f.page.ID, Databases: []ID{}, Pending: []liveScope{}})
+	if fatal := liveUntil(t, ws, "fatal"); string(fatal["code"]) != `"unavailable"` {
+		t.Fatalf("a snapshot refused by a busy writer ended with %s, want unavailable", fatal)
+	}
+}
+
+func TestLiveRefusedActionNamesTheExpiredSession(t *testing.T) {
+	f := newWriterFixture(t)
+	ws, _ := liveDial(t, f.in, "private", nil)
+	liveHelloSend(t, ws, f.session.Token, f.page.ID)
+	liveUntil(t, ws, "welcome")
+	for range 2 { // the tree and the page, before the clock ends their capture
+		liveUntil(t, ws, "snapshot")
+	}
+	f.clock.Add(24 * 3600)
+	sendLiveAction(t, ws, writerAction(f.page, "A day later"))
+	reject := liveUntil(t, ws, "reject")
+	var detail struct{ Reason string }
+	if err := json.Unmarshal(reject["detail"], &detail); err != nil {
+		t.Fatal(err)
+	}
+	if string(reject["n"]) != `"1"` || string(reject["code"]) != `"conflict"` || string(reject["retry"]) != "false" || detail.Reason != "session_expired" {
+		t.Fatalf("the refused action was answered with %s", mustLiveEnvelope("frame", reject))
+	}
+}
+
+func TestLiveErrorCode(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{unavailable("measurement"), "unavailable"},
+		{unavailable("writer_backpressure"), "unavailable"},
+		{fmt.Errorf("resume: %w", unavailable("stopped")), "unavailable"},
+		{unavailable(""), "unavailable"},
+		{errors.New("disk I/O error"), "unavailable"},
+		{&WriteError{Code: "conflict", Reason: "session_expired"}, "session_expired"},
+		{&WriteError{Code: "notebook_capacity", Reason: "disk_quota"}, "disk_quota"},
+		{&WriteError{Code: "forbidden"}, "forbidden"},
+	} {
+		if got := liveErrorCode(tc.err); got != tc.want {
+			t.Errorf("liveErrorCode(%v) = %q, want %q", tc.err, got, tc.want)
+		}
 	}
 }

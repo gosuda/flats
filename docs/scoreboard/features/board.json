@@ -1,0 +1,3321 @@
+{
+  "features": [
+    {
+      "id": "board.canvas-view",
+      "name": "Canvas: pan, zoom, find, theme",
+      "what": "A person moves over an infinite canvas, zooms, fits the board or a frame, jumps to a frame, finds text and sees the board in the light or dark theme.",
+      "paths": [
+        "internal/board/web/render.js",
+        "internal/board/web/index.js",
+        "internal/board/web/geom.js",
+        "internal/board/web/gesture.js",
+        "internal/board/web/panels.js",
+        "internal/board/web/find.js",
+        "internal/board/web/theme.js",
+        "internal/board/web/tools/hand.js",
+        "internal/board/web/app.css",
+        "internal/board/model/geom.go",
+        "scripts/board-perf/pan-zoom.mjs",
+        "scripts/board-perf/lib.mjs",
+        "internal/board/benchdata/*.go",
+        "internal/board/benchdata/cmd/benchdata/main.go"
+      ],
+      "requirements": [
+        {
+          "id": "pan-zoom-fit-grid",
+          "page": "docs/spec/board.md",
+          "under": "Viewing",
+          "rule": "8",
+          "starts": "Infinite canvas. Pan (drag, Space and",
+          "checks": [
+            {
+              "manual": "node scripts/board-e2e/run.mjs",
+              "tests": [
+                "keys: Ctrl+= / Ctrl+- zoom, Shift+1 fits all, wheel pans and Ctrl+wheel zooms (rule 8)",
+                "tools: H + drag pans the view without changing elements"
+              ]
+            }
+          ],
+          "missing": "No CI check covers panning, the zoom range, fit to all or selection, or the dot grid."
+        },
+        {
+          "id": "find-and-frame-list",
+          "page": "docs/spec/board.md",
+          "under": "Viewing",
+          "rule": "9",
+          "starts": "Find. People search the board's text",
+          "checks": [
+            {
+              "node": "internal/board/web/testdata/misc.test.mjs",
+              "tests": [
+                "find matches text, labels, frame names and alt text in reading order"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "manual": "node scripts/board-e2e/run.mjs",
+              "tests": [
+                "find: Ctrl+F searches text, labels, frame names and alt text and steps through results (rule 9)"
+              ]
+            }
+          ],
+          "missing": "No CI check covers jumping to a result or through the frame list."
+        },
+        {
+          "id": "light-and-dark-theme",
+          "page": "docs/spec/board.md",
+          "under": "Viewing",
+          "rule": "12",
+          "starts": "Theme. The canvas follows the light",
+          "checks": [
+            {
+              "node": "internal/board/web/testdata/misc.test.mjs",
+              "tests": [
+                "${name} theme: text on every sticky color and shape fill reaches 4.5:1",
+                "${name} theme: every ink color reaches 4.5:1 on the canvas, paper and frame fills"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "manual": "node scripts/board-e2e/run.mjs",
+              "tests": [
+                "theme: the canvas follows the light and dark color scheme (rule 12)"
+              ]
+            }
+          ],
+          "missing": "No CI check covers that the canvas follows the light or dark setting."
+        },
+        {
+          "id": "pan-zoom-frame-time",
+          "page": "docs/spec/board.md",
+          "criterion": "Pan and zoom",
+          "starts": "With mixed 5k, p95 frame time",
+          "checks": [
+            {
+              "manual": "node scripts/board-perf/pan-zoom.mjs",
+              "tests": [
+                "Pan and zoom frame times"
+              ]
+            }
+          ],
+          "missing": "No CI check asserts the frame time targets; the pan and zoom measurement is run by hand and no tablet run exists."
+        }
+      ],
+      "speed": [
+        {
+          "id": "pan-zoom-10k",
+          "action": "pan and zoom frame time, mixed 10k, no errors or freezes",
+          "statistic": "p95",
+          "target_ms": 33.0,
+          "source": "docs/spec/board.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "pan-zoom-5k",
+          "action": "pan and zoom frame time, mixed 5k, desktop",
+          "statistic": "p95",
+          "target_ms": 16.7,
+          "source": "docs/spec/board.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": []
+    },
+    {
+      "id": "board.open",
+      "name": "Opening a board",
+      "what": "A person opens the board address and gets a working canvas fast, served whole from the Flats binary.",
+      "paths": [
+        "internal/board/appfiles.go",
+        "internal/board/routes.go",
+        "internal/board/web/index.html",
+        "internal/board/web/boot.js",
+        "internal/board/web/app.js",
+        "internal/board/web/app.css",
+        "internal/board/web/ui.js",
+        "scripts/board-perf/first-screen.mjs",
+        "scripts/board-perf/lib.mjs"
+      ],
+      "requirements": [
+        {
+          "id": "first-screen-time",
+          "page": "docs/spec/board.md",
+          "criterion": "First screen",
+          "starts": "Mixed 5k with a warm cache:",
+          "checks": [
+            {
+              "manual": "node scripts/board-perf/first-screen.mjs",
+              "tests": [
+                "First screen times"
+              ]
+            }
+          ],
+          "missing": "No CI check asserts the warm or cold first screen time."
+        },
+        {
+          "id": "runs-from-one-binary",
+          "page": "docs/spec/board.md",
+          "criterion": "Dependencies",
+          "starts": "Runs from the single Flats binary,",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestCanvasNeedsNoOutsideService"
+              ]
+            }
+          ],
+          "missing": "No check shows that the whole board runs from the single Flats binary with no separate server or account."
+        }
+      ],
+      "speed": [
+        {
+          "id": "open-cold",
+          "action": "first interactive screen, mixed 5k, cold cache",
+          "statistic": "median",
+          "target_ms": 3000.0,
+          "source": "docs/spec/board.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "open-warm",
+          "action": "first interactive screen, mixed 5k, warm cache",
+          "statistic": "median",
+          "target_ms": 1500.0,
+          "source": "docs/spec/board.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "board.live-updates",
+          "kind": "calls",
+          "file": "internal/board/web/app.js"
+        }
+      ]
+    },
+    {
+      "id": "board.element-editing",
+      "name": "Drawing and arranging elements",
+      "what": "A person draws stickies, shapes, text, connectors, pen strokes, frames and images, and selects, moves, resizes, groups, aligns, stacks, locks, styles, copies and deletes them.",
+      "paths": [
+        "internal/board/web/tools/*.js",
+        "internal/board/web/ops.js",
+        "internal/board/web/geom.js",
+        "internal/board/web/gesture.js",
+        "internal/board/web/stylebar.js",
+        "internal/board/web/schema.js",
+        "internal/board/web/ids.js",
+        "internal/board/web/app.js",
+        "internal/board/web/render.js",
+        "internal/board/engine/apply.go",
+        "internal/board/engine/ops.go",
+        "internal/board/engine/semantic.go",
+        "internal/board/engine/state.go",
+        "internal/board/model/bundle.go",
+        "internal/board/model/element.go",
+        "internal/board/model/geom.go",
+        "internal/board/model/style.go",
+        "internal/board/model/wire.go",
+        "internal/board/model/zkey.go",
+        "internal/board/schema/v1.json"
+      ],
+      "requirements": [
+        {
+          "id": "element-kinds-and-properties",
+          "page": "docs/spec/board.md",
+          "under": "Content",
+          "rule": "2",
+          "starts": "Elements. A board is a set",
+          "checks": [
+            {
+              "go": "./internal/board/model",
+              "tests": [
+                "TestDecodeElement"
+              ]
+            },
+            {
+              "go": "./internal/board/engine",
+              "tests": [
+                "TestSemanticOps"
+              ]
+            }
+          ],
+          "missing": "No check creates every kind with each listed property, such as the four shapes and the two pen widths."
+        },
+        {
+          "id": "membership-and-lock-rules",
+          "page": "docs/spec/board.md",
+          "under": "Content",
+          "rule": "3",
+          "starts": "Membership rules (B1).",
+          "checks": [
+            {
+              "go": "./internal/board/engine",
+              "tests": [
+                "TestSemanticOps",
+                "TestAgentCalls/locked_targets_need_an_earlier_unlock",
+                "TestUndoRedo"
+              ]
+            },
+            {
+              "node": "internal/board/web/testdata/ops.test.mjs",
+              "tests": [
+                "a drag ending inside another frame adds a reparent to the batch",
+                "locked elements are not moved directly"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/board/web/testdata/state.test.mjs",
+              "tests": [
+                "optimistic frame move carries members, locked ones too"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "manual": "node scripts/board-e2e/run.mjs",
+              "tests": [
+                "tools: a sticky created inside a frame becomes its member (rule 3)",
+                "keys: Ctrl+Shift+L locks; a locked element ignores clicks; the Locked elements list unlocks it (rule 3)"
+              ]
+            }
+          ],
+          "missing": "No CI check covers joining the topmost frame on creating, pasting or dropping inside it, unlocking by right-click, long press or the list, or that frames do not nest."
+        },
+        {
+          "id": "connector-end-rules",
+          "page": "docs/spec/board.md",
+          "under": "Content",
+          "rule": "4",
+          "starts": "Connector rules.",
+          "checks": [
+            {
+              "go": "./internal/board/model",
+              "tests": [
+                "TestGeometryVectors"
+              ]
+            },
+            {
+              "go": "./internal/board/engine",
+              "tests": [
+                "TestCounterexamples"
+              ]
+            },
+            {
+              "node": "internal/board/web/testdata/ops.test.mjs",
+              "tests": [
+                "paste relinks internal connectors and frees external ends"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "manual": "node scripts/board-e2e/run.mjs",
+              "tests": [
+                "select: dragging moves the element; its attached connector end follows (rule 4)",
+                "tools: L + drag from the sticky to the rectangle creates a connector attached at both ends (rule 4)"
+              ]
+            }
+          ],
+          "missing": "No CI check drags a connector end onto an element or off it in the canvas."
+        },
+        {
+          "id": "tools-with-shortcuts",
+          "page": "docs/spec/board.md",
+          "under": "Editing in the browser",
+          "rule": "14",
+          "starts": "Tools. Select, hand (pan), sticky, text,",
+          "checks": [
+            {
+              "manual": "node scripts/board-e2e/run.mjs",
+              "tests": [
+                "keys: every tool has its shortcut (V H S T R O D L P E F I; TECH 11.2)"
+              ]
+            }
+          ],
+          "missing": "No CI check covers the tools or their keyboard shortcuts."
+        },
+        {
+          "id": "basic-element-actions",
+          "page": "docs/spec/board.md",
+          "under": "Editing in the browser",
+          "rule": "15",
+          "starts": "Basic actions. Select (click, area drag,",
+          "checks": [
+            {
+              "node": "internal/board/web/testdata/ops.test.mjs",
+              "tests": [
+                "aligning a frame and one of its members moves the member once",
+                "distribute spaces three elements evenly",
+                "bring forward goes just above the next overlapping element"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "go": "./internal/board/engine",
+              "tests": [
+                "TestSemanticOps"
+              ]
+            },
+            {
+              "manual": "node scripts/board-e2e/run.mjs",
+              "tests": [
+                "select: area drag selects the elements fully inside the area",
+                "select: dragging the corner handle resizes",
+                "select: dragging the rotation handle rotates"
+              ]
+            }
+          ],
+          "missing": "No CI check covers selecting by click, area or Shift, resizing, rotating, snapping or duplicating in the browser."
+        },
+        {
+          "id": "quick-create-and-text",
+          "page": "docs/spec/board.md",
+          "under": "Editing in the browser",
+          "rule": "16",
+          "starts": "Quick creation. A + handle beside",
+          "checks": [
+            {
+              "node": "internal/board/web/testdata/ops.test.mjs",
+              "tests": [
+                "quick create adds a connected element of the same type 80px away"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check covers the + handle on screen or that double-clicking an empty spot creates text."
+        },
+        {
+          "id": "style-toolbar-controls",
+          "page": "docs/spec/board.md",
+          "under": "Editing in the browser",
+          "rule": "18",
+          "starts": "Style. A small toolbar over the",
+          "missing": "No check covers the style toolbar over selected elements or the values it changes."
+        },
+        {
+          "id": "paste-text-image-elements",
+          "page": "docs/spec/board.md",
+          "under": "Editing in the browser",
+          "rule": "19",
+          "starts": "Paste.",
+          "checks": [
+            {
+              "node": "internal/board/web/testdata/ops.test.mjs",
+              "tests": [
+                "paste relinks internal connectors and frees external ends"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "manual": "node scripts/board-e2e/run.mjs",
+              "tests": [
+                "keys: pasting multi-line text creates one sticky per line (rule 19)",
+                "keys: copy and paste of elements creates copies with new ids (rule 19; synthetic clipboard events)"
+              ]
+            }
+          ],
+          "missing": "No CI check covers pasting text into an editor, one sticky per line and the question for many lines, or pasting an image."
+        },
+        {
+          "id": "touch-and-stylus-input",
+          "page": "docs/spec/board.md",
+          "under": "Editing in the browser",
+          "rule": "20",
+          "starts": "Touch and pen. On a tablet,",
+          "missing": "No check covers finger pan and zoom or stylus drawing on a tablet."
+        }
+      ],
+      "speed": [
+        {
+          "id": "drag-50",
+          "action": "drag 50 selected elements",
+          "statistic": "p95",
+          "target_ms": 16.7,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "board.concurrent-editing",
+          "kind": "calls",
+          "file": "internal/board/web/app.js"
+        },
+        {
+          "to": "board.limits-quota",
+          "kind": "calls",
+          "file": "internal/board/engine/apply.go"
+        }
+      ]
+    },
+    {
+      "id": "board.text-editing",
+      "name": "Editing text in place",
+      "what": "A person types into a sticky, shape or label on the canvas, with input methods such as Korean, and never loses what they typed when someone else changes or deletes the element.",
+      "paths": [
+        "internal/board/web/textedit.js",
+        "internal/board/web/tools/text.js",
+        "internal/board/web/tools/sticky.js",
+        "internal/board/web/app.js"
+      ],
+      "requirements": [
+        {
+          "id": "shrink-and-overflow-mark",
+          "page": "docs/spec/board.md",
+          "under": "Content",
+          "rule": "5",
+          "starts": "Text. All text in B1 is",
+          "missing": "No check covers shrinking the font to fit, the minimum size or the overflow mark."
+        },
+        {
+          "id": "in-place-text-editing",
+          "page": "docs/spec/board.md",
+          "under": "Editing in the browser",
+          "rule": "17",
+          "starts": "Text editing. Double-clicking an element edits",
+          "checks": [
+            {
+              "node": "internal/board/web/testdata/textedit.test.mjs",
+              "tests": [
+                "remote text does not touch the editor during composition",
+                "an element deleted during composition offers Keep my text when composition ends"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/board/web/testdata/state.test.mjs",
+              "tests": [
+                "overwritten text: concurrent overwrite reports, sequential edit does not"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "manual": "node scripts/board-e2e/run.mjs",
+              "tests": [
+                "text: concurrent text commits keep the later value and the overwritten editor can Keep my text (rule 17, 29)"
+              ]
+            }
+          ],
+          "missing": "No CI check covers the is editing mark or that Keep my text creates a new element beside the original."
+        }
+      ],
+      "speed": [
+        {
+          "id": "typing",
+          "action": "type into a sticky",
+          "statistic": "p95",
+          "target_ms": 16.7,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "board.concurrent-editing",
+          "kind": "calls",
+          "file": "internal/board/web/textedit.js"
+        }
+      ]
+    },
+    {
+      "id": "board.concurrent-editing",
+      "name": "Several people editing at once",
+      "what": "Several people and agents edit the same board at the same moment; edits to different property groups both stay, edits to the same one end with one whole value, and every screen ends up equal.",
+      "paths": [
+        "internal/board/engine/*.go",
+        "internal/board/model/*.go",
+        "internal/board/loop.go",
+        "internal/board/ws.go",
+        "internal/board/web/state.js",
+        "internal/board/web/ops.js",
+        "scripts/board-perf/remote-latency.mjs"
+      ],
+      "requirements": [
+        {
+          "id": "property-groups-change-together",
+          "page": "docs/spec/board.md",
+          "under": "Concurrency rules",
+          "rule": "27",
+          "starts": "Property groups. Values that only make",
+          "checks": [
+            {
+              "go": "./internal/board/model",
+              "tests": [
+                "TestDecodeBundle"
+              ]
+            },
+            {
+              "go": "./internal/board/engine",
+              "tests": [
+                "TestReferenceModel"
+              ]
+            }
+          ],
+          "missing": "No check that a connector end, a style other than color, stacking order, frame membership or image alt text is kept or overwritten as one whole value when edits of it meet."
+        },
+        {
+          "id": "different-groups-all-apply",
+          "page": "docs/spec/board.md",
+          "under": "Concurrency rules",
+          "rule": "28",
+          "starts": "Different elements and different groups all",
+          "checks": [
+            {
+              "go": "./internal/board/engine",
+              "tests": [
+                "TestReferenceModel",
+                "TestScreensServerAndReference",
+                "TestCounterexamples/two_people_moving_a_frame_at_once"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "last-write-stays",
+          "page": "docs/spec/board.md",
+          "under": "Concurrency rules",
+          "rule": "29",
+          "starts": "In the same group, the last",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestFiveEditorsEditingTwicePerSecond"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "deletion-wins-over-edits",
+          "page": "docs/spec/board.md",
+          "under": "Concurrency rules",
+          "rule": "30",
+          "starts": "Deletion wins. Another person's edit to",
+          "checks": [
+            {
+              "go": "./internal/board/engine",
+              "tests": [
+                "TestReferenceModel",
+                "TestCounterexamples"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "restored-elements-ignore-older",
+          "page": "docs/spec/board.md",
+          "under": "Concurrency rules",
+          "rule": "31",
+          "starts": "Restored elements. When an element reappears",
+          "checks": [
+            {
+              "go": "./internal/board/engine",
+              "tests": [
+                "TestCounterexamples/a_late_operation_on_an_element_revived_after_deletion",
+                "TestCounterexamples/edits_to_elements_that_stayed_alive_after_a_rollback"
+              ]
+            },
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestEveryValueOfARevisionIsRecoverable"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "applied-ignored-refused-results",
+          "page": "docs/spec/board.md",
+          "under": "Concurrency rules",
+          "rule": "34",
+          "starts": "Reported results. For a person's action,",
+          "checks": [
+            {
+              "go": "./internal/board/engine",
+              "tests": [
+                "TestSemanticOps"
+              ]
+            },
+            {
+              "node": "internal/board/web/testdata/app.test.mjs",
+              "tests": [
+                "a summarized ack reports edits to elements someone else deleted"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "manual": "node scripts/board-e2e/run.mjs",
+              "tests": [
+                "collab: an edit to an element someone else deleted is ignored and reported (rule 30)"
+              ]
+            }
+          ],
+          "missing": "No check covers that one result tells applied, ignored and refused parts of an action apart."
+        },
+        {
+          "id": "no-lost-edits-under-load",
+          "page": "docs/spec/board.md",
+          "criterion": "Concurrent editing",
+          "starts": "Under that load, every edit that",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestFiveEditorsEditingTwicePerSecond"
+              ]
+            }
+          ]
+        }
+      ],
+      "no_speed": "no edit is lost; the speed is scored under live updates",
+      "scored_by": [
+        "board.live-updates"
+      ],
+      "links": [
+        {
+          "to": "platform.websocket",
+          "kind": "calls",
+          "file": "internal/board/ws.go"
+        }
+      ]
+    },
+    {
+      "id": "board.live-updates",
+      "name": "Live updates",
+      "what": "Every open board shows a change from anyone, a person or an agent, without a reload.",
+      "paths": [
+        "internal/board/ws.go",
+        "internal/board/loop.go",
+        "internal/board/views.go",
+        "internal/board/web/net.js",
+        "internal/board/web/state.js",
+        "internal/board/web/render.js",
+        "scripts/board-perf/remote-latency.mjs",
+        "scripts/board-perf/lib.mjs"
+      ],
+      "requirements": [
+        {
+          "id": "open-canvas-shows-changes",
+          "page": "docs/spec/board.md",
+          "under": "Viewing",
+          "rule": "10",
+          "starts": "Live. An open canvas shows every",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestTwoEditorsSeeEachOther",
+                "TestPublicProjectionAndRefusals"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestBoardCreateServeAndEdit"
+              ]
+            }
+          ],
+          "missing": "No check shows that an open canvas redraws a received change; the tests stop at the frames sent to its socket."
+        },
+        {
+          "id": "connection-state-shown",
+          "page": "docs/spec/board.md",
+          "under": "Viewing",
+          "rule": "11",
+          "starts": "Connection state. The screen always shows",
+          "checks": [
+            {
+              "node": "internal/board/web/testdata/net.test.mjs",
+              "tests": [
+                "an intentional reconnect shows connecting, not disconnected",
+                "fatal stops the connection and does not reconnect"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "manual": "node scripts/board-e2e/run.mjs",
+              "tests": [
+                "setup: save status shows Saved when connected with nothing pending (rule 35, TECH 11.3)"
+              ]
+            }
+          ],
+          "missing": "No CI check reads the saving, saved or disconnected text on the screen."
+        },
+        {
+          "id": "agent-write-notice",
+          "page": "docs/spec/board.md",
+          "under": "Collaboration",
+          "rule": "25",
+          "starts": "Agent activity. An agent's write appears",
+          "checks": [
+            {
+              "manual": "node scripts/board-e2e/run.mjs",
+              "tests": [
+                "collab: an agent write shows a notice and a highlight (rule 25)"
+              ]
+            }
+          ],
+          "missing": "No CI check covers the notice for an agent write or the highlight of changed elements."
+        },
+        {
+          "id": "remote-display-latency",
+          "page": "docs/spec/board.md",
+          "criterion": "Remote display",
+          "starts": "p95 of 200 ms or less",
+          "checks": [
+            {
+              "manual": "node scripts/board-perf/remote-latency.mjs",
+              "tests": [
+                "Remote display latency"
+              ]
+            }
+          ],
+          "missing": "No CI check asserts the 200 ms p95; the load test skips without BOARD_LOAD."
+        }
+      ],
+      "speed": [
+        {
+          "id": "remote-display",
+          "action": "from the server receiving an edit to it showing on another screen, 5 people at 2 edits per second",
+          "statistic": "p95",
+          "target_ms": 200.0,
+          "source": "docs/spec/board.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.websocket",
+          "kind": "calls",
+          "file": "internal/board/ws.go"
+        },
+        {
+          "to": "board.concurrent-editing",
+          "kind": "shares-protocol",
+          "file": "internal/board/web/app.js"
+        }
+      ]
+    },
+    {
+      "id": "board.reconnect",
+      "name": "Save status and reconnection",
+      "what": "A person sees whether their work is saved, keeps editing through a lost connection, and gets each unsaved edit applied exactly once or a recovery file.",
+      "paths": [
+        "internal/board/web/net.js",
+        "internal/board/web/state.js",
+        "internal/board/web/recovery.js",
+        "internal/board/web/boot.js",
+        "internal/board/engine/session.go",
+        "internal/board/engine/retention.go",
+        "internal/board/ws.go",
+        "internal/board/loop.go"
+      ],
+      "requirements": [
+        {
+          "id": "unconfirmed-edits-resent",
+          "page": "docs/spec/board.md",
+          "under": "Disconnection and reconnection",
+          "rule": "36",
+          "starts": "A person's own edits that the",
+          "checks": [
+            {
+              "node": "internal/board/web/testdata/state.test.mjs",
+              "tests": [
+                "a reset snapshot replaces the server copy and keeps pending batches"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/board/web/testdata/net.test.mjs",
+              "tests": [
+                "a transient reject keeps the number and resends after backoff",
+                "a reconnect drops the old transient retry delay"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            }
+          ]
+        },
+        {
+          "id": "resent-edit-applies-once",
+          "page": "docs/spec/board.md",
+          "under": "Disconnection and reconnection",
+          "rule": "37",
+          "starts": "A resent edit never applies twice",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestReconnectResendsWithoutDuplicates",
+                "TestReceiptAndSessionExpiry",
+                "TestCrashPointsOfTheBatchPath"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "catch-up-on-reconnect",
+          "page": "docs/spec/board.md",
+          "under": "Disconnection and reconnection",
+          "rule": "38",
+          "starts": "On reconnection, the browser receives other",
+          "checks": [
+            {
+              "go": "./internal/board/engine",
+              "tests": [
+                "TestRandomClients"
+              ]
+            },
+            {
+              "node": "internal/board/web/testdata/net.test.mjs",
+              "tests": [
+                "a gap in delta seqs reconnects with the session and watermark"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check reconnects a person to the board server after another person edited meanwhile and reads that change from the catch-up deltas."
+        },
+        {
+          "id": "export-unsendable-edits",
+          "page": "docs/spec/board.md",
+          "under": "Disconnection and reconnection",
+          "rule": "39",
+          "starts": "If, after a disconnection, the server",
+          "checks": [
+            {
+              "node": "internal/board/web/testdata/misc.test.mjs",
+              "tests": [
+                "recovery file holds created and changed elements, deleted ones as a list, and image bytes"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestImportAddRelinksAndRecovery"
+              ]
+            }
+          ],
+          "missing": "No check covers a private editor whose edits can no longer be accepted: editing stopping, the explanation and the export action."
+        },
+        {
+          "id": "warn-before-leaving-unsaved",
+          "page": "docs/spec/board.md",
+          "under": "Disconnection and reconnection",
+          "rule": "40",
+          "starts": "When a person tries to close",
+          "missing": "No check covers the browser warning or the offered export when a tab with unconfirmed edits closes."
+        },
+        {
+          "id": "exactly-once-after-reconnect",
+          "page": "docs/spec/board.md",
+          "criterion": "Reconnection",
+          "starts": "After disconnecting and reconnecting, each unconfirmed",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestReconnectResendsWithoutDuplicates"
+              ]
+            },
+            {
+              "go": "./internal/board/engine",
+              "tests": [
+                "TestCounterexamples/both_resent_after_a_reconnect"
+              ]
+            }
+          ]
+        }
+      ],
+      "speed": [
+        {
+          "id": "resend-20",
+          "action": "20 waiting edits",
+          "statistic": "median",
+          "target_ms": 1000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.websocket",
+          "kind": "calls",
+          "file": "internal/board/ws.go"
+        },
+        {
+          "to": "board.concurrent-editing",
+          "kind": "calls",
+          "file": "internal/board/ws.go"
+        }
+      ]
+    },
+    {
+      "id": "board.undo",
+      "name": "Personal undo and redo",
+      "what": "A person undoes and redoes only their own changes, and never overwrites what someone else did since.",
+      "paths": [
+        "internal/board/engine/undo.go",
+        "internal/board/web/undo.js"
+      ],
+      "requirements": [
+        {
+          "id": "personal-undo-and-redo",
+          "page": "docs/spec/board.md",
+          "under": "Editing in the browser",
+          "rule": "21",
+          "starts": "Personal undo and redo.",
+          "checks": [
+            {
+              "go": "./internal/board/engine",
+              "tests": [
+                "TestUndoRedo",
+                "TestCounterexamples",
+                "TestReviewRound2Counterexamples/undo_cleanup_does_not_pass_a_stale_membership_guard",
+                "TestRollbackDetails",
+                "TestRandomUndoRedo",
+                "TestRandomUndoTwoEditors"
+              ]
+            },
+            {
+              "manual": "node scripts/board-e2e/run.mjs",
+              "tests": [
+                "history: rollback clears personal undo (rule 21, 32)"
+              ]
+            }
+          ],
+          "missing": "No check covers the notice that other people's changes were not undone, or that a reload or a replacing import clears the history."
+        }
+      ],
+      "speed": [
+        {
+          "id": "undo",
+          "action": "undo one action",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "board.concurrent-editing",
+          "kind": "calls",
+          "file": "internal/board/web/undo.js"
+        },
+        {
+          "to": "board.history",
+          "kind": "shares-store",
+          "file": "internal/board/engine/reset.go"
+        }
+      ]
+    },
+    {
+      "id": "board.presence",
+      "name": "Who is here",
+      "what": "A person sees the other participants, their names, cursors and selections, and sees when an agent changed the board.",
+      "paths": [
+        "internal/board/web/presence.js",
+        "internal/board/web/app.js",
+        "internal/board/ws.go"
+      ],
+      "requirements": [
+        {
+          "id": "cursors-and-selections-live",
+          "page": "docs/spec/board.md",
+          "under": "Collaboration",
+          "rule": "22",
+          "starts": "Cursors and selections. Private editors see",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestTwoEditorsSeeEachOther"
+              ]
+            },
+            {
+              "manual": "node scripts/board-e2e/run.mjs",
+              "tests": [
+                "collab: participants see each other with names, live selections and cursors (rules 22, 24)"
+              ]
+            }
+          ],
+          "missing": "No CI check covers relaying a live selection to another editor or drawing cursors and selections."
+        },
+        {
+          "id": "verified-and-unverified-names",
+          "page": "docs/spec/board.md",
+          "under": "Collaboration",
+          "rule": "23",
+          "starts": "Identity. On Tailscale routes, the board",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestTwoEditorsSeeEachOther"
+              ]
+            }
+          ],
+          "missing": "No check covers how the screen marks a name verified or unverified."
+        },
+        {
+          "id": "participant-list-follow",
+          "page": "docs/spec/board.md",
+          "under": "Collaboration",
+          "rule": "24",
+          "starts": "Participant list. A list of the",
+          "checks": [
+            {
+              "manual": "node scripts/board-e2e/run.mjs",
+              "tests": [
+                "collab: participants see each other with names, live selections and cursors (rules 22, 24)"
+              ]
+            }
+          ],
+          "missing": "No CI check covers the participant list or moving the view to a selected person."
+        },
+        {
+          "id": "viewers-listed-without-presence",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Joining the board",
+          "rule": "10",
+          "starts": "Viewers are visible only as presence-less",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestNameRules",
+                "TestGuestFrameScan"
+              ]
+            },
+            {
+              "node": "internal/board/web/testdata/guest.test.mjs",
+              "tests": [
+                "viewer labels and the viewers frame",
+                "a viewer gets the public form and sends no presence"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check covers the viewer entries or the count shown in the participant list on screen."
+        },
+        {
+          "id": "guest-and-member-presence",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Joining the board",
+          "rule": "12",
+          "starts": "Guest presence. At level edit, guests",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestFrameScan"
+              ]
+            }
+          ],
+          "missing": "No check covers guests and members seeing each other's selections or is editing marks."
+        }
+      ],
+      "speed": [
+        {
+          "id": "remote-cursor",
+          "action": "cursor of another person",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.network-private",
+          "kind": "shares-protocol",
+          "file": "internal/board/ws.go"
+        },
+        {
+          "to": "platform.websocket",
+          "kind": "calls",
+          "file": "internal/board/ws.go"
+        },
+        {
+          "to": "board.canvas-view",
+          "kind": "calls",
+          "file": "internal/board/web/presence.js"
+        }
+      ]
+    },
+    {
+      "id": "board.send-to-agent",
+      "name": "Send to agent",
+      "what": "A person sends a selection to an agent as a short number, and the agent reads those elements as they are now.",
+      "paths": [
+        "internal/board/web/panels.js",
+        "internal/board/agent.go",
+        "internal/board/ws.go",
+        "internal/core/board.go",
+        "internal/mcpx/board.go"
+      ],
+      "requirements": [
+        {
+          "id": "share-selection-by-number",
+          "page": "docs/spec/board.md",
+          "under": "Collaboration",
+          "rule": "26",
+          "starts": "Send to agent. A person can",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestTwoEditorsSeeEachOther"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestBoardTools"
+              ]
+            },
+            {
+              "manual": "node scripts/board-e2e/run.mjs",
+              "tests": [
+                "share: Send to agent shows a share number"
+              ]
+            }
+          ],
+          "missing": "No check covers the number message on screen, the recorded time, expiry after 24 hours or a restart, or that live cursors stay hidden from agents."
+        },
+        {
+          "id": "agent-reads-shared-selection",
+          "page": "docs/spec/board.md",
+          "under": "Agents",
+          "rule": "65",
+          "starts": "Sent selections. get_board_share reads a selection",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestBoardTools"
+              ]
+            }
+          ]
+        }
+      ],
+      "speed": [
+        {
+          "id": "read-selection",
+          "action": "read a sent selection",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.mcp",
+          "kind": "calls",
+          "file": "internal/mcpx/board.go"
+        },
+        {
+          "to": "board.agent-api",
+          "kind": "shares-protocol",
+          "file": "internal/mcpx/board.go"
+        }
+      ]
+    },
+    {
+      "id": "board.history",
+      "name": "Revisions, rollback and element recovery",
+      "what": "A person or agent lists revisions, opens an earlier one, pins it, rolls the whole board back, or copies deleted elements back.",
+      "paths": [
+        "internal/board/web/history.js",
+        "internal/board/record.go",
+        "internal/board/views.go",
+        "internal/board/engine/reset.go",
+        "internal/core/board.go",
+        "internal/core/design.go",
+        "internal/store/board.go"
+      ],
+      "requirements": [
+        {
+          "id": "whole-board-rollback-merge",
+          "page": "docs/spec/board.md",
+          "under": "Concurrency rules",
+          "rule": "32",
+          "starts": "Whole-board rollback. It follows the rollback",
+          "checks": [
+            {
+              "go": "./internal/board/engine",
+              "tests": [
+                "TestCounterexamples/edits_to_elements_that_stayed_alive_after_a_rollback",
+                "TestRollbackDetails",
+                "TestAuthorshipOnlyRollback"
+              ]
+            },
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestOutboxImportAndBoundaries",
+                "TestReconnectSnapshotReportsReset"
+              ]
+            }
+          ],
+          "missing": "No check shows that open edit groups close into a revision just before a rollback."
+        },
+        {
+          "id": "revision-grouping-unit",
+          "page": "docs/spec/board.md",
+          "under": "Revisions",
+          "rule": "41",
+          "starts": "Revision unit.",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestOutboxImportAndBoundaries"
+              ]
+            }
+          ],
+          "missing": "No check covers the 5 minute limit of a person's group, or a rollback or replacing import closing open groups."
+        },
+        {
+          "id": "revision-holds-whole-board",
+          "page": "docs/spec/board.md",
+          "under": "Revisions",
+          "rule": "42",
+          "starts": "Whole board. A revision holds the",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestEveryValueOfARevisionIsRecoverable",
+                "TestOutboxImportAndBoundaries"
+              ]
+            }
+          ],
+          "missing": "No check shows that a new revision stores unchanged elements or assets only once."
+        },
+        {
+          "id": "revision-and-pin-quotas",
+          "page": "docs/spec/board.md",
+          "under": "Revisions",
+          "rule": "43",
+          "starts": "Quotas. The revision quota and pin",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestBoardRetentionPinsAndSweep"
+              ]
+            }
+          ],
+          "missing": "No check covers the board defaults of 100 and 20 or 0 meaning unlimited."
+        },
+        {
+          "id": "pinned-revisions-kept",
+          "page": "docs/spec/board.md",
+          "under": "Revisions",
+          "rule": "44",
+          "starts": "Pins. A pinned revision is never",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestBoardRetentionPinsAndSweep"
+              ]
+            }
+          ],
+          "missing": "No check shows that an unpinned revision counts toward the revision quota again."
+        },
+        {
+          "id": "rollback-adds-new-revision",
+          "page": "docs/spec/board.md",
+          "under": "Revisions",
+          "rule": "45",
+          "starts": "Rollback. Rolling back to revision R",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestOutboxImportAndBoundaries",
+                "TestRollbackIntoOverQuotaThenEditsRefused"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestBoardImportFailures"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "history-panel-on-canvas",
+          "page": "docs/spec/board.md",
+          "under": "Revisions",
+          "rule": "46",
+          "starts": "Managed on the canvas. People with",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestHistoryRoutesAndElementRecovery"
+              ]
+            },
+            {
+              "manual": "node scripts/board-e2e/run.mjs",
+              "tests": [
+                "history: the History panel lists revisions with kind, author and changes (rule 46)",
+                "history: an earlier revision opens read-only (rule 46)",
+                "history: pin and unpin a revision (rule 44)"
+              ]
+            }
+          ],
+          "missing": "No CI check covers the History panel on the canvas; only its server routes are checked."
+        },
+        {
+          "id": "copy-elements-from-revision",
+          "page": "docs/spec/board.md",
+          "under": "Revisions",
+          "rule": "47",
+          "starts": "Element recovery. With an earlier revision",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestHistoryRoutesAndElementRecovery"
+              ]
+            },
+            {
+              "manual": "node scripts/board-e2e/run.mjs",
+              "tests": [
+                "history: element recovery copies a deleted element back with a new id (rule 47)"
+              ]
+            }
+          ],
+          "missing": "No CI check covers picking elements in the read-only view of an earlier revision."
+        },
+        {
+          "id": "recover-and-roll-back",
+          "page": "docs/spec/board.md",
+          "criterion": "Recovery",
+          "starts": "Every element, value and asset of",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestEveryValueOfARevisionIsRecoverable",
+                "TestRollbackIntoOverQuotaThenEditsRefused"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "guest-revision-bounds",
+          "page": "docs/spec/board-public-edit.md",
+          "criterion": "Revisions",
+          "starts": "However 20 guests edit for an",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestTwentyGuestsHourOfRevisions"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestPublicEditSafePointProtection",
+                "TestPublicEditSafePointSurvivesRetention",
+                "TestRetentionGuestOnlyShare",
+                "TestRetentionGuestOnlyProperties",
+                "TestPublicEditReuseFromLiveContent"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "recover-from-hostile-session",
+          "page": "docs/spec/board-public-edit.md",
+          "criterion": "Recovery",
+          "starts": "After a hostile session that deletes",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestPublicEditRecoveryAfterHostileGuest"
+              ]
+            }
+          ]
+        }
+      ],
+      "speed": [
+        {
+          "id": "open-revision",
+          "action": "open an earlier revision",
+          "statistic": "p95",
+          "target_ms": 1000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "rollback",
+          "action": "roll back",
+          "statistic": "p95",
+          "target_ms": 1000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.revisions",
+          "kind": "shares-store",
+          "file": "internal/core/board.go"
+        },
+        {
+          "to": "platform.store",
+          "kind": "shares-store",
+          "file": "internal/store/board.go"
+        }
+      ]
+    },
+    {
+      "id": "board.durability",
+      "name": "Crash safety and backup",
+      "what": "An operator can lose power, kill the host or restore a backup, and every edit shown as saved is still there.",
+      "paths": [
+        "internal/board/db.go",
+        "internal/board/loop.go",
+        "internal/board/record.go",
+        "internal/board/board.go",
+        "internal/core/board.go"
+      ],
+      "requirements": [
+        {
+          "id": "assets-kept-with-revisions",
+          "page": "docs/spec/board.md",
+          "under": "Content",
+          "rule": "6",
+          "starts": "Assets. Images are stored as files",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestEveryValueOfARevisionIsRecoverable"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestBoardRetentionPinsAndSweep"
+              ]
+            }
+          ],
+          "missing": "No check runs the host's file sweep on an asset that only an earlier revision references and then reads it."
+        },
+        {
+          "id": "saved-means-durable",
+          "page": "docs/spec/board.md",
+          "under": "Disconnection and reconnection",
+          "rule": "35",
+          "starts": "The board shows Saved only after",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestCrashPointsOfTheBatchPath"
+              ]
+            }
+          ],
+          "missing": "No check shows that the screen says Saved only after the server confirms."
+        }
+      ],
+      "no_speed": "Safety only: it works or it does not",
+      "links": [
+        {
+          "to": "platform.backup",
+          "kind": "shares-store",
+          "file": "internal/backup/layout.go"
+        },
+        {
+          "to": "platform.store",
+          "kind": "shares-store",
+          "file": "internal/core/board.go"
+        },
+        {
+          "to": "board.history",
+          "kind": "shares-store",
+          "file": "internal/core/board.go"
+        }
+      ]
+    },
+    {
+      "id": "board.public-view",
+      "name": "Public board, view only",
+      "what": "Anyone with the Public link watches the live board but cannot write, see who is there, or read its history.",
+      "paths": [
+        "internal/board/views.go",
+        "internal/board/ws.go",
+        "internal/board/routes.go",
+        "internal/board/board.go",
+        "internal/board/model/wire.go",
+        "internal/board/web/net.js",
+        "internal/board/web/app.js",
+        "internal/core/board.go"
+      ],
+      "requirements": [
+        {
+          "id": "current-content-only",
+          "page": "docs/spec/board.md",
+          "under": "Lifecycle and access",
+          "rule": "52",
+          "starts": "Public boundary. A Public route receives",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestPublicProjectionAndRefusals",
+                "TestPublicReceivesNoPresenceOrAuthors",
+                "TestPublicRevisionRoutesAndWrites",
+                "TestPublicPastOnlyAndHeldAssets"
+              ]
+            }
+          ],
+          "missing": "No check that a view-only visitor never receives the viewer list or a Private editor's sent selection."
+        },
+        {
+          "id": "withdrawal-closes-connections",
+          "page": "docs/spec/board.md",
+          "under": "Lifecycle and access",
+          "rule": "53",
+          "starts": "Withdrawing Public access. When a board",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestBoardPrivateSwitchClosesPublicSockets"
+              ]
+            },
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestShutdownTellsCanvasesWhy",
+                "TestPublicProjectionAndRefusals"
+              ]
+            }
+          ],
+          "missing": "No check closes a public connection because the board is renamed or deleted or its public route alone stops."
+        },
+        {
+          "id": "public-writes-refused",
+          "page": "docs/spec/board.md",
+          "criterion": "Refusal",
+          "starts": "On Public routes of a board",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestPublicProjectionAndRefusals",
+                "TestPublicRevisionRoutesAndWrites",
+                "TestPublicReceivesNoPresenceOrAuthors"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "numbered-anonymous-viewers",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Joining the board",
+          "rule": "9",
+          "starts": "View only: never ask. A visitor",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestNameRules"
+              ]
+            },
+            {
+              "node": "internal/board/web/testdata/app.test.mjs",
+              "tests": [
+                "View only keeps the tab a viewer until the level becomes edit again"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check pins the one-minute hold: the test shortens it and only finds a just-closed number still held, so a hold of a few seconds would pass."
+        }
+      ],
+      "speed": [
+        {
+          "id": "open-cold",
+          "action": "open the Public link, cold cache",
+          "statistic": "median",
+          "target_ms": 3000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "open-warm",
+          "action": "open the Public link, warm cache",
+          "statistic": "median",
+          "target_ms": 1500,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "remote-display",
+          "action": "an edit reaches a viewer",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.visibility",
+          "kind": "shares-protocol",
+          "file": "internal/board/board.go"
+        },
+        {
+          "to": "platform.websocket",
+          "kind": "calls",
+          "file": "internal/board/ws.go"
+        }
+      ]
+    },
+    {
+      "id": "board.public-edit",
+      "name": "Anyone can edit (guests)",
+      "what": "The operator approves a Public board that anyone may edit after typing a name; guests stay marked and separate, and Stop guest editing ends it at once.",
+      "paths": [
+        "internal/board/publicaccess.go",
+        "internal/board/model/author.go",
+        "internal/board/web/guest.js",
+        "internal/board/web/app.js",
+        "internal/core/publicedit.go",
+        "internal/store/publicaccess.go"
+      ],
+      "requirements": [
+        {
+          "id": "anonymous-editing-rule-changes",
+          "page": "docs/spec/board.md",
+          "under": "Lifecycle and access",
+          "rule": "53",
+          "starts": "Withdrawing Public access. When a board",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestNameRules",
+                "TestGuestFrameScan",
+                "TestGuestGroupWindows",
+                "TestSafePoint",
+                "TestKillSwitchEpoch"
+              ]
+            }
+          ],
+          "missing": "No check covers the participant list entries for viewers, including that selecting one does not move the view."
+        },
+        {
+          "id": "two-stored-access-values",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Access levels",
+          "rule": "1",
+          "starts": "Two stored values. Visibility stays private",
+          "checks": [
+            {
+              "go": "./internal/store",
+              "tests": [
+                "TestCommitVisibilityAccess",
+                "TestMigrationPublicAccess"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestPublicEditOnlyThroughApproval"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSetVisibilityAccess"
+              ]
+            }
+          ],
+          "missing": "No check migrates a board that is already Public; the migration test uses a flat that is not a board."
+        },
+        {
+          "id": "grant-confirmation-text",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Access levels",
+          "rule": "3",
+          "starts": "The confirmation says what it grants.",
+          "checks": [
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            }
+          ],
+          "missing": "No check reads that the confirmation says anyone can add, change and delete everything and that History can restore it."
+        },
+        {
+          "id": "level-reported-as-public-access",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Access levels",
+          "rule": "4",
+          "starts": "Reading the state. get_flat, list_flats, the",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSetVisibilityAccess"
+              ]
+            },
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            }
+          ],
+          "missing": "No check reads public_access from list_flats or the status responses."
+        },
+        {
+          "id": "stop-guest-editing-action",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Access levels",
+          "rule": "5",
+          "starts": "Stop guest editing. The Share dialog",
+          "checks": [
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestPublicEditOnlyThroughApproval",
+                "TestPublicEditStopSurvivesCancellation"
+              ]
+            },
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestKillSwitchEpoch"
+              ]
+            }
+          ],
+          "missing": "No check that the stored level is already view when the running board is told, so applying it to the board before it is durable would pass."
+        },
+        {
+          "id": "pinned-safe-point",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Access levels",
+          "rule": "6",
+          "starts": "Safe point, pinned and protected. When",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestPublicEditSafePointProtection",
+                "TestPublicEditSafePointSurvivesRetention",
+                "TestPublicEditPreflightBlocks",
+                "TestPublicEditReuseFromLiveContent"
+              ]
+            },
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestSafePoint"
+              ]
+            }
+          ],
+          "missing": "No check that re-enabling re-pins an unchanged safe point that was unpinned after Stop, or that the safe point can be unpinned once the flat is Private."
+        },
+        {
+          "id": "required-quotas-for-editing",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Access levels",
+          "rule": "6a",
+          "starts": "Required quotas. The level cannot be",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestPublicEditPreflightBlocks",
+                "TestPublicEditQuotaTransitions",
+                "TestPublicEditRacesHostSettings"
+              ]
+            }
+          ],
+          "missing": "No check reads that the confirmation states the quota requirement and names the setting to change."
+        },
+        {
+          "id": "no-edit-level-for-websites",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Access levels",
+          "rule": "7",
+          "starts": "Boards only. Websites, pages, documents and",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestPublicEditRefusesOtherTypes"
+              ]
+            },
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestPublicEditAPI"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSetVisibilityAccess"
+              ]
+            }
+          ],
+          "missing": "No check shows that the Share dialog and settings of a website, page or design leave out the edit choice."
+        },
+        {
+          "id": "name-before-editing",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Joining the board",
+          "rule": "8",
+          "starts": "Anyone can edit: ask for a",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestNameRules",
+                "TestCleanGuestName"
+              ]
+            },
+            {
+              "node": "internal/board/web/testdata/guest.test.mjs",
+              "tests": [
+                "guest names lose control and format characters and are 1 to 40 characters",
+                "names and tokens live in browser storage, and blocked storage is harmless"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/board/web/testdata/app.test.mjs",
+              "tests": [
+                "arriving at an editable board opens the popup; a remembered name only fills it"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check covers a guest changing the remembered name."
+        },
+        {
+          "id": "one-name-popup",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Joining the board",
+          "rule": "11",
+          "starts": "One popup, shown over the live",
+          "checks": [
+            {
+              "node": "internal/board/web/testdata/app.test.mjs",
+              "tests": [
+                "arriving at an editable board opens the popup; a remembered name only fills it",
+                "View only keeps the tab a viewer until the level becomes edit again",
+                "a reconnect that missed a view, edit, view, edit cycle opens the popup",
+                "the level dropping to view closes the popup without a View only choice"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check covers Join to edit in the top bar or that the popup lies over the live view."
+        },
+        {
+          "id": "guest-badge-beside-names",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Joining the board",
+          "rule": "13",
+          "starts": "The guest badge. The board draws",
+          "checks": [
+            {
+              "node": "internal/board/web/testdata/guest.test.mjs",
+              "tests": [
+                "the guest badge is a separate element next to the name text",
+                "revision credits list guests with the badge and \"and N more guests\"",
+                "notices mark a guest author from a member socket with the guest badge",
+                "a member sees a guest author line with a separately drawn guest badge"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/board/web/testdata/app.test.mjs",
+              "tests": [
+                "a departed guest's name leaves the creator line of a member's tab"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check covers the badge on cursors, in the participant list or in is editing marks, or a stale presence."
+        },
+        {
+          "id": "guest-projection-allow-list",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "The guest projection",
+          "rule": "14",
+          "starts": "A third projection. Guests are neither",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestIdentityEveryFrame",
+                "TestGuestFrameScan",
+                "TestExportRoundTripAndPublicProjection"
+              ]
+            }
+          ],
+          "missing": "No check scans a guest undo notice or shows that the guest projection passes only allow-listed fields."
+        },
+        {
+          "id": "identities-replaced-for-guests",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "The guest projection",
+          "rule": "15",
+          "starts": "Identity in it. Every author or",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestIdentityEveryFrame",
+                "TestGuestFrameScan",
+                "TestGuestSeesMemberWithoutNick"
+              ]
+            }
+          ],
+          "missing": "No check that a guest-made element's creator key reaches other guests only as the kind guest (a leaked \"guest:\" key would pass), or that guests receive a member's selection with the cursor."
+        },
+        {
+          "id": "server-issued-guest-keys",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "The guest projection",
+          "rule": "16",
+          "starts": "Guest keys are issued by the",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestNameRules",
+                "TestGuestFrameScan"
+              ]
+            }
+          ],
+          "missing": "No check has a guest send another editor's key and confirms that it cannot undo that editor's edits."
+        },
+        {
+          "id": "no-earlier-content-for-guests",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "What a guest can and cannot do",
+          "rule": "16a",
+          "starts": "No earlier content. A guest receives",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestRevive"
+              ]
+            }
+          ],
+          "missing": "No check that a guest cannot bring back an element another guest deleted; only a member's deletion is tried."
+        },
+        {
+          "id": "guest-editing-actions",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "What a guest can and cannot do",
+          "rule": "17",
+          "starts": "Can. Everything in Editing in the",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestBoundary",
+                "TestGuestRevive",
+                "TestGuestRoom"
+              ]
+            }
+          ],
+          "missing": "No check runs the listed editing actions one by one as a guest, such as lock, unlock, style, ordering, find and PNG export."
+        },
+        {
+          "id": "guest-forbidden-operations",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "What a guest can and cannot do",
+          "rule": "18",
+          "starts": "Cannot. History (list, open, pin, roll",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestBoundary",
+                "TestPublicRevisionRoutesAndWrites",
+                "TestGuestIdentityEveryFrame"
+              ]
+            }
+          ],
+          "missing": "No check tries to open or roll back a revision on the Public route while the level is edit, when guests exist; both are refused in tests only without guest editing."
+        },
+        {
+          "id": "no-new-guest-images",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "What a guest can and cannot do",
+          "rule": "19",
+          "starts": "No new images from guests. In",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestBoundary",
+                "TestGuestAssetRoom"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "host-decides-per-request",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "What a guest can and cannot do",
+          "rule": "20",
+          "starts": "The host decides, per request. Permission",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestPublicLevelDecidesGuests",
+                "TestKillSwitchEpoch",
+                "TestGuestBoundary",
+                "TestOriginMismatchOnEveryRoute",
+                "TestPublicProjectionAndRefusals"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestPublicAccessHeaderIsTrusted"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "guests-may-unlock",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "What a guest can and cannot do",
+          "rule": "21",
+          "starts": "A lock is not a permission.",
+          "missing": "No check has a guest unlock a locked element."
+        },
+        {
+          "id": "downgrade-to-view-only",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Withdrawing and downgrading",
+          "rule": "29",
+          "starts": "To view only. The access level",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestKillSwitchEpoch",
+                "TestAccessEpochOnTheWire"
+              ]
+            },
+            {
+              "node": "internal/board/web/testdata/app.test.mjs",
+              "tests": [
+                "editing_ended shows the banner as a viewer, and joining again clears it",
+                "each ended guest session keeps its own recovery file"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/board/web/testdata/guest.test.mjs",
+              "tests": [
+                "ending guest editing keeps the text of an open editor for recovery"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check shows that the stored view level applies after a host restart or that many guests reconnect without a burst of snapshots."
+        },
+        {
+          "id": "private-switch-closes-guests",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Withdrawing and downgrading",
+          "rule": "30",
+          "starts": "To Private or when the route",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestBoardPrivateSwitchClosesPublicSockets"
+              ]
+            }
+          ],
+          "missing": "No check switches a board with a connected guest to Private and confirms the local export and that the guest's content stays."
+        },
+        {
+          "id": "downgrade-keeps-guest-content",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Withdrawing and downgrading",
+          "rule": "31",
+          "starts": "No automatic rollback. Downgrading never removes",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestTextAuthorshipAfterMemberMove"
+              ]
+            }
+          ],
+          "missing": "No check reads the current board after a downgrade and confirms that guest elements are still there."
+        },
+        {
+          "id": "valid-name-before-edit",
+          "page": "docs/spec/board-public-edit.md",
+          "criterion": "Name rules",
+          "starts": "A guest edit is accepted only",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestNameRules"
+              ]
+            },
+            {
+              "node": "internal/board/web/testdata/app.test.mjs",
+              "tests": [
+                "arriving at an editable board opens the popup; a remembered name only fills it",
+                "View only keeps the tab a viewer until the level becomes edit again"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/board/web/testdata/guest.test.mjs",
+              "tests": [
+                "the popup decisions: arrival, View only, a newer access_epoch, a reconnect with the same epoch"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            }
+          ]
+        },
+        {
+          "id": "public-route-boundary",
+          "page": "docs/spec/board-public-edit.md",
+          "criterion": "Boundary",
+          "starts": "On a Public route, history, recovery,",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestBoundary",
+                "TestPublicRevisionRoutesAndWrites",
+                "TestPublicPastOnlyAndHeldAssets",
+                "TestGuestRevive"
+              ]
+            }
+          ],
+          "missing": "No check requests an asset that only an earlier revision holds while the board is at level edit."
+        },
+        {
+          "id": "no-login-reaches-guests",
+          "page": "docs/spec/board-public-edit.md",
+          "criterion": "Identity",
+          "starts": "A scan of every frame sent",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestIdentityEveryFrame",
+                "TestGuestSeesMemberWithoutNick"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "no-commit-after-stop",
+          "page": "docs/spec/board-public-edit.md",
+          "criterion": "Kill switch",
+          "starts": "After Stop guest editing, no edit",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestKillSwitchEpoch"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestPublicEditStopWhileBoardStopped",
+                "TestPublicEditStopRetryRepairs"
+              ]
+            },
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "no-new-outside-service",
+          "page": "docs/spec/board-public-edit.md",
+          "criterion": "Dependencies",
+          "starts": "The feature adds no outside service",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestCanvasNeedsNoOutsideService"
+              ]
+            }
+          ],
+          "missing": "No check covers that guest editing on the host needs no outside service or account."
+        }
+      ],
+      "speed": [
+        {
+          "id": "guest-edit-display",
+          "action": "a guest's edit reaches a member",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.visibility",
+          "kind": "shares-protocol",
+          "file": "internal/core/contenttype.go"
+        },
+        {
+          "to": "platform.revisions",
+          "kind": "calls",
+          "file": "internal/core/publicedit.go"
+        },
+        {
+          "to": "platform.console",
+          "kind": "shares-ui",
+          "file": "internal/console/static/assets/js/dom.js"
+        },
+        {
+          "to": "board.history",
+          "kind": "calls",
+          "file": "internal/core/publicedit.go"
+        },
+        {
+          "to": "board.guest-limits",
+          "kind": "calls",
+          "file": "internal/board/publicaccess.go"
+        }
+      ]
+    },
+    {
+      "id": "board.guest-limits",
+      "name": "Limits on guests",
+      "what": "However hard guests push, members can still connect, edit, roll back and save, and guests cannot fill the disk or the history.",
+      "paths": [
+        "internal/board/publicaccess.go",
+        "internal/board/ws.go",
+        "internal/board/engine/retention.go",
+        "internal/core/publicedit.go",
+        "internal/core/board.go"
+      ],
+      "requirements": [
+        {
+          "id": "per-guest-operation-limits",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Limits against abuse",
+          "rule": "22",
+          "starts": "Per-guest limits. Each guest connection has",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestLimits"
+              ]
+            }
+          ],
+          "missing": "No check sends the refused batch from a Private editor to show that the limits of a guest are the lower ones."
+        },
+        {
+          "id": "board-connection-limits",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Limits against abuse",
+          "rule": "23",
+          "starts": "Per-board connection limits. A board has",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestAdmissionCaps",
+                "TestGuestLimits",
+                "TestPublicPoolFullStillAdmitsAnEditor"
+              ]
+            },
+            {
+              "node": "internal/board/web/testdata/app.test.mjs",
+              "tests": [
+                "a visitor refused as full at the first hello sees a viewer header"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check fills the guest connections and confirms that a private editor and the operator still connect."
+        },
+        {
+          "id": "reserved-room-for-members",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Limits against abuse",
+          "rule": "24",
+          "starts": "Reserved room. Private editors keep room",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestRoom",
+                "TestGuestDiskRoom",
+                "TestGuestChargeRecovery",
+                "TestGuestAssetRoom"
+              ]
+            }
+          ],
+          "missing": "No check shows that a guest flood leaves a private editor's undo history, receipts and session records in place."
+        },
+        {
+          "id": "shared-guest-revision-group",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Limits against abuse",
+          "rule": "25",
+          "starts": "One revision group for guests, on",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestGroupWindows",
+                "TestTwentyGuestsHourOfRevisions",
+                "TestOutboxGuestCredits"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestRetentionGuestOnlyShare",
+                "TestRetentionGuestOnlyProperties"
+              ]
+            }
+          ],
+          "missing": "No check shows that an agent write or a replacing import closes the guest group, or that MCP output marks guest names as guest-supplied."
+        },
+        {
+          "id": "all-guests-total-limits",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Limits against abuse",
+          "rule": "25a",
+          "starts": "Totals. Limits are also set for",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestLimits",
+                "TestGuestPresenceCaps",
+                "TestStalledGuestsStayInTheirShare"
+              ]
+            }
+          ],
+          "missing": "No check covers the total limits on bytes per second, bytes read from guest sockets or viewer list updates."
+        },
+        {
+          "id": "content-limits-apply-to-guests",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Limits against abuse",
+          "rule": "26",
+          "starts": "Content limits. Element, text and other",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestRoom"
+              ]
+            }
+          ],
+          "missing": "No check has a guest exceed the text length or another content limit of the board."
+        },
+        {
+          "id": "members-keep-working-under-load",
+          "page": "docs/spec/board-public-edit.md",
+          "criterion": "Limits",
+          "starts": "While guests send operations at the",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestRoom",
+                "TestGuestDiskRoom",
+                "TestGuestChargeRecovery"
+              ]
+            }
+          ],
+          "missing": "No CI check runs guests at the per-guest limit on every connection while a member rolls back and saves, or asserts the 200 ms p95."
+        }
+      ],
+      "speed": [
+        {
+          "id": "remote-display-with-guests",
+          "action": "remote display for others while guests send at their limit",
+          "statistic": "p95",
+          "target_ms": 200.0,
+          "source": "docs/spec/board-public-edit.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.revisions",
+          "kind": "shares-store",
+          "file": "internal/core/board.go"
+        },
+        {
+          "to": "platform.websocket",
+          "kind": "calls",
+          "file": "internal/board/ws.go"
+        },
+        {
+          "to": "board.limits-quota",
+          "kind": "calls",
+          "file": "internal/board/ws.go"
+        }
+      ]
+    },
+    {
+      "id": "board.limits-quota",
+      "name": "Disk quota and size limits",
+      "what": "The host refuses an edit, upload or import that is too large before anyone sees it, and says how to fix it.",
+      "paths": [
+        "internal/board/image.go",
+        "internal/board/loop.go",
+        "internal/board/ws.go",
+        "internal/board/model/limits.go",
+        "internal/core/board.go",
+        "internal/imagecheck/image.go"
+      ],
+      "requirements": [
+        {
+          "id": "current-board-limits",
+          "page": "docs/spec/board.md",
+          "under": "Content",
+          "rule": "7",
+          "starts": "Limits. Limits apply to the current",
+          "checks": [
+            {
+              "go": "./internal/board/engine",
+              "tests": [
+                "TestLimits",
+                "TestAgentCalls/guards_and_atomicity"
+              ]
+            }
+          ],
+          "missing": "No check covers the asset count limit, the 10,000 element default, or a rollback to a revision that is over a lowered limit."
+        },
+        {
+          "id": "person-edit-quota-check",
+          "page": "docs/spec/board.md",
+          "under": "Disk quota",
+          "rule": "56",
+          "starts": "The host checks a person's edit",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestPersonBatchOverQuotaIsRefusedBeforeOthersSeeIt",
+                "TestQuotaRefusalInsideOneGroupCommit"
+              ]
+            },
+            {
+              "node": "internal/board/web/testdata/state.test.mjs",
+              "tests": [
+                "a permanent reject drops the batch; a transient one keeps it"
+              ],
+              "via": {
+                "go": "./internal/board",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check that an edit which fits on its own but not with the room its later revision needs is refused; each tried batch is already larger than the free space."
+        },
+        {
+          "id": "agent-and-import-quota",
+          "page": "docs/spec/board.md",
+          "under": "Disk quota",
+          "rule": "57",
+          "starts": "Agent writes and imports, including a",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestReplacementOverQuotaChangesNothing",
+                "TestRefusedAgentWriteLeavesGroupsUnchanged",
+                "TestRefusedImportsAndAgentCallsStoreNoBlobs"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "no-history-deletion-for-room",
+          "page": "docs/spec/board.md",
+          "under": "Disk quota",
+          "rule": "58",
+          "starts": "The host never deletes history automatically",
+          "missing": "No check fills the disk quota and then confirms that every revision is still there."
+        },
+        {
+          "id": "over-quota-after-rollback",
+          "page": "docs/spec/board.md",
+          "under": "Disk quota",
+          "rule": "59",
+          "starts": "A revision rollback is never refused",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestRollbackIntoOverQuotaThenEditsRefused"
+              ]
+            }
+          ],
+          "missing": "No check covers edits resuming after revisions are freed by lowering the revision quota or unpinning."
+        },
+        {
+          "id": "operation-size-limits",
+          "page": "docs/spec/board.md",
+          "under": "Export, import and safety",
+          "rule": "72",
+          "starts": "Operation limits. Pen points, operations per",
+          "checks": [
+            {
+              "go": "./internal/board/engine",
+              "tests": [
+                "TestLimits"
+              ]
+            }
+          ],
+          "missing": "No check covers the limits on operations per call, layout targets or export result size."
+        },
+        {
+          "id": "over-quota-refused-early",
+          "page": "docs/spec/board.md",
+          "criterion": "Refusal",
+          "starts": "On Public routes of a board",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestPersonBatchOverQuotaIsRefusedBeforeOthersSeeIt"
+              ]
+            }
+          ]
+        }
+      ],
+      "no_speed": "A refusal; its time is part of the edit it refuses",
+      "scored_by": [
+        "board.live-updates"
+      ],
+      "links": [
+        {
+          "to": "platform.config",
+          "kind": "calls",
+          "file": "internal/core/board.go"
+        }
+      ]
+    },
+    {
+      "id": "board.agent-api",
+      "name": "Agents read and write boards",
+      "what": "An agent reads a board as an outline or as elements, and changes it in one all-or-nothing call with guards and automatic layout, through MCP, HTTP or the CLI.",
+      "paths": [
+        "internal/board/agent.go",
+        "internal/board/engine/agent.go",
+        "internal/board/schema/v1.json",
+        "internal/core/board.go",
+        "internal/mcpx/board.go",
+        "internal/api/board.go",
+        "internal/cli/board.go",
+        "scripts/board-agent-eval/*.mjs"
+      ],
+      "requirements": [
+        {
+          "id": "agent-write-whole-or-none",
+          "page": "docs/spec/board.md",
+          "under": "Concurrency rules",
+          "rule": "33",
+          "starts": "Agent writes.",
+          "checks": [
+            {
+              "go": "./internal/board/engine",
+              "tests": [
+                "TestAgentCalls/guards_and_atomicity",
+                "TestReferenceModel"
+              ]
+            },
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestRefusedAgentWriteLeavesGroupsUnchanged"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestBoardTools"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "agents-use-revision-tools",
+          "page": "docs/spec/board.md",
+          "under": "Revisions",
+          "rule": "48",
+          "starts": "Agents. Agents do the same through",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestBoardTools"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "create-empty-board",
+          "page": "docs/spec/board.md",
+          "under": "Agents",
+          "rule": "60",
+          "starts": "Create. create_flat {type: \"board\"} creates an",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestBoardTools"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestBoardTypesAndVersionTools"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "structured-paged-reads",
+          "page": "docs/spec/board.md",
+          "under": "Agents",
+          "rule": "61",
+          "starts": "Read. get_board reads the board as",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestBoardTools"
+              ]
+            },
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestPagedReadsAreConsistent"
+              ]
+            }
+          ],
+          "missing": "No check narrows a read by area or reads connector targets and locks back through get_board."
+        },
+        {
+          "id": "batched-writes-with-assets",
+          "page": "docs/spec/board.md",
+          "under": "Agents",
+          "rule": "62",
+          "starts": "Write. update_board sends several element additions,",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestBoardTools"
+              ]
+            },
+            {
+              "go": "./internal/board/engine",
+              "tests": [
+                "TestAgentCalls",
+                "TestReferenceModel"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestBoardRetentionPinsAndSweep"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "layout-help-for-agents",
+          "page": "docs/spec/board.md",
+          "under": "Agents",
+          "rule": "63",
+          "starts": "Layout help. So that the agent",
+          "checks": [
+            {
+              "go": "./internal/board/engine",
+              "tests": [
+                "TestAgentCalls/refs,_defaults,_layout_and_membership",
+                "TestAgentCalls/guards_and_atomicity",
+                "TestAgentCalls/locked_targets_need_an_earlier_unlock"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "board-guide-topic",
+          "page": "docs/spec/board.md",
+          "under": "Agents",
+          "rule": "66",
+          "starts": "Guidance. The guide has topic.board: when",
+          "missing": "No check reads the topic.board guide or the guide index entry for topic.canvas."
+        },
+        {
+          "id": "agent-sorting-task",
+          "page": "docs/spec/board.md",
+          "criterion": "Agent",
+          "starts": "A task of sorting 30 stickies:",
+          "checks": [
+            {
+              "manual": "node scripts/board-agent-eval/judge.mjs",
+              "tests": [
+                "Sticky sorting task"
+              ]
+            }
+          ],
+          "missing": "No CI check runs the sticky sorting task or measures overlaps and text size; the agent evaluation is run by hand."
+        },
+        {
+          "id": "authorship-marks-per-text",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Agents and guest content",
+          "rule": "27",
+          "starts": "Authorship per text. get_board, get_revision and",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestTextAuthorshipAfterMemberMove",
+                "TestAuthorshipAfterMoves"
+              ]
+            }
+          ],
+          "missing": "No check reads authorship marks in a sent selection, or on a connector label, frame name and alt text through the read tools."
+        },
+        {
+          "id": "guest-text-marked-untrusted",
+          "page": "docs/spec/board-public-edit.md",
+          "under": "Agents and guest content",
+          "rule": "28",
+          "starts": "Untrusted input. The agent guide (topic.board)",
+          "missing": "No check reads that the board guide tells agents to treat guest text and names as untrusted."
+        },
+        {
+          "id": "guest-written-elements-marked",
+          "page": "docs/spec/board-public-edit.md",
+          "criterion": "Agent safety",
+          "starts": "Elements whose text a guest wrote",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestGuestTextAuthorshipAfterMemberMove"
+              ]
+            }
+          ]
+        }
+      ],
+      "speed": [
+        {
+          "id": "edit-one-element",
+          "action": "One small write by an agent",
+          "statistic": "p95",
+          "target_ms": 200.0,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.mcp",
+          "kind": "calls",
+          "file": "internal/mcpx/board.go"
+        },
+        {
+          "to": "platform.cli",
+          "kind": "calls",
+          "file": "internal/cli/board.go"
+        },
+        {
+          "to": "board.history",
+          "kind": "calls",
+          "file": "internal/core/board.go"
+        }
+      ]
+    },
+    {
+      "id": "board.export-import",
+      "name": "PNG export and data file",
+      "what": "A person exports the board, a frame or a selection as a PNG, or the whole board as a data file, and imports that file into this or another board.",
+      "paths": [
+        "internal/board/web/export.js",
+        "internal/board/web/zip.js",
+        "internal/board/web/recovery.js",
+        "internal/board/web/render.js",
+        "internal/board/archive.go",
+        "internal/core/board.go"
+      ],
+      "requirements": [
+        {
+          "id": "import-new-add-replace",
+          "page": "docs/spec/board.md",
+          "under": "Agents",
+          "rule": "64",
+          "starts": "Import. import_board imports a Flats board",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestBoardTools"
+              ]
+            },
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestImportAddRelinksAndRecovery"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestBoardImportAndPaging"
+              ]
+            },
+            {
+              "go": "./internal/cli",
+              "tests": [
+                "TestBoardCommands"
+              ]
+            }
+          ],
+          "missing": "No check imports into a board with elements without choosing replace and finds its earlier elements still there."
+        },
+        {
+          "id": "png-and-data-file",
+          "page": "docs/spec/board.md",
+          "under": "Export, import and safety",
+          "rule": "67",
+          "starts": "Export (B1). The whole board, one",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestExportRoundTripAndPublicProjection",
+                "TestRepetitiveExportRoundTrip"
+              ]
+            },
+            {
+              "manual": "node scripts/board-e2e/run.mjs",
+              "tests": [
+                "png: whole-board export at 1x is a valid PNG of the announced size (rule 67, TECH 11.6)",
+                "png: 2x export doubles the pixel size",
+                "png: a frame export covers the frame and its members only"
+              ]
+            }
+          ],
+          "missing": "No CI check covers PNG export of the board, a frame or a selection, or reading a data file of an earlier format version."
+        },
+        {
+          "id": "data-file-import",
+          "page": "docs/spec/board.md",
+          "under": "Export, import and safety",
+          "rule": "68",
+          "starts": "Import (B1). Flats board data files",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestImportAddRelinksAndRecovery",
+                "TestExportRoundTripAndPublicProjection"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "accepted-image-uploads",
+          "page": "docs/spec/board.md",
+          "under": "Export, import and safety",
+          "rule": "69",
+          "starts": "Uploaded images. The host accepts only",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestImageChecks",
+                "TestImageChecksEveryFormat"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "unsafe-import-refused",
+          "page": "docs/spec/board.md",
+          "under": "Export, import and safety",
+          "rule": "70",
+          "starts": "Import files. The host checks the",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestArchiveChecks",
+                "TestArchiveTruncatedAndForged"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestBoardRefusedFirstWrite"
+              ]
+            }
+          ],
+          "missing": "No check imports a file that breaks a limit or a rule into an existing board and confirms that nothing changed."
+        },
+        {
+          "id": "no-outside-requests",
+          "page": "docs/spec/board.md",
+          "under": "Export, import and safety",
+          "rule": "71",
+          "starts": "No outside requests. The board screen,",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestCanvasNeedsNoOutsideService"
+              ]
+            }
+          ],
+          "missing": "No check covers export results and imports making no requests, or element text never running as script or HTML."
+        }
+      ],
+      "speed": [
+        {
+          "id": "export-data",
+          "action": "data file out",
+          "statistic": "median",
+          "target_ms": 3000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "export-png",
+          "action": "PNG of the whole board",
+          "statistic": "median",
+          "target_ms": 3000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "import-data",
+          "action": "data file in",
+          "statistic": "median",
+          "target_ms": 3000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "board.canvas-view",
+          "kind": "calls",
+          "file": "internal/board/web/export.js"
+        },
+        {
+          "to": "board.agent-api",
+          "kind": "shares-protocol",
+          "file": "internal/mcpx/board.go"
+        }
+      ]
+    },
+    {
+      "id": "board.accessibility",
+      "name": "Keyboard and screen reader use",
+      "what": "A person without a mouse or without sight reads the board as an element list and moves, edits and deletes elements with the keyboard.",
+      "paths": [
+        "internal/board/web/a11y.js",
+        "internal/board/web/app.js",
+        "internal/board/web/theme.js"
+      ],
+      "requirements": [
+        {
+          "id": "keyboard-and-screen-reader",
+          "page": "docs/spec/board.md",
+          "under": "Viewing",
+          "rule": "13",
+          "starts": "Accessibility.",
+          "checks": [
+            {
+              "manual": "node scripts/board-e2e/run.mjs",
+              "tests": [
+                "a11y: keyboard alone moves between, selects, moves, edits and deletes elements (rule 13)",
+                "a11y: the accessibility tree exposes the list to assistive technology (CDP Accessibility)",
+                "a11y: other people's selections carry a name, not only a color (rule 13)"
+              ]
+            }
+          ],
+          "missing": "No CI check covers keyboard-only use, screen reader labels or meaning that does not rest on color."
+        }
+      ],
+      "speed": [
+        {
+          "id": "move-with-keyboard",
+          "action": "move an element with the keyboard",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "board.element-editing",
+          "kind": "calls",
+          "file": "internal/board/web/a11y.js"
+        }
+      ]
+    },
+    {
+      "id": "board.lifecycle",
+      "name": "Creating and managing a board",
+      "what": "A person or agent creates a board that is live at once and Private, renames or deletes it, and the console shows it with its own label and no version controls.",
+      "paths": [
+        "internal/board/board.go",
+        "internal/board/stats.go",
+        "internal/core/board.go",
+        "internal/core/board_metrics.go"
+      ],
+      "requirements": [
+        {
+          "id": "type-set-once",
+          "page": "docs/spec/board.md",
+          "under": "Content",
+          "rule": "1",
+          "starts": "Explicit type. A flat becomes a",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestBoardTypesAndVersionTools",
+                "TestBoardCreateServeAndEdit"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestBoardTools"
+              ]
+            }
+          ],
+          "missing": "No check saves a document, page, notebook or sheet to a board's slug and sees it refused."
+        },
+        {
+          "id": "writes-apply-without-approval",
+          "page": "docs/spec/board.md",
+          "under": "Lifecycle and access",
+          "rule": "49",
+          "starts": "Runs at once. Creating or writing",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestBoardTools"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestBoardCreateServeAndEdit"
+              ]
+            }
+          ],
+          "missing": "No check asserts that a newly created board is Private."
+        },
+        {
+          "id": "private-routes-only-write",
+          "page": "docs/spec/board.md",
+          "under": "Lifecycle and access",
+          "rule": "51",
+          "starts": "Write access. Only Private routes (Local,",
+          "checks": [
+            {
+              "go": "./internal/board",
+              "tests": [
+                "TestOriginChecks",
+                "TestOriginMismatchOnEveryRoute",
+                "TestPublicRevisionRoutesAndWrites"
+              ]
+            }
+          ],
+          "missing": "No check sends a board a missing or unknown route decision and sees it treated as Public."
+        },
+        {
+          "id": "version-tools-refuse-boards",
+          "page": "docs/spec/board.md",
+          "under": "Lifecycle and access",
+          "rule": "54",
+          "starts": "No versions. Draft, version, deployment preview,",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestBoardTypesAndVersionTools",
+                "TestBoardCreateServeAndEdit"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestBoardTools"
+              ]
+            }
+          ],
+          "missing": "No check calls the preview, deployment and version rollback tools on a board and reads a pointer to the revision tools."
+        }
+      ],
+      "speed": [
+        {
+          "id": "create",
+          "action": "create until it answers",
+          "statistic": "p95",
+          "target_ms": 1000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.lifecycle",
+          "kind": "calls",
+          "file": "internal/core/board.go"
+        },
+        {
+          "to": "platform.console",
+          "kind": "shares-ui",
+          "file": "internal/console/static/assets/js/list.js"
+        }
+      ]
+    }
+  ]
+}

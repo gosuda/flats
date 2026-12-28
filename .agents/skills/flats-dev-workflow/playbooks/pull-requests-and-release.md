@@ -20,6 +20,10 @@ authority.
 - [ ] Inspect every attached image or video byte for byte, including embedded
   metadata, before it goes public. Screenshots follow
   [console-ui](console-ui.md#screenshots-in-a-pr).
+- [ ] Run `go run ./internal/scoreboard/cmd/scoreboard affected -base origin/main`.
+  When it lists comparisons that are still needed, run `measure` and
+  `make scoreboard`, and commit the results last: a later change to a shipped
+  file or a scenario makes them out of date.
 - [ ] Write the description with [flats-unslop](../../flats-unslop/SKILL.md)
   and link the task report as the protocol requires.
 

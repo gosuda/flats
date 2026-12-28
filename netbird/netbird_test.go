@@ -537,6 +537,7 @@ func TestStartLockIsHeldUntilTheUnderlyingStartEnds(t *testing.T) {
 		t.Fatal("a client was built while another start held the lock")
 	}
 	close(release)
+	startTimeout = old // the short limit is for the starts that must time out
 	eventually(t, "the late outcome is logged", func() bool {
 		logMu.Lock()
 		defer logMu.Unlock()
@@ -998,6 +999,7 @@ func TestCloseWaitsForAbandonedStarts(t *testing.T) {
 		t.Fatalf("Close with a start still running = %v", err)
 	}
 	close(release)
+	startTimeout = old // the next start may have to wait for the end of the first
 	n2, err := New(Config{Dir: t.TempDir(), SetupKey: func() string { return testSetupKey }, ShutdownTimeout: 2 * time.Second})
 	if err != nil {
 		t.Fatal(err)

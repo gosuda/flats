@@ -165,6 +165,8 @@ func (e *edit) markdownToBlocks(op *MarkdownToBlocksOp) error {
 			return err
 		}
 	}
+	// Converted Markdown is one inverse component, including every database.
+	e.joinComponents()
 	e.result.MarkdownCreates = append(e.result.MarkdownCreates, creates...)
 	e.result.Warnings = append(e.result.Warnings, warnings...)
 	return nil
@@ -260,6 +262,7 @@ func (e *edit) nameMarkdownOperations(ops []Operation, proposed []ProposedItem) 
 			allocate(op.Ref, false)
 		case CreateRowOp:
 			allocate(op.Ref, false)
+		case SetViewOp:
 		default:
 			return nil, fmt.Errorf("unexpected Markdown operation %T", op)
 		}
@@ -323,6 +326,14 @@ func (e *edit) nameMarkdownOperations(ops []Operation, proposed []ProposedItem) 
 			for i := range op.Cells {
 				op.Cells[i].Property = target(op.Cells[i].Property)
 			}
+			child = &op
+		case SetViewOp:
+			op.View = target(op.View)
+			visible := slices.Clone(op.Definition.Display.Visible)
+			for i := range visible {
+				visible[i] = target(visible[i])
+			}
+			op.Definition.Display.Visible = visible
 			child = &op
 		}
 		if err := validateOperation(child, e.browser); err != nil {

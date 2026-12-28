@@ -122,7 +122,7 @@ func (s *Store) UpdateAutopilot(ctx context.Context, now time.Time,
 // AutopilotSync reads the row and every change with logged = 0, in seq
 // order, in one read transaction.
 func (s *Store) AutopilotSync(ctx context.Context) (AutopilotRow, []AutopilotChange, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return AutopilotRow{}, nil, err
 	}

@@ -479,6 +479,8 @@ func markdownBuild(t *testing.T, ops []Operation) (Item, []Item, map[ID]Database
 			}
 			snapshot.Rows = append(snapshot.Rows, RowValues{Row: row.ID(), Position: fmt.Sprintf("%06d", len(snapshot.Rows)), Cells: cells})
 			dbs[id] = snapshot
+		case SetViewOp:
+			// An export lists every property, whatever the view shows.
 		default:
 			t.Fatalf("unexpected Markdown operation %T", op)
 		}

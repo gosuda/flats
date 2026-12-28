@@ -10,8 +10,11 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -398,7 +401,10 @@ func TestBackupOfARunningHostRestoresToAWorkingHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"backed up ", " files, ", " bytes", "secret.key is in the copy", " retries, ", "attempt(s)", "Keep it as protected", "flats backup --verify " + canonicalOut} {
+	// The board, the notebook and both sheets have a cursor from their first revision, so all four are in the group
+	// of rule 15, whose snapshots start under the write lock of flats.db: one attempt is enough however the writers
+	// race the backup. This guards the lock; the internal/backup tests show it directly.
+	for _, want := range []string{"backed up ", " files, ", " bytes", "secret.key is in the copy", " retries, ", ", 1 attempt(s) at coherence", "Keep it as protected", "flats backup --verify " + canonicalOut} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the output lacks %q:\n%s", want, text)
 		}
@@ -575,7 +581,35 @@ type personSession struct {
 	n      int64
 }
 
+// fatalFrameError is a fatal frame the sheet sent before the connection ended.
+type fatalFrameError struct{ code string }
+
+func (e *fatalFrameError) Error() string { return "fatal " + e.code }
+
 func openPersonSession(t *testing.T, h *Host, slug, name string) *personSession {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	retries := 0
+	for {
+		p, err := tryOpenPersonSession(t, h, slug, name)
+		if err == nil {
+			return p
+		}
+		var fatal *fatalFrameError
+		if !errors.As(err, &fatal) || fatal.code != "unavailable" || time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+		// A missing quota measurement is retryable unavailable by contract; a
+		// new sheet's first measurement can still be in progress here.
+		retries++
+		if retries == 1 {
+			t.Logf("the first session admission was retryably unavailable; sending it again")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func tryOpenPersonSession(t *testing.T, h *Host, slug, name string) (*personSession, error) {
 	t.Helper()
 	origin := h.Private.URL(slug)
 	host := strings.TrimPrefix(origin, "http://")
@@ -593,7 +627,7 @@ func openPersonSession(t *testing.T, h *Host, slug, name string) *personSession 
 		return &originConn{Conn: c, origin: origin}, nil
 	}, host, "/_sheet/ws")
 	if err != nil {
-		t.Fatalf("the person's connection to %s: %v", slug, err)
+		return nil, fmt.Errorf("the person's connection to %s: %w", slug, err)
 	}
 	p := &personSession{ws: ws, frames: make(chan map[string]any, 1<<16)}
 	go func() {
@@ -609,31 +643,36 @@ func openPersonSession(t *testing.T, h *Host, slug, name string) *personSession 
 			}
 		}
 	}()
-	t.Cleanup(p.close)
 	if err := ws.Send(fmt.Sprintf(`{"type":"hello","version":1,"name":%q,"pending":0}`, name)); err != nil {
-		t.Fatal(err)
+		p.close()
+		return nil, err
 	}
 	welcome, err := p.next("welcome")
 	if err != nil {
-		t.Fatal(err)
+		p.close()
+		return nil, err
 	}
 	tabs, _ := welcome["tabs"].([]any)
 	if welcome["access"] != "private" || len(tabs) != 1 {
+		p.close()
 		t.Fatalf("welcome = %v", welcome)
 	}
 	p.seq, _ = welcome["seq"].(string)
 	id, _ := tabs[0].(map[string]any)["id"].(float64)
 	p.tab = uint64(id)
 	if err := ws.Send(fmt.Sprintf(`{"type":"watch","generation":1,"tab":%d}`, p.tab)); err != nil {
-		t.Fatal(err)
+		p.close()
+		return nil, err
 	}
 	head, err := p.next("tab_head")
 	if err != nil {
-		t.Fatal(err)
+		p.close()
+		return nil, err
 	}
 	first := func(axis string) uint64 {
 		runs, _ := head[axis].([]any)
 		if len(runs) != 1 {
+			p.close()
 			t.Fatalf("the %s of the new tab are %v, want one run", axis, head[axis])
 		}
 		run, _ := runs[0].([]any)
@@ -642,9 +681,61 @@ func openPersonSession(t *testing.T, h *Host, slug, name string) *personSession 
 	}
 	p.rows, p.cols = first("rows"), first("cols")
 	if _, err := p.next("tab_done"); err != nil {
-		t.Fatal(err)
+		p.close()
+		return nil, err
 	}
-	return p
+	t.Cleanup(p.close)
+	return p, nil
+}
+
+type staticPrivateNet string
+
+func (n staticPrivateNet) Serve(context.Context, string, http.Handler, bool) (string, error) {
+	return "", errors.New("staticPrivateNet cannot serve")
+}
+func (n staticPrivateNet) Stop(string) error      { return nil }
+func (n staticPrivateNet) URL(string) string      { return string(n) }
+func (n staticPrivateNet) Status() core.NetStatus { return core.NetStatus{} }
+func (n staticPrivateNet) Close() error           { return nil }
+
+// TestBackupOpenPersonSessionRetriesUnavailable exercises the retry against a real
+// WebSocket transport: the first admission ends in retryable unavailable and
+// the second admits the person.
+func TestBackupOpenPersonSessionRetriesUnavailable(t *testing.T) {
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := wsconn.Upgrade(w, r, wsconn.Options{})
+		if err != nil {
+			return
+		}
+		attempt := attempts.Add(1)
+		if _, err := ws.ReadMessage(64 << 20); err != nil {
+			ws.Close(1006, "")
+			return
+		}
+		if attempt == 1 {
+			_ = ws.Send(`{"type":"fatal","code":"unavailable"}`)
+			ws.Close(1008, "unavailable")
+			return
+		}
+		_ = ws.Send(`{"type":"welcome","access":"private","seq":"1","tabs":[{"id":1}]}`)
+		if _, err := ws.ReadMessage(64 << 20); err != nil {
+			ws.Close(1006, "")
+			return
+		}
+		_ = ws.Send(`{"type":"tab_head","rows":[[1,1]],"cols":[[1,1]]}`)
+		_ = ws.Send(`{"type":"tab_done"}`)
+		_, _ = ws.ReadMessage(64 << 20) // ends when the person closes the connection
+	}))
+	defer srv.Close()
+	h := &Host{Private: staticPrivateNet(srv.URL)}
+	p := openPersonSession(t, h, "fake", "Ann")
+	if p.rows != 1 || p.cols != 1 {
+		t.Fatalf("rows/cols = %d/%d, want 1/1", p.rows, p.cols)
+	}
+	if got := attempts.Load(); got != 2 {
+		t.Fatalf("admission attempts = %d, want 2", got)
+	}
 }
 
 // next returns the next frame of one of the types and passes over the others.
@@ -656,6 +747,9 @@ func (p *personSession) next(types ...string) (map[string]any, error) {
 			if !ok {
 				code, reason := p.ws.CloseStatus()
 				return nil, fmt.Errorf("the connection ended (%d %s) before a %v frame", code, reason, types)
+			}
+			if fmt.Sprint(f["type"]) == "fatal" {
+				return nil, fmt.Errorf("the connection reported %w before a %v frame", &fatalFrameError{code: fmt.Sprint(f["code"])}, types)
 			}
 			if slices.Contains(types, fmt.Sprint(f["type"])) {
 				return f, nil
@@ -680,12 +774,12 @@ func (p *personSession) set(n int64) error {
 		p.n, p.seq, p.tab, p.rows+uint64(row-1), p.cols+uint64(col-1), text, row-1, col-1)); err != nil {
 		return err
 	}
-	ack, err := p.next("ack", "fatal")
+	ack, err := p.next("ack")
 	if err != nil {
 		return err
 	}
 	results, _ := ack["results"].([]any)
-	if ack["type"] != "ack" || ack["n"] != fmt.Sprint(p.n) || len(results) != 1 || results[0].(map[string]any)["status"] != "applied" {
+	if ack["n"] != fmt.Sprint(p.n) || len(results) != 1 || results[0].(map[string]any)["status"] != "applied" {
 		return fmt.Errorf("the action %d was answered with %v", n, ack)
 	}
 	p.seq, _ = ack["seq"].(string)
@@ -857,6 +951,25 @@ func TestBackupCommandUsageRefusalsAndFailures(t *testing.T) {
 		_, err := runBackup(t, tc.args...)
 		if got := exitCode(err); got != tc.want {
 			t.Errorf("%s: exit %d (%v), want %d", name, got, err, tc.want)
+		}
+	}
+	// A flats.db that the command cannot open for writing is refused (rules 12 and 30). The superuser ignores the
+	// mode bits, and Windows has none to deny the write.
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		db := filepath.Join(dir, "flats.db")
+		st, err := os.Stat(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(db, 0o400); err != nil {
+			t.Fatal(err)
+		}
+		_, err = runBackup(t, "--out", out, "--config", path)
+		if err := os.Chmod(db, st.Mode().Perm()); err != nil {
+			t.Fatal(err)
+		}
+		if got := exitCode(err); got != 78 || !strings.Contains(err.Error(), "write permission on flats.db") {
+			t.Errorf("a flats.db without write permission: exit %d (%v), want 78", got, err)
 		}
 	}
 	if _, err := os.Stat(out); !os.IsNotExist(err) {

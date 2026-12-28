@@ -294,7 +294,8 @@ class JobSelectionTests(unittest.TestCase):
         # The selector itself, the documentation-only check, the legacy build
         # of pull requests (whose condition the test below covers) and the
         # image publication of main, which follows the test jobs.
-        own_condition = {"changes", "docs", "legacy-build", "commit-images"}
+        # ScoreboardEvidenceTests covers the job that reads their results.
+        own_condition = {"changes", "docs", "legacy-build", "commit-images", "scoreboard-evidence"}
         self.assertTrue(own_condition <= set(names))
         full = ("if: ${{ !cancelled() && (github.event_name != 'pull_request' || "
                 "needs.changes.result != 'success' || needs.changes.outputs.full != 'false') }}")
@@ -312,46 +313,69 @@ class JobSelectionTests(unittest.TestCase):
 
 class WindowsPackageTests(unittest.TestCase):
     def _windows_run_commands(self, job: str) -> dict[str, str]:
-        matches = re.findall(
-            r"go test -v -count=1 \./internal/(\w+) -run '([^']+)'", job
-        )
+        matches = [
+            (package, pattern)
+            for packages, pattern in re.findall(
+                r"go test -v -count=1 ((?:\./internal/\w+ )+)-run '([^']+)'", job
+            )
+            for package in re.findall(r"\./internal/(\w+)", packages)
+        ]
         commands = dict(matches)
         self.assertEqual(len(matches), len(commands))
         return commands
 
-    def test_windows_keeps_native_regressions_and_running_host_backup(self) -> None:
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        job = workflow.split("\n  windows:\n", 1)[1].split("\n  install-macos:\n", 1)[0]
-        self.assertIn("go test -v -count=1 ./internal/site", job)
-        self.assertIn("go test -v -count=1 ./internal/config", job)
-        commands = self._windows_run_commands(job)
-        for package in ("core", "backup"):
-            functions = {
-                name
-                for path in (ROOT / "internal" / package).glob("*_windows_test.go")
-                for name in re.findall(r"^func (Test\w+)\(", path.read_text(encoding="utf-8"), re.M)
-            }
-            self.assertTrue(functions, package)
-            for name in functions:
-                with self.subTest(package=package, test=name):
-                    self.assertIsNotNone(re.fullmatch(commands[package], name))
-        app_tests = {
+    def _test_functions(self, pattern: str) -> set[str]:
+        return {
             name
-            for path in (ROOT / "internal/app").glob("*_test.go")
+            for path in (ROOT / "internal").glob(pattern)
             for name in re.findall(r"^func (Test\w+)\(", path.read_text(encoding="utf-8"), re.M)
         }
-        required_app = {"TestBackupOfARunningHostRestoresToAWorkingHost"}
-        self.assertEqual(required_app - app_tests, set())
-        # go test -run searches each name unanchored, as re.search does.
-        selected_app = {n for n in app_tests if re.search(commands["app"], n)}
-        self.assertEqual(selected_app, required_app)
+
+    def test_windows_keeps_native_regressions(self) -> None:
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        job = workflow.split("\n  windows:\n", 1)[1].split("\n  install-macos:\n", 1)[0]
+        self.assertIn("run: go test -v -count=1 ./internal/site -json |", job)
+        self.assertIn("run: go test -v -count=1 ./internal/config -json |", job)
+        commands = self._windows_run_commands(job)
+        functions = self._test_functions("core/*_windows_test.go")
+        self.assertTrue(functions)
+        for name in functions:
+            with self.subTest(test=name):
+                self.assertIsNotNone(re.fullmatch(commands["core"], name))
         self.assertNotIn("scripts/ci-test.sh", job)
         self.assertNotIn("go list ./...", job)
+
+    def test_windows_runs_the_host_backup_tests(self) -> None:
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        job = workflow.split("\n  windows:\n", 1)[1].split("\n  install-macos:\n", 1)[0]
+        # docs/spec/host-backup.md requires the whole package on Windows.
+        self.assertIn("run: go test -v -count=1 ./internal/backup -json |", job)
+        commands = self._windows_run_commands(job)
+        # The tests of flats backup with a configured key are in another file.
+        configured_key = {
+            "TestBackupCommandWithAConfiguredKey",
+            "TestBackupCommandRefusesASecondKeyAndSkipsAnUnreadableOne",
+        }
+        self.assertEqual(configured_key - self._test_functions("app/secretkeypath_cmd_test.go"), set())
+        required = {
+            "app": self._test_functions("app/backupcmd_test.go") | configured_key,
+            "cli": self._test_functions("cli/backup_test.go"),
+            "store": self._test_functions("store/txlock_test.go"),
+        }
+        self.assertIn("TestBackupOfARunningHostRestoresToAWorkingHost", required["app"])
+        for package, names in required.items():
+            self.assertTrue(names, package)
+            for name in names:
+                with self.subTest(package=package, test=name):
+                    # go test -run searches each name unanchored, as re.search does.
+                    self.assertIsNotNone(re.search(commands[package], name))
+        # The app package is large, so the job selects its tests by this prefix.
+        self.assertEqual(commands["app"], "^TestBackup")
 
     def test_windows_runs_the_websocket_close_regressions(self) -> None:
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         job = workflow.split("\n  windows:\n", 1)[1].split("\n  install-macos:\n", 1)[0]
-        self.assertIn("run: go test -v -count=1 ./internal/wsconn\n", job)
+        self.assertIn("run: go test -v -count=1 ./internal/wsconn -json |", job)
         wsconn_tests = {
             name
             for path in (ROOT / "internal/wsconn").glob("*_test.go")
@@ -394,7 +418,7 @@ class WindowsPackageTests(unittest.TestCase):
         self.assertIn("needs: changes", windows)
         self.assertNotIn("needs.container", windows)
         self.assertNotIn("needs.netbird", windows)
-        self.assertEqual(windows.count("!cancelled() && steps.setup.outcome == 'success'"), 7)
+        self.assertEqual(windows.count("!cancelled() && steps.setup.outcome == 'success'"), 8)
         self.assertIn("!cancelled() && steps.archive.outcome == 'success'", windows)
 
     def test_only_successful_explicit_prose_selection_skips_full_pr_ci(self) -> None:
@@ -418,6 +442,64 @@ class WindowsPackageTests(unittest.TestCase):
         self.assertIn("github.event_name == 'pull_request'", group.group())
         self.assertIn("format('pr-{0}', github.event.pull_request.number)", group.group())
         self.assertIn("format('{0}-{1}', github.event_name, github.run_id)", group.group())
+
+
+class ScoreboardEvidenceTests(unittest.TestCase):
+    """The job that compares the feature scoreboard with what CI ran."""
+
+    # The jobs whose results count: docs-web records nothing, its success is enough.
+    RECORDING = {"test", "netbird", "sheet-browser", "windows", "install-macos", "container", "notebook-memory"}
+
+    def setUp(self) -> None:
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        parts = re.split(r"^  ([a-z][a-z0-9-]*):$", workflow.split("\njobs:\n", 1)[1], flags=re.M)
+        self.jobs = dict(zip(parts[1::2], parts[2::2]))
+
+    def test_it_waits_for_every_job_that_records_and_runs_with_them(self) -> None:
+        job = self.jobs["scoreboard-evidence"]
+        needs = re.search(r"^    needs: \[(.+)\]$", job, re.M)
+        assert needs is not None
+        self.assertEqual(set(needs.group(1).split(", ")), {"changes", "docs-web", *self.RECORDING})
+        condition = re.search(r"^    if: .+$", job, re.M)
+        assert condition is not None
+        self.assertIn(condition.group(), self.jobs["test"])
+        self.assertIn("JOBS: ${{ toJSON(needs) }}", job)
+        self.assertIn("LANES: ${{ github.event_name == 'pull_request' && 'pr' || 'main' }}", job)
+        self.assertIn("pattern: scoreboard.*\n", job)
+
+    def test_every_recording_job_keeps_its_results(self) -> None:
+        keeping = {name for name, job in self.jobs.items() if "- name: Keep the results\n" in job}
+        self.assertEqual(keeping, self.RECORDING)
+        for name in self.RECORDING:
+            with self.subTest(job=name):
+                step = self.jobs[name].split("- name: Keep the results\n", 1)[1].split("\n\n", 1)[0]
+                lane = ".${{ matrix.lane }}" if name == "test" else ""
+                self.assertIn(f"\n          name: scoreboard.{name}{lane}\n", step)
+                # A failed job still says what ran, and a repeated one
+                # replaces its earlier results.
+                self.assertTrue(step.startswith("        if: ${{ !cancelled() }}\n"))
+                self.assertIn("\n          overwrite: true\n", step)
+
+    def test_no_test_or_smoke_run_of_these_jobs_goes_unrecorded(self) -> None:
+        run = re.compile(r"^\s*(?:run: )?(?:\w+=\S+ )?(?:go test |scripts/ci-(?:test|memory)\.sh )")
+        smoke = re.compile(r"^\s*(?:run: )?(?:pwsh -NoProfile -File |python3 -u )?scripts/\S*-smoke\.\w+ ")
+        found = {"go": 0, "smoke": 0}
+        for name in self.RECORDING:
+            job = self.jobs[name]
+            pipefail = "\n        shell: bash\n" in job  # GitHub adds pipefail to a named bash
+            for step in re.split(r"^      - ", job, flags=re.M)[1:]:
+                text = step.replace(" |\n", " |")
+                for line in text.splitlines():
+                    for kind, pattern, target in (("go", run, "record "), ("smoke", smoke, "| tee ")):
+                        if not pattern.match(line):
+                            continue
+                        found[kind] += 1
+                        with self.subTest(job=name, line=line.strip()):
+                            self.assertIn(target, line)
+                            self.assertTrue(pipefail or "set -o pipefail\n" in step)
+        # test, netbird, sheet-browser, notebook-memory and the eight of
+        # windows; install-smoke three times, compose-smoke and container-smoke.
+        self.assertEqual(found, {"go": 12, "smoke": 5})
 
 
 if __name__ == "__main__":

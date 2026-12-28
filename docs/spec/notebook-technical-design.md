@@ -568,8 +568,12 @@ within the bound. Result compaction never removes
 content from a canonical delta or limits the size of a legal duplication.
 
 Browser receipt storage reserves space before admitting an action so a quota
-refusal can itself be durable. If that reserve is unavailable, admission
-returns a retryable error and does not consume the action number.
+refusal can itself be durable. If the disk quota has no room for that
+reserve, admission returns `unavailable` with reason `receipt_headroom`,
+which is retryable, and does not consume the action number. A refusal whose
+receipt was reserved is stored without a new measurement: pages that the
+refused action spilled into the WAL stay there until the commit and must not
+count against its receipt.
 Outbox backpressure similarly refuses new admission rather than discarding
 committed edits. A successful live write with failed host import returns
 `revision:null`, `revision_pending:true`, and a warning. It never says that
@@ -584,6 +588,17 @@ Only the core route decision supplies verified identity. Tailscale labels
 are trusted. Local and NetBird names are unverified client labels, limited
 to 200 code points. Client input cannot set a verified flag
 ([rule 27](notebook.md#collaboration)).
+
+A session is a row of `notebook.db`, so the server stores no new one while
+the notebook is over its disk quota. A Private connection that needs a new
+session then gets a `welcome` with `read_only: disk_quota` and no session. It
+receives snapshots, deltas and presence, and other people see it in theirs.
+The server refuses its actions with `notebook_capacity` and reason
+`disk_quota`, and stores no receipt for them. The browser offers no editing
+on such a connection and says that the notebook is over its quota. Its next
+`hello`, after a reload or an ordinary reconnect, asks for a session again.
+History and whole-notebook rollback need no session and stay available.
+Restoring a page needs one.
 
 Browser actions use strictly increasing `n` per session. The server accepts
 `max_n+1`. For `n<=max_n`, a matching canonical request hash returns the
@@ -618,10 +633,36 @@ is empty ([rules 38–40](notebook.md#disconnection-and-reconnection)).
 
 The UI shows `Saved` only after durable confirmation of every local action.
 It shows `Saving` while connected with pending work, and `Disconnected`
-when the connection is absent. Typing changes flush within 200 ms, except
-while composing. Disconnection preserves existing work but does not enable
-new offline actions. Retry delay starts at one second, doubles to 30 seconds,
-and stops at session expiry or a permanent error.
+when the connection is absent. After two `receipt_headroom` refusals in a row
+it shows `Not saved` instead of `Saving` until the host answers otherwise; a
+reconnect does not reset the count. A notice then says that the disk quota
+has no room and offers the unconfirmed text for copying and the actions for
+download. The actions stay pending and are sent again as usual. Once the
+reserve fits, each action is accepted or refused on its own.
+
+Typing changes flush within 200 ms, except while composing. Disconnection
+preserves existing work but does not enable new offline actions. Retry delay
+starts at one second, doubles to 30 seconds, and stops at session expiry or a
+permanent error.
+
+A `fatal` frame ends the connection and carries only a code. A refusal ends
+the connection when it refuses the session, the delivery of deltas or a
+snapshot. If its category is `unavailable`
+([section 17](#17-refusal-categories-and-surface-parity)), the code is
+`unavailable`, whatever the reason, and the browser connects again after the
+retry delay with its session, page and pending actions. A person who opens a
+new notebook before its first directory measurement ends therefore sees
+`Disconnected` and then the notebook, not a stopped editor. At every other
+code the browser stops editing, except at `session_expired` with no pending
+action, where it starts a new session. The stopped page says in words what
+`session_expired` means, and shows any other code as it is.
+
+A refused action does not end the connection. It gets a `reject` frame with
+its number, its category, its reason and whether the browser sends it again.
+At a `conflict` the browser cannot send its pending actions safely, so it
+stops editing. The stopped page then explains the reason: `session_expired`,
+`receipt_expired` or, for any other reason, a conflict with what the server
+recorded.
 
 ## 10. Personal undo and redo
 
@@ -655,10 +696,11 @@ structure, and includes the product's later-edit message.
 
 Undoing creation cannot cascade over later children added by another writer.
 The original subtree must match its stamps and have no outside descendants,
-or that component is skipped. Undoing duplication deletes exactly the copied
-ids recorded by that operation, never the sources or uncopied external link
-targets. The copy is one inverse
-component. Later edits to a copy or new outside descendants skip that component
+or that component is skipped. The blocks and databases converted from one
+Markdown text are one inverse component. Undoing duplication deletes exactly
+the copied ids recorded by that operation, never the sources or uncopied
+external link targets. The copy is one inverse component too. Later edits to
+the converted or copied items or new outside descendants skip that component
 rather than cascading over them. Undoing deletion uses the original ids,
 matching deletion sequence, and fresh incarnations. It validates current
 parents, depth, minima, item limits, and disk quota. A missing page parent
@@ -892,7 +934,8 @@ Browser directory measurements have a 60-second lifetime and refresh every
 45 seconds outside the writer. Missing or expired measurements return a
 retryable unavailable result, never zero usage. Agent writes take a fresh
 measurement under the flat lock before queue admission. Upload reservations
-are atomic and included in both measurements and late checks.
+are atomic and included in both measurements and late checks. A stored
+refusal has no late check, because its receipt was reserved (section 8).
 Retention, sweep, settings, and reload trigger remeasurement.
 
 WAL truncation is nonblocking after commits and ticks. While truncation is
@@ -1006,9 +1049,9 @@ at a time within the queue cap and yield to live deltas. A slow hydration
 does not reserve the full snapshot or accumulate a queue of later deltas.
 
 Private send queues are 4 MiB and Public queues are 1 MiB, including in-flight bytes, acks, snapshots, and presence.
-A lagging connection gets one resync attempt, then closes if it remains
-behind. Admission is 64 Private and 256 Public connections per notebook;
-a socket counts until its close has ended ([WebSocket closing
+A lagging connection gets one resync attempt, then ends with `fatal`
+`unavailable` if it remains behind. Admission is 64 Private and 256 Public
+connections per notebook; a socket counts until its close has ended ([WebSocket closing
 handshake](websocket-close.md), item 8).
 Public snapshot starts are limited to eight per second with a ten-second
 rate-limit wait. Each connection keeps at most one pending start; a newer
@@ -1058,7 +1101,8 @@ The editor then reconciles the remote tree. It suppresses duplicate final
 `input` submission. If deletion, revival, or reset removed that target, the
 composed text remains copyable and can be inserted as a new paragraph in a
 surviving page. No stale write reaches the revived item
-([rule 19](notebook.md#editing-in-the-browser)).
+([rule 19](notebook.md#editing-in-the-browser)). If the page became read-only
+or stopped during the composition, the same notice keeps the composed text.
 
 Every block-content write carries `base_v` for overwrite detection, not as
 a guard. A displaced writer's tab keeps its local rich text and receives an
@@ -1403,7 +1447,8 @@ marks, links, and supported quote content map directly. Deeper headings
 become heading 3. Excess list nesting becomes siblings at the deepest legal
 level. Alert tones are NOTE→info, TIP→success, IMPORTANT→neutral,
 WARNING→warning, and CAUTION→danger. A table creates a database with the
-first column as title, other columns as text, and one table view.
+first column as title, other columns as text, and one table view that shows
+every column.
 
 Each image path must identify an existing notebook asset or a same-call
 uploaded asset. An unknown or external path refuses the whole agent call
@@ -1458,7 +1503,7 @@ checked upload and inserts its image block in one browser action.
 | `conflict` | Global or item guard failed, stale agent reference, expired content read or result mapping, reused op id with different content, or stale conversion preview. Read again or confirm the refreshed preview; an expired mapping cannot recover a temporary-name correlation |
 | `notebook_capacity` with reason `item_limit` | Current-item excess would increase. Includes the scoped item id, limit, current value, and proposed value |
 | `notebook_capacity` with reason `disk_quota` | Edit cannot fit or flat is already over quota. Raise quota or free storage through existing retention and settings operations |
-| `unavailable` | No current measurement, stopped instance, writer or outbox backpressure, read spill admission pressure, capture below its progress floor, or transient storage failure. Queued agent readers receive a retry hint. Retry only when explicitly marked retryable |
+| `unavailable` | No current measurement, stopped instance, writer or outbox backpressure, read spill admission pressure, capture below its progress floor, no room in the disk quota for the receipt of a browser refusal, or transient storage failure. Queued agent readers receive a retry hint. Retry only when explicitly marked retryable |
 | `not_found` | Missing notebook, retained revision, historical asset, or selected page. Do not return an empty successful historical read |
 | `forbidden` | Public write, presence, history, unknown access, or failed origin admission. Never retry through a less restricted route |
 | `no_revisions` | Existing shared revision condition, unchanged |
@@ -1788,7 +1833,8 @@ pruned receipts, WAL readers, and interrupted rename and deletion journals.
 
 Quota tests compare the formula and dry-run reservation with actual recording
 growth, including enormous legal file lists, maximum text, sparse buckets,
-concurrent uploads, and already-over-quota deletion refusal. Recovery uses
+concurrent uploads, already-over-quota deletion refusal, and a tab that opens
+over the quota. Recovery uses
 leased historical assets during sweep. Rollback uses the target's exact file
 list with full disk quota and lowered item limits. Verify migration 21-to-new
 preserves existing content, approvals, and Autopilot settings, and that every
@@ -2225,7 +2271,8 @@ C -> S hello {version: 1, session?: token, watermark?: decimal,
               page?: page-id, pending_scopes?: Scope[],
               spill?: opaque-string, next_window?: integer}
 S -> C welcome {access: private | public, session?: token, session_id?: opaque-string,
-                expires?: timestamp, me?: {label: string, verified: bool}}
+                expires?: timestamp, me?: {label: string, verified: bool},
+                read_only?: disk_quota}
 C -> S watch {generation: integer, page: page-id,
               visible_databases: database-id[], pending_scopes: Scope[]}
 S -> C snapshot {generation: integer, seq: decimal, scope: Scope,

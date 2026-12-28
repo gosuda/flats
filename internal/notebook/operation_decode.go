@@ -805,10 +805,13 @@ func operationCreates(op Operation) ([]operationCreation, error) {
 		create := field.Interface().(CreateFields)
 		result = append(result, operationCreation{create.Ref, operationKind(strings.TrimPrefix(op.OperationName(), "create_")), create.ProposedID})
 	}
-	if v, ok := op.(*CreateDatabaseOp); ok {
+	// A Markdown conversion yields operation values, a decoded request pointers.
+	switch op.OperationName() {
+	case "create_database":
+		v := value.Interface().(CreateDatabaseOp)
 		result = append(result, operationCreation{v.BlockRef, BlockKind, v.BlockProposedID}, operationCreation{v.Ref + ".title", PropertyKind, v.TitlePropertyProposedID}, operationCreation{v.Ref + ".view", ViewKind, v.ViewProposedID})
-	}
-	if v, ok := op.(*MarkdownToBlocksOp); ok {
+	case "markdown_to_blocks":
+		v := value.Interface().(MarkdownToBlocksOp)
 		for i := range v.ProposedIDs {
 			item := &v.ProposedIDs[i]
 			result = append(result, operationCreation{item.Ref, item.ProposedID.Kind(), &item.ProposedID})

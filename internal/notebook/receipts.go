@@ -272,11 +272,12 @@ func (in *Instance) applyAction(ctx context.Context, tx *sql.Tx, r *actionReques
 	if _, err := tx.ExecContext(ctx, `SAVEPOINT refusal_receipt`); err != nil {
 		return Ack{}, err
 	}
-	if err = persistAction(ctx, tx, r, seq, ack, editResult{}, in.now()); err == nil {
-		err = in.receiptFootprint(ctx, tx, other, 0)
-	}
-	if err != nil {
-		return Ack{}, rollbackSavepoint(ctx, tx, "refusal_receipt", unavailable("receipt_headroom"))
+	// receiptReserve already found room for this receipt. The write-ahead log
+	// can hold spilled pages of the refused edit until the commit, so a new
+	// measurement would count the edit against its own refusal. Without a
+	// receipt the action number is not consumed, so a failure stays retryable.
+	if err := persistAction(ctx, tx, r, seq, ack, editResult{}, in.now()); err != nil {
+		return Ack{}, rollbackSavepoint(ctx, tx, "refusal_receipt", &WriteError{Code: "unavailable", Reason: "storage", Retry: true, cause: err})
 	}
 	_, err = tx.ExecContext(ctx, `RELEASE refusal_receipt`)
 	return ack, err
@@ -343,11 +344,14 @@ func (in *Instance) receiptReserve(ctx context.Context, tx *sql.Tx, other int64,
 	if rolled == nil {
 		return nil
 	}
+	// The browser tells people that receipt_headroom means a full disk quota,
+	// so a storage failure keeps its own reason.
+	rolled = permanentWriteError(rolled)
 	var problem *WriteError
-	if errors.As(rolled, &problem) && problem.Reason == "rollback" {
-		return rolled
+	if errors.As(rolled, &problem) && !problem.Retry {
+		return unavailable("receipt_headroom")
 	}
-	return unavailable("receipt_headroom")
+	return rolled
 }
 
 func (in *Instance) receiptFootprint(ctx context.Context, tx *sql.Tx, other, pending int64) error {

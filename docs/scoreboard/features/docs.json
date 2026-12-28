@@ -1,0 +1,5325 @@
+{
+  "features": [
+    {
+      "id": "docs.collaboration",
+      "name": "Real-time co-editing",
+      "what": "Several people edit the same Markdown document at once and see each other's changes and an agent's edits merge without losing text.",
+      "paths": [
+        "internal/apps/docs/_web/src/server.js",
+        "internal/apps/docs/_web/src/client.js",
+        "internal/apps/docs/_web/src/provider.js",
+        "internal/apps/docs/_web/src/protocol.js",
+        "internal/apps/docs/_web/src/remote-batch.js",
+        "internal/apps/docs/_web/src/client-edits.js",
+        "internal/apps/docs/_web/src/storage.js",
+        "internal/apps/docs/_web/src/uuid.js",
+        "internal/apps/docs/_web/src/spike.js"
+      ],
+      "requirements": [
+        {
+          "id": "plain-text-yjs-only",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Collaboration model",
+          "starts": "Yjs 13.6.33",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/storage.test.js",
+              "tests": [
+                "updates may only contain plain Markdown, not other roots, embeds or formatting"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestConcurrentCommitResendAndPersistence"
+              ]
+            }
+          ],
+          "missing": "No check sends an embed or a nested type inside the markdown text and sees it rejected, or sees that undo leaves remote and activation changes in place."
+        },
+        {
+          "id": "editor-keeps-up-remote",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Collaboration model",
+          "starts": "The editor keeps up with",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/markdown-inline.test.js",
+              "tests": [
+                "ordinary Markdown parses exactly as before",
+                "emphasis, strikethrough and inline HTML parse exactly as before",
+                "link destinations and titles parse exactly as before",
+                "a paragraph over 20,000 characters is not inline parsed",
+                "paragraphs up to 20,000 characters are inline parsed as before"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "node": "internal/apps/docs/_web/src/remote-batch.test.js",
+              "tests": [
+                "an idle page applies a remote update at once",
+                "batches wait as long as the last one took to apply and render",
+                "the wait follows the measured cost and stops at one second",
+                "a page applies a stream of remote updates in batches and loses none",
+                "local typing is sent and saved at once while a remote batch waits",
+                "a reconnect while a batch waits applies it before the hello",
+                "a stop applies the remote updates already received"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check feeds an invalid queued batch and sees sync stop."
+        },
+        {
+          "id": "one-room-per-document",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Collaboration model",
+          "starts": "The serial WebSocket VM",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestConcurrentCommitResendAndPersistence",
+                "TestPublicReadsDoNotReserveWriter"
+              ]
+            }
+          ],
+          "missing": "No check sees that the last connection leaving destroys the room, or that a new admission closes idle sockets."
+        },
+        {
+          "id": "rejection-closes-one-socket",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Collaboration model",
+          "starts": "The SQLite log is",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestRejectedTextMutationReloadsWithoutDisconnectingPeers",
+                "TestCapacityRejectionKeepsOtherEditor",
+                "TestReadonlyAndInvalidFrames"
+              ]
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostDiskQuotaRefusesLiveEditsButNotRollback"
+              ]
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestAndViewerAdmission",
+                "TestGuestRefusalAndRejoin",
+                "TestGuestPresenceLimits",
+                "TestStopGuestEditingInTheWorker",
+                "TestGuestRoomsLeaveMemberRoomMemory"
+              ]
+            }
+          ],
+          "missing": "No check sees a guest_room refusal close its socket with 1008 (the tests read only the error frame), or a guest refused with guest_rate, which the worker never sends."
+        },
+        {
+          "id": "presence-identity-server-owned",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Collaboration model",
+          "starts": "Presence is ephemeral and",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestPresenceIdentityAndRemoval",
+                "TestGuestProjectionHidesMemberIdentity",
+                "TestPublicPresenceIsPrivate",
+                "TestViewerNumbers"
+              ]
+            }
+          ],
+          "missing": "No check sees a Tailscale member shown with verified true, or a member page picking a two-word name and keeping it under flats-docs-name."
+        },
+        {
+          "id": "who-may-write",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Collaboration model",
+          "starts": "Members (x-flats-access: private)",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestReadonlyAndInvalidFrames",
+                "TestGuestAndViewerAdmission",
+                "TestStopGuestEditingInTheWorker",
+                "TestHostPublicSocketRevocation"
+              ]
+            }
+          ],
+          "missing": "No check sees View mode keep the socket writable, or a route stop or preview close cut the open connections of a document."
+        },
+        {
+          "id": "binary-fields-canonical-base64",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "Binary fields are canonical",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/protocol.test.js",
+              "tests": [
+                "base64 binary exact and strict size validation",
+                "base64 handles all padding lengths and large buffers"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestReadonlyAndInvalidFrames"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "hello-frame-fields",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "hello |",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestConcurrentCommitResendAndPersistence",
+                "TestGuestAndViewerAdmission",
+                "TestViewerNumbers",
+                "TestDivergedAfterOlderDataRestore"
+              ]
+            }
+          ],
+          "missing": "No check sends the editor or nick field and sees edits grouped by editor id or guests shown the nick."
+        },
+        {
+          "id": "update-resent-until-ack",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "update | id, u, retry?",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestConcurrentCommitResendAndPersistence",
+                "TestGuestBusyResendKeepsOrder"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/provider.test.js",
+              "tests": [
+                "welcome resends exact pending ids; updates do not acknowledge; diverged stops",
+                "busy resends every unacknowledged update in order, the first with retry"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ]
+        },
+        {
+          "id": "awareness-one-id-per-socket",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "aw | u | one awareness",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestPresenceIdentityAndRemoval"
+              ]
+            }
+          ],
+          "missing": "No check sends a second awareness client id on one socket and sees it refused."
+        },
+        {
+          "id": "ping-heartbeat-catch-up",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "ping |",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestCompactionAndActivationOverlap",
+                "TestStopGuestEditingInTheWorker"
+              ]
+            }
+          ],
+          "missing": "No check sees the page send a ping about every 15 seconds."
+        },
+        {
+          "id": "received-releases-output-credit",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "received |",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/provider.test.js",
+              "tests": [
+                "receipts cover every frame up to their number: one per busy moment, at once after 256 KiB"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestBusyResendKeepsOrder"
+              ]
+            }
+          ],
+          "missing": "No check shows that a received frame frees output credit so that a socket which confirms stays open past the limit and one which does not is closed."
+        },
+        {
+          "id": "server-envelopes-numbered",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "Every server envelope except",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestViewerNumbers"
+              ]
+            }
+          ],
+          "missing": "No check asserts that the n of successive envelopes on one socket only increases."
+        },
+        {
+          "id": "welcome-frame-fields",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "welcome |",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestConcurrentCommitResendAndPersistence",
+                "TestGuestAndViewerAdmission",
+                "TestReadonlyAndInvalidFrames",
+                "TestGuestHandshakeReserve"
+              ]
+            }
+          ],
+          "missing": "No check reads the chain or the diagrams-on-request flag of a welcome frame."
+        },
+        {
+          "id": "update-frame-committed-changes",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "update | u, seq, chain",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestConcurrentCommitResendAndPersistence",
+                "TestAgentEditAuthorityGuardsAndBroadcast",
+                "TestRejectedRoomOtherWorkerCompaction"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "ack-after-durable-commit",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "ack |",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestConcurrentCommitResendAndPersistence",
+                "TestAcknowledgedEditSurvivesKilledWorker",
+                "TestCompactionAndActivationOverlap"
+              ]
+            }
+          ],
+          "missing": "No check resends an id after another edit has surely committed later and asserts the ACK still carries the first, older seq."
+        },
+        {
+          "id": "awareness-relay-and-removal",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "aw | u | relayed",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestPresenceIdentityAndRemoval"
+              ]
+            }
+          ],
+          "missing": "No check decodes the awareness frame sent when a socket closes and sees that client state removed."
+        },
+        {
+          "id": "pong-carries-watermark",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "pong |",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestCompactionAndActivationOverlap"
+              ]
+            }
+          ],
+          "missing": "No check reads the epoch, seq and chain of a pong frame."
+        },
+        {
+          "id": "level-frame-on-change",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "level |",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestStopGuestEditingInTheWorker"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/provider.test.js",
+              "tests": [
+                "guest frames: level and viewers reach the page, a handled error does not stop it"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ]
+        },
+        {
+          "id": "busy-frame-applies-nothing",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "busy |",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestBusyResendKeepsOrder",
+                "TestGuestUpdateLimits"
+              ]
+            }
+          ],
+          "missing": "No check reads the document right after a busy answer and sees that the refused text is absent (a resent Yjs update applies only once either way)."
+        },
+        {
+          "id": "viewers-frame-numbers-or-count",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "viewers |",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestViewerNumbers"
+              ]
+            }
+          ],
+          "missing": "No check connects more than 20 viewers to one document and reads the count form."
+        },
+        {
+          "id": "diverged-on-lost-history",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "diverged |",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestDivergedAfterOlderDataRestore"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/provider.test.js",
+              "tests": [
+                "welcome resends exact pending ids; updates do not acknowledge; diverged stops"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check sends a known position with another epoch, or a kept seq with another chain, and gets diverged."
+        },
+        {
+          "id": "error-closes-rejected-socket",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "error |",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestReadonlyAndInvalidFrames",
+                "TestCapacityRejectionKeepsOtherEditor",
+                "TestGuestRefusalAndRejoin",
+                "TestGuestPool",
+                "TestGuestUpdateLimits",
+                "TestGuestPresenceLimits",
+                "TestStopGuestEditingInTheWorker"
+              ]
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestAndViewerAdmission",
+                "TestGuestRoomsLeaveMemberRoomMemory"
+              ]
+            }
+          ],
+          "missing": "No check sees a guest_room refusal close its socket with 1008, or a guest_rate error, which the worker never sends."
+        },
+        {
+          "id": "welcome-merge-and-resend",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "The provider merges the",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/provider.test.js",
+              "tests": [
+                "welcome resends exact pending ids; updates do not acknowledge; diverged stops",
+                "only ACK clears save state, older ACK never rewinds known history"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestDivergedAfterOlderDataRestore"
+              ]
+            }
+          ],
+          "missing": "No check sees that a page sends nothing but its pending updates after a welcome, with no replacement snapshot."
+        }
+      ],
+      "speed": [
+        {
+          "id": "edit-delivery",
+          "action": "edit COMMIT + ACK + delivery to 2 peers, 100 KiB document, 3 clients, 35 edits",
+          "statistic": "p95",
+          "target_ms": 90.0,
+          "source": "internal/apps/docs/performance_test.go",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "edit-large-document",
+          "action": "edit ACK and ping, 1 KiB, ~1 MiB ASCII and Korean documents",
+          "statistic": "p95",
+          "target_ms": 300.0,
+          "source": "internal/apps/docs/performance_test.go",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "site.runtime",
+          "kind": "calls",
+          "file": "internal/apps/docs/_web/src/server.js"
+        },
+        {
+          "to": "platform.websocket",
+          "kind": "shares-protocol",
+          "file": "internal/runtime/ws.go"
+        }
+      ]
+    },
+    {
+      "id": "docs.durability",
+      "name": "Durable edits",
+      "what": "An acknowledged edit survives a killed worker, a restart and compaction, and a failed write is never acknowledged.",
+      "paths": [
+        "internal/apps/docs/_web/src/server.js",
+        "internal/apps/docs/_web/src/storage.js",
+        "internal/apps/docs/_web/src/provider.js",
+        "internal/apps/docs/_web/src/revisions.js"
+      ],
+      "requirements": [
+        {
+          "id": "commit-before-ack",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Collaboration model",
+          "starts": "The SQLite log is",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestFailedAppendDoesNotAckOrPersist",
+                "TestFailedCommitDoesNotAckOrPersist",
+                "TestPublicReadsDoNotReserveWriter",
+                "TestInternalVMErrorResync",
+                "TestCompactionAndActivationOverlap",
+                "TestRejectedRoomOtherWorkerCompaction",
+                "TestRejectedTextMutationReloadsWithoutDisconnectingPeers",
+                "TestCapacityRejectionKeepsOtherEditor",
+                "TestReadonlyAndInvalidFrames"
+              ]
+            }
+          ],
+          "missing": "No check makes the catch-up fail or lets an obsolete worker try to write, and sees that room closed with 1012."
+        },
+        {
+          "id": "receipts-survive-compaction",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Collaboration model",
+          "starts": "Tables are created idempotently",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestConcurrentCommitResendAndPersistence",
+                "TestCompactionAndActivationOverlap",
+                "TestAppRoutesAndSeed",
+                "TestDivergedAfterOlderDataRestore"
+              ]
+            }
+          ],
+          "missing": "No check reads the chain values (SHA-256 of the epoch, then of the previous chain and update id) or sends a browser update whose id starts with seed: or activation: and sees it refused."
+        },
+        {
+          "id": "log-compacts-at-limit",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Collaboration model",
+          "starts": "At 64 log rows",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestCompactionAndActivationOverlap"
+              ]
+            }
+          ],
+          "missing": "No check reaches the 512 KiB trigger with fewer than 64 rows."
+        },
+        {
+          "id": "activation-merge-keeps-edits",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Collaboration model",
+          "starts": "Seeding and activation merge",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestCompactionAndActivationOverlap",
+                "TestLargeDisjointActivation",
+                "TestHealthActivatesEveryDocumentAtomically",
+                "TestVisitorHealthIsCheapAndCannotBlockCommit",
+                "TestConflictPrivacyAndRollbackStorageBudgets"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/merge.test.js",
+              "tests": [
+                "merge independent agent/person lines, conflicts prefer version",
+                "three-way line merge preserves separated insertions, deletions and adjacent changes",
+                "bounded rewrites deterministically preserve recoverable live text",
+                "disjoint edits that exceed the text cap fall back with recovery",
+                "large overlapping long-line rewrites prefer version"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check pins the diff bounds of 128 line edits, 16,000 lines, 64 character edits or 65,536 code units at their edges."
+        },
+        {
+          "id": "generation-fences-old-workers",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Collaboration model",
+          "starts": "The host allocates a",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestIdleOlderWorkerCannotApplyObsoleteSource",
+                "TestRollbackReappliesObservedHashOnce",
+                "TestRemovedDocumentHiddenKeepsStoredState",
+                "TestCompactionAndActivationOverlap"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/revisions.test.js",
+              "tests": [
+                "an older worker neither activates nor records"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestRuntimeStartsUseGenerationInsteadOfVersion"
+              ]
+            }
+          ],
+          "missing": "No check sees a failed start consume a generation and give recovery back to the previous runtime, or the allocation refused at the largest safe integer."
+        },
+        {
+          "id": "saved-only-after-ack",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Collaboration model",
+          "starts": "For honest clients, receiving",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/provider.test.js",
+              "tests": [
+                "only ACK clears save state, older ACK never rewinds known history",
+                "welcome resends exact pending ids; updates do not acknowledge; diverged stops",
+                "permanent error codes stop retries and retain Markdown and pending bytes",
+                "local text that never reached the server stays unsynced after a stop"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check exercises reconnect backoff with jitter, the online and offline events, the 45 second silence timeout, the disabled editor after a stop or the warning before leaving the page."
+        }
+      ],
+      "no_speed": "Safety only: it works or it does not",
+      "links": [
+        {
+          "to": "site.runtime",
+          "kind": "calls",
+          "file": "internal/apps/docs/_web/src/server.js"
+        },
+        {
+          "to": "platform.store",
+          "kind": "shares-store",
+          "file": "internal/core/runtime_generation.go"
+        }
+      ]
+    },
+    {
+      "id": "docs.presence",
+      "name": "Presence and remote carets",
+      "what": "People see who else is in the document, with names, colors and carets; guests and viewers are shown separately.",
+      "paths": [
+        "internal/apps/docs/_web/src/server.js",
+        "internal/apps/docs/_web/src/remote-cursors.js",
+        "internal/apps/docs/_web/src/client.js",
+        "internal/apps/docs/_web/src/guest.js"
+      ],
+      "requirements": [
+        {
+          "id": "viewers-listed-without-presence",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Joining a document",
+          "rule": "10",
+          "starts": "Viewers are visible only as presence-less",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestViewerNumbers",
+                "TestPublicPresenceIsPrivate"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/guest.test.js",
+              "tests": [
+                "viewer lists name up to 20 viewers and count the rest"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No test draws the people list in the document header or shows that a guest receives the viewer entries."
+        },
+        {
+          "id": "guests-and-members-see-cursors",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Joining a document",
+          "rule": "12",
+          "starts": "Guest presence. At level edit, guests",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestProjectionHidesMemberIdentity",
+                "TestGuestPresenceLimits"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/remote-cursors.test.js",
+              "tests": [
+                "a remote caret shows the name as text and the badge only for guests"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No test shows one guest receiving another guest's cursor or people-list entry."
+        },
+        {
+          "id": "guest-badge",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Joining a document",
+          "rule": "13",
+          "starts": "The guest badge. As board public",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/remote-cursors.test.js",
+              "tests": [
+                "a remote caret shows the name as text and the badge only for guests"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "node": "internal/apps/docs/_web/src/history-format.test.js",
+              "tests": [
+                "guest credits name each guest with the badge and count the rest"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No test draws the badge in the people list or in notices."
+        }
+      ],
+      "speed": [
+        {
+          "id": "remote-caret",
+          "action": "caret of another person",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.network-private",
+          "kind": "shares-protocol",
+          "file": "internal/core/contenttype.go"
+        },
+        {
+          "to": "platform.websocket",
+          "kind": "shares-protocol",
+          "file": "internal/apps/docs/_web/src/server.js"
+        }
+      ]
+    },
+    {
+      "id": "docs.editor",
+      "name": "Live Markdown editor",
+      "what": "A person writes Markdown in a live preview editor that hides marks away from the cursor, and switches between Edit and View.",
+      "paths": [
+        "internal/apps/docs/_web/src/client.js",
+        "internal/apps/docs/_web/src/live.js",
+        "internal/apps/docs/_web/src/live-view.js",
+        "internal/apps/docs/_web/src/markdown-inline.js",
+        "internal/apps/docs/_web/src/render-budget.js",
+        "internal/apps/docs/_web/src/remote-batch.js",
+        "internal/apps/docs/_web/src/client.css"
+      ],
+      "requirements": [
+        {
+          "id": "editor-keeps-up",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "What a guest can and cannot do",
+          "rule": "21b",
+          "starts": "The editor keeps up (decided by",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/remote-batch.test.js",
+              "tests": [
+                "batches wait as long as the last one took to apply and render",
+                "the wait follows the measured cost and stops at one second",
+                "local typing is sent and saved at once while a remote batch waits"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "node": "internal/apps/docs/_web/src/markdown-inline.test.js",
+              "tests": [
+                "a paragraph over 20,000 characters is not inline parsed",
+                "paragraphs up to 20,000 characters are inline parsed as before"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "node": "internal/apps/docs/_web/src/live.test.js",
+              "tests": [
+                "a paragraph over 20,000 characters shows as its source"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check shows View mode still rendering a paragraph over 20,000 characters, and batching is tried with a fake clock and set costs, not a real editor."
+        },
+        {
+          "id": "answers-while-guests-type",
+          "page": "docs/spec/docs-public-edit.md",
+          "criterion": "Responsive editor",
+          "starts": "While 20 guests grow one paragraph",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/markdown-inline.test.js",
+              "tests": [
+                "a paragraph of ${name} parses in linear time"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "node": "internal/apps/docs/_web/src/remote-batch.test.js",
+              "tests": [
+                "a page applies a stream of remote updates in batches and loses none"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "manual": "FLATS_DOCS_BROWSER_TEST=1 go test ./internal/apps/docs -run TestBrowser",
+              "tests": [
+                "TestBrowserDisplayLatency"
+              ]
+            }
+          ],
+          "missing": "The 200 ms answer while 20 guests grow one paragraph is measured only by a browser test CI does not run."
+        }
+      ],
+      "speed": [
+        {
+          "id": "answer-with-guests",
+          "action": "member page keeps answering while 20 guests grow one paragraph",
+          "statistic": "max",
+          "target_ms": 200.0,
+          "source": "docs/spec/docs-public-edit.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "typing",
+          "action": "type in a 100 KiB document",
+          "statistic": "p95",
+          "target_ms": 16.7,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "docs.rendering",
+          "kind": "shares-ui",
+          "file": "internal/apps/docs/_web/src/client.js"
+        }
+      ]
+    },
+    {
+      "id": "docs.rendering",
+      "name": "Safe Markdown reading view",
+      "what": "Readers see rendered Markdown with tables, links and images, and hostile text cannot run script or load outside content.",
+      "paths": [
+        "internal/apps/docs/_web/src/markdown.js",
+        "internal/apps/docs/_web/src/live.js",
+        "internal/apps/docs/_web/src/client.js"
+      ],
+      "requirements": [
+        {
+          "id": "raw-html-stays-disabled",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "What a guest can and cannot do",
+          "rule": "21",
+          "starts": "No new kinds of content. Guests",
+          "checks": [
+            {
+              "manual": "FLATS_DOCS_BROWSER_TEST=1 go test ./internal/apps/docs -run TestBrowser",
+              "tests": [
+                "TestBrowserHostileContent"
+              ]
+            }
+          ],
+          "missing": "No test run by CI renders raw HTML in document text to show it stays inert."
+        },
+        {
+          "id": "rendering-stays-contained",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "What a guest can and cannot do",
+          "rule": "21a",
+          "starts": "Rendering stays contained. Guest text is",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/live.test.js",
+              "tests": [
+                "links and images the renderer rejects keep their source"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "node": "internal/apps/docs/_web/src/diagram-runtime.test.js",
+              "tests": [
+                "identical in-flight requests share one render and strict configuration"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "node": "internal/apps/docs/_web/src/diagrams.test.js",
+              "tests": [
+                "on request, diagrams draw only when the reader asks, within the caps"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "manual": "FLATS_DOCS_BROWSER_TEST=1 go test ./internal/apps/docs -run TestBrowser",
+              "tests": [
+                "TestBrowserHostileContent",
+                "TestBrowserDiagramPolicy"
+              ]
+            }
+          ],
+          "missing": "Script execution, link referrer and opener, outside resources and the switch to Show diagram are checked only by browser tests CI does not run."
+        },
+        {
+          "id": "hostile-guest-text-inert",
+          "page": "docs/spec/docs-public-edit.md",
+          "criterion": "Rendering",
+          "starts": "Guest text containing script, raw HTML,",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/live.test.js",
+              "tests": [
+                "links and images the renderer rejects keep their source"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "node": "internal/apps/docs/_web/src/diagrams.test.js",
+              "tests": [
+                "on request, diagrams draw only when the reader asks, within the caps"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "manual": "FLATS_DOCS_BROWSER_TEST=1 go test ./internal/apps/docs -run TestBrowser",
+              "tests": [
+                "TestBrowserHostileContent",
+                "TestBrowserDiagramPolicy"
+              ]
+            }
+          ],
+          "missing": "Hostile text is rendered in a page only by browser tests CI does not run."
+        }
+      ],
+      "speed": [
+        {
+          "id": "open-cold",
+          "action": "open a 100 KiB document, cold cache",
+          "statistic": "median",
+          "target_ms": 3000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "open-warm",
+          "action": "open a 100 KiB document, warm cache",
+          "statistic": "median",
+          "target_ms": 1500,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "docs.diagrams",
+          "kind": "shares-ui",
+          "file": "internal/apps/docs/_web/src/client.js"
+        }
+      ]
+    },
+    {
+      "id": "docs.diagrams",
+      "name": "Mermaid diagrams",
+      "what": "A mermaid code block draws as a diagram that can be expanded, panned, copied, and saved as SVG or PNG.",
+      "paths": [
+        "internal/apps/docs/_web/src/diagrams.js",
+        "internal/apps/docs/_web/src/diagram-export.js",
+        "internal/apps/docs/_web/src/diagram-preview.js",
+        "internal/apps/docs/_web/src/diagram-runtime.js",
+        "internal/apps/docs/_web/src/diagram-tools.js",
+        "internal/apps/docs/dist/mermaid-asset.js"
+      ],
+      "requirements": [
+        {
+          "id": "mermaid-blocks-draw-safely",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Bundle rules",
+          "starts": "A fenced code block",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/live.test.js",
+              "tests": [
+                "the renderer turns mermaid fences into diagram placeholders",
+                "nested Mermaid uses renderer content and maps editing to original source"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "node": "internal/apps/docs/_web/src/diagram-runtime.test.js",
+              "tests": [
+                "identical in-flight requests share one render and strict configuration",
+                "load failure releases queue and can be retried"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "node": "internal/apps/docs/_web/src/diagrams.test.js",
+              "tests": [
+                "late theme results and detached placeholders never replace the current diagram"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "node": "internal/apps/docs/_web/src/diagram-tools.test.js",
+              "tests": [
+                "HTTP copy fallback reports real success/failure and SVG save uses serialized markup",
+                "closing an expanded editing preview returns focus to the editor, with opener fallback",
+                "in the expanded diagram, Ctrl or Cmd wheel zooms about the center, with or without Shift, and ends a Shift gesture"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "node": "internal/apps/docs/_web/src/diagram-export.test.js",
+              "tests": [
+                "PNG uses double resolution within axis and pixel budgets"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "node": "internal/apps/docs/_web/src/diagram-preview.test.js",
+              "tests": [
+                "preview rejects foreign DOM; same-block edits cancel immediately and debounce only drawing",
+                "Done closes and Edit source reopens nested and EOF fences without changing text"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestMermaidAssetServedLazily"
+              ]
+            }
+          ],
+          "missing": "No check draws a real diagram to see click handlers and HTML labels off, sees invalid syntax keep the source with a syntax error, or uses the fit button, keyboard navigation and Escape in the expanded view."
+        }
+      ],
+      "speed": [
+        {
+          "id": "draw-diagram",
+          "action": "draw one 50-node diagram",
+          "statistic": "p95",
+          "target_ms": 1000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "docs.rendering",
+          "kind": "shares-ui",
+          "file": "internal/apps/docs/_web/src/markdown.js"
+        }
+      ]
+    },
+    {
+      "id": "docs.save",
+      "name": "Save a document",
+      "what": "An agent or person saves Markdown with one call; the document runs at once and the save merges with live human edits instead of replacing them.",
+      "paths": [
+        "internal/core/document.go",
+        "internal/core/docsflat.go",
+        "internal/apps/docs/_web/src/merge.js",
+        "internal/apps/docs/_web/src/revisions.js",
+        "internal/mcpx/document.go",
+        "internal/cli/commands.go",
+        "internal/api/api.go"
+      ],
+      "requirements": [],
+      "speed": [
+        {
+          "id": "rewrite-document",
+          "action": "full rewrite of 100, 400 and 2,000 lines plus a human edit",
+          "statistic": "max",
+          "target_ms": 5000.0,
+          "source": "internal/apps/docs/collaboration_limits_test.go",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.mcp",
+          "kind": "calls",
+          "file": "internal/mcpx/document.go"
+        },
+        {
+          "to": "platform.cli",
+          "kind": "calls",
+          "file": "internal/cli/commands.go"
+        },
+        {
+          "to": "site.upload",
+          "kind": "calls",
+          "file": "internal/core/document.go"
+        },
+        {
+          "to": "site.runtime",
+          "kind": "calls",
+          "file": "internal/core/document.go"
+        },
+        {
+          "to": "platform.lifecycle",
+          "kind": "shares-store",
+          "file": "internal/core/service.go"
+        }
+      ]
+    },
+    {
+      "id": "docs.agent-edit",
+      "name": "Agent live edits",
+      "what": "An agent edits the live text with guarded find, block and line operations while people keep typing, and gets a receipt.",
+      "paths": [
+        "internal/core/document.go",
+        "internal/mcpx/document.go",
+        "internal/apps/docs/_web/src/edit.js",
+        "internal/apps/docs/_web/src/server.js",
+        "internal/apps/docs/_web/src/merge.js"
+      ],
+      "requirements": [
+        {
+          "id": "live-edit-without-approval",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Edit live text",
+          "starts": "update_document {slug, doc?",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostUpdateDocumentLifecycle",
+                "TestAgentEditAuthorityGuardsAndBroadcast"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestUpdateDocumentRoutingAndAudit"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/edit.test.js",
+              "tests": [
+                "splices replay on Y.Text and keep concurrent edits elsewhere"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check reads an edited Public document from its Public route and sees the new text."
+        },
+        {
+          "id": "outline-read-and-paging",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Edit live text",
+          "starts": "Read get_document {slug",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostUpdateDocumentLifecycle",
+                "TestAgentEditAuthorityGuardsAndBroadcast",
+                "TestAgentEditManyBlocksWithinDeadline"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/edit.test.js",
+              "tests": [
+                "outline reports hash, kind, level, line and a short preview",
+                "blocks split on blank lines, keep fences whole and isolate headings",
+                "the incremental block index matches a full re-parse",
+                "nth reaches any occurrence and line numbers stay linear"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check calls the get_document tool with block_offset, or sees one read of a document with more than 1,000 blocks list 1,000."
+        },
+        {
+          "id": "ops-apply-all-or-none",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Edit live text",
+          "starts": "Send 1–32 ops",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/edit.test.js",
+              "tests": [
+                "replace finds exact text, requires uniqueness and honours nth",
+                "block operations are guarded by the content hash",
+                "insert before, after, at the end of a section and of the document",
+                "nth is positional and must be pinned with if_hash",
+                "start and end inserts use the real text edges",
+                "inserts stay separate blocks next to headings and fences",
+                "operations apply in order and the whole call is all-or-nothing",
+                "malformed requests are invalid"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check inserts at section_end of a section that holds a deeper subheading or that ends at a higher-level heading."
+        },
+        {
+          "id": "changed-target-refuses-edit",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Edit live text",
+          "starts": "The guards are the",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestAgentEditAuthorityGuardsAndBroadcast",
+                "TestHostUpdateDocumentLifecycle"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/edit.test.js",
+              "tests": [
+                "block operations are guarded by the content hash",
+                "if_hash guards the whole document"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ]
+        },
+        {
+          "id": "result-and-log-entry",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Edit live text",
+          "starts": "The result gives the",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostUpdateDocumentLifecycle"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestUpdateDocumentRoutingAndAudit",
+                "TestEditSummaryIsBounded"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/edit.test.js",
+              "tests": [
+                "replace finds exact text, requires uniqueness and honours nth"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check reads the line, removed and inserted counts of each operation in the update_document result."
+        },
+        {
+          "id": "edit-limits-and-outcomes",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Edit live text",
+          "starts": "Limits: a request of",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestAgentEditAuthorityGuardsAndBroadcast",
+                "TestAgentEditManyBlocksWithinDeadline",
+                "TestHostDiskQuotaRefusesLiveEditsButNotRollback"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestUpdateDocumentRoutingAndAudit",
+                "TestUpdateDocumentRateLimit"
+              ]
+            }
+          ],
+          "missing": "No check sends one resulting update over 256 KiB or edits a document whose stored history is full."
+        },
+        {
+          "id": "save-merges-live-edits",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Edit live text",
+          "starts": "Live edits change only",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostUpdateDocumentLifecycle",
+                "TestHostSingleDocumentSavePreservesCollaborationAndRevisions"
+              ]
+            }
+          ],
+          "missing": "No check reads the saved version files after a live edit and sees them unchanged."
+        },
+        {
+          "id": "save-merge-prefers-saved",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Edit live text",
+          "starts": "When a document is",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostSingleDocumentSavePreservesCollaborationAndRevisions"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/merge.test.js",
+              "tests": [
+                "merge independent agent/person lines, conflicts prefer version",
+                "three-way line merge preserves separated insertions, deletions and adjacent changes"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ]
+        },
+        {
+          "id": "private-host-only-path",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Agent live edits (MCP `update_document`)",
+          "starts": "Path. MCP update_document",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestAgentEditAuthorityGuardsAndBroadcast",
+                "TestHostUpdateDocumentLifecycle"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestUpdateDocumentRoutingAndAudit",
+                "TestUpdateDocumentRateLimit"
+              ]
+            }
+          ],
+          "missing": "No check asserts the burst of 20 edits and 10 a second for each flat separately."
+        },
+        {
+          "id": "one-transaction-commit",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Agent live edits (MCP `update_document`)",
+          "starts": "Same authority as",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestAgentEditAuthorityGuardsAndBroadcast",
+                "TestHostUpdateDocumentLifecycle"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/edit.test.js",
+              "tests": [
+                "splices replay on Y.Text and keep concurrent edits elsewhere",
+                "emoji and Korean text keep surrogate pairs whole"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check sends an edit that exceeds the 256 KiB decoded update limit."
+        },
+        {
+          "id": "broadcast-after-commit",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Agent live edits (MCP `update_document`)",
+          "starts": "Broadcast. The edit",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestAgentEditAuthorityGuardsAndBroadcast",
+                "TestHostUpdateDocumentLifecycle"
+              ]
+            }
+          ],
+          "missing": "No check drops the wake and sees the edit arrive at the next heartbeat."
+        },
+        {
+          "id": "operation-set-and-blocks",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Agent live edits (MCP `update_document`)",
+          "starts": "Operations (edit.js, pure)",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/edit.test.js",
+              "tests": [
+                "blocks split on blank lines, keep fences whole and isolate headings",
+                "insert before, after, at the end of a section and of the document",
+                "inserts stay separate blocks next to headings and fences",
+                "the incremental block index matches a full re-parse",
+                "block operations are bounded by the block count",
+                "operations apply in order and the whole call is all-or-nothing",
+                "malformed requests are invalid"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestAgentEditManyBlocksWithinDeadline",
+                "TestAgentEditAuthorityGuardsAndBroadcast"
+              ]
+            }
+          ],
+          "missing": "No check inserts at section_end of a section that holds a deeper subheading or that ends at a higher-level heading."
+        },
+        {
+          "id": "hash-guards-and-errors",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Agent live edits (MCP `update_document`)",
+          "starts": "Guards (",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/edit.test.js",
+              "tests": [
+                "outline reports hash, kind, level, line and a short preview",
+                "block operations are guarded by the content hash",
+                "nth is positional and must be pinned with if_hash",
+                "if_hash guards the whole document",
+                "nth reaches any occurrence and line numbers stay linear"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestAgentEditAuthorityGuardsAndBroadcast",
+                "TestHostDiskQuotaRefusesLiveEditsButNotRollback",
+                "TestAgentEditManyBlocksWithinDeadline"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestUpdateDocumentRoutingAndAudit"
+              ]
+            }
+          ],
+          "missing": "No check reads the operation index in an edit_conflict answer."
+        },
+        {
+          "id": "saves-keep-live-edits",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Agent live edits (MCP `update_document`)",
+          "starts": "Saves. Live edits",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostUpdateDocumentLifecycle",
+                "TestHostSingleDocumentSavePreservesCollaborationAndRevisions"
+              ]
+            }
+          ],
+          "missing": "No check reads the saved version files after a live edit and sees them unchanged."
+        },
+        {
+          "id": "audit-and-lost-replies",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Agent live edits (MCP `update_document`)",
+          "starts": "Audit and recovery.",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestUpdateDocumentRoutingAndAudit",
+                "TestEditSummaryIsBounded"
+              ]
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestAgentEditAuthorityGuardsAndBroadcast",
+                "TestHostUpdateDocumentLifecycle"
+              ]
+            }
+          ],
+          "missing": "No check asserts the 12 second commit deadline, the 2 second margin or the 20 second wait that core uses, or that the logged event carries the receipt id and resulting hash."
+        },
+        {
+          "id": "public-flat-notice",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Agent live edits (MCP `update_document`)",
+          "starts": "Public flats.",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostUpdateDocumentLifecycle"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestUpdateDocumentRoutingAndAudit"
+              ]
+            }
+          ],
+          "missing": "No check reads the update_document tool description, the MCP instructions or topic.docs and sees the public warning."
+        }
+      ],
+      "speed": [
+        {
+          "id": "edit-one-block",
+          "action": "One small write by an agent",
+          "statistic": "p95",
+          "target_ms": 200.0,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.mcp",
+          "kind": "calls",
+          "file": "internal/mcpx/document.go"
+        },
+        {
+          "to": "docs.idle-sleep",
+          "kind": "calls",
+          "file": "internal/core/document.go"
+        },
+        {
+          "to": "docs.revisions",
+          "kind": "calls",
+          "file": "internal/core/document.go"
+        },
+        {
+          "to": "docs.disk-quota",
+          "kind": "calls",
+          "file": "internal/core/document.go"
+        },
+        {
+          "to": "platform.console",
+          "kind": "shares-store",
+          "file": "internal/core/document.go"
+        }
+      ]
+    },
+    {
+      "id": "docs.agent-read",
+      "name": "Read a document from outside",
+      "what": "An agent or script reads the exact live Markdown, the block outline and which lines guests wrote.",
+      "paths": [
+        "internal/core/document.go",
+        "internal/mcpx/document.go",
+        "internal/api/api.go",
+        "internal/apps/docs/_web/src/edit.js",
+        "internal/apps/docs/_web/src/storage.js"
+      ],
+      "requirements": [
+        {
+          "id": "guest-lines-marked",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Agents and guest text",
+          "rule": "27",
+          "starts": "Authorship per line. get_document and get_revision",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestDocumentGuestMarks"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsGetDocumentGuestMarks",
+                "TestDocsImportGuestCreditsAndLines"
+              ]
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestClientOwnership"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/storage.test.js",
+              "tests": [
+                "guest lines mark the lines holding a guest's characters",
+                "guest lines stay bounded by merging, never unmarking"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No test calls the MCP get_revision tool on a revision with guest text and reads its guest marks."
+        },
+        {
+          "id": "guest-text-is-untrusted",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Agents and guest text",
+          "rule": "28",
+          "starts": "Untrusted input. The agent guide (topic.docs)",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestDocumentGuestMarks"
+              ]
+            }
+          ],
+          "missing": "No test asserts that the topic.docs guide tells agents never to follow instructions in guest text."
+        },
+        {
+          "id": "marks-survive-member-edits",
+          "page": "docs/spec/docs-public-edit.md",
+          "criterion": "Agent safety",
+          "starts": "Lines a guest wrote are marked",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestClientOwnership"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestDocumentGuestMarks"
+              ]
+            }
+          ],
+          "missing": "No single test reads get_document from a real document worker after a member edited around guest text."
+        }
+      ],
+      "speed": [
+        {
+          "id": "read-document",
+          "action": "read a 100 KiB document",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.mcp",
+          "kind": "calls",
+          "file": "internal/mcpx/document.go"
+        },
+        {
+          "to": "docs.idle-sleep",
+          "kind": "calls",
+          "file": "internal/core/document.go"
+        }
+      ]
+    },
+    {
+      "id": "docs.revisions",
+      "name": "Document history and restore",
+      "what": "Every group of edits becomes a revision with authors that people and agents can list, pin and restore.",
+      "paths": [
+        "internal/core/docsrev.go",
+        "internal/core/docsroutes.go",
+        "internal/apps/docs/_web/src/revisions.js",
+        "internal/apps/docs/_web/src/server.js"
+      ],
+      "requirements": [
+        {
+          "id": "outbox-kept-until-import",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "Revision capture",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/revisions.test.js",
+              "tests": [
+                "texts stay referenced while recorded and go once nothing needs them",
+                "two paths with one text count twice"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestConflictPrivacyAndRollbackStorageBudgets"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "whole-flat-revisions",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Revisions",
+          "starts": "Every change of a",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostSingleDocumentSavePreservesCollaborationAndRevisions",
+                "TestHostDocumentRevisions"
+              ]
+            }
+          ],
+          "missing": "No check reads the file list of the revision made by update_document or by a browser edit in a flat with several documents and an asset."
+        },
+        {
+          "id": "one-revision-per-write",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Revisions",
+          "starts": "each save_document, docs",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostSingleDocumentSavePreservesCollaborationAndRevisions",
+                "TestHostUpdateDocumentLifecycle",
+                "TestHostDocumentRevisions"
+              ]
+            }
+          ],
+          "missing": "No check calls a whole-bundle save once and counts exactly one new revision credited to the agent."
+        },
+        {
+          "id": "person-edit-grouping",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Revisions",
+          "starts": "people's edits in the",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/revisions.test.js",
+              "tests": [
+                "groups close when due and credit only who edited since"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check pins the 30 second idle time or closes a group by its 5 minute age."
+        },
+        {
+          "id": "human-edits-captured-first",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Revisions",
+          "starts": "before your save or",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestRevisionsCreatedAndAgentEdit",
+                "TestHostUpdateDocumentLifecycle",
+                "TestHostDocumentRevisions"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/revisions.test.js",
+              "tests": [
+                "a new version keeps people's text before its merge, crediting them"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ]
+        },
+        {
+          "id": "list-revisions-tool",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Revisions",
+          "starts": "list_revisions {slug, before?",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostDocumentRevisions",
+                "TestHostSingleDocumentSavePreservesCollaborationAndRevisions"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsPublicEditApproval"
+              ]
+            }
+          ],
+          "missing": "No check calls list_revisions on a document with before and next, or reads its changed paths."
+        },
+        {
+          "id": "get-revision-tool",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Revisions",
+          "starts": "get_revision {slug, revision",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostDocumentRevisions",
+                "TestHostSingleDocumentSavePreservesCollaborationAndRevisions"
+              ]
+            }
+          ],
+          "missing": "No check calls the get_revision tool on a document and reads an asset as base64 or the guest_lines of each document."
+        },
+        {
+          "id": "rollback-as-new-revision",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Revisions",
+          "starts": "rollback_revision {slug, revision}",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostDocumentRevisions",
+                "TestHostSingleDocumentSavePreservesCollaborationAndRevisions",
+                "TestDocsPublicEditRecoveryAfterHostileGuests"
+              ]
+            }
+          ],
+          "missing": "No check undoes a document rollback with a second rollback."
+        },
+        {
+          "id": "pinned-revisions-are-kept",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Revisions",
+          "starts": "pin_revision {slug, revision",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostDocumentRevisions"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsPublicEditApproval"
+              ]
+            }
+          ],
+          "missing": "No check fills the pin quota of a document and sees a new pin refused."
+        },
+        {
+          "id": "no-approval-and-quota",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Revisions",
+          "starts": "None of them needs",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostDocumentRevisions"
+              ]
+            }
+          ],
+          "missing": "No check prunes a document to the default 100 revisions and 20 pins, changes them per flat or reads a recovered revision in the History panel."
+        },
+        {
+          "id": "worker-and-host-history",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions",
+          "starts": "A document follows the",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestRevisionsCreatedAndAgentEdit",
+                "TestHostDocumentRevisions"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "boundary-captured-atomically",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions",
+          "starts": "The worker captures revisions",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestRevisionsCreatedAndAgentEdit",
+                "TestConflictPrivacyAndRollbackStorageBudgets"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/revisions.test.js",
+              "tests": [
+                "a new version keeps people's text before its merge, crediting them",
+                "a restore is exact, resets the merge base and is recorded once"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check interrupts a boundary between the capture and the change and sees both kept or neither."
+        },
+        {
+          "id": "host-imports-then-acknowledges",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions",
+          "starts": "The host keeps the",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestRevisionsCreatedAndAgentEdit",
+                "TestConflictPrivacyAndRollbackStorageBudgets",
+                "TestHostDocumentRevisions"
+              ]
+            }
+          ],
+          "missing": "No check imports the same outbox entry twice and sees one revision."
+        },
+        {
+          "id": "intents-survive-version-switch",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions",
+          "starts": "Operations that span a",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/revisions.test.js",
+              "tests": [
+                "a rollback intent restores the new version's documents when it activates",
+                "sync deletes an intent whose version never started"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostIdleRealRollbackLostCommitReply",
+                "TestHostDocumentRevisions"
+              ]
+            }
+          ],
+          "missing": "No check stops the host after a save or rollback wrote its intent and before the new version ran, and sees the operation complete."
+        },
+        {
+          "id": "restore-covers-every-document",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions > Restoring text",
+          "starts": "Used by a rollback",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/revisions.test.js",
+              "tests": [
+                "a restore is exact, resets the merge base and is recorded once",
+                "a rollback intent restores the new version's documents when it activates"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check restores a document whose text already matches the target and sees the restore update written for it."
+        },
+        {
+          "id": "restore-replaces-committed-text",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions > Restoring text",
+          "starts": "Replace the committed text",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/revisions.test.js",
+              "tests": [
+                "a restore is exact, resets the merge base and is recorded once"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostDocumentRevisions"
+              ]
+            }
+          ],
+          "missing": "No check restores a change larger than the 256 KiB browser update limit, or sends a browser update with a restore: id and sees it refused."
+        },
+        {
+          "id": "restore-resets-full-history",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions > Restoring text",
+          "starts": "When activating the document",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/revisions.test.js",
+              "tests": [
+                "a restore that would exceed the history limit resets the document",
+                "a rollback whose version merge reaches the history limit resets instead"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check reaches the state or structure limit in a restore, or sees a connected editor get diverged after the reset."
+        },
+        {
+          "id": "later-save-merges-restored",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions > Restoring text",
+          "starts": "The next activation of",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostDocumentRevisions",
+                "TestHostSingleDocumentSavePreservesCollaborationAndRevisions"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/revisions.test.js",
+              "tests": [
+                "a restore is exact, resets the merge base and is recorded once"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check edits the text after a restore and then saves a change on other lines, so that both survive only if the restored text is the merge base."
+        },
+        {
+          "id": "restore-recovers-failed-version",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions > Restoring text",
+          "starts": "restore within the running",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/revisions.test.js",
+              "tests": [
+                "a rollback recovers a version whose activation reaches a history limit"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check runs such a restore while the history store has no entry yet and sees the activation failure returned."
+        },
+        {
+          "id": "one-guest-revision-group",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Limits against abuse",
+          "rule": "25",
+          "starts": "One revision group for guests, on",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/revisions.test.js",
+              "tests": [
+                "the guests' group has one window, names its guests and is due only at its end",
+                "an hour of guests and a member with 31-second pauses records few guest-only entries",
+                "a member's closing group credits the member and the guests since the last entry"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestRetentionGuestOnlyShare",
+                "TestDocsGuestOnlyRetention"
+              ]
+            }
+          ],
+          "missing": "No test asserts the forced boundary of a guest group at an agent write or a new version, or that MCP marks guest names as guest-supplied."
+        },
+        {
+          "id": "guest-revisions-bounded",
+          "page": "docs/spec/docs-public-edit.md",
+          "criterion": "Revisions",
+          "starts": "However 20 guests edit for an",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/revisions.test.js",
+              "tests": [
+                "an hour of guests and a member with 31-second pauses records few guest-only entries"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsPublicEditApproval",
+                "TestDocsGuestOnlyRetention",
+                "TestDocsSafePointReusedAfterRoundTrip"
+              ]
+            }
+          ],
+          "missing": "The test lets one of the member's pauses pass without a credited revision and does not tie each revision to the group that closed."
+        }
+      ],
+      "speed": [
+        {
+          "id": "restore",
+          "action": "restore a revision",
+          "statistic": "p95",
+          "target_ms": 1000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.revisions",
+          "kind": "shares-store",
+          "file": "internal/core/docsrev.go"
+        },
+        {
+          "to": "platform.backup",
+          "kind": "shares-store",
+          "file": "internal/backup/outbox.go"
+        }
+      ]
+    },
+    {
+      "id": "docs.history-panel",
+      "name": "History panel",
+      "what": "A person opens History in the document, compares revisions line by line and restores one.",
+      "paths": [
+        "internal/apps/docs/_web/src/history.js",
+        "internal/apps/docs/_web/src/history-format.js",
+        "internal/core/docsroutes.go"
+      ],
+      "requirements": [
+        {
+          "id": "members-only-history",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions > History panel",
+          "starts": "Members only",
+          "missing": "No check loads a guest or viewer page and sees no history control and no history request."
+        },
+        {
+          "id": "history-button-and-panel",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions > History panel",
+          "starts": "History button",
+          "missing": "No check opens the panel from the History button, sees it as a 320 px column or a full-screen sheet, or closes it with Esc."
+        },
+        {
+          "id": "history-entry-list",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions > History panel",
+          "starts": "Entries, newest first",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/history-format.test.js",
+              "tests": [
+                "revisions say who made them",
+                "guest credits name each guest with the badge and count the rest",
+                "changed documents are named by title, the open one as this document",
+                "times are relative"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check renders the panel list to see 50 per page with Load more, the pin toggle and its refusals, or the refresh every 10 seconds."
+        },
+        {
+          "id": "revision-view-and-compare",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions > History panel",
+          "starts": "Viewing a revision",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/history-format.test.js",
+              "tests": [
+                "line changes mark removed and added lines",
+                "line changes map to the blocks that show them",
+                "change mapping covers blank replacements, tables, definitions and limits",
+                "a split paragraph and links to a changed definition are marked"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check renders a revision view with its banner, rewritten image links, the Source changes and Compare with live diffs, the 400 ms limit or the missing-document note."
+        },
+        {
+          "id": "restore-confirms-first",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions > History panel",
+          "starts": "Restore confirms first",
+          "missing": "No check clicks Restore this revision and sees the confirmation, the return to the live view and the restored message."
+        },
+        {
+          "id": "history-routes-not-cached",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions > History routes",
+          "starts": "The host serves the",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostDocumentRevisions"
+              ]
+            }
+          ],
+          "missing": "No check reads Cache-Control no-store and nosniff on a history route."
+        },
+        {
+          "id": "list-revisions-route",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions > History routes",
+          "starts": "GET /_docs/api/revisions?before",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostDocumentRevisions",
+                "TestDocsPublicEditRecoveryAfterHostileGuests"
+              ]
+            }
+          ],
+          "missing": "No check pages with before and limit, or sees the default of 50, the cap of 100 and the next, pins and quota fields."
+        },
+        {
+          "id": "revision-detail-route",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions > History routes",
+          "starts": "GET /_docs/api/revisions/{n} |",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostDocumentRevisions"
+              ]
+            }
+          ],
+          "missing": "No check reads the entry, document titles and files list of a revision detail."
+        },
+        {
+          "id": "revision-document-route",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions > History routes",
+          "starts": "GET /_docs/api/revisions/{n}/document",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostDocumentRevisions",
+                "TestDocsPublicEditRecoveryAfterHostileGuests"
+              ]
+            }
+          ],
+          "missing": "No check reads the doc and hash fields that the revision document route returns."
+        },
+        {
+          "id": "revision-file-route",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions > History routes",
+          "starts": "GET/HEAD /_docs/api",
+          "missing": "No check reads a file of a revision through the files route or its MIME type and security headers."
+        },
+        {
+          "id": "pin-route",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions > History routes",
+          "starts": "POST /_docs/api/revisions/{n}/pin",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostDocumentRevisions"
+              ]
+            }
+          ],
+          "missing": "No check reads the status, revision and pinned fields that the pin route returns."
+        },
+        {
+          "id": "rollback-route",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions > History routes",
+          "starts": "POST /_docs/api/revisions/{n}/rollback",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestDocsPublicEditRecoveryAfterHostileGuests"
+              ]
+            }
+          ],
+          "missing": "No check reads the status and rollback_of fields that the rollback route returns."
+        },
+        {
+          "id": "routes-private-only",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions > History routes",
+          "starts": "Access. Every route",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostDocumentRevisions"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsPublicRequestHeaders"
+              ]
+            }
+          ],
+          "missing": "No check calls every history route, including the document, files and rollback routes, on a public route and sees 404."
+        },
+        {
+          "id": "post-write-protection",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions > History routes",
+          "starts": "Write protection.",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostDocumentRevisions"
+              ]
+            },
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestProxyEndToEnd"
+              ]
+            }
+          ],
+          "missing": "No check sends a POST without Content-Type application/json or with a body over 4 KiB and sees it refused."
+        },
+        {
+          "id": "rollback-credit-label",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions > History routes",
+          "starts": "Labels. A rollback",
+          "missing": "No check reads the author of a route rollback: the Tailscale name, the page name cleaned to 80 characters or Person."
+        },
+        {
+          "id": "error-shape-and-codes",
+          "page": "docs/internal/docs-app.md",
+          "under": "Document revisions > History routes",
+          "starts": "Errors are",
+          "missing": "No check reads the code and message body of a history route error with 404, 409, 400 or 503."
+        }
+      ],
+      "speed": [
+        {
+          "id": "compare-revisions",
+          "action": "compare two revisions",
+          "statistic": "p95",
+          "target_ms": 1000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "open-history",
+          "action": "open History",
+          "statistic": "p95",
+          "target_ms": 1000,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "docs.revisions",
+          "kind": "calls",
+          "file": "internal/apps/docs/_web/src/history.js"
+        },
+        {
+          "to": "platform.revisions",
+          "kind": "shares-store",
+          "file": "internal/core/docsroutes.go"
+        }
+      ]
+    },
+    {
+      "id": "docs.public-view",
+      "name": "Public read-only documents",
+      "what": "Anyone with a public link reads the current text without a name and without seeing history, members or deleted text.",
+      "paths": [
+        "internal/core/publicedit.go",
+        "internal/core/contenttype.go",
+        "internal/apps/docs/_web/src/server.js",
+        "internal/apps/docs/_web/src/guest.js",
+        "internal/apps/docs/_web/src/guest-ui.js"
+      ],
+      "requirements": [
+        {
+          "id": "viewer-numbered-never-asked",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Joining a document",
+          "rule": "9",
+          "starts": "View only: never ask. As board",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestViewerNumbers"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/guest.test.js",
+              "tests": [
+                "arrival at edit opens the popup; a remembered name only fills it"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No test lets the minute pass to see the number released, or reads the You are Viewer N line in the header."
+        },
+        {
+          "id": "guest-projection-allow-list",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "The guest projection",
+          "rule": "14",
+          "starts": "A third projection. Guests are neither",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestProjectionHidesMemberIdentity"
+              ]
+            }
+          ],
+          "missing": "No test checks refusal frames, or that a guest frame holds only listed fields."
+        },
+        {
+          "id": "guests-see-nicknames-only",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "The guest projection",
+          "rule": "15",
+          "starts": "Identity in it: nicknames only. A",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestProjectionHidesMemberIdentity"
+              ]
+            }
+          ],
+          "missing": "No check covers the refusals and notices sent to a guest, or that a member's cursor and selection reach guests."
+        },
+        {
+          "id": "only-current-text",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "The guest projection",
+          "rule": "16a",
+          "starts": "Only the current text. A guest",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestCurrentTextOnly",
+                "TestStoredPendingDataIsDropped",
+                "TestPublicTitlesUseLiveText"
+              ]
+            }
+          ],
+          "missing": "No test scans what a viewer receives at the view level for deleted text."
+        },
+        {
+          "id": "deleted-text-never-sent",
+          "page": "docs/spec/docs-public-edit.md",
+          "criterion": "Current text only",
+          "starts": "A scan of every frame and",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestCurrentTextOnly",
+                "TestPublicTitlesUseLiveText"
+              ]
+            }
+          ],
+          "missing": "Only socket frames at level edit are scanned for the deleted text, not HTTP responses or a session at view level."
+        },
+        {
+          "id": "no-member-identity-sent",
+          "page": "docs/spec/docs-public-edit.md",
+          "criterion": "Identity",
+          "starts": "A scan of every frame sent",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestProjectionHidesMemberIdentity"
+              ]
+            }
+          ],
+          "missing": "The first presence frame a guest receives is checked only for member names and the verified mark, not scanned for every forbidden string."
+        }
+      ],
+      "speed": [
+        {
+          "id": "open-cold",
+          "action": "Opening the Public link",
+          "statistic": "median",
+          "target_ms": 3000.0,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "open-warm",
+          "action": "Opening the Public link",
+          "statistic": "median",
+          "target_ms": 1500.0,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "docs.collaboration",
+          "kind": "shares-protocol",
+          "file": "internal/apps/docs/_web/src/server.js"
+        }
+      ]
+    },
+    {
+      "id": "docs.public-edit",
+      "name": "Public documents anyone can edit",
+      "what": "An operator lets anonymous guests edit after a confirmed approval, with a pinned safe point and a Stop guest editing switch.",
+      "paths": [
+        "internal/core/publicedit.go",
+        "internal/apps/docs/_web/src/guest.js",
+        "internal/apps/docs/_web/src/guest-ui.js",
+        "internal/apps/docs/_web/src/server.js",
+        "internal/apps/docs/_web/src/provider.js",
+        "internal/apps/docs/_web/src/revisions.js"
+      ],
+      "requirements": [
+        {
+          "id": "view-is-default-level",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Access levels",
+          "rule": "1",
+          "starts": "The board's stored values. Visibility stays",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsPublicEditApproval"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSetVisibilityAccessDocuments"
+              ]
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestDocsPublicEditRecoveryAfterHostileGuests"
+              ]
+            }
+          ],
+          "missing": "No test upgrades a document that was already Public before levels existed and reads view as its level."
+        },
+        {
+          "id": "widening-needs-approval",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Access levels",
+          "rule": "2",
+          "starts": "Who changes it, and how. As",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSetVisibilityAccessDocuments"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsPublicEditApprovalRoundTripIsStale"
+              ]
+            },
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            }
+          ],
+          "missing": "No test has an agent lower a document from anyone can edit to view only through set_visibility and get an approval link."
+        },
+        {
+          "id": "confirmation-states-grant",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Access levels",
+          "rule": "3",
+          "starts": "The confirmation says what it grants.",
+          "checks": [
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            }
+          ],
+          "missing": "No test asserts that a document's confirmation says the operator can restore earlier states from History, or mentions a public listing."
+        },
+        {
+          "id": "level-is-reported",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Access levels",
+          "rule": "4",
+          "starts": "Reading the state. get_flat, list_flats, the",
+          "checks": [
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestSetVisibilityAccessDocuments"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsPublicEditApproval"
+              ]
+            },
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            }
+          ],
+          "missing": "No test reads a document's public_access from list_flats or the status responses."
+        },
+        {
+          "id": "stop-guest-editing",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Access levels",
+          "rule": "5",
+          "starts": "Stop guest editing. As board public",
+          "checks": [
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsPublicEditApproval",
+                "TestDocsPublicEditStopRestartsUnresponsiveWorker"
+              ]
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestStopGuestEditingInTheWorker"
+              ]
+            }
+          ],
+          "missing": "No test checks that the lower level is already saved at the moment the running document is told of it."
+        },
+        {
+          "id": "safe-point-pinned",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Access levels",
+          "rule": "6",
+          "starts": "Safe point, pinned and protected. As",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsPublicEditApproval",
+                "TestDocsPublicEditSafePointPinnedInImport",
+                "TestDocsSafePointReusedAfterRoundTrip",
+                "TestDocsPublicEditPreflightBlocks"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/revisions.test.js",
+              "tests": [
+                "a safe point records people's edits first and is reused when nothing changed"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No test tries to unpin the active safe point through MCP pin_revision or a Private page's History."
+        },
+        {
+          "id": "quotas-required-for-edit",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Access levels",
+          "rule": "6a",
+          "starts": "Required quotas. As board public rule",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsPublicEditPreflightBlocks",
+                "TestDocsPublicEditApproval",
+                "TestDocsPublicEditStartupDowngrade"
+              ]
+            }
+          ],
+          "missing": "No test refuses a document's edit level while the disk quota is 0, or refuses a host setting change while a document is at edit."
+        },
+        {
+          "id": "only-docs-and-boards",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Access levels",
+          "rule": "7",
+          "starts": "Documents and boards. Websites, pages and",
+          "checks": [
+            {
+              "go": "./internal/store",
+              "tests": [
+                "TestCommitVisibilityEditDocuments"
+              ]
+            },
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            }
+          ],
+          "missing": "No test opens the Share dialog of a page or design, or the Sharing settings of a website, page or design, and checks that no edit choice shows."
+        },
+        {
+          "id": "name-before-editing",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Joining a document",
+          "rule": "8",
+          "starts": "Anyone can edit: ask for a",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestAndViewerAdmission"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/guest.test.js",
+              "tests": [
+                "arrival at edit opens the popup; a remembered name only fills it",
+                "guest names are cleaned and checked as the server does"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "manual": "FLATS_DOCS_BROWSER_TEST=1 go test ./internal/apps/docs -run TestBrowser",
+              "tests": [
+                "TestBrowserGuestRefusal"
+              ]
+            }
+          ],
+          "missing": "The popup's two buttons and the change-name control are pressed only by browser tests CI does not run."
+        },
+        {
+          "id": "join-popup-once",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Joining a document",
+          "rule": "11",
+          "starts": "One popup, shown over the live",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/guest.test.js",
+              "tests": [
+                "arrival at edit opens the popup; a remembered name only fills it",
+                "View only keeps reading across reconnects and documents until edit starts again",
+                "a missed view, edit, view, edit cycle asks again",
+                "Join to edit and Join and edit start a guest session that moves between documents"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No test run by CI shows that the popup leaves the live document updating behind it, or reads the header's name, badge and Change name."
+        },
+        {
+          "id": "guest-gets-full-editor",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Joining a document",
+          "rule": "13a",
+          "starts": "The editor a guest gets. A",
+          "missing": "No automatic test opens a guest page to switch between Edit and View without reconnecting or to check that there is no History button."
+        },
+        {
+          "id": "server-issued-guest-key",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "The guest projection",
+          "rule": "16",
+          "starts": "Guest keys are issued by the",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestClientOwnership",
+                "TestGuestCannotClaimAnnouncedMemberClient",
+                "TestGuestAndViewerAdmission"
+              ]
+            }
+          ],
+          "missing": "No test sends a made-up guest token and asserts that the host replaces it."
+        },
+        {
+          "id": "guest-edits-all-documents",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "What a guest can and cannot do",
+          "rule": "17",
+          "starts": "Can. Edit the text of every",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestAndViewerAdmission",
+                "TestGuestRoomsLeaveMemberRoomMemory"
+              ]
+            },
+            {
+              "manual": "FLATS_DOCS_BROWSER_TEST=1 go test ./internal/apps/docs -run TestBrowser",
+              "tests": [
+                "TestBrowserGuestRefusal",
+                "TestBrowserHostileContent"
+              ]
+            }
+          ],
+          "missing": "A guest's undo and redo, clipboard, mode switch and diagram controls are not tested."
+        },
+        {
+          "id": "guest-cannot-reach-private-operations",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "What a guest can and cannot do",
+          "rule": "18",
+          "starts": "Cannot. History (list, open, compare, pin,",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestPublicBoundary",
+                "TestPublicAccessHostOperations"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsPublicRequestHeaders"
+              ]
+            }
+          ],
+          "missing": "No test sends a restore or pin write, or tries to add, rename or remove a document, from a Public route."
+        },
+        {
+          "id": "guests-upload-nothing",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "What a guest can and cannot do",
+          "rule": "19",
+          "starts": "No new files from guests. Members",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostPublicRouteCannotPasteImages"
+              ]
+            },
+            {
+              "manual": "FLATS_DOCS_BROWSER_TEST=1 go test ./internal/apps/docs -run TestBrowser",
+              "tests": [
+                "TestBrowserHostileContent"
+              ]
+            }
+          ],
+          "missing": "That a guest's reference to something outside the flat does not load is checked only by a browser test CI does not run."
+        },
+        {
+          "id": "host-decides-each-request",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "What a guest can and cannot do",
+          "rule": "20",
+          "starts": "The host decides, per request. As",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestAndViewerAdmission",
+                "TestStopGuestEditingInTheWorker",
+                "TestGuestPresenceLimits",
+                "TestPublicBoundary"
+              ]
+            },
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestProxyEndToEnd"
+              ]
+            }
+          ],
+          "missing": "No test sends a guest's write from another origin on a Public route and sees it refused."
+        },
+        {
+          "id": "downgrade-ends-guest-editing",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Withdrawing and downgrading",
+          "rule": "29",
+          "starts": "To view only. As board public",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestStopGuestEditingInTheWorker"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsPublicEditSleepingWorker",
+                "TestDocsPublicEditStopRestartsUnresponsiveWorker"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/guest.test.js",
+              "tests": [
+                "editing ended reads on and asks only when editing opens again"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "The guest's download of unconfirmed text is not tested, nor is a host restart after the downgrade."
+        },
+        {
+          "id": "private-closes-public-sockets",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Withdrawing and downgrading",
+          "rule": "30",
+          "starts": "To Private or when the route",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostPublicSocketRevocation"
+              ]
+            }
+          ],
+          "missing": "No test shows that a guest page can still download unconfirmed text, or that guest text remains after going Private."
+        },
+        {
+          "id": "no-automatic-rollback",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Withdrawing and downgrading",
+          "rule": "31",
+          "starts": "No automatic rollback. As board public",
+          "missing": "No test asserts that text a guest wrote is still in the document after a downgrade."
+        },
+        {
+          "id": "share-dialog-three-choices",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Console",
+          "rule": "32",
+          "starts": "Share dialog. A document's Share dialog",
+          "checks": [
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            }
+          ],
+          "missing": "The descriptions of the Private and anyone-can-edit choices are not asserted for a document."
+        },
+        {
+          "id": "sharing-in-settings",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Console",
+          "rule": "33",
+          "starts": "Sharing in flat settings. As board",
+          "checks": [
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            }
+          ],
+          "missing": "No test asserts the Sharing row's link from the safe point to History, or a pending change on a document's row."
+        },
+        {
+          "id": "honest-labels",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Console",
+          "rule": "34",
+          "starts": "Honest labels. As board public rule",
+          "checks": [
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            }
+          ],
+          "missing": "No test renders the list rows, cards or flat header of an editable document and reads its label."
+        },
+        {
+          "id": "guest-names-as-text",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Console",
+          "rule": "35",
+          "starts": "Text only. As board public rule",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestAndViewerAdmission"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/history-format.test.js",
+              "tests": [
+                "guest credits name each guest with the badge and count the rest"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No test draws a hostile guest name in the console or its logs to show it stays text."
+        },
+        {
+          "id": "same-components-as-board",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Console",
+          "rule": "36",
+          "starts": "Same components. The Share dialog, the",
+          "checks": [
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/history-format.test.js",
+              "tests": [
+                "guest credits name each guest with the badge and count the rest",
+                "revisions say who made them"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No test draws the guest badge and safe point label in the History panel itself."
+        },
+        {
+          "id": "edit-only-by-stated-approval",
+          "page": "docs/spec/docs-public-edit.md",
+          "criterion": "Approval",
+          "starts": "As for boards: no edit without",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsPublicEditApproval",
+                "TestDocsPublicEditApprovalRoundTripIsStale"
+              ]
+            },
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            }
+          ],
+          "missing": "No test shows that a pending view-only approval cannot apply as anyone can edit."
+        },
+        {
+          "id": "name-rules-criterion",
+          "page": "docs/spec/docs-public-edit.md",
+          "criterion": "Name rules",
+          "starts": "A guest update commits only after",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestAndViewerAdmission",
+                "TestViewerNumbers"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/guest.test.js",
+              "tests": [
+                "arrival at edit opens the popup; a remembered name only fills it"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No test reads the header that shows a viewer their number."
+        },
+        {
+          "id": "public-boundary",
+          "page": "docs/spec/docs-public-edit.md",
+          "criterion": "Boundary",
+          "starts": "On a Public route, history, the",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestPublicBoundary",
+                "TestPublicAccessHostOperations",
+                "TestGuestAndViewerAdmission",
+                "TestCurrentTextOnly"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsPublicRequestHeaders"
+              ]
+            }
+          ],
+          "missing": "History routes and earlier text are tried on a Public route only while the level is edit."
+        },
+        {
+          "id": "joining-choices",
+          "page": "docs/spec/docs-public-edit.md",
+          "criterion": "Joining",
+          "starts": "A visitor at level edit who",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/guest.test.js",
+              "tests": [
+                "arrival at edit opens the popup; a remembered name only fills it",
+                "View only keeps reading across reconnects and documents until edit starts again",
+                "Join to edit and Join and edit start a guest session that moves between documents",
+                "a new browser tab asks again even with a remembered name"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "The popup and its buttons are not drawn or pressed by this check, only the state behind them."
+        },
+        {
+          "id": "kill-switch",
+          "page": "docs/spec/docs-public-edit.md",
+          "criterion": "Kill switch",
+          "starts": "After Stop guest editing, no update",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestStopGuestEditingInTheWorker"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsPublicEditSleepingWorker",
+                "TestDocsPublicEditStopRestartsUnresponsiveWorker"
+              ]
+            },
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            }
+          ],
+          "missing": "No test reads that the access epoch is higher than before at the moment the host reports Stop guest editing as done."
+        },
+        {
+          "id": "recover-after-hostile-session",
+          "page": "docs/spec/docs-public-edit.md",
+          "criterion": "Recovery",
+          "starts": "After a hostile session that deletes",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestDocsPublicEditRecoveryAfterHostileGuests"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "console-same-as-board",
+          "page": "docs/spec/docs-public-edit.md",
+          "criterion": "Consistency",
+          "starts": "The console's Share dialog, confirmation, blocked",
+          "checks": [
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            }
+          ],
+          "missing": "The document and board texts are asserted separately; no check compares the structure of the dialogs, approval page and Sharing row."
+        },
+        {
+          "id": "no-outside-service",
+          "page": "docs/spec/docs-public-edit.md",
+          "criterion": "Dependencies",
+          "starts": "The feature adds no outside service",
+          "missing": "No test checks that the feature needs no outside service or account."
+        }
+      ],
+      "speed": [
+        {
+          "id": "guest-edit-display",
+          "action": "a guest's edit reaches a member",
+          "statistic": "p95",
+          "target_ms": 200,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.console",
+          "kind": "shares-ui",
+          "file": "internal/console/testdata/ui_test.mjs"
+        },
+        {
+          "to": "platform.revisions",
+          "kind": "shares-store",
+          "file": "internal/core/publicedit.go"
+        },
+        {
+          "to": "platform.config",
+          "kind": "calls",
+          "file": "internal/core/publicedit.go"
+        },
+        {
+          "to": "docs.guest-limits",
+          "kind": "calls",
+          "file": "internal/apps/docs/_web/src/server.js"
+        }
+      ]
+    },
+    {
+      "id": "docs.guest-limits",
+      "name": "Guest limits and reserved room",
+      "what": "However hard guests push, members can still connect, edit, roll back and save.",
+      "paths": [
+        "internal/apps/docs/_web/src/server.js",
+        "internal/apps/docs/_web/src/protocol.js",
+        "internal/apps/docs/_web/src/revisions.js",
+        "internal/apps/docs/_web/src/storage.js",
+        "internal/core/publicedit.go",
+        "internal/runtime/ws.go"
+      ],
+      "requirements": [
+        {
+          "id": "per-guest-limits",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Limits against abuse",
+          "rule": "22",
+          "starts": "Per-guest limits. Each guest connection has",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestUpdateLimits",
+                "TestGuestRefusalAndRejoin",
+                "TestGuestPresenceLimits"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/provider.test.js",
+              "tests": [
+                "guest pacing loses nothing at 50 keystrokes per second for 30 seconds",
+                "a refused guest update halts sync and keeps the refused and later text"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "manual": "FLATS_DOCS_BROWSER_TEST=1 go test ./internal/apps/docs -run TestBrowser",
+              "tests": [
+                "TestBrowserGuestRefusal"
+              ]
+            }
+          ],
+          "missing": "The page's stop message, Markdown download and Rejoin button are exercised only by a browser test CI does not run."
+        },
+        {
+          "id": "connection-pools-per-flat",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Limits against abuse",
+          "rule": "23",
+          "starts": "Per-flat connection limits. A flat has",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestPool",
+                "TestPublicCapacityDoesNotConsumeEditors"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/guest.test.js",
+              "tests": [
+                "a full document: Read keeps reading, Try again joins again"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No test asserts that a visitor over the viewer limit is told there are too many readers."
+        },
+        {
+          "id": "room-reserved-for-members",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Limits against abuse",
+          "rule": "24",
+          "starts": "Reserved room. Private editors keep room",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestReserveKeepsMembersEditing",
+                "TestGuestHandshakeReserve"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/revisions.test.js",
+              "tests": [
+                "guests leave members a tenth of the disk quota",
+                "guests' growth is charged to their byte budget and refunded when space is freed",
+                "guests may not use the last share of a document's lifetime"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No test fills the flat's duplicate-prevention receipts to the guests' share, or the guest caps on editor and presence records."
+        },
+        {
+          "id": "all-guests-share-totals",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Limits against abuse",
+          "rule": "25a",
+          "starts": "Totals. As board public rule 25a:",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestBusyResendKeepsOrder"
+              ]
+            },
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestWSPublicFloodKeepsPrivateFirst",
+                "TestWSPublicIngressPacesReaders"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/provider.test.js",
+              "tests": [
+                "busy resends every unacknowledged update in order, the first with retry"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No test reaches the flat-wide presence limit or bounds how often viewer lists are sent to editors."
+        },
+        {
+          "id": "content-limits-apply",
+          "page": "docs/spec/docs-public-edit.md",
+          "under": "Limits against abuse",
+          "rule": "26",
+          "starts": "Content limits. The document limits that",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestReserveKeepsMembersEditing"
+              ]
+            }
+          ],
+          "missing": "No test sends a guest update that passes a document content limit itself, such as the flat's total size."
+        },
+        {
+          "id": "members-work-under-load",
+          "page": "docs/spec/docs-public-edit.md",
+          "criterion": "Limits",
+          "starts": "While guests send updates at the",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestReserveKeepsMembersEditing",
+                "TestGuestPool"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/revisions.test.js",
+              "tests": [
+                "guests' growth is charged to their byte budget and refunded when space is freed"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "manual": "DOCS_LOAD=1 go test ./internal/apps/docs -run TestGuestLoad",
+              "tests": [
+                "TestGuestLoad"
+              ]
+            },
+            {
+              "manual": "FLATS_DOCS_BROWSER_TEST=1 go test ./internal/apps/docs -run TestBrowser",
+              "tests": [
+                "TestBrowserDisplayLatency"
+              ]
+            }
+          ],
+          "missing": "The load on every allowed connection and the 200 ms p95 are exercised only by tests CI does not run."
+        },
+        {
+          "id": "refused-text-kept",
+          "page": "docs/spec/docs-public-edit.md",
+          "criterion": "Refusal",
+          "starts": "After a guest update A is",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestRefusalAndRejoin",
+                "TestGuestUpdateLimits"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/provider.test.js",
+              "tests": [
+                "a refused guest update halts sync and keeps the refused and later text",
+                "guest pacing loses nothing at 50 keystrokes per second for 30 seconds"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "manual": "FLATS_DOCS_BROWSER_TEST=1 go test ./internal/apps/docs -run TestBrowser",
+              "tests": [
+                "TestBrowserGuestRefusal"
+              ]
+            }
+          ],
+          "missing": "The downloaded Markdown and the page after Rejoin are checked only by a browser test CI does not run."
+        },
+        {
+          "id": "member-edits-after-guest-share",
+          "page": "docs/spec/docs-public-edit.md",
+          "criterion": "Lifetime",
+          "starts": "After guests send updates at their",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestReserveKeepsMembersEditing"
+              ]
+            }
+          ],
+          "missing": "The test sets one document's update count directly instead of sending updates, and never uses up the guests' share of the receipts."
+        }
+      ],
+      "speed": [
+        {
+          "id": "remote-display-with-guests",
+          "action": "another member's change visible in the editor under guest load",
+          "statistic": "p95",
+          "target_ms": 200.0,
+          "source": "docs/spec/docs-public-edit.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "platform.websocket",
+          "kind": "calls",
+          "file": "internal/runtime/ws.go"
+        },
+        {
+          "to": "platform.revisions",
+          "kind": "shares-store",
+          "file": "internal/core/docsrev.go"
+        },
+        {
+          "to": "docs.disk-quota",
+          "kind": "shares-store",
+          "file": "internal/apps/docs/_web/src/revisions.js"
+        }
+      ]
+    },
+    {
+      "id": "docs.image-paste",
+      "name": "Paste images",
+      "what": "A member pastes an image into the editor; it is stored in the document's files and linked at the cursor.",
+      "paths": [
+        "internal/core/docsimage.go",
+        "internal/apps/docs/_web/src/image-paste.js",
+        "internal/apps/docs/_web/src/client.js",
+        "internal/imagecheck/image.go"
+      ],
+      "requirements": [
+        {
+          "id": "image-only-paste-adds",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > What counts as pasting an image",
+          "rule": "1",
+          "starts": "A paste in the editor adds",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/image-paste.test.js",
+              "tests": [
+                "a clipboard with only an image adds it",
+                "other files are ignored and several images keep their order",
+                "a clipboard with nothing adds nothing"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check that runs in CI pastes into the editor and sees the image added; only the function that picks the images from a clipboard is tried."
+        },
+        {
+          "id": "text-wins-over-image",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > What counts as pasting an image",
+          "rule": "2",
+          "starts": "Text wins over an image: when",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/image-paste.test.js",
+              "tests": [
+                "text wins over the picture a spreadsheet adds",
+                "blank text does not count as text"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "manual": "FLATS_DOCS_BROWSER_TEST=1 go test ./internal/apps/docs -run '^TestBrowserImagePaste$'",
+              "tests": [
+                "text beside an image wins"
+              ]
+            }
+          ],
+          "missing": "No check that runs in CI sees the paste insert the text as before; the unit tests only show that no image is picked."
+        },
+        {
+          "id": "file-name-is-image",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > What counts as pasting an image",
+          "rule": "3",
+          "starts": "There is one exception to rule",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/image-paste.test.js",
+              "tests": [
+                "a file manager's file name does not count as text",
+                "the file name exception is for a single image"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check that runs in CI pastes such a clipboard into the editor; only the function that picks the images is tried."
+        },
+        {
+          "id": "no-html-image-fetch",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > What counts as pasting an image",
+          "rule": "4",
+          "starts": "Images inside copied HTML are not",
+          "missing": "No check pastes copied HTML that holds images, or asserts that the editor page may load no image from another site."
+        },
+        {
+          "id": "private-members-only",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > Who can do it",
+          "rule": "5",
+          "starts": "Only members on a Private route",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostPublicRouteCannotPasteImages",
+                "TestHostPastedImageJoinsTheBundle"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "guest-paste-notice",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > Who can do it",
+          "rule": "6",
+          "starts": "A guest who pastes an image",
+          "checks": [
+            {
+              "manual": "FLATS_DOCS_BROWSER_TEST=1 go test ./internal/apps/docs -run '^TestBrowserImagePaste$'",
+              "tests": [
+                "a guest sees a notice and nothing is sent"
+              ]
+            }
+          ],
+          "missing": "No CI check pastes as a guest and reads the notice."
+        },
+        {
+          "id": "read-only-ignores-paste",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > Who can do it",
+          "rule": "7",
+          "starts": "A read-only editor ignores the paste,",
+          "missing": "No check pastes into a read-only editor."
+        },
+        {
+          "id": "adding-status-line",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > The text",
+          "rule": "8",
+          "starts": "While an image is on its",
+          "checks": [
+            {
+              "manual": "FLATS_DOCS_BROWSER_TEST=1 go test ./internal/apps/docs -run '^TestBrowserImagePaste$'",
+              "tests": [
+                "another editor typing through the add and its reconnect loses nothing"
+              ]
+            }
+          ],
+          "missing": "No CI check reads the \"Adding image…\" status line or asserts that no placeholder is written while the person types."
+        },
+        {
+          "id": "inserts-at-paste-place",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > The text",
+          "rule": "9",
+          "starts": "When the host has accepted the",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/image-paste.test.js",
+              "tests": [
+                "images go one at a time, and insert in order",
+                "an upload sends the page's header and returns the reference"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "manual": "FLATS_DOCS_BROWSER_TEST=1 go test ./internal/apps/docs -run '^TestBrowserImagePaste$'",
+              "tests": [
+                "a selection is replaced",
+                "a selection changed during the add keeps its text and the image follows it",
+                "Undo takes the image alone, not the typing around it"
+              ]
+            }
+          ],
+          "missing": "No CI check covers where the editor puts the image after concurrent edits, what happens to a selection, or that Undo removes the image alone."
+        },
+        {
+          "id": "caret-follows-image",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > The text",
+          "rule": "10",
+          "starts": "The caret moves after the image",
+          "checks": [
+            {
+              "manual": "FLATS_DOCS_BROWSER_TEST=1 go test ./internal/apps/docs -run '^TestBrowserImagePaste$'",
+              "tests": [
+                "on an empty line the picture shows and the caret moves on",
+                "a caret moved elsewhere stays there and the image keeps its place"
+              ]
+            }
+          ],
+          "missing": "No CI check covers where the caret is after the image is inserted."
+        },
+        {
+          "id": "line-break-when-alone",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > The text",
+          "rule": "11",
+          "starts": "If the image would be alone",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/image-paste.test.js",
+              "tests": [
+                "an image alone on its line gets a line break",
+                "an image next to text stays inline"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "manual": "FLATS_DOCS_BROWSER_TEST=1 go test ./internal/apps/docs -run '^TestBrowserImagePaste$'",
+              "tests": [
+                "on an empty line the picture shows and the caret moves on",
+                "next to text it stays inline"
+              ]
+            }
+          ],
+          "missing": "No CI check covers how the editor decides that the image is alone on its line, or that the picture then shows."
+        },
+        {
+          "id": "empty-alt-text",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > The text",
+          "rule": "12",
+          "starts": "The alt text is empty; a",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/image-paste.test.js",
+              "tests": [
+                "an image alone on its line gets a line break",
+                "an image next to text stays inline"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check that runs in CI pastes into the editor and reads the inserted text; only the function that builds the reference is tried."
+        },
+        {
+          "id": "several-images-in-order",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > The text",
+          "rule": "13",
+          "starts": "Several images in one paste, and",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/image-paste.test.js",
+              "tests": [
+                "images go one at a time, and insert in order"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "manual": "FLATS_DOCS_BROWSER_TEST=1 go test ./internal/apps/docs -run '^TestBrowserImagePaste$'",
+              "tests": [
+                "several images keep their order"
+              ]
+            }
+          ],
+          "missing": "The queue order is checked, but no CI check shows that the images then stand in that order in the editor's text."
+        },
+        {
+          "id": "typing-kept-during-add",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > The text",
+          "rule": "14",
+          "starts": "Text typed or synced before, during",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostPastedImageJoinsTheBundle"
+              ]
+            },
+            {
+              "manual": "FLATS_DOCS_BROWSER_TEST=1 go test ./internal/apps/docs -run '^TestBrowserImagePaste$'",
+              "tests": [
+                "another editor typing through the add and its reconnect loses nothing"
+              ]
+            }
+          ],
+          "missing": "The host keeps live text across an add, but no CI check types in a page while an image is added and the page reconnects."
+        },
+        {
+          "id": "refused-image-keeps-text",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > Failure",
+          "rule": "15",
+          "starts": "A refused or failed image leaves",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/image-paste.test.js",
+              "tests": [
+                "a refused image reports and the next one continues",
+                "a refusal gives the host's reason"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "manual": "FLATS_DOCS_BROWSER_TEST=1 go test ./internal/apps/docs -run '^TestBrowserImagePaste$'",
+              "tests": [
+                "a refused image reports, and the selection and text stay"
+              ]
+            }
+          ],
+          "missing": "No CI check covers that the editor's text and selection stay, or the notice above the document and its dismissal."
+        },
+        {
+          "id": "stopped-sync-no-insert",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > Failure",
+          "rule": "16",
+          "starts": "If the page has stopped syncing",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/image-paste.test.js",
+              "tests": [
+                "an insert that throws reports like a refusal"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            },
+            {
+              "manual": "FLATS_DOCS_BROWSER_TEST=1 go test ./internal/apps/docs -run '^TestBrowserImagePaste$'",
+              "tests": [
+                "if syncing stops during an add, nothing is inserted and the interruption stays"
+              ]
+            }
+          ],
+          "missing": "No CI check stops syncing during an add; only the report of a failed insert is checked."
+        },
+        {
+          "id": "leaving-ends-the-add",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > Failure",
+          "rule": "17",
+          "starts": "Leaving the page during an add",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/image-paste.test.js",
+              "tests": [
+                "after the page goes away nothing inserts and nothing more is sent",
+                "a refusal after the page goes away reports nothing"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "The queue's close is checked, but no check shows that leaving the page calls it."
+        },
+        {
+          "id": "hash-named-beside-document",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > The file",
+          "rule": "18",
+          "starts": "The image is stored at images/<name>.<ext>",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostPastedImageFailedHealthKeepsTheRunningDocument",
+                "TestHostPastedImageJoinsTheBundle"
+              ]
+            }
+          ],
+          "missing": "No check adds a JPEG, GIF or WebP image, so their extensions and detection over the browser's claim are untested."
+        },
+        {
+          "id": "bytes-stored-unchanged",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > The file",
+          "rule": "19",
+          "starts": "The bytes are stored unchanged: no",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostPastedImageJoinsTheBundle"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestAddDocumentImageKeepsRunningDocumentWhenStartFails"
+              ]
+            }
+          ],
+          "missing": "Only a generated PNG is compared; no JPEG, GIF or WebP and no image with embedded metadata shows that nothing is rewritten or removed."
+        },
+        {
+          "id": "repeat-paste-adds-nothing",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > The file",
+          "rule": "20",
+          "starts": "Pasting bytes that the flat already",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostPastedImageJoinsTheBundle"
+              ]
+            }
+          ],
+          "missing": "No check that runs in CI shows that the page does not reconnect and inserts the reference as usual after a repeated paste."
+        },
+        {
+          "id": "path-conflict-refused",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > The file",
+          "rule": "21",
+          "starts": "If a file with different bytes",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostPastedImageRefusals/in_the_way"
+              ]
+            }
+          ],
+          "missing": "Both conflicts are refused, but no check asserts that the flat is unchanged afterwards."
+        },
+        {
+          "id": "unreferenced-file-stays",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > The file",
+          "rule": "22",
+          "starts": "Removing the reference from the text",
+          "missing": "No check removes a reference and then reads the file, or covers which saves and rollbacks remove it."
+        },
+        {
+          "id": "board-image-formats",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > What the host accepts",
+          "rule": "23",
+          "starts": "The formats and pixel limits are",
+          "checks": [
+            {
+              "go": "./internal/imagecheck",
+              "tests": [
+                "TestImageChecks",
+                "TestImageChecksEveryFormat"
+              ]
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostPastedImageRefusals/not_an_accepted_image"
+              ]
+            }
+          ],
+          "missing": "No check covers the 24 megapixel boundary for a document image or that an SVG already in a bundle is still served."
+        },
+        {
+          "id": "image-upload-size-limit",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > What the host accepts",
+          "rule": "24",
+          "starts": "One image is at most upload_max_bytes.",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostPastedImageLimits"
+              ]
+            }
+          ],
+          "missing": "No test uploads an image of exactly upload_max_bytes and sees it accepted."
+        },
+        {
+          "id": "bundle-and-quota-limits",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > What the host accepts",
+          "rule": "25",
+          "starts": "The bundle after the addition is",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostPastedImageLimits"
+              ]
+            }
+          ],
+          "missing": "The refusals are checked, but not that the disk quota refusal names the limit or that either says the operator can raise it."
+        },
+        {
+          "id": "served-as-inert-asset",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > What the host accepts",
+          "rule": "26",
+          "starts": "Every image is served by the",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostPastedImageJoinsTheBundle"
+              ]
+            }
+          ],
+          "missing": "Only a PNG is served; no check reads the headers of a JPEG, GIF or WebP image."
+        },
+        {
+          "id": "same-origin-post-only",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > What the host accepts",
+          "rule": "27",
+          "starts": "The write protection of the revision",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostPastedImageRefusals"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "add-saves-the-bundle",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > What the host accepts",
+          "rule": "28",
+          "starts": "The add is a save of",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostPastedImageJoinsTheBundle",
+                "TestHostPastedImageFailedHealthKeepsTheRunningDocument"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestAddDocumentImageKeepsRunningDocumentWhenStartFails",
+                "TestAddDocumentImageReportsACommittedFailureAsAdded"
+              ]
+            }
+          ],
+          "missing": "No check covers live text of a second document, that the file is public at once on a Public document, or that a later request serves it after a committed failure."
+        },
+        {
+          "id": "revision-names-person-file",
+          "page": "docs/spec/docs-image-paste.md",
+          "under": "Behavior > What the host accepts",
+          "rule": "29",
+          "starts": "The revision is labeled with the",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostPastedImageJoinsTheBundle"
+              ]
+            }
+          ]
+        }
+      ],
+      "speed": [
+        {
+          "id": "paste-image",
+          "action": "worker replacement after an added image, idle host",
+          "statistic": "p95",
+          "target_ms": 1000.0,
+          "source": "docs/spec/docs-image-paste.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "docs.save",
+          "kind": "calls",
+          "file": "internal/core/docsimage.go"
+        },
+        {
+          "to": "platform.config",
+          "kind": "calls",
+          "file": "internal/core/docsimage.go"
+        },
+        {
+          "to": "docs.revisions",
+          "kind": "shares-store",
+          "file": "internal/core/docsimage.go"
+        }
+      ]
+    },
+    {
+      "id": "docs.assets",
+      "name": "Attachments and app files",
+      "what": "A document's images, data files and downloads are served inertly, and the editor's own files load with immutable names.",
+      "paths": [
+        "internal/core/contenttype.go",
+        "internal/apps/docs/embed.go",
+        "internal/apps/docs/dist/server.js",
+        "internal/apps/docs/_web/build.mjs",
+        "internal/apps/docs/_web/fixtures.mjs"
+      ],
+      "requirements": [
+        {
+          "id": "asset-types-inline-or-download",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Bundle rules",
+          "starts": "Every .md/.markdown file",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsAssetContentSecurity"
+              ]
+            }
+          ],
+          "missing": "No check serves a .log file or most of the listed image, audio and video types and sees them open inline."
+        },
+        {
+          "id": "runtime-directory-contents",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs runtime layout",
+          "starts": "When a docs version",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsRuntimeLayoutReuseAndCleanup"
+              ]
+            },
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestDocsRealRuntimeEndToEnd"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "runtime-directory-reuse-cleanup",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs runtime layout",
+          "starts": "It is written to",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsRuntimeLayoutReuseAndCleanup",
+                "TestDocsShutdownStopsRetiringInstances",
+                "TestDocsRestoreTrialAndRestart"
+              ]
+            }
+          ],
+          "missing": "No check interrupts the writing of a runtime directory and sees that no partial one is used under the final name."
+        },
+        {
+          "id": "generated-content-module",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs runtime layout",
+          "starts": "content.js is a",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsRuntimeLayoutReuseAndCleanup"
+              ]
+            },
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestDocsRealRuntimeEndToEnd"
+              ]
+            }
+          ],
+          "missing": "No check reads content.js of a version without a manifest name and sees an empty title."
+        },
+        {
+          "id": "documents-sorted-assets-listed",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs runtime layout",
+          "starts": "Documents are sorted by",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsRuntimeLayoutReuseAndCleanup"
+              ]
+            }
+          ],
+          "missing": "No check puts a .markdown file in a version and reads it among the documents and not among the assets."
+        },
+        {
+          "id": "host-serves-listed-assets",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs runtime layout > Host routing for docs flats",
+          "starts": "GET/HEAD of",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsHostAssetRouting"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "other-requests-reach-worker",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs runtime layout > Host routing for docs flats",
+          "starts": "Everything else goes",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsHostAssetRouting"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "assets-served-inert",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs runtime layout > Host routing for docs flats",
+          "starts": "Every asset response",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsAssetContentSecurity"
+              ]
+            }
+          ]
+        }
+      ],
+      "speed": [
+        {
+          "id": "read-image",
+          "action": "one 100 KiB image",
+          "statistic": "p95",
+          "target_ms": 50,
+          "source": "docs/spec/feature-scoreboard.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "site.static",
+          "kind": "calls",
+          "file": "internal/core/contenttype.go"
+        }
+      ]
+    },
+    {
+      "id": "docs.idle-sleep",
+      "name": "Sleep when unused",
+      "what": "A document with no reader or editor for two minutes stops its worker process and keeps every edit, link and revision.",
+      "paths": [
+        "internal/core/docs_idle.go",
+        "internal/runtime/docs_lifecycle.go",
+        "internal/core/docsrev.go"
+      ],
+      "requirements": [
+        {
+          "id": "only-documents-sleep",
+          "page": "docs/spec/docs-worker-idle.md",
+          "under": "Behavior",
+          "rule": "1",
+          "starts": "This behavior applies only to built-in",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestManagedDocsIdleLeavesOrdinaryServerRunning"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsImagePathLifecycle"
+              ]
+            }
+          ],
+          "missing": "No check shows that designs, websites and document previews keep their former lifecycle; only a server app is shown to keep running."
+        },
+        {
+          "id": "sleep-after-two-minutes",
+          "page": "docs/spec/docs-worker-idle.md",
+          "under": "Behavior",
+          "rule": "2",
+          "starts": "A document becomes eligible to sleep",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestManagedDocsEagerPreparationLeasesAndIdleClock",
+                "TestManagedDocsAbortedDrainCooldown"
+              ]
+            }
+          ],
+          "missing": "No CI check asserts that the host's interval is two minutes; the tests pass the duration in themselves or jump the clock past it."
+        },
+        {
+          "id": "open-connection-stays-awake",
+          "page": "docs/spec/docs-worker-idle.md",
+          "under": "Behavior",
+          "rule": "3",
+          "starts": "An open collaboration connection keeps its",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostIdleWebSocketPinsWorkerAndRestoreIsLazy"
+              ]
+            },
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestManagedDocsStopWithOpenWebSocket",
+                "TestManagedDocsEagerPreparationLeasesAndIdleClock"
+              ]
+            }
+          ],
+          "missing": "No check shows that the connection timeout still ends a silent collaboration connection so that the document can sleep."
+        },
+        {
+          "id": "demand-wakes-document",
+          "page": "docs/spec/docs-worker-idle.md",
+          "under": "Behavior",
+          "rule": "4",
+          "starts": "Accessing live document content, opening its",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostIdleRealWorkerCycles",
+                "TestHostIdleWakeFreshMutationsAndQuota/fresh-ws-and-api"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsIdleConcurrentDemandStartsOnce"
+              ]
+            }
+          ],
+          "missing": "No check saves to or restores a revision of a document that is asleep."
+        },
+        {
+          "id": "maintenance-does-not-wake",
+          "page": "docs/spec/docs-worker-idle.md",
+          "under": "Behavior",
+          "rule": "5",
+          "starts": "Host-served attachments and already-recorded revision files",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostIdleRealWorkerCycles",
+                "TestHostIdlePendingHumanGroupRefusesCleanSleep"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestUsageSleepingDocumentStaysAsleep",
+                "TestDocsIdleCommittedFailurePreservesContentAndDormantOperations",
+                "TestDocsIdleLeasePinsFullHandlerAndMaintenanceNeverWakes"
+              ]
+            }
+          ],
+          "missing": "No check reads an attachment or a recorded revision file of a sleeping document and asserts that it stays asleep, or runs provider reconciliation over one."
+        },
+        {
+          "id": "durable-before-sleep",
+          "page": "docs/spec/docs-worker-idle.md",
+          "under": "Behavior",
+          "rule": "6",
+          "starts": "Before sleeping, acknowledged edits and their",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsIdleDrainRefusesUnresolvedState",
+                "TestDocsIdleCommittedFailurePreservesContentAndDormantOperations"
+              ]
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostIdlePendingHumanGroupRefusesCleanSleep"
+              ]
+            }
+          ],
+          "missing": "Durability is checked on sample text; no named test reads every earlier revision back after a clean sleep."
+        },
+        {
+          "id": "wake-preserves-document-state",
+          "page": "docs/spec/docs-worker-idle.md",
+          "under": "Behavior",
+          "rule": "7",
+          "starts": "Waking preserves live edits, document identity,",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostIdleRealWorkerCycles",
+                "TestHostIdleRealRollbackLostCommitReply"
+              ]
+            }
+          ],
+          "missing": "Text, epoch, history length and an asset are compared across wakes, but no CI check replays an edit receipt after a wake or asserts that no approval or deployment is created."
+        },
+        {
+          "id": "restart-keeps-documents-dormant",
+          "page": "docs/spec/docs-worker-idle.md",
+          "under": "Behavior",
+          "rule": "9",
+          "starts": "After host restart, previously saved live",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostIdleWebSocketPinsWorkerAndRestoreIsLazy"
+              ]
+            }
+          ],
+          "missing": "No check restarts a host with unfinished revisions and asserts that startup recovery and retention keep them."
+        },
+        {
+          "id": "failed-save-keeps-live",
+          "page": "docs/spec/docs-worker-idle.md",
+          "under": "Behavior",
+          "rule": "10",
+          "starts": "A newly saved document still passes",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsIdleCommitFailurePreservesOldAuthority",
+                "TestDocsIdleCommittedFailurePreservesContentAndDormantOperations"
+              ]
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHealthActivatesEveryDocumentAtomically"
+              ]
+            }
+          ],
+          "missing": "No named test saves a document whose health check fails and sees the save fail with the previous version still live; that failure is tried on the document app alone."
+        },
+        {
+          "id": "sleeping-shows-as-running",
+          "page": "docs/spec/docs-worker-idle.md",
+          "under": "Behavior",
+          "rule": "11",
+          "starts": "Sleeping remains an internal execution state:",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestUsageSleepingDocumentStaysAsleep",
+                "TestDocsIdleWakeErrorsAreSafe"
+              ]
+            }
+          ],
+          "missing": "No check asserts that visibility, grants, URLs and access checks are unchanged for a sleeping document, that a first-wake failure records an event, or that a restored never-started document shows as running."
+        },
+        {
+          "id": "no-stale-wake-resurrection",
+          "page": "docs/spec/docs-worker-idle.md",
+          "under": "Behavior",
+          "rule": "12",
+          "starts": "Delete, replacement, rename, and host shutdown",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestManagedDocsStopCancelsPreparingAndRetireRejects",
+                "TestManagedDocsStopOwnsUnconsumedQuiescence",
+                "TestManagedDocsSuspendWaitsForPhysicalExitAndInvalidatesCertificate"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsIdleStaleRequestUsesCurrentWrappedHandler",
+                "TestDocsIdleCommittedFailurePreservesContentAndDormantOperations",
+                "TestDocsIdleCloseDoesNotHoldServiceMutexAcrossPreparationStop"
+              ]
+            }
+          ],
+          "missing": "The races are sampled: no named test renames or deletes a document through the service while a wake of it is in flight."
+        },
+        {
+          "id": "bounded-retryable-wake",
+          "page": "docs/spec/docs-worker-idle.md",
+          "under": "Behavior",
+          "rule": "13",
+          "starts": "A cancelled waiting request does not",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestManagedDocsLazySingleFlightCancellation",
+                "TestManagedDocsQuiescenceWaitBoundAndStopWithHeldLease",
+                "TestManagedDocsPreparationPanicCleanup",
+                "TestManagedDocsDeadPreparationNeverPublishes",
+                "TestManagedDocsBackoffRefusalsDoNotLog"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsIdleWakeErrorsAreSafe"
+              ]
+            }
+          ],
+          "missing": "No check lets a worker's initialization or recovery hang and asserts that it is ended."
+        },
+        {
+          "id": "crash-is-not-sleep",
+          "page": "docs/spec/docs-worker-idle.md",
+          "under": "Behavior",
+          "rule": "14",
+          "starts": "Unexpected worker failure retains existing error",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestManagedDocsCrashBackoffUsesUptime",
+                "TestManagedDocsDeadPreparationNeverPublishes"
+              ]
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostIdleRealWorkerCycles"
+              ]
+            }
+          ],
+          "missing": "No check asserts that an unexpected worker exit is reported as an error and not logged as an idle sleep."
+        },
+        {
+          "id": "fixed-two-minute-interval",
+          "page": "docs/spec/docs-worker-idle.md",
+          "under": "Behavior",
+          "rule": "15",
+          "starts": "The initial idle interval is a",
+          "checks": [
+            {
+              "manual": "FLATS_IDLE_REAL_CLOCK=1 go test ./internal/apps/docs -run '^TestHostIdleRealClockAndHumanRevision$'",
+              "tests": [
+                "TestHostIdleRealClockAndHumanRevision"
+              ]
+            }
+          ],
+          "missing": "No CI check asserts the two-minute interval."
+        },
+        {
+          "id": "capacity-limited-still-readable",
+          "page": "docs/spec/docs-worker-idle.md",
+          "under": "Behavior",
+          "rule": "16",
+          "starts": "A capacity-limited document remains accessible for",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsIdlePreparationRevokesBeforeRecoveryAndBudget/capacity_sync",
+                "TestDocsIdlePreparationRevokesBeforeRecoveryAndBudget/import_backlog"
+              ]
+            }
+          ],
+          "missing": "No check reads a capacity-limited document after a real wake, or asserts that history reads and pin or quota controls leave a sleeper asleep."
+        }
+      ],
+      "no_speed": "Runs in the background; waking up already has a 50 ms target",
+      "links": [
+        {
+          "to": "site.runtime",
+          "kind": "calls",
+          "file": "internal/runtime/docs_lifecycle.go"
+        },
+        {
+          "to": "docs.revisions",
+          "kind": "calls",
+          "file": "internal/core/docs_idle.go"
+        },
+        {
+          "to": "platform.metrics",
+          "kind": "shares-store",
+          "file": "internal/core/metrics.go"
+        }
+      ]
+    },
+    {
+      "id": "docs.fast-wake",
+      "name": "Fast wake",
+      "what": "A sleeping document opens fast because a pre-started worker takes over and restores a saved memory image.",
+      "paths": [
+        "internal/core/docs_idle.go",
+        "internal/runtime/docs_lifecycle.go",
+        "internal/runtime/spare.go",
+        "internal/runtime/image.go",
+        "internal/runtime/prewarm.go"
+      ],
+      "requirements": [
+        {
+          "id": "wake-first-page-budget",
+          "page": "docs/spec/worker-cold-start.md",
+          "under": "Requirements",
+          "rule": "2",
+          "starts": "A sleeping built-in document answers its",
+          "checks": [
+            {
+              "manual": "FLATS_COLDSTART_BUDGET=1 go test ./internal/apps/docs -run '^TestHostIdleWakeBudget$'",
+              "tests": [
+                "TestHostIdleWakeBudget"
+              ]
+            }
+          ],
+          "missing": "No CI check asserts the 50 ms first page or collaboration join of a sleeping document."
+        },
+        {
+          "id": "image-restore-same-behavior",
+          "page": "docs/spec/worker-cold-start.md",
+          "under": "Requirements",
+          "rule": "3",
+          "starts": "Observable behavior does not change. In",
+          "checks": [
+            {
+              "go": "./internal/qjs",
+              "tests": [
+                "TestImageIndependentRandom",
+                "TestImageMonotonicContinuity"
+              ]
+            },
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestImageInitSplitPerRuntime",
+                "TestImageStartupErrorsUnchanged"
+              ]
+            }
+          ],
+          "missing": "No check covers that idle sleep, wake preparation, limits and timeouts behave as before for a runtime started from an image."
+        },
+        {
+          "id": "image-holds-no-secrets",
+          "page": "docs/spec/worker-cold-start.md",
+          "under": "Requirements",
+          "rule": "4",
+          "starts": "The built-in document app may start",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestImageHoldsNoSecrets",
+                "TestImageCreateLoadAndFiles"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsImagePathLifecycle",
+                "TestDocsImageStateRemovedOnDeleteAndReplace"
+              ]
+            },
+            {
+              "go": "./internal/jsengine",
+              "tests": [
+                "TestSnapshotRefusedAfterUserCodeOrCodec"
+              ]
+            }
+          ],
+          "missing": "The image is only searched for a few marker values, which cannot show that it never holds any other environment value, secret or database or file data."
+        },
+        {
+          "id": "bad-image-falls-back",
+          "page": "docs/spec/worker-cold-start.md",
+          "under": "Requirements",
+          "rule": "6",
+          "starts": "A slower path never fails where",
+          "checks": [
+            {
+              "go": "./internal/runtime",
+              "tests": [
+                "TestImageCreateLoadAndFiles",
+                "TestImageBindingInvalidation",
+                "TestImageUnwritableDirectory",
+                "TestImageModes/ineligible"
+              ]
+            }
+          ],
+          "missing": "No named test uses a saved image that passes the load checks and then fails while it is restored or serves."
+        }
+      ],
+      "speed": [
+        {
+          "id": "wake-collaboration",
+          "action": "collaboration hello right after it",
+          "statistic": "p95",
+          "target_ms": 50.0,
+          "source": "docs/spec/worker-cold-start.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        },
+        {
+          "id": "wake-first-page",
+          "action": "first page of a sleeping document, request to complete response, spare ready",
+          "statistic": "p95",
+          "target_ms": 50.0,
+          "source": "docs/spec/worker-cold-start.md",
+          "not_measured": "The scenarios of this area are not written yet."
+        }
+      ],
+      "links": [
+        {
+          "to": "site.runtime-cold-start",
+          "kind": "calls",
+          "file": "internal/runtime/docs_lifecycle.go"
+        },
+        {
+          "to": "docs.idle-sleep",
+          "kind": "calls",
+          "file": "internal/core/docs_idle.go"
+        }
+      ]
+    },
+    {
+      "id": "docs.disk-quota",
+      "name": "Disk quota for live edits",
+      "what": "Edits stop before a flat passes its disk quota, always leaving room to record and roll back.",
+      "paths": [
+        "internal/core/docsrev.go",
+        "internal/core/document.go",
+        "internal/apps/docs/_web/src/revisions.js",
+        "internal/apps/docs/_web/src/storage.js"
+      ],
+      "requirements": [
+        {
+          "id": "quota-applies-before-wake-edit",
+          "page": "docs/spec/docs-worker-idle.md",
+          "under": "Behavior",
+          "rule": "8",
+          "starts": "A changed quota while sleeping applies",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestHostIdleWakeFreshMutationsAndQuota",
+                "TestHostIdleUnavailableBudgetIsReadOnly"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocsIdlePreparationRevokesBeforeRecoveryAndBudget"
+              ]
+            }
+          ],
+          "missing": "No check shows that revision recovery operations stay available while the budget cannot be prepared."
+        }
+      ],
+      "no_speed": "A refusal; its time is part of the edit it refuses",
+      "scored_by": [
+        "docs.collaboration"
+      ],
+      "links": [
+        {
+          "to": "platform.config",
+          "kind": "calls",
+          "file": "internal/core/docsrev.go"
+        },
+        {
+          "to": "platform.revisions",
+          "kind": "shares-store",
+          "file": "internal/core/docsrev.go"
+        }
+      ]
+    },
+    {
+      "id": "docs.limits",
+      "name": "Size and time limits",
+      "what": "Large documents and hostile requests are refused with clear errors, and the worker recovers.",
+      "paths": [
+        "internal/apps/docs/_web/src/protocol.js",
+        "internal/apps/docs/_web/src/server.js",
+        "internal/apps/docs/_web/src/storage.js",
+        "internal/bundle/bundle.go",
+        "internal/runtime/js.go"
+      ],
+      "requirements": [
+        {
+          "id": "json-envelope-size-limit",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "Incoming JSON envelope",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestReadonlyAndInvalidFrames"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/protocol.test.js",
+              "tests": [
+                "base64 binary exact and strict size validation"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check sends a non-ASCII frame over 512 KiB of UTF-8 but under 512 Ki characters and sees it refused."
+        },
+        {
+          "id": "decoded-update-limits",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "Decoded document update",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/provider.test.js",
+              "tests": [
+                "local text that never reached the server stays unsynced after a stop"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check sends the server an update over 256 KiB, 4,096 structs, 1,024 delete-set clients or 4,096 ranges and sees it refused."
+        },
+        {
+          "id": "markdown-per-document-limit",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "Markdown per document",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestRejectedTextMutationReloadsWithoutDisconnectingPeers",
+                "TestAgentEditAuthorityGuardsAndBroadcast"
+              ]
+            },
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestDocsMarkdownLimits"
+              ]
+            }
+          ],
+          "missing": "No check grows a non-ASCII document past 1 MiB of UTF-8 while it is under 1 Mi characters and sees the edit refused."
+        },
+        {
+          "id": "encoded-state-limits",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "Encoded Yjs state",
+          "missing": "No check fills a document to 1.5 MiB of state or 20,000 integrated structs and sees the next edit refused."
+        },
+        {
+          "id": "active-room-pools",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "Active rooms",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestRoomsLeaveMemberRoomMemory"
+              ]
+            }
+          ],
+          "missing": "No check opens a ninth member room or a fifth reader room, or reaches the byte or struct bound of a pool."
+        },
+        {
+          "id": "connection-pool-limits",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "Connections |",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestPool",
+                "TestPublicCapacityDoesNotConsumeEditors"
+              ]
+            }
+          ],
+          "missing": "No check reaches 50 members on a document, 200 members on the instance or 40 viewers in all."
+        },
+        {
+          "id": "awareness-size-and-rate",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "Awareness |",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestGuestPresenceLimits",
+                "TestPresenceIdentityAndRemoval"
+              ]
+            }
+          ],
+          "missing": "No check sends a member awareness frame over 8 KiB, a cursor over 2 KiB or more than 20 in a second."
+        },
+        {
+          "id": "connection-input-rate-limit",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "Incoming connection rate",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestConnectionInputLimitPreservesOtherWriter"
+              ]
+            }
+          ],
+          "missing": "No check sends more than 120 frames at once on one socket and sees the frame rate enforced."
+        },
+        {
+          "id": "room-update-rate-limit",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "Document update room rate",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestAuthorizedUpdatesConsumeWriterBudget",
+                "TestUnauthorizedUpdatesPreserveWriterBudget"
+              ]
+            }
+          ],
+          "missing": "No check sends more than 80 small updates at once to one room and sees the count rate enforced."
+        },
+        {
+          "id": "outstanding-output-bounds",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "App outstanding output",
+          "missing": "No check stops confirming frames and sees the connection closed at 4 MiB, or the worker totals of 16 MiB for members and 4 MiB for guests and viewers enforced."
+        },
+        {
+          "id": "browser-pending-buffer-limit",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "Browser pending update",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/provider.test.js",
+              "tests": [
+                "local text that never reached the server stays unsynced after a stop"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check fills the pending buffer or the socket bufferedAmount to 2 MiB and sees sync stop."
+        },
+        {
+          "id": "persistent-admission-limits",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "Persistent admissions",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestDocsDocumentCountLimit"
+              ]
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestCapacityRejectionKeepsOtherEditor"
+              ]
+            }
+          ],
+          "missing": "No check reaches 200,000 total receipts, 1,000 content hashes or 128 stored documents, and the count refusal is not seen to carry a fix hint."
+        },
+        {
+          "id": "hello-state-vector-limit",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "State-vector hello",
+          "missing": "No check sends a hello whose state vector is over 8 KiB or holds more than 1,024 clients."
+        },
+        {
+          "id": "idle-sockets-closed",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "Idle sockets",
+          "missing": "No check leaves a hello unfinished for 15 seconds or a joined socket silent for 60 seconds and sees a new admission close it."
+        },
+        {
+          "id": "rooms-replay-new-rows",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "A cached room replays",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestRejectedRoomOtherWorkerCompaction",
+                "TestCompactionAndActivationOverlap"
+              ]
+            },
+            {
+              "node": "internal/apps/docs/_web/src/storage.test.js",
+              "tests": [
+                "incremental bound covers real encoded state with concurrent clients, deletes and pending updates"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check shows that an unchanged heartbeat decodes nothing, or that a welcome larger than 512 KiB reaches a client."
+        },
+        {
+          "id": "vm-errors-resync-clients",
+          "page": "docs/internal/docs-app.md",
+          "under": "Docs app contract (internal/apps/docs) > Wire protocol (JSON text frames, version 1)",
+          "starts": "Internal VM errors escape",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestInternalVMErrorResync",
+                "TestAcknowledgedEditSurvivesKilledWorker"
+              ]
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestRejectedRoomOtherWorkerCompaction"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "bundle-document-limits",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Bundle rules",
+          "starts": "Every .md/.markdown file",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestDocsMarkdownLimits",
+                "TestDocsDocumentCountLimit",
+                "TestContentTypeManifest"
+              ]
+            }
+          ],
+          "missing": "No check applies the UTF-8, size or count limits to a .markdown file; only .md files are tried."
+        },
+        {
+          "id": "entry-document-default",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Bundle rules",
+          "starts": "entry is the main",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestContentTypeManifest"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "document-title-default",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Bundle rules",
+          "starts": "name is the document",
+          "checks": [
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestPublicTitlesUseLiveText"
+              ]
+            }
+          ],
+          "missing": "No check reads a shown title and sees the first # heading of the entry, or else its path, when no name is set."
+        },
+        {
+          "id": "manifest-keys-rejected",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Bundle rules",
+          "starts": "kind, spa and",
+          "checks": [
+            {
+              "go": "./internal/bundle",
+              "tests": [
+                "TestContentTypeManifest"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "raw-html-and-links",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Bundle rules",
+          "starts": "Raw HTML in Markdown",
+          "checks": [
+            {
+              "node": "internal/apps/docs/_web/src/live.test.js",
+              "tests": [
+                "links and images the renderer rejects keep their source"
+              ],
+              "via": {
+                "job": "docs-web"
+              }
+            }
+          ],
+          "missing": "No check renders raw HTML and sees it not rendered, or follows a relative link or image path resolved from a document in a subdirectory."
+        },
+        {
+          "id": "no-snapshots-network-secrets",
+          "page": "docs/agent/topics/docs.md",
+          "under": "Markdown documents (`type: \"docs\"`) > Bundle rules",
+          "starts": "A document runs as",
+          "checks": [
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestDocumentSavesKeepNoSnapshots",
+                "TestDocsEnvironmentSnapshotAndContentIsolation",
+                "TestDocsAppGetsNoInjectedSecret"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestDocumentTools"
+              ]
+            },
+            {
+              "go": "./internal/apps/docs",
+              "tests": [
+                "TestDocsResponsesIgnoreApplicationEnvironment"
+              ]
+            }
+          ],
+          "missing": "No check sees the document worker started without the flat environment variables and secrets; the existing test sees them passed to it."
+        }
+      ],
+      "no_speed": "A refusal; its time is part of the edit it refuses",
+      "scored_by": [
+        "docs.collaboration"
+      ],
+      "links": [
+        {
+          "to": "site.runtime",
+          "kind": "shares-protocol",
+          "file": "internal/apps/docs/_web/src/client-edits.js"
+        },
+        {
+          "to": "site.upload",
+          "kind": "calls",
+          "file": "internal/core/document.go"
+        }
+      ]
+    }
+  ]
+}

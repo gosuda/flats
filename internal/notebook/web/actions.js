@@ -6,7 +6,7 @@
 'use strict';
 
 
-import { ref, isText, PARENT_KINDS, groupVersion, convertContent, withDefaults, TEXT_KINDS } from './state.js';
+import { ref, isText, PARENT_KINDS, groupVersion, withDefaults, TEXT_KINDS } from './state.js';
 import { splitRuns, concatRuns, textLength } from './richtext.js';
 
 const B32 = 'abcdefghijklmnopqrstuvwxyz234567';
@@ -304,8 +304,9 @@ export function createPage(view, parent, title = '') {
 // keepMyText plans Keep my text: a new block with the retained content
 // right after the original, or at the end of a surviving page when the
 // original is gone. It never writes into the contested group (rule 31).
+// The text of an image is its caption, which becomes a paragraph.
 export function keepMyText(view, original, content, fallbackPage) {
-  const c = isText(content.kind) || content.kind === 'code' ? content : convertContent(content, 'paragraph');
+  const c = isText(content.kind) || content.kind === 'code' ? content : { kind: 'paragraph', text: content.caption || [] };
   if (original && view.get(original)) return createBlock(view, view.get(original), c);
   return createBlock(view, null, c, { page: view.get(fallbackPage) || view.firstPage() });
 }

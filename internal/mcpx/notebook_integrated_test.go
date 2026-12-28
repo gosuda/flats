@@ -82,7 +82,51 @@ func integratedNotebookImage(t *testing.T) ([]byte, string) {
 	return out.Bytes(), hex.EncodeToString(sum[:])
 }
 
+// integratedNotebookDial connects again while the host refuses a Private
+// session with fatal unavailable. It does so until the first directory
+// measurement of a new notebook ends, and the page connects again too.
 func integratedNotebookDial(t *testing.T, address string, page notebook.ID, access string) *wsconn.Conn {
+	t.Helper()
+	ws, first := integratedNotebookHello(t, address, page)
+	for end := time.Now().Add(5 * time.Second); access == "private" && first.Type == "fatal" && first.Code == "unavailable"; {
+		if time.Now().After(end) {
+			t.Fatal("the host still refuses a session after five seconds")
+		}
+		t.Log("the host refused a session for now, connecting again")
+		ws.Close(1000, "")
+		<-ws.Done()
+		time.Sleep(50 * time.Millisecond)
+		ws, first = integratedNotebookHello(t, address, page)
+	}
+	var got struct {
+		Access  string `json:"access"`
+		Session string `json:"session"`
+	}
+	if err := json.Unmarshal(first.raw, &got); err != nil || first.Type != "welcome" || got.Access != access || (got.Session != "") != (access == "private") {
+		t.Fatalf("wrong route access: %s, %v", first.raw, err)
+	}
+	for {
+		raw := integratedNotebookFrame(t, ws, "snapshot")
+		var snapshot struct {
+			Scope struct {
+				Kind string      `json:"kind"`
+				ID   notebook.ID `json:"id"`
+			} `json:"scope"`
+			Part  int `json:"part"`
+			Parts int `json:"parts"`
+		}
+		if err := json.Unmarshal(raw, &snapshot); err != nil {
+			t.Fatal(err)
+		}
+		if snapshot.Scope.Kind == "page" && snapshot.Scope.ID == page && snapshot.Part+1 == snapshot.Parts {
+			return ws
+		}
+	}
+}
+
+// integratedNotebookHello opens a connection and returns it with its first
+// frame.
+func integratedNotebookHello(t *testing.T, address string, page notebook.ID) (*wsconn.Conn, integratedNotebookHead) {
 	t.Helper()
 	u, err := url.Parse(address)
 	if err != nil {
@@ -109,31 +153,10 @@ func integratedNotebookDial(t *testing.T, address string, page notebook.ID, acce
 		t.Fatal(err)
 	}
 	integratedNotebookSend(t, ws, map[string]any{"type": "hello", "version": 1, "pending": map[string]any{"count": 0}, "page": page})
-	welcome := integratedNotebookFrame(t, ws, "welcome")
-	var got struct {
-		Access  string `json:"access"`
-		Session string `json:"session"`
+	if err := ws.NetConn().SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
 	}
-	if err := json.Unmarshal(welcome, &got); err != nil || got.Access != access || (got.Session != "") != (access == "private") {
-		t.Fatalf("wrong route access: %s, %v", welcome, err)
-	}
-	for {
-		raw := integratedNotebookFrame(t, ws, "snapshot")
-		var snapshot struct {
-			Scope struct {
-				Kind string      `json:"kind"`
-				ID   notebook.ID `json:"id"`
-			} `json:"scope"`
-			Part  int `json:"part"`
-			Parts int `json:"parts"`
-		}
-		if err := json.Unmarshal(raw, &snapshot); err != nil {
-			t.Fatal(err)
-		}
-		if snapshot.Scope.Kind == "page" && snapshot.Scope.ID == page && snapshot.Part+1 == snapshot.Parts {
-			return ws
-		}
-	}
+	return ws, integratedNotebookNext(t, ws, "the first frame")
 }
 
 func integratedNotebookSend(t *testing.T, ws *wsconn.Conn, value any) {
@@ -146,27 +169,39 @@ func integratedNotebookSend(t *testing.T, ws *wsconn.Conn, value any) {
 	}
 }
 
+type integratedNotebookHead struct {
+	Type string `json:"type"`
+	Code string `json:"code"`
+	raw  []byte
+}
+
+// integratedNotebookNext returns the next frame, whatever its type. A failure
+// names the awaited one.
+func integratedNotebookNext(t *testing.T, ws *wsconn.Conn, awaited string) integratedNotebookHead {
+	t.Helper()
+	raw, err := ws.ReadMessage(512 << 10)
+	if err != nil {
+		t.Fatalf("waiting for %s: %v", awaited, err)
+	}
+	head := integratedNotebookHead{raw: []byte(raw)}
+	if err := json.Unmarshal(head.raw, &head); err != nil {
+		t.Fatal(err)
+	}
+	return head
+}
+
 func integratedNotebookFrame(t *testing.T, ws *wsconn.Conn, kind string) []byte {
 	t.Helper()
 	if err := ws.NetConn().SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 32; i++ {
-		raw, err := ws.ReadMessage(512 << 10)
-		if err != nil {
-			t.Fatalf("waiting for %s: %v", kind, err)
-		}
-		var frame struct {
-			Type string `json:"type"`
-		}
-		if err := json.Unmarshal([]byte(raw), &frame); err != nil {
-			t.Fatal(err)
-		}
+		frame := integratedNotebookNext(t, ws, kind)
 		if frame.Type == kind {
-			return []byte(raw)
+			return frame.raw
 		}
 		if frame.Type == "fatal" || frame.Type == "reject" {
-			t.Fatalf("unexpected notebook frame while waiting for %s: %s", kind, raw)
+			t.Fatalf("unexpected notebook frame while waiting for %s: %s", kind, frame.raw)
 		}
 	}
 	t.Fatalf("did not receive %s within 32 frames", kind)

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strconv"
 	"strings"
 	"time"
 
@@ -329,6 +330,10 @@ CREATE TABLE IF NOT EXISTS secrets (
 );
 `
 
+// BusyTimeout is how long a transaction of the store waits for a lock that
+// another connection holds.
+const BusyTimeout = 5 * time.Second
+
 // Open opens the database at path, migrating it to the latest schema first.
 //
 // It inspects the file read-only before anything is written: a database
@@ -347,7 +352,11 @@ func Open(path string) (*Store, error) {
 			return nil, fmt.Errorf("migrate %s: %w", path, err)
 		}
 	}
-	db, err := sql.Open("sqlite", fileURI(path)+"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)")
+	// _txlock=immediate begins each transaction that can write with BEGIN IMMEDIATE, so it waits for a write
+	// lock that another process holds, such as flats backup (rule 15 of the host backup spec). A deferred
+	// transaction that read first would fail at once when it then wrote. ReadOnly transactions keep BEGIN.
+	db, err := sql.Open("sqlite", fileURI(path)+"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout("+
+		strconv.FormatInt(BusyTimeout.Milliseconds(), 10)+")&_pragma=synchronous(NORMAL)&_txlock=immediate")
 	if err != nil {
 		return nil, err
 	}
