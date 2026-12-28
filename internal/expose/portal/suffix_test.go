@@ -153,12 +153,16 @@ func TestNameSuffixFile(t *testing.T) {
 	if name := registered(t, n, ff, "blog"); name != "blog-k3y0p1nn" {
 		t.Fatalf("a second backend registered %q", name)
 	}
-	const padded = " \tz9z9z9z9\r\n"
-	writeFile(t, suffixFile(dir, "docs"), padded)
-	if name := registered(t, n, ff, "docs"); name != "docs-z9z9z9z9" {
-		t.Fatalf("registered %q for a file with white space", name)
+	// A new registration on the same backend must reread the edited file.
+	if err := n.Stop("blog"); err != nil {
+		t.Fatal(err)
 	}
-	if got := readFile(t, suffixFile(dir, "docs")); got != padded {
+	const padded = " \tz9z9z9z9\r\n"
+	writeFile(t, path, padded)
+	if name := registered(t, n, ff, "blog"); name != "blog-z9z9z9z9" {
+		t.Fatalf("after the edit the same backend registered %q", name)
+	}
+	if got := readFile(t, path); got != padded {
 		t.Fatalf("the backend rewrote the file to %q", got)
 	}
 }

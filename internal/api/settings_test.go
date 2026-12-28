@@ -553,12 +553,28 @@ func TestSettingsPendingRestartAPI(t *testing.T) {
 	assertRawJSON(t, raw, map[string]string{"restart_required": "[]"})
 
 	// Reverting portal_max_relays to the running value puts it in applied and clears pending_restart.
-	code, _, raw = settingsCall(t, h, "PUT", "/settings", `{"portal_max_relays":"3"}`, hdr(etag))
+	code, etag, raw = settingsCall(t, h, "PUT", "/settings", `{"portal_max_relays":"3"}`, hdr(etag))
 	b = decodeSettings(t, raw)
 	if code != 200 || !slices.Equal(b.Applied, []string{"portal_max_relays"}) || b.Note != "" {
 		t.Fatalf("revert edit: %d %s", code, raw)
 	}
 	assertRawJSON(t, raw, map[string]string{"restart_required": "[]", "pending_restart": "[]"})
+
+	// Once Portal has started, GET shows the saved suffix setting even
+	// while the backend still runs with the old value.
+	code, _, raw = settingsCall(t, h, "PUT", "/settings", `{"portal_name_suffix":"true"}`, hdr(etag))
+	if code != 200 {
+		t.Fatalf("save name suffix: %d %s", code, raw)
+	}
+	code, _, raw = settingsCall(t, h, "GET", "/settings", "", read)
+	b = decodeSettings(t, raw)
+	if code != 200 || b.Settings[core.SetNameSuffix] != "true" || b.Config == nil ||
+		b.Config.Keys[core.SetNameSuffix] != "portal.name_suffix" ||
+		!slices.Contains(b.ApplyOnRestart, core.SetNameSuffix) ||
+		!slices.Equal(b.PendingRestart, []string{core.SetNameSuffix}) {
+		t.Fatalf("active GET after save: %d %s", code, raw)
+	}
+	assertRawJSON(t, raw, map[string]string{"apply_on_provider_start": "[]"})
 
 	// In-memory service returns config:null with non-null empty arrays.
 	memSrv, _ := setup(t)
