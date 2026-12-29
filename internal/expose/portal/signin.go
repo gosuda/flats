@@ -268,15 +268,40 @@ func (n *Net) keepTokenSecret(e *entry) error {
 		e.gate.kept = true
 		return nil
 	}
-	data, err := identity.Marshal(e.id)
-	if err == nil {
-		err = writePrivateFile(path, data, n.logf)
-	}
-	if err != nil {
+	if err := writeTokenSecret(path, e.id, raw, n.logf); err != nil {
 		return fmt.Errorf("the identity file %s has no token secret, and it cannot be written with one: %v; make it writable, then deploy again or restart", path, err)
 	}
 	e.gate.kept = true
 	return nil
+}
+
+// writeTokenSecret uses the SDK's encoding for the loaded identity and
+// restores the file's name field (rule 17 of portal-name-suffix). The SDK
+// normalizes it on load, and the serving route can use a different name.
+func writeTokenSecret(path string, id types.Identity, raw []byte, logf func(string, ...any)) error {
+	var stored struct {
+		Name json.RawMessage `json:"name"`
+	}
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return err
+	}
+	id.Name = ""
+	data, err := identity.Marshal(id)
+	if err != nil {
+		return err
+	}
+	if stored.Name != nil {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(data, &fields); err != nil {
+			return err
+		}
+		fields["name"] = stored.Name
+		data, err = json.MarshalIndent(fields, "", "  ")
+		if err != nil {
+			return err
+		}
+	}
+	return writePrivateFile(path, data, logf)
 }
 
 // syncDir syncs the folder of an identity file after the rename of a write; tests replace it to fail.
@@ -335,11 +360,7 @@ func renewTokenSecret(path string, logf func(string, ...any)) (types.Identity, b
 	var secret [32]byte
 	_, _ = rand.Read(secret[:])
 	id.TokenSecret = base64.RawURLEncoding.EncodeToString(secret[:])
-	data, err := identity.Marshal(id)
-	if err != nil {
-		return types.Identity{}, false, err
-	}
-	if err := writePrivateFile(path, data, logf); err != nil {
+	if err := writeTokenSecret(path, id, raw, logf); err != nil {
 		return types.Identity{}, false, err
 	}
 	return id, true, nil
@@ -385,9 +406,9 @@ func (n *Net) RenewPortalIdentity(ctx context.Context, slug string) (string, boo
 	if e == nil {
 		return path, true, nil
 	}
-	if id.Name == "" {
-		id.Name = e.id.Name
-	}
+	// Renewal preserves the name on disk. Keep the route's registered
+	// name in memory even when a legacy file stores a different name.
+	id.Name = e.id.Name
 	e.id = id
 	e.gate.kept = true
 	if !e.gate.on {

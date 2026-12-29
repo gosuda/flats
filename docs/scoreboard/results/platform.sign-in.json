@@ -23,21 +23,21 @@
         ]
       },
       "comparison": {
-        "content": "sha256:34006f26384f6990b92bdb9d7a86b977f0bf2fdb5c337b673a45d2f3428ef87c",
+        "content": "sha256:de398987312a98ceda5c4f95702c9a7d51b6a8f7c7633b4f1230272d990ace12",
         "environment": {
-          "chip": "Apple M3 Max",
-          "cores": 14,
-          "memory_gb": 36,
-          "os": "macOS 27.3.1",
+          "chip": "Apple M4 Max",
+          "cores": 16,
+          "memory_gb": 64,
+          "os": "macOS 26.5.1",
           "power": "ac",
-          "load": [3.6, 4]
+          "load": [7.1, 7.1]
         },
         "pairs_ms": [
-          [0.28, 0.33],
-          [0.28, 0.26],
-          [0.25, 0.28],
-          [0.27, 0.23],
-          [0.22, 0.28]
+          [0.36, 0.34],
+          [0.31, 0.39],
+          [0.25, 0.46],
+          [0.3, 0.22],
+          [0.4, 0.34]
         ]
       }
     }

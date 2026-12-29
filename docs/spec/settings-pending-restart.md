@@ -2,20 +2,18 @@
 
 Status: implemented
 
-On Settings › Networks › Portal, the three restart-only Portal relay settings
-(`portal_relays`, `portal_discovery`, `portal_max_relays`) always render a solid
-warning-colored tag reading `Applies after restart`. Operators read the amber
-warning style and label as an active restart requirement that never clears after
-restarting Flats. Meanwhile, once a restart-only setting is actually changed,
-the one-shot save summary disappears on reload or navigation, leaving no
-persistent signal that saved settings differ from the running host.
+The Portal page in Settings used to mark each relay setting with an amber
+`Applies after restart` tag. Operators could still see the warning after a
+restart. The save summary disappeared on reload or navigation, leaving no
+way to tell which saved settings still differed from the running host.
 
 This spec separates a setting's static role from its live pending-restart state
 across `core.SettingsSource`, the host's lazy Portal attach, SIGHUP reload, the
 settings HTTP API and the console UI.
 
 Scope: `pending_restart` tracks editable settings in `apply_on_restart`
-(`portal_relays`, `portal_discovery`, `portal_max_relays`). Read-only
+(`portal_relays`, `portal_discovery`, `portal_max_relays`, `portal_name_suffix`).
+Read-only
 `config.json` keys reloaded via SIGHUP (`host.*`, `metrics.*`,
 `network.private_backend`, `proxy.addr`, etc.) are outside this field and keep
 their existing SIGHUP log reporting.
@@ -25,7 +23,7 @@ their existing SIGHUP log reporting.
 1. **Running baseline and core API (`internal/core`).**
    - `RestartSettings() []string` returns a fresh slice of the canonical editable
      restart-only setting keys in existing order:
-     `[]string{SetPortalRelays, SetPortalDiscover, SetPortalMaxRelay}`.
+     `[]string{SetPortalRelays, SetPortalDiscover, SetPortalMaxRelay, SetNameSuffix}`.
      `internal/api` reuses it for `apply_on_restart`.
    - `SettingsFile` adds `PortalDeferred bool` (default `false`), consumed by
      `NewSettingsSource` at construction time before `core.New` or the console
@@ -74,8 +72,8 @@ their existing SIGHUP log reporting.
    - Atomic Portal attach handoff on `Service`:
      - `BeginPortalAttach() (values map[string]string, wasDeferred bool)`
        acquires `s.mu` once, copies the exact normalized saved strings
-       `s.values[k]` for `portal_relays`, `portal_discovery` and
-       `portal_max_relays` into `s.running[k]`, sets `s.portalDeferred = false`,
+       `s.values[k]` for `portal_relays`, `portal_discovery`, `portal_max_relays`
+       and `portal_name_suffix` into `s.running[k]`, sets `s.portalDeferred = false`,
        and returns the copied map and previous `portalDeferred` flag. If called
        when `s.portalDeferred` is already `false` (for example on a test host
        built without `PortalDeferred`), it still updates `s.running` to the
@@ -89,17 +87,16 @@ their existing SIGHUP log reporting.
 2. **Deferred Portal attach and SIGHUP reload (`internal/app`, `internal/core`).**
    - In `internal/app/serve.go`, when `h.portalNet == nil` at startup, set
      `PortalDeferred: true` on `core.SettingsFile`.
-   - In `internal/app/providers.go`, rename `syncZrokConfigurationLocked` to
-     `syncProviderConfigurationLocked` (and replace the one-line
-     `syncNetbirdConfigurationLocked` alias with direct calls to it) so Portal,
-     zrok and NetBird refresh the shared provider configuration token through
-     one helper.
+   - In `internal/app/providers.go`, zrok and NetBird refresh the provider
+     configuration token through `syncProviderConfigurationLocked`. Portal
+     attach calls `syncPortalConfigurationLocked` to reuse their saved policy
+     values and update only the Portal part.
    - In `attachLocked(provider.Portal)` (`internal/app/providers.go`, `h.pmu`
      held):
      1. If `h.portalNet != nil`, return `nil`.
      2. If `h.Svc != nil`, call `snap, wasDeferred := h.Svc.BeginPortalAttach()`
-        and build `opts` from `snap` (instead of calling `portal.New` first and
-        recording afterwards). Because `s.running` stores the saved strings from
+        and build `opts` from `snap` with `portalOptionsFrom`, including the
+        saved `portal_name_suffix`. Because `s.running` stores the saved strings from
         `s.values` rather than strings re-derived from clamped `portal.Config`
         fields, clamping or formatting cannot produce a false pending diff.
      3. Call `portal.New(opts)` outside `s.mu`. Any console `PUT` racing
@@ -115,7 +112,7 @@ their existing SIGHUP log reporting.
         state, then return the error.
      5. On success, assign `h.portalNet = p`, update `h.portalOptions = opts`,
         call `h.Providers.AttachPortal(p)`, and call
-        `h.syncProviderConfigurationLocked()`. Updating `h.portalOptions` and
+        `h.syncPortalConfigurationLocked()`. Updating `h.portalOptions` and
         calling `h.Providers.SetConfiguration(...)` moves the provider policy
         token from the startup Portal options to the actual attached Portal
         options (matching what the next start computes); any stale pending
@@ -131,8 +128,8 @@ their existing SIGHUP log reporting.
    - SIGHUP reload (`internal/core/reload.go`, `internal/app/reload.go`,
      `docs/spec/config-reload.md`):
      - Add `OnProviderStart []string` to `ConfigReload`.
-     - Keep `portal.relays`, `portal.discovery` and `portal.max_active_relays`
-       in `restartKeys`, so the changed-settings switch in
+     - Keep `portal.relays`, `portal.discovery`, `portal.max_active_relays`
+       and `portal.name_suffix` in `restartKeys`, so the changed-settings switch in
        `SettingsSource.reload` continues to exclude them from `rep.Applied`,
        and the `heldBy` run-override skip in the same function applies
        equally to `OnProviderStart`.
@@ -145,7 +142,7 @@ their existing SIGHUP log reporting.
        `rep.AwaitRestart` only when the adopted value differs from `s.running`
        (reverting a key back to `s.running` via SIGHUP leaves `AwaitRestart`
        empty and clears it from `PendingRestart`).
-     - If one SIGHUP reload both changes `portal.relays` and adds `portal` to
+     - If one SIGHUP reload changes these settings and adds `portal` to
        `network.permitted`, `reconcileProviders` calls
        `attachLocked(provider.Portal)`, which adopts the newly reloaded values
        via `BeginPortalAttach` and leaves `pending_restart: []`.
@@ -157,12 +154,11 @@ their existing SIGHUP log reporting.
      - `defaults` (map),
      - `apply_on_restart` (static `core.RestartSettings()`),
      - `pending_restart` (always a JSON array `[]`, sorted by setting key),
-     - `apply_on_provider_start` (always a JSON array `[]`: the Portal relay
-       keys while deferred, `[]` once Portal has started),
-     - `note` (existing `restartNote` when `apply_on_provider_start` is empty;
-       `"portal relay settings are saved to config.json and apply when Portal
-       turns on, or after `flats serve` restarts once Portal has started"` while
-       deferred),
+     - `apply_on_provider_start` (the Portal relay and name settings while
+       deferred, `[]` once Portal has started),
+     - `note` (`restartNote` once Portal has started, otherwise “portal relay
+       and name settings are saved to config.json and apply when Portal turns
+       on, or after `flats serve` restarts once Portal has started”),
      - `config` (`*ConfigView`, or `null` for in-memory settings).
    - `PUT /console/api/settings` returns:
      - `settings` (from `u.Settings`),
@@ -256,8 +252,8 @@ their existing SIGHUP log reporting.
      `pending_restart`, `apply_on_provider_start`, and the deliberate change to
      `restart_required` for reverted and deferred Portal saves.
    - Update `docs/configuration.md` (`portal.relays`, `portal.discovery`,
-     `portal.max_active_relays` Applies column) to note `restart once Portal has
-     started, or when Portal is turned on from the console`.
+     `portal.max_active_relays` and `portal.name_suffix`) to say that the saved
+     values apply when the Portal backend starts.
    - Update `docs/spec/config-reload.md` (requirement 8) so the SIGHUP reload
      spec matches `OnProviderStart` when Portal has not started yet.
    - Update `docs/spec/README.md` with this spec's status.

@@ -686,12 +686,13 @@ new issuer.
 **Callback URLs.** For `oidc`, register
 `https://<host>/_portal/auth/callback` at your provider for each Portal host
 name of the flat. `flats signin show` lists them once the flat has a Portal
-route. A host name is the alias `<slug>.<relay>` that a relay grants the
-flat. The host names change when discovery replaces a relay, when a pinned
-relay moves, when a relay gives the name to another Portal user, and when the
-flat is renamed. Until you register the new callback URL, nobody can sign in
-on that host name. Explicit relays (`portal.relays`) keep the host names
-stable.
+route. A relay grants the alias `<slug>.<relay>` or, with the suffix on,
+`<slug>-<suffix>.<relay>`. The host names change when discovery replaces a relay, when a pinned
+relay moves, when a relay gives the name to another Portal user, when the flat
+is renamed, and when `portal.name_suffix` changes
+([configuration](configuration.md#configjson)). Until you register the new
+callback URL, nobody can sign in on that host name. Explicit relays
+(`portal.relays`) keep the host names stable.
 
 **Sessions.** A session lasts at most 24 hours. It ends earlier when the
 relay registers the flat again as a new holder of its alias, which a clean
@@ -700,8 +701,8 @@ rollback keep the sessions.
 
 **Access links.** The host issues no access link in this release. A link
 must name a host name that only the flat can hold, because the link works on
-that host name for up to 90 days. A Portal route has only its alias
-`<slug>.<relay>`, which the relay can give to another Portal user while the
+that host name for up to 90 days. A Portal route has only its alias, with
+or without a suffix. The relay can give it to another Portal user while the
 flat is offline, and a page of that user could then read the link. **Issue a
 link…** on the Sign-in row of a `credential` flat answers with that reason.
 Links that an earlier release issued name a host name that Portal no longer
