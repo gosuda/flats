@@ -346,7 +346,7 @@ func (n *Net) releasePort(k string) error {
 	}
 	delete(p, k)
 	if strings.HasPrefix(k, rolePublic+"/") {
-		p.quarantine(port, time.Now())
+		p.quarantine(port)
 	}
 	return writeJSON(filepath.Join(n.cfg.Dir, portsFile), p)
 }
