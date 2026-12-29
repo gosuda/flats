@@ -1,15 +1,16 @@
 // Package portal exposes public flats through Portal relays
 // (github.com/gosuda/portal-tunnel). Each served slug gets one Portal
-// exposure under a persisted identity named after the slug. Flats registers
-// without Local TLS, and a relay then grants the <slug>.<relay host> alias
-// while no other identity holds that name. The alias is the only host name
-// of the route: since SDK v2.8 such a registration has no host name bound
-// to the identity address. A relay that gave the name to another identity
-// rejects the registration with a hostname conflict (ConflictHint). With
-// discovery on, the SDK keeps that relay out for 1 to 5 minutes. An explicit
-// relay then registers again, so its alias comes back after the name is
-// free. A relay that discovery chose registers again only when the selection
-// picks it again.
+// exposure under a persisted identity. Flats registers the slug without
+// Local TLS. A relay grants the <slug>.<relay host> alias while no other
+// identity holds that name. Since SDK v2.8 this alias is the only host
+// name of the route. With Config.NameSuffix the registration name is
+// <slug>-<suffix>, with 8 random characters kept in <Dir>/<slug>.suffix.
+// The alias is then <slug>-<suffix>.<relay host>. A relay
+// that gave the name to another identity rejects the registration with a
+// hostname conflict (ConflictHint). With discovery on, the SDK keeps that
+// relay out for 1 to 5 minutes. An explicit relay then registers again, so
+// its alias comes back after the name is free. A relay that discovery chose
+// registers again only when the selection picks it again.
 package portal
 
 import (
@@ -40,7 +41,8 @@ import (
 // DefaultMaxActiveRelays matches the Portal CLI's --max-active-relays default.
 const DefaultMaxActiveRelays = 3
 
-// ConflictHint is shown when a relay rejects the flat's hostname.
+// ConflictHint is shown when a relay rejects the flat's hostname. While the
+// name suffix is off, conflictHint adds it as a second fix.
 const ConflictHint = "another Portal user owns this name on that relay; rename the flat"
 
 // Config configures a Net.
@@ -59,6 +61,9 @@ type Config struct {
 	Discovery bool
 	// MaxActiveRelays caps the relays discovery adds (default 3).
 	MaxActiveRelays int
+	// NameSuffix registers each slug as <slug>-<suffix>, with a random suffix
+	// kept in <Dir>/<slug>.suffix (docs/spec/portal-name-suffix.md).
+	NameSuffix bool
 	// Logf receives SDK warnings and relay state changes. Nil discards them.
 	Logf func(string, ...any)
 }
@@ -276,8 +281,9 @@ func identityFile(dir, slug string) (string, error) {
 	return filepath.Join(dir, slug+".json"), nil
 }
 
-// loadIdentity loads <Dir>/<slug>.json or creates it. An existing file wins,
-// which keeps the public hostname stable.
+// loadIdentity loads or creates <Dir>/<slug>.json. Passing the slug to the
+// SDK leaves a legacy name in the file and sets the registration name in
+// memory. Only that registration name can take a suffix.
 func (n *Net) loadIdentity(slug string) (types.Identity, error) {
 	path, err := n.identityPath(slug)
 	if err != nil {
@@ -292,6 +298,11 @@ func (n *Net) loadIdentity(slug string) (types.Identity, error) {
 	// (Windows support spec, rule 18), and Chmod changes only its read-only bit.
 	if err := os.Chmod(path, 0o600); err != nil {
 		return types.Identity{}, fmt.Errorf("portal: identity for %s: %w", slug, err)
+	}
+	if n.cfg.NameSuffix {
+		if id.Name, err = n.suffixedName(slug); err != nil {
+			return types.Identity{}, err
+		}
 	}
 	return id, nil
 }
@@ -904,7 +915,7 @@ func (n *Net) record(e *entry, sts []sdk.RelayStatus) {
 		case s.State == sdk.RelayReady:
 			n.logf("portal: %s: ready at %s", e.slug, displayURL(s))
 		case s.State == sdk.RelayFailed:
-			n.logf("portal: %s: %s", e.slug, describeFailure(s))
+			n.logf("portal: %s: %s", e.slug, n.describeFailure(s))
 		}
 	}
 }
@@ -1036,7 +1047,7 @@ func relayHost(relayURL string) string {
 	return relayURL
 }
 
-func describeFailure(s sdk.RelayStatus) string {
+func (n *Net) describeFailure(s sdk.RelayStatus) string {
 	host := relayHost(s.RelayURL)
 	msg := "failed"
 	if s.Err != nil {
@@ -1044,7 +1055,7 @@ func describeFailure(s sdk.RelayStatus) string {
 	}
 	switch {
 	case isHostnameConflict(s.Err):
-		return host + ": hostname conflict: " + ConflictHint
+		return host + ": hostname conflict: " + n.conflictHint()
 	case s.Failure == sdk.RelayFailureMITM:
 		return host + ": TLS interception detected, relay blocked: " + msg
 	case s.Failure == sdk.RelayFailureTerminal:
@@ -1099,7 +1110,7 @@ func (n *Net) Status() core.NetStatus {
 	}
 	slices.SortFunc(ns.Hosts, func(a, b core.HostInfo) int { return strings.Compare(a.Host, b.Host) })
 	if len(conflicts) > 0 {
-		ns.Detail += fmt.Sprintf("; hostname conflict for %s: %s", strings.Join(conflicts, ", "), ConflictHint)
+		ns.Detail += fmt.Sprintf("; hostname conflict for %s: %s", strings.Join(conflicts, ", "), n.conflictHint())
 	}
 	return ns
 }
@@ -1132,7 +1143,7 @@ func (n *Net) hostInfo(e *entry) (core.HostInfo, bool) {
 		case sdk.RelayConnecting:
 			connecting = append(connecting, relayHost(s.RelayURL))
 		case sdk.RelayFailed:
-			failed = append(failed, describeFailure(s))
+			failed = append(failed, n.describeFailure(s))
 			if s.Failure == sdk.RelayFailureTerminal || s.Failure == sdk.RelayFailureMITM {
 				permanent++
 			}

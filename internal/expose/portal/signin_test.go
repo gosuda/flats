@@ -333,9 +333,9 @@ func wantGateError(t *testing.T, n *Net, want string) {
 }
 
 // writeIdentityWithoutSecret writes an identity file of slug in dir as an older SDK did: without a token secret.
-func writeIdentityWithoutSecret(t *testing.T, dir, slug string) types.Identity {
+func writeIdentityWithoutSecret(t *testing.T, dir, slug, name string) types.Identity {
 	t.Helper()
-	id, err := identity.Generate(slug)
+	id, err := identity.Generate(name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +374,7 @@ func storedTokenSecret(t *testing.T, path string) (string, string) {
 func TestSignInKeepsTheTokenSecret(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "app.json")
-	old := writeIdentityWithoutSecret(t, dir, "app")
+	old := writeIdentityWithoutSecret(t, dir, "app", "app")
 	n, ff := newTestNet(t, Config{Dir: dir, Discovery: true})
 	var flat flatRecorder
 	v, _ := serveGated(t, n, ff, flat.handler("flat"), credentialGate(1, "guest"))
@@ -438,7 +438,7 @@ func TestSignInTokenSecretCannotBeWritten(t *testing.T) {
 	t.Run("new entry", func(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "app.json")
-		writeIdentityWithoutSecret(t, dir, "app")
+		writeIdentityWithoutSecret(t, dir, "app", "app")
 		var logs logLines
 		n, ff := newTestNet(t, Config{Dir: dir, Discovery: true, Logf: logs.logf})
 		if err := os.Chmod(dir, 0o500); err != nil {
@@ -467,7 +467,7 @@ func TestSignInTokenSecretCannotBeWritten(t *testing.T) {
 	t.Run("served entry", func(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "app.json")
-		writeIdentityWithoutSecret(t, dir, "app")
+		writeIdentityWithoutSecret(t, dir, "app", "app")
 		var logs logLines
 		n, ff := newTestNet(t, Config{Dir: dir, Discovery: true, Logf: logs.logf})
 		// Another route of the backend, which stays.

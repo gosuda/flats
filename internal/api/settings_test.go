@@ -114,6 +114,7 @@ type settingsBody struct {
 	Applied              []string          `json:"applied"`
 	RestartRequired      []string          `json:"restart_required"`
 	PendingRestart       []string          `json:"pending_restart"`
+	ApplyOnRestart       []string          `json:"apply_on_restart"`
 	ApplyOnProviderStart []string          `json:"apply_on_provider_start"`
 	Note                 string            `json:"note"`
 	ETag                 string            `json:"etag"`
@@ -552,12 +553,28 @@ func TestSettingsPendingRestartAPI(t *testing.T) {
 	assertRawJSON(t, raw, map[string]string{"restart_required": "[]"})
 
 	// Reverting portal_max_relays to the running value puts it in applied and clears pending_restart.
-	code, _, raw = settingsCall(t, h, "PUT", "/settings", `{"portal_max_relays":"3"}`, hdr(etag))
+	code, etag, raw = settingsCall(t, h, "PUT", "/settings", `{"portal_max_relays":"3"}`, hdr(etag))
 	b = decodeSettings(t, raw)
 	if code != 200 || !slices.Equal(b.Applied, []string{"portal_max_relays"}) || b.Note != "" {
 		t.Fatalf("revert edit: %d %s", code, raw)
 	}
 	assertRawJSON(t, raw, map[string]string{"restart_required": "[]", "pending_restart": "[]"})
+
+	// Once Portal has started, GET shows the saved suffix setting even
+	// while the backend still runs with the old value.
+	code, _, raw = settingsCall(t, h, "PUT", "/settings", `{"portal_name_suffix":"true"}`, hdr(etag))
+	if code != 200 {
+		t.Fatalf("save name suffix: %d %s", code, raw)
+	}
+	code, _, raw = settingsCall(t, h, "GET", "/settings", "", read)
+	b = decodeSettings(t, raw)
+	if code != 200 || b.Settings[core.SetNameSuffix] != "true" || b.Config == nil ||
+		b.Config.Keys[core.SetNameSuffix] != "portal.name_suffix" ||
+		!slices.Contains(b.ApplyOnRestart, core.SetNameSuffix) ||
+		!slices.Equal(b.PendingRestart, []string{core.SetNameSuffix}) {
+		t.Fatalf("active GET after save: %d %s", code, raw)
+	}
+	assertRawJSON(t, raw, map[string]string{"apply_on_provider_start": "[]"})
 
 	// In-memory service returns config:null with non-null empty arrays.
 	memSrv, _ := setup(t)
@@ -598,16 +615,25 @@ func TestSettingsPendingRestartAPI(t *testing.T) {
 	dh := &configHost{dir: ddir, path: dpath, src: dsrc, srv: dsrv}
 	code, detag, raw := settingsCall(t, dh, "GET", "/settings", "", read)
 	b = decodeSettings(t, raw)
-	if code != 200 || !slices.Equal(b.ApplyOnProviderStart, core.RestartSettings()) || !strings.Contains(b.Note, "when Portal turns on") {
+	if code != 200 || !slices.Equal(b.ApplyOnProviderStart, core.RestartSettings()) ||
+		b.Note != "portal relay and name settings are saved to config.json and apply when Portal turns on, or after `flats serve` restarts once Portal has started" {
 		t.Fatalf("deferred GET: %d %s", code, raw)
 	}
 	assertRawJSON(t, raw, map[string]string{"pending_restart": "[]"})
 	dhdr := map[string]string{"X-Flats-Console": "1", "Origin": dsrv.URL, "Sec-Fetch-Site": "same-origin", "If-Match": detag}
-	code, _, raw = settingsCall(t, dh, "PUT", "/settings", `{"portal_relays":"https://deferred.example"}`, dhdr)
+	code, _, raw = settingsCall(t, dh, "PUT", "/settings", `{"portal_relays":"https://deferred.example","portal_name_suffix":"true"}`, dhdr)
 	b = decodeSettings(t, raw)
-	if code != 200 || !slices.Equal(b.Applied, []string{"portal_relays"}) ||
+	if code != 200 || !slices.Equal(b.Applied, []string{"portal_name_suffix", "portal_relays"}) ||
 		!slices.Equal(b.ApplyOnProviderStart, core.RestartSettings()) || b.Note != "" {
 		t.Fatalf("deferred PUT: %d %s", code, raw)
 	}
 	assertRawJSON(t, raw, map[string]string{"restart_required": "[]", "pending_restart": "[]"})
+	code, _, raw = settingsCall(t, dh, "GET", "/settings", "", read)
+	b = decodeSettings(t, raw)
+	if code != 200 || b.Settings[core.SetNameSuffix] != "true" || b.Config == nil ||
+		b.Config.Keys[core.SetNameSuffix] != "portal.name_suffix" ||
+		!slices.Contains(b.ApplyOnRestart, core.SetNameSuffix) || !slices.Contains(b.ApplyOnProviderStart, core.SetNameSuffix) {
+		t.Fatalf("deferred GET after save: %d %s", code, raw)
+	}
+	assertRawJSON(t, raw, map[string]string{"pending_restart": "[]"})
 }

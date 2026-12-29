@@ -15,7 +15,14 @@ import (
 
 // TestE2E publishes a temporary hello page through a real relay.
 // Run with FLATS_PORTAL_E2E=1; it needs internet access.
-func TestE2E(t *testing.T) {
+func TestE2E(t *testing.T) { publishE2E(t, false) }
+
+// TestE2ENameSuffix does the same with the name suffix on: the relay serves the
+// page at the name that holds the suffix of the suffix file
+// (docs/spec/portal-name-suffix.md, C11).
+func TestE2ENameSuffix(t *testing.T) { publishE2E(t, true) }
+
+func publishE2E(t *testing.T, nameSuffix bool) {
 	if os.Getenv("FLATS_PORTAL_E2E") != "1" {
 		t.Skip("set FLATS_PORTAL_E2E=1 to publish a temporary page through https://s-h.day")
 	}
@@ -32,7 +39,8 @@ func TestE2E(t *testing.T) {
 			t.Logf(f, a...)
 		}
 	}
-	n, err := New(Config{Dir: t.TempDir(), Relays: []string{"https://s-h.day"}, Discovery: true, Logf: logf})
+	dir := t.TempDir()
+	n, err := New(Config{Dir: dir, Relays: []string{"https://s-h.day"}, Discovery: true, NameSuffix: nameSuffix, Logf: logf})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,9 +58,16 @@ func TestE2E(t *testing.T) {
 		t.Fatalf("not ready after %v: %v; status %+v", time.Since(start), err, n.Status())
 	}
 	t.Logf("time to ready: %v, urls %v", time.Since(start), urls)
+	name := slug
+	if nameSuffix {
+		name += "-" + strings.TrimSuffix(readFile(t, suffixFile(dir, slug)), "\n")
+		if len(name) != len(slug)+9 {
+			t.Fatalf("the name with the suffix is %q", name)
+		}
+	}
 	pub := n.URL(slug)
-	if !strings.HasPrefix(pub, "https://"+slug+".") {
-		t.Fatalf("URL = %q", pub)
+	if !strings.HasPrefix(pub, "https://"+name+".") {
+		t.Fatalf("URL = %q, want the name %q", pub, name)
 	}
 	if hi := n.Status().Hosts[0]; hi.State != "ready" || hi.URL != pub {
 		t.Fatalf("status = %+v", hi)

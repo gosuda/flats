@@ -389,7 +389,7 @@ func (h *Host) attachLocked(id provider.ID) error {
 		h.portalNet = p
 		h.portalOptions = opts
 		h.Providers.AttachPortal(p)
-		h.syncProviderConfigurationLocked()
+		h.syncPortalConfigurationLocked()
 	case provider.Netbird, provider.NetbirdExpose:
 		if h.netbirdNet != nil {
 			return nil
@@ -442,6 +442,7 @@ func portalOptionsFrom(base portal.Config, st map[string]string) portal.Config {
 	if n, err := strconv.ParseInt(st[core.SetPortalMaxRelay], 10, 64); err == nil {
 		o.MaxActiveRelays = relayLimit(n)
 	}
+	o.NameSuffix = st[core.SetNameSuffix] == "true"
 	return o
 }
 
@@ -480,7 +481,15 @@ func (h *Host) syncProviderConfigurationLocked() {
 	if h.zrokNet != nil && h.Providers.HostAllows(provider.Zrok) {
 		zc = zrokConfigurationOf(h.Config.Zrok.Environment, h.zrokNet.Account(), h.zrokOptions.Namespace)
 	}
-	h.Providers.SetConfiguration(providerConfiguration(h.portalOptions, zc, h.netbirdConfigurationLocked()))
+	h.zrokPolicy, h.netbirdPolicy = zc, h.netbirdConfigurationLocked()
+	h.Providers.SetConfiguration(providerConfiguration(h.portalOptions, h.zrokPolicy, h.netbirdPolicy))
+}
+
+// syncPortalConfigurationLocked refreshes only the Portal part of the policy
+// token after a deferred Portal attach. zrok and NetBird keep the parts the
+// host last computed for their own state. h.pmu is held.
+func (h *Host) syncPortalConfigurationLocked() {
+	h.Providers.SetConfiguration(providerConfiguration(h.portalOptions, h.zrokPolicy, h.netbirdPolicy))
 }
 
 // netbirdConfigurationLocked is NetBird's part of the policy token as the next
