@@ -3258,7 +3258,7 @@ THIS IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRE
 EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
-===== es-toolkit 1.52.0 (MIT) =====
+===== es-toolkit 1.54.0 (MIT) =====
 MIT License
 
 Copyright (c) 2024 Viva Republica, Inc.
