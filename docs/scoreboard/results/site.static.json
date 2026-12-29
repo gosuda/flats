@@ -23,21 +23,21 @@
         ]
       },
       "comparison": {
-        "content": "sha256:de398987312a98ceda5c4f95702c9a7d51b6a8f7c7633b4f1230272d990ace12",
+        "content": "sha256:1e618cd1e30f0bef0d59794dff7324c136ceeb86dd41183cd26324a50d831c1c",
         "environment": {
-          "chip": "Apple M4 Max",
-          "cores": 16,
-          "memory_gb": 64,
-          "os": "macOS 26.5.1",
+          "chip": "Intel(R) Xeon(R) Processor",
+          "cores": 8,
+          "memory_gb": 31,
+          "os": "Linux 6.8.0",
           "power": "ac",
-          "load": [6.8, 6.7]
+          "load": [3, 2.9]
         },
         "pairs_ms": [
-          [7.03, 6.88],
-          [6.72, 6.76],
-          [6.73, 6.15],
-          [7.34, 7.44],
-          [6.8, 6.65]
+          [39.79, 35.22],
+          [37.19, 35.59],
+          [42.88, 33.47],
+          [36.54, 35.57],
+          [36.57, 34.2]
         ]
       }
     },
@@ -63,21 +63,21 @@
         ]
       },
       "comparison": {
-        "content": "sha256:de398987312a98ceda5c4f95702c9a7d51b6a8f7c7633b4f1230272d990ace12",
+        "content": "sha256:1e618cd1e30f0bef0d59794dff7324c136ceeb86dd41183cd26324a50d831c1c",
         "environment": {
-          "chip": "Apple M4 Max",
-          "cores": 16,
-          "memory_gb": 64,
-          "os": "macOS 26.5.1",
+          "chip": "Intel(R) Xeon(R) Processor",
+          "cores": 8,
+          "memory_gb": 31,
+          "os": "Linux 6.8.0",
           "power": "ac",
-          "load": [6.8, 6.7]
+          "load": [3, 2.9]
         },
         "pairs_ms": [
-          [399.41, 151.17],
-          [177.16, 232.51],
-          [221.85, 181.33],
-          [194.62, 224.16],
-          [215.85, 213.38]
+          [135.37, 131.32],
+          [132.21, 133.53],
+          [135.07, 163.31],
+          [128.61, 132.67],
+          [129, 130.92]
         ]
       }
     }
