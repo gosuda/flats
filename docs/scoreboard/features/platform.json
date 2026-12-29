@@ -3912,6 +3912,7 @@
         "internal/expose/portal/log.go",
         "internal/expose/portal/portal.go",
         "internal/expose/portal/signin.go",
+        "internal/expose/portal/suffix.go",
         "internal/expose/zrok/account.go",
         "internal/expose/zrok/backend.go",
         "internal/expose/zrok/zrok.go",
@@ -3966,6 +3967,506 @@
             }
           ],
           "missing": "No test opens a document or board that anyone can edit, or reads the public-access notice, through proxy-public."
+        },
+        {
+          "id": "name-suffix-setting",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "The key",
+          "rule": "1",
+          "starts": "The key is portal.name_suffix in the section portal",
+          "checks": [
+            {
+              "go": "./internal/config",
+              "tests": [
+                "TestValidation",
+                "TestPortalNameSuffix"
+              ]
+            },
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestSettingsPendingRestartAPI"
+              ]
+            }
+          ],
+          "missing": "The checks use the config package and the console. None runs flats config set with this key."
+        },
+        {
+          "id": "name-suffix-change-paths",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "The key",
+          "rule": "2",
+          "starts": "Three paths change it: the console (rule 21),",
+          "checks": [
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            },
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestSettingsPendingRestartAPI",
+                "TestSettingsReportRestartRequired"
+              ]
+            },
+            {
+              "go": "./internal/config",
+              "tests": [
+                "TestPortalNameSuffix"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestReloadListsTheNameSuffixAsAwaitingARestart"
+              ]
+            },
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestNameSuffixReachesThePortalBackendAtStart",
+                "TestReloadPortalPendingRestartOnLiveHost"
+              ]
+            }
+          ],
+          "missing": "No check runs the offline set and unset commands for this key, sends the reload signal for it or rules out a service flag."
+        },
+        {
+          "id": "name-suffix-operator-only",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "The key",
+          "rule": "3",
+          "starts": "No MCP tool, no /api route and no",
+          "checks": [
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestNameSuffixIsConsoleOnly"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestNoToolChangesAHostSetting"
+              ]
+            }
+          ],
+          "missing": "The tests cover /api/settings and the console client header. No check tries other API routes or Autopilot. The MCP check inspects tool names only."
+        },
+        {
+          "id": "name-suffix-backend-start",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "The key",
+          "rule": "4",
+          "starts": "The start of the Portal backend applies the",
+          "checks": [
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestNameSuffixReachesThePortalBackendAtStart",
+                "TestNameSuffixReachesAPortalTurnedOnFromTheConsole",
+                "TestNameSuffixInTheProviderConfiguration",
+                "TestReloadPortalPendingRestartOnLiveHost",
+                "TestPortalDeferredAttachAndPolicyToken",
+                "TestPortalAttachPreservesBaselineOnPermittedConflict"
+              ]
+            }
+          ],
+          "missing": "No check follows a pending approval across the change or attaches with a nonempty NetBird policy. Failed grants and later turn-ons are checked with relay settings only."
+        },
+        {
+          "id": "name-suffix-save-and-reload",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "The key",
+          "rule": "5",
+          "starts": "A save does not reach a running backend.",
+          "checks": [
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestSettingsPendingRestartAPI",
+                "TestSettingsReportRestartRequired"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestReloadListsTheNameSuffixAsAwaitingARestart"
+              ]
+            },
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestNameSuffixReachesThePortalBackendAtStart",
+                "TestNameSuffixReachesAPortalTurnedOnFromTheConsole",
+                "TestReloadPortalPendingRestartOnLiveHost"
+              ]
+            }
+          ],
+          "missing": "The host options and policy stay fixed. No check observes the name of an already served route during a save."
+        },
+        {
+          "id": "name-suffix-plain-slug",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "The name",
+          "rule": "6",
+          "starts": "With the key off, Flats registers the slug",
+          "checks": [
+            {
+              "go": "./internal/expose/portal",
+              "tests": [
+                "TestNameSuffixOffByDefault",
+                "TestNameSuffixBaseName"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "name-suffix-registration",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "The name",
+          "rule": "7",
+          "starts": "With the key on, Flats registers <slug>-<suffix>. A",
+          "checks": [
+            {
+              "go": "./internal/expose/portal",
+              "tests": [
+                "TestNameSuffixRegistersTheSlugWithItsSuffix",
+                "TestNameSuffixBaseName",
+                "TestNameSuffixShowsTheReportedHost"
+              ]
+            }
+          ],
+          "missing": "The fake records the requested name and supplies the alias. CI does not run the public relay check (C11) that would show a relay granting it."
+        },
+        {
+          "id": "name-suffix-nameless-identity",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "The name",
+          "rule": "8",
+          "starts": "An SDK v2.8 identity file normally has no",
+          "checks": [
+            {
+              "go": "./internal/expose/portal",
+              "tests": [
+                "TestNameSuffixBaseName",
+                "TestNameSuffixRegistersTheSlugWithItsSuffix",
+                "TestNameSuffixSurvivesStopAndRenewal"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "name-suffix-alphabet",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "The name",
+          "rule": "9",
+          "starts": "The suffix has 8 characters. Each character is",
+          "checks": [
+            {
+              "go": "./internal/expose/portal",
+              "tests": [
+                "TestNameSuffixRegistersTheSlugWithItsSuffix"
+              ]
+            }
+          ],
+          "missing": "The test checks the length and alphabet of the result. It cannot identify the generator used to draw it."
+        },
+        {
+          "id": "name-suffix-name-length",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "The name",
+          "rule": "10",
+          "starts": "A slug has at most 54 characters, so",
+          "checks": [
+            {
+              "go": "./internal/slug",
+              "tests": [
+                "TestValidate"
+              ]
+            },
+            {
+              "go": "./internal/expose/portal",
+              "tests": [
+                "TestNameSuffixRegistersTheSlugWithItsSuffix",
+                "TestNameSuffixBaseName"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "name-suffix-distinct-slugs",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "The name",
+          "rule": "11",
+          "starts": "Two slugs on one host always register different",
+          "checks": [
+            {
+              "go": "./internal/expose/portal",
+              "tests": [
+                "TestNameSuffixBaseName",
+                "TestNameSuffixRegistersTheSlugWithItsSuffix"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "name-suffix-file-contents",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "The suffix file",
+          "rule": "12",
+          "starts": "The suffix of a slug is in portal/<slug>.suffix",
+          "checks": [
+            {
+              "go": "./internal/expose/portal",
+              "tests": [
+                "TestNameSuffixFile",
+                "TestNameSuffixRefusesAnUnusableFile",
+                "TestNameSuffixKeepsDanglingLink",
+                "TestNameSuffixSignInHostsAndCallbackURLs"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "name-suffix-write-before-registration",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "The suffix file",
+          "rule": "13",
+          "starts": "If the file does not exist, the open",
+          "checks": [
+            {
+              "go": "./internal/expose/portal",
+              "tests": [
+                "TestNameSuffixFile",
+                "TestNameSuffixRefusesAnUnusableFile"
+              ]
+            }
+          ],
+          "missing": "A failed write prevents exposure. No check observes the file at the instant a successful exposure starts."
+        },
+        {
+          "id": "name-suffix-file-mode",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "The suffix file",
+          "rule": "14",
+          "starts": "Flats writes the file through a temporary file",
+          "checks": [
+            {
+              "go": "./internal/expose/portal",
+              "tests": [
+                "TestNameSuffixFile"
+              ]
+            }
+          ],
+          "missing": "No check observes the temporary file and rename or inspects the access list on Windows."
+        },
+        {
+          "id": "name-suffix-toggle",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "The suffix file",
+          "rule": "15",
+          "starts": "With the key off, Flats does not read,",
+          "checks": [
+            {
+              "go": "./internal/expose/portal",
+              "tests": [
+                "TestNameSuffixOffKeepsTheFile",
+                "TestNameSuffixOffByDefault"
+              ]
+            }
+          ],
+          "missing": "An invalid file has no effect while the key is off and its bytes stay intact. No check detects a read whose result is discarded."
+        },
+        {
+          "id": "name-suffix-file-lifetime",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "The suffix file",
+          "rule": "16",
+          "starts": "The file belongs to the slug, as the",
+          "checks": [
+            {
+              "go": "./internal/expose/portal",
+              "tests": [
+                "TestNameSuffixFile",
+                "TestNameSuffixBelongsToTheSlug",
+                "TestNameSuffixSurvivesStopAndRenewal"
+              ]
+            }
+          ],
+          "missing": "The tests reopen slugs in the backend. They do not upgrade, back up and restore, rename or delete a flat, follow the old redirect or reuse a slug through those operations."
+        },
+        {
+          "id": "name-suffix-identity-and-sessions",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "The suffix file",
+          "rule": "17",
+          "starts": "Flats never writes the suffix to the identity",
+          "checks": [
+            {
+              "go": "./internal/expose/portal",
+              "tests": [
+                "TestNameSuffixSurvivesStopAndRenewal",
+                "TestNameSuffixWithSignIn",
+                "TestNameSuffixKeepsStoredNameOnRenewal",
+                "TestSignInKeepsTheTokenSecret"
+              ]
+            }
+          ],
+          "missing": "The gate checks use test credentials and simulated leases. No check sees a real relay release and reassign the suffixed alias on a clean restart."
+        },
+        {
+          "id": "name-suffix-alias-only",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "The alias",
+          "rule": "18",
+          "starts": "Since SDK v2.8 the alias is the only",
+          "checks": [
+            {
+              "go": "./internal/expose/portal",
+              "tests": [
+                "TestAliasShownAndOldAliasFileIgnored",
+                "TestNameSuffixShowsTheReportedHost",
+                "TestIssuePortalCredential"
+              ]
+            }
+          ],
+          "missing": "No check observes file reads or sees a real relay reassign an old alias to another identity after a change."
+        },
+        {
+          "id": "name-suffix-reported-hosts",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "What shows",
+          "rule": "19",
+          "starts": "Flats reads every Portal URL from what the",
+          "checks": [
+            {
+              "go": "./internal/expose/portal",
+              "tests": [
+                "TestNameSuffixShowsTheReportedHost",
+                "TestNameSuffixSignInHostsAndCallbackURLs",
+                "TestNameSuffixWithSignIn",
+                "TestIssuePortalCredential"
+              ]
+            }
+          ],
+          "missing": "The relay status and OIDC provider are local fixtures. No check follows a suffixed URL through the console, CLI, flat API or MCP, or loads it from a public relay (C11)."
+        },
+        {
+          "id": "name-suffix-conflict-hint",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "What shows",
+          "rule": "20",
+          "starts": "ConflictHint appears only with a hostname_conflict answer of",
+          "checks": [
+            {
+              "go": "./internal/expose/portal",
+              "tests": [
+                "TestConflictHintNamesTheNameSuffix",
+                "TestStatusBookkeeping"
+              ]
+            }
+          ],
+          "missing": "The tests cover conflicts and recovery. None checks for the absence of the hint on a registration without an alias or on other failures in both modes."
+        },
+        {
+          "id": "name-suffix-console-toggle",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "What shows",
+          "rule": "21",
+          "starts": "The console Settings tab gets the toggle Add",
+          "checks": [
+            {
+              "go": "./internal/console",
+              "tests": [
+                "TestConsoleUI"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "name-suffix-settings-response",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "What shows",
+          "rule": "22",
+          "starts": "GET /console/api/settings lists portal_name_suffix with the saved value",
+          "checks": [
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestSettingsPendingRestartAPI",
+                "TestSettingsReportRestartRequired"
+              ]
+            },
+            {
+              "go": "./internal/core",
+              "tests": [
+                "TestReloadListsTheNameSuffixAsAwaitingARestart"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "name-suffix-compatibility",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "Compatibility",
+          "rule": "23",
+          "starts": "New and upgraded hosts default to the key",
+          "checks": [
+            {
+              "go": "./internal/app",
+              "tests": [
+                "TestNameSuffixReachesThePortalBackendAtStart",
+                "TestNameSuffixInTheProviderConfiguration",
+                "TestNameSuffixReachesAPortalTurnedOnFromTheConsole",
+                "TestLegacyUpgradeKeepsDefaultPortalPolicyToken",
+                "TestPortalDeferredAttachAndPolicyToken"
+              ]
+            },
+            {
+              "go": "./internal/expose/portal",
+              "tests": [
+                "TestNameSuffixBaseName",
+                "TestConflictHintNamesTheNameSuffix"
+              ]
+            },
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestSettingsPendingRestartAPI",
+                "TestSettingsReportRestartRequired"
+              ]
+            }
+          ],
+          "missing": "No check compares schema versions, reads the suffix setting on an upgraded host or verifies preservation of a nonempty NetBird policy on attach."
+        },
+        {
+          "id": "name-suffix-downgrade",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "Compatibility",
+          "rule": "24",
+          "starts": "An older release refuses a config.json that holds",
+          "missing": "No check runs an older release with the new key or a suffix file, or checks the documented unset step before downgrade."
+        },
+        {
+          "id": "name-suffix-address-change",
+          "page": "docs/spec/portal-name-suffix.md",
+          "under": "Compatibility",
+          "rule": "25",
+          "starts": "A change of the key moves every Portal",
+          "checks": [
+            {
+              "go": "./internal/expose/portal",
+              "tests": [
+                "TestNameSuffixOffKeepsTheFile",
+                "TestNameSuffixWithSignIn",
+                "TestNameSuffixSignInHostsAndCallbackURLs"
+              ]
+            }
+          ],
+          "missing": "No check follows every flat through a change, tests old links or alias reassignment, updates an external OIDC provider or checks the operator instructions."
         },
         {
           "id": "require-auth-operator-only",
@@ -6274,7 +6775,9 @@
               "tests": [
                 "TestSignInKeepsTheTokenSecret",
                 "TestSignInTokenSecretCannotBeWritten",
-                "TestSignInTokenSecretCannotBeWrittenOnTheHost"
+                "TestSignInTokenSecretCannotBeWrittenOnTheHost",
+                "TestNameSuffixWithSignIn",
+                "TestNameSuffixKeepsStoredNameOnRenewal"
               ]
             },
             {
@@ -15513,7 +16016,7 @@
               ]
             }
           ],
-          "missing": "No check reads RestartSettings() for its three keys in order and for a fresh slice on each call, or saves concurrently to see each update return its own snapshot."
+          "missing": "No check reads RestartSettings() for its four keys in order and for a fresh slice on each call, or saves concurrently to see each update return its own snapshot."
         },
         {
           "id": "deferred-portal-attach-reload",
@@ -15529,7 +16032,8 @@
                 "TestPortalAttachFailureRestoresDeferred",
                 "TestPortalAttachRaceWithSettingsSave",
                 "TestPortalAttachPreservesBaselineOnPermittedConflict",
-                "TestReloadPortalPendingRestartOnLiveHost"
+                "TestReloadPortalPendingRestartOnLiveHost",
+                "TestNameSuffixReachesAPortalTurnedOnFromTheConsole"
               ]
             },
             {
@@ -15539,7 +16043,7 @@
               ]
             }
           ],
-          "missing": "No check requests an approval before Portal attaches and sees that the attach makes it stale."
+          "missing": "No check follows a stale approval through the first Portal attach or verifies a nonempty NetBird policy during that attach."
         },
         {
           "id": "reload-on-sighup",
@@ -15686,7 +16190,8 @@
               "tests": [
                 "TestReloadAdoptsFileAndAdvancesETag",
                 "TestReloadListsTheSecretKeyPathAsAwaitingARestart",
-                "TestReloadPendingRestartAndDeferredPortal"
+                "TestReloadPendingRestartAndDeferredPortal",
+                "TestReloadListsTheNameSuffixAsAwaitingARestart"
               ]
             },
             {

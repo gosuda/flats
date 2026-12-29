@@ -25,4 +25,4 @@ not replace the criterion of a spec that names other conditions.
 | [Design and Board](design-and-board.md) | 31 | 30 of 148 | 0 | 0 | 28 | 3 |
 | [Documents](documents.md) | 20 | 20 of 220 | 0 | 0 | 16 | 4 |
 | [Websites and pages](websites-and-pages.md) | 19 | 17 of 172 | 8 | 0 | 1 | 10 |
-| [Shared platform](shared-platform.md) | 20 | 150 of 785 | 6 | 0 | 2 | 12 |
+| [Shared platform](shared-platform.md) | 20 | 157 of 810 | 6 | 0 | 2 | 12 |

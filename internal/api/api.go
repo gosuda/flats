@@ -1315,8 +1315,8 @@ func (s *Server) setPreferredConsole(w http.ResponseWriter, r *http.Request, _ c
 }
 
 const (
-	restartNote        = "portal relay settings are saved to config.json and apply after `flats serve` restarts"
-	deferredPortalNote = "portal relay settings are saved to config.json and apply when Portal turns on, or after `flats serve` restarts once Portal has started"
+	restartNote        = "portal relay and name settings are saved to config.json and apply after `flats serve` restarts"
+	deferredPortalNote = "portal relay and name settings are saved to config.json and apply when Portal turns on, or after `flats serve` restarts once Portal has started"
 )
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request, _ core.Via) {
