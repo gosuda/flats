@@ -222,3 +222,20 @@ func TestPagesThatDoNotMatchTheRows(t *testing.T) {
 		"25.2 docs/scoreboard/sheet.md: no row belongs on this page; remove it",
 	)
 }
+
+func TestRule43ReasonRendersInTheGeneratedRow(t *testing.T) {
+	files := fixtureFiles()
+	const reason = "A reliable measurement needs longer than the five-pair comparison wall time."
+	edit(t, files, notesRow, `"not_measured": "The scenarios of this area are not written yet."`, `"not_measured": "`+reason+`"`)
+	c, err := inspect(treeOf(files))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages, err := c.generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row := "| Open a note | p95 of 200 ms | not measured: " + reason + " | |"; !strings.Contains(pages["docs/scoreboard/notebook.md"], row) {
+		t.Errorf("the generated notebook page does not render %q", row)
+	}
+}

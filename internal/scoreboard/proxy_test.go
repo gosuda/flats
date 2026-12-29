@@ -136,3 +136,16 @@ func TestProxyWithoutAHost(t *testing.T) {
 		t.Errorf("read %d bytes, %v; want a closed connection", n, err)
 	}
 }
+
+func TestWaitUntilDoesNotReturnBeforeItsDeadline(t *testing.T) {
+	if busyWait > time.Millisecond {
+		t.Fatalf("the programmed precision-spin window is %s", busyWait)
+	}
+	due := time.Now().Add(3 * time.Millisecond)
+	waitUntil(due)
+	if time.Now().Before(due) {
+		t.Error("waitUntil returned before its deadline")
+	}
+	past := time.Now().Add(-time.Second)
+	waitUntil(past)
+}

@@ -94,14 +94,21 @@ func closeWrite(c net.Conn) {
 	}
 }
 
-// busyWait is how long before the end of a delay the proxy stops sleeping.
-const busyWait = 100 * time.Millisecond
+// busyWait is the longest programmed precision-spin window of one part.
+const busyWait = time.Millisecond
 
 // waitUntil returns at due. At the end of the wait it keeps a core busy instead
 // of sleeping. On a Mac a sleep of 1 ms can take 2 ms, and an idle core slows the
-// next request as well.
+// next request as well. When a sleep wakes early, the loop sleeps again while
+// more than the precision window remains.
 func waitUntil(due time.Time) {
-	time.Sleep(time.Until(due) - busyWait)
+	for {
+		remaining := time.Until(due)
+		if remaining <= busyWait {
+			break
+		}
+		time.Sleep(remaining - busyWait)
+	}
 	for time.Now().Before(due) {
 	}
 }

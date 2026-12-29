@@ -543,32 +543,68 @@ too, every pair is without one. The gate accepts that for new actions only.
 ### Slowing a side on purpose
 
 The trial needs no slower product code. The slowed side runs the same build, and
-the runner puts a delay where the action waits: a loopback proxy that holds each
-answer, for HTTP and WebSocket actions; a busy loop in the page, added before
-its own scripts run, for each key press or frame. The size is that of rule 42,
-taken from the median of the undisturbed runs of the same trial. An action of
-several requests would be delayed several times, so the runner first measures
-the slowdown it reaches and scales the delay. It does that with three pairs and
-a delay as long as an undisturbed run, or as long as the intended slowdown when
-that is more, because the noise of a run would hide a small one. The proxy waits
-with a busy core. On a Mac a sleep of 1 ms can take 2 ms, and an idle core slows
-the next request as well. The slowdown then grew by leaps with the delay, and
-scaling could not reach the intended size. Of a delay above 100 ms it sleeps
-through the first part.
+the runner puts a delay where the action waits. The current runner implements
+only one slowing mechanism: a loopback proxy that holds each answer, for HTTP
+and WebSocket actions. It has no busy loop in a page for key presses or frames.
+
+The proxy does not parse an answer into requests, chunks, messages or pages.
+Every nonempty part it reads from the host becomes due the configured delay
+after that read. Parts already due go on in read order. The end-to-end effect
+of a delay need not equal it or grow linearly with it, so the trial measures
+that effect. The size that rule 42 needs comes from the pooled median of the
+complete times of both sides of the 20 undisturbed pairs of the same trial.
+
+The probe delay is the intended slowdown or the undisturbed median, whichever
+is longer, capped at 500 ms. Three probe pairs measure it. When the effect is
+not positive, calibration is impossible and the probe delay is the fallback.
+The final sequence still runs once. When the effect is positive, the first
+candidate is proportional to the measured effect and is clamped only to 0.1 ms
+and 500 ms. At most three calibration rounds of three pairs follow. A round
+stops when its effect is within 10% of the intended slowdown. Otherwise the
+next candidate is the geometric mean of the current delay and the proportional
+correction, or twice the current delay after a non-positive effect. These
+later candidates stay between half and twice the current delay, within 0.1 ms
+and 500 ms. Selection of the 500 ms cap ends calibration. The final candidate
+after a third miss is still used. Exactly one final sequence of 10 slowed
+pairs decides the action. Probe and calibration pairs never count in it.
+
+The proxy sleeps until at most 1 ms before a part is due and spins only during
+that precision window. When a sleep wakes early, it sleeps again while more
+than 1 ms remains. It never sleeps for a negative duration. Kernel preemption
+can still extend any wall-clock section; the limit is on the programmed spin,
+not a real-time guarantee. This scheduling change does not alter byte order,
+buffering, connection lifecycle or the per-read due-time rule.
 
 Both sides of a trial go through a proxy, so that the proxy itself is in both.
 It listens on `[::1]`, on the port on which the host listens on `127.0.0.1`. The
 host refuses requests whose `Host` header names another port than its own, which
 protects the console against pages that rebind a name, and accepts both
 addresses. `measure` uses no proxy. A scenario with several actions runs its
-slowed pairs once for each of them, with the delay sized for that action, and
-only that action is judged on them. The 20 undisturbed pairs serve all. An
-action that does not pass keeps `scenario` in its row and gets `not_measured`
-with the reason, and `run` leaves it out; a later trial of the scenario then
-skips it, and ends with an error when no action is left. The gate asks for no
-comparison of an action that is `not_measured` at `main` and in the merge. One
-that was measured at `main` and is `not_measured` in the merge got worse (rule
-19).
+probe, calibration and final pairs once for each of them, in sorted action
+order, with the delay sized for that action, and only that action is judged on
+them. The 20 undisturbed pairs serve all.
+
+Every trial pair belongs to one global sequence in execution order. Its start
+is immediately before its rule-41 calm check, and its end immediately after
+the second side returns. The raw record writes these boundaries in
+`pair_walls_ms`, so the gaps for proxy reconfiguration, logging and scheduling
+count as well. Before a pair the runner derives one deadline from the earlier
+of two limits: 60 seconds after the start of the first pair of its five-pair
+window and ten minutes after the trial start. The same context governs both
+sides of the pair. The runner checks it before the calm check and again before
+the first side, and checks the measured end after the pair. A stop prints the
+matching row-ready sentence: `A reliable measurement needs longer than the
+five-pair comparison wall time.` or `A reliable measurement needs longer than
+the trial wall time.` The trial command does not edit rows. The measurement
+workflow copies that sentence into `not_measured` for every newly unmeasured
+action of the scenario.
+
+An action that does not pass keeps `scenario` in its row and gets
+`not_measured` with the reason, and `run` leaves it out; a later trial of the
+scenario then skips it, and ends with an error when no action is left. The
+gate asks for no comparison of an action that is `not_measured` at `main` and
+in the merge. One that was measured at `main` and is `not_measured` in the
+merge got worse (rule 19).
 
 A sound scenario passes the trial nearly always when its runs vary by about 5%,
 and only about half the time at 10% (simulation during the design review). A
