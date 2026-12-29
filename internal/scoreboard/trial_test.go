@@ -318,11 +318,12 @@ func TestCalibrationCandidateBounds(t *testing.T) {
 		candidate, current, want float64
 		capped                   bool
 	}{
-		"lower":       {1, 20, 10, false},
-		"upper":       {100, 20, 40, false},
-		"floor":       {0, 0.1, 0.1, false},
-		"cap":         {600, 20, delayCapMS, true},
-		"cap at edge": {40, 20, 40, false},
+		"lower":                     {1, 20, 10, false},
+		"upper":                     {100, 20, 40, false},
+		"floor":                     {0, 0.1, 0.1, false},
+		"relative bound before cap": {600, 20, 40, false},
+		"cap":                       {600, 300, delayCapMS, true},
+		"cap at edge":               {40, 20, 40, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, capped := clampDelay(test.candidate, test.current)

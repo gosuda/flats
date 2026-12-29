@@ -563,8 +563,9 @@ and 500 ms. At most three calibration rounds of three pairs follow. A round
 stops when its effect is within 10% of the intended slowdown. Otherwise the
 next candidate is the geometric mean of the current delay and the proportional
 correction, or twice the current delay after a non-positive effect. These
-later candidates stay between half and twice the current delay, within 0.1 ms
-and 500 ms. Selection of the 500 ms cap ends calibration. The final candidate
+later candidates first stay between half and twice the current delay; only the
+result is bounded by 0.1 ms and 500 ms. Selection of the 500 ms cap ends
+calibration. The final candidate
 after a third miss is still used. Exactly one final sequence of 10 slowed
 pairs decides the action. Probe and calibration pairs never count in it.
 

@@ -422,12 +422,10 @@ func clampFirstDelay(candidate float64) (float64, bool) {
 // clampDelay applies the relative candidate bounds and the absolute cap. The
 // boolean reports selection of the absolute cap, which stops calibration.
 func clampDelay(candidate, current float64) (float64, bool) {
-	if candidate > delayCapMS {
-		return delayCapMS, true
-	}
 	lower := max(0.1, current/2)
 	upper := min(2*current, delayCapMS)
-	return min(max(candidate, lower), upper), false
+	bounded := min(max(candidate, lower), upper)
+	return bounded, bounded == delayCapMS
 }
 
 func duration(ms float64) time.Duration { return time.Duration(ms * float64(time.Millisecond)) }
