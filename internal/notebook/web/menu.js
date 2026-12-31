@@ -125,8 +125,8 @@ export class SlashMenu {
   }
 }
 
-// actionMenu builds a menu of [label, fn, {disabled, hint}] entries and
-// section headings (strings). Arrow keys move, Enter picks, Escape closes.
+// actionMenu builds a menu of [label, fn, {disabled, hint, checked}] entries and
+// section headings (strings). An entry with checked is on or off. Arrow keys move, Enter picks, Escape closes.
 export function actionMenu(label, entries, onClose) {
   const items = [];
   const m = h('div', { class: 'menu', role: 'menu', 'aria-label': label });
@@ -134,8 +134,8 @@ export function actionMenu(label, entries, onClose) {
   for (const e of entries) {
     if (typeof e === 'string') { m.appendChild(h('div', { class: 'mh', role: 'presentation' }, e)); continue; }
     const [text, fn, opts = {}] = e;
-    const b = h('button', { type: 'button', class: 'mi', role: 'menuitem', tabindex: '-1', disabled: opts.disabled || null, title: opts.hint || null },
-      h('span', { class: 'lbl' }, text, opts.hint ? h('small', {}, opts.hint) : null));
+    const b = h('button', { type: 'button', class: 'mi', role: opts.checked == null ? 'menuitem' : 'menuitemcheckbox', 'aria-checked': opts.checked == null ? null : String(opts.checked), tabindex: '-1', disabled: opts.disabled || null, title: opts.hint || null },
+      h('span', { class: 'lbl' }, text, opts.hint ? h('small', {}, opts.hint) : null), opts.checked ? icon('check') : null);
     b.addEventListener('click', () => { close(); fn(); });
     items.push(b);
     m.appendChild(b);

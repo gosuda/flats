@@ -81,7 +81,7 @@ class Element extends Node {
     this.tagName = tag.toUpperCase();
     this.attrs = new Map();
     this.listeners = new Map();
-    this.style = {};
+    this.style = { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } };
     this.value = '';
     this.checked = false;
     this.dataset = new Proxy({}, {
@@ -293,6 +293,10 @@ export function resize(px) {
   queries.forEach((q, i) => { if (q.matches !== before[i]) for (const fn of q.listeners) fn({ matches: q.matches }); });
 }
 
+// resized tells what observes el that it has another size.
+export const resized = (el) => { for (const o of observers) if (o.on.has(el)) task(o.fn); };
+let observers = [];
+
 // installDOM installs a fresh document, window globals, a location whose hash
 // setter fires popstate and hashchange like a browser, and a session history. A
 // step in the history takes effect later, also like in a browser.
@@ -337,6 +341,12 @@ export function installDOM() {
     forward() { this.go(1); },
   };
   g.requestAnimationFrame = (fn) => { fn(); return 0; };
+  g.getComputedStyle = (el) => el.style;
+  observers = [];
+  g.ResizeObserver = class {
+    constructor(fn) { this.fn = fn; this.on = new Set(); observers.push(this); }
+    observe(el) { this.on.add(el); }
+  };
   width = 1360;
   queries = [];
   g.matchMedia = (text) => {

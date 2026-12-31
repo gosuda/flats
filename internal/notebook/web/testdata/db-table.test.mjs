@@ -897,6 +897,7 @@ test('rows of different heights stay where they are when the order changes', () 
     const above = (el) => body.children.slice(0, body.children.indexOf(el)).reduce((sum, c) => sum + heightIn(c), 0);
     let top = 0;
     Object.defineProperty(box, 'scrollTop', { get: () => top, set: (v) => { top = Math.max(0, Math.min(v, body.children.reduce((sum, c) => sum + heightIn(c), 0) - 400)); } });
+    body.getBoundingClientRect = () => ({ top: -top });
     const element = (id) => {
       const el = document.createElement('tr');
       if (id) el.dataset.row = id;

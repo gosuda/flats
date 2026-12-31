@@ -432,6 +432,7 @@ export function viewToWire(schema, view) {
       visible: visible.map(ref),
       widths: visible.filter((p) => view.widths?.[p.id] != null)
         .map((p) => ({ property: ref(p), px: clampWidth(view.widths[p.id]) })),
+      ...(view.wrap === false ? { wrap: false } : {}),
       ...(prop(view.groupBy) ? { group_by: ref(prop(view.groupBy)), show_empty: !!view.showEmpty } : {}),
     };
   return {

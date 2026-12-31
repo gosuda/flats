@@ -20,6 +20,7 @@ import { Theme } from './theme.js';
 import { History } from './history.js';
 import * as act from './actions.js';
 import { deleteRange, textLength, plainText } from './richtext.js';
+import { fill } from './fill.js';
 import { renderDatabase } from './table.js';
 import { RowPanel } from './rowpanel.js';
 import { indexSchema, normalizeRows, normalizeSchema, normalizeView } from './query-worker.js';
@@ -47,6 +48,7 @@ const REFUSED = {
   set_view: 'The view was not changed.',
   set_property: 'The property was not changed.',
   set_option: 'The option was not changed.',
+  set_page_layout: 'The width of the page was not changed.',
 };
 
 const READ_ONLY = 'This notebook is over its disk quota. You can read it, but not edit it. Raise the quota or free space, then reload this page to edit.';
@@ -76,6 +78,8 @@ export class App {
     this.views = new OpenViews();
     this.places = new Map();  // where hidden properties stood in their views (dbviews.js)
     this.folds = new Map();   // view id -> its folded groups (table.js)
+    this.chips = new Set();   // views whose chips are unfolded at phone width (table.js)
+    this.filled = null;       // the last block, if its table fills the window (fill.js)
     this.run = null;          // {key, action_id, idle}
     this.flushTimer = null;
     this.focusAfter = null;
@@ -187,6 +191,9 @@ export class App {
     this.pageEl = h('div', { class: 'blocks', tabindex: '-1', 'aria-label': 'Page content' });
     this.article = h('article', { class: 'page' }, this.banners, this.titleEl, this.subpages, this.pageEl);
     this.scroll = h('div', { class: 'scroll' }, this.article);
+    // The next frame, because what fits changes the sizes that are observed.
+    const sizes = new ResizeObserver(() => requestAnimationFrame(() => this.#fit()));
+    for (const el of [this.scroll, this.article]) sizes.observe(el);
     this.panelEl = h('section', { class: 'rowpanel', tabindex: '-1' });
     this.panelEl.hidden = true;
     this.main = h('main', { class: 'main' },
@@ -195,6 +202,14 @@ export class App {
     this.historyEl = h('aside', { id: 'history', class: 'side hist', 'aria-label': 'History' });
     this.historyEl.hidden = true;
     replace(root, this.side, this.main, this.historyEl);
+  }
+
+  // #fit gives the last table the rest of the window. Every table draws the rows
+  // that fit now.
+  #fit() {
+    this.last = this.pageEl.lastChild;
+    this.filled = fill({ scroll: this.scroll, article: this.article, last: this.last, before: this.filled });
+    for (const { handle } of this.databases.values()) handle.resized();
   }
 
   #layoutClass() {
@@ -532,7 +547,7 @@ export class App {
       const remote = !(d.from && d.from.session_id === this.net.sessionId);
       if (remote && (d.changes || []).some((c) => (c.ref && c.ref.id === this.run.block) || (c.deleted && c.deleted.id === this.run.block))) this.closeRun();
     }
-    if (d && d.reset) { this.open.clear(); this.folds.clear(); this.selection.clear(); this.#dropOffer(); }
+    if (d && d.reset) { this.open.clear(); this.folds.clear(); this.chips.clear(); this.selection.clear(); this.#dropOffer(); }
     const tree = this.store.canonical.hasScope({ kind: 'tree' });
     if (!this.store.composing) {
       if (!this.page || (this.missing == null && tree && !this.view().get(this.page))) this.#route();
@@ -839,6 +854,7 @@ export class App {
     const focused = this.#focusedBlock();
     this.#settleViews();
     document.body.classList.toggle('editing', this.writable());
+    this.article.classList.toggle('full', !!page?.full_width);
     this.sidebar.render(view);
     replace(this.crumbs, page ? breadcrumb(view, this.page) : []);
     this.peopleEl.replaceChildren();
@@ -891,6 +907,7 @@ export class App {
     }
     this.#sweepDatabases();
     this.#renderRow();
+    if (this.pageEl.lastChild !== this.last) this.#fit(); // also if no size changed
     if (!this.store.composing && this.arrival) this.#arrive();
     this.#status();
   }
@@ -1212,6 +1229,7 @@ export class App {
     this.#popup(actionMenu('Page actions', [
       ['Add subpage', () => this.newPage(page)],
       ['Duplicate page', () => this.queue([{ op: 'duplicate_page', page: ref(page) }])],
+      ['Full width', () => this.queue([{ op: 'set_page_layout', page: ref(page), full_width: !page.full_width }]), { checked: !!page.full_width }],
       ['Move page…', () => this.#pagePicker(anchor, 'Move under', (p) => this.queue([{ op: 'move_page', page: ref(page), parent: ref(p), before: null }]), page.ref.id)],
       ['Move to top level', () => this.queue([{ op: 'move_page', page: ref(page), parent: null, before: null }]), { disabled: !page.parent }],
       ['Delete page', () => { this.closeRow(); this.confirmDelete = true; this.render(); }, { disabled: !page.parent && this.view().pages(null).length <= 1, hint: !page.parent && this.view().pages(null).length <= 1 ? 'A notebook keeps at least one page.' : null }],
@@ -1411,6 +1429,7 @@ export class App {
       copyView: (view) => this.#copyLink(null, [view]),
       places: this.places,
       folds: this.folds,
+      chips: this.chips,
       tell: (text) => toast(text),
       rows: () => rows,
       loading,

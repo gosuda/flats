@@ -92,6 +92,7 @@ export function setup({ view = V.table, count = 6, clientHeight = 360, ...extra 
     openView: (id) => { ctx.open = id; db.update(ctx); },
     places: new Map(),
     folds: new Map(),
+    chips: new Set(),
     ...extra,
   };
   const db = renderDatabase({ id: id('b_', 1) }, el, ctx);

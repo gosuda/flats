@@ -8,6 +8,7 @@
 //                asks for another one (App.openView)
 //   ctx.places   where hidden properties stood (dbviews.js)
 //   ctx.folds    view id -> the groups that this person folded
+//   ctx.chips    the views whose chips this person unfolded at phone width
 //   ctx.tell     shows a notice
 //   ctx.copyView copies the address of a view
 //   ctx.rows()   current rows (captured windows plus overlays)
@@ -20,7 +21,7 @@
 // the typed text of a cell that cannot be saved), ctx.definitionOf (what a view
 // is now, also after the page was left) and ctx.onShown (the shown rows, their
 // order or the view may have changed). It returns
-// {update(ctx), stop()} and what the row panel asks of the view.
+// {update(ctx), resized(), stop()} and what the row panel asks of the view.
 'use strict';
 
 
@@ -37,7 +38,8 @@ import { filterForm, sortForm, filterLabel, placeOf, removeFilter, clearFilters 
 import { compareManual, createQuery, indexSchema, matchesView, normalizeRows, normalizeSchema, normalizeView } from './query-worker.js';
 import { createVirtualRows } from './virtual.js';
 import { renderKanban, cardMoveOps, cardOrder } from './kanban.js';
-import { icon } from './dom.js';
+import { icon, plural } from './dom.js';
+import { PHONE } from './theme.js';
 import { arrowMove, groupsOf, isLine, keepsPlace, lineOf, linesOf } from './groups.js';
 
 export const SORTED_TABLE_NOTE = 'Rows follow this view’s sort, so dragging to reorder is off. Remove the sort to reorder.';
@@ -46,6 +48,7 @@ export const HIDDEN_NOTE = 'Hidden by this view’s filter. It stays here until 
 
 const DRAG_ROW = 'Drag a row by its handle, or press Alt and an arrow key,';
 const HELD = 'text/x-notebook-row'; // the row that is dragged
+const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
 const rowsText = (n) => `${n} ${n === 1 ? 'row' : 'rows'}`;
 
 // OPEN_KEYS names the key that opens the focused row, for tooltips.
@@ -94,7 +97,11 @@ function createDatabaseView(block, el, initial) {
   const readOnly = () => !!ctx.readOnly;
   const view = () => views.find((v) => v.id === viewId) || views[0];
   const announce = (text) => { live.textContent = ''; live.textContent = text; };
-  const submit = (list, undoable) => { if (list.length && !readOnly()) ctx.onOps(list, undoable); };
+  const submit = (list, undoable) => {
+    if (!list.length || readOnly()) return;
+    pressed = !byKey;
+    ctx.onOps(list, undoable);
+  };
   // Open controls may outlive a view update; apply only their change at commit.
   // One that was drawn before the host confirmed the view knows no incarnation.
   const writeView = (target, change) => {
@@ -136,6 +143,10 @@ function createDatabaseView(block, el, initial) {
   // What the next drawing draws anew, or null for everything. An answer of the
   // query can stand for more than one update.
   let stale = new Set();
+  // byKey is on while a key is handled. pressed says that the next drawing shows
+  // what a person did with the mouse, which scrolls nothing.
+  let byKey = false;
+  let pressed = false;
   const outdate = (changed) => { stale = stale && changed && new Set([...stale, ...changed]); };
 
   function update(next) {
@@ -219,6 +230,7 @@ function createDatabaseView(block, el, initial) {
       restoreFocus(); // in sight
       return;
     }
+    if (kind === 'filter' || kind === 'sort') openChips();
     const find = (want) => buttonOf({ kind, ...want });
     const el = kind === 'sort' ? find({ property })
       : kind !== 'filter' ? find({})
@@ -303,9 +315,25 @@ function createDatabaseView(block, el, initial) {
     },
   };
 
+  const phone = () => globalThis.matchMedia(PHONE).matches;
+
+  // foldChips shows or hides the chips at phone width, where one button stands
+  // for them. On a wider screen they always show (app.css).
+  function foldChips(open) {
+    if (open) ctx.chips.add(viewId); else ctx.chips.delete(viewId);
+    slots.chips.firstChild.classList.toggle('open', open);
+    buttonOf({ kind: 'chips' }).setAttribute('aria-expanded', String(open));
+  }
+  const openChips = () => { if (phone() && !ctx.chips.has(viewId)) foldChips(true); };
+
   function chips() {
     const { sort, filter } = view().def;
-    const bar = h('div', { class: 'chips' });
+    const open = ctx.chips.has(viewId);
+    const bar = h('div', { class: open ? 'chips open' : 'chips' });
+    const said = [[filter, 'filter'], [sort, 'sort']].filter(([list]) => list.length).map(([list, one]) => plural(list.length, one)).join(', ');
+    if (said || !readOnly()) {
+      bar.append(button({ kind: 'chips' }, { class: 'chip-fold', 'aria-expanded': String(open), onclick: () => foldChips(!ctx.chips.has(viewId)) }, said || 'Filter and sort'));
+    }
     const opens = (role, label, content) => ({
       'aria-haspopup': 'dialog', onclick: (e) => openPopover(root, e.currentTarget, label, content(), { back: () => focusRole(role) }),
     });
@@ -342,7 +370,7 @@ function createDatabaseView(block, el, initial) {
     head: h('div', {}), notice: h('div', {}), chips: h('div', {}), loading: h('div', {}),
     body: h('div', { class: 'db-body' }), foot: h('div', {}), count: h('p', { class: 'note db-count' }),
   };
-  root.append(...Object.values(slots), live);
+  root.append(slots.head, slots.notice, slots.chips, slots.loading, slots.body, h('div', { class: 'db-foot' }, slots.foot, slots.count), live);
 
   // The view bar, chips and footer are rebuilt only when what they show
   // changed, so a focused tab, chip or button survives a row change.
@@ -385,9 +413,14 @@ function createDatabaseView(block, el, initial) {
     coming = role?.row ?? null;
     const now = stale;
     stale = new Set();
+    const seen = role ? !how.preventScroll : focusInside()?.preventScroll === false;
+    const quiet = pressed;
+    pressed = false;
+    const columnsBefore = laidOut?.widths;
     draw(now);
     coming = null;
     if (role) focusRole(role, how);
+    if (seen && !quiet && laidOut?.widths !== columnsBefore) showFocus();
     updatePopover(root);
   }
 
@@ -439,12 +472,20 @@ function createDatabaseView(block, el, initial) {
     const before = focusInside();
     const here = inside();
     const cols = laidOut?.cols;
+    // The same view with other columns stays where a person has scrolled it. The
+    // first sort and a new grouping start at the top.
+    const stood = laidOut && laidOut.shape !== shape ? { place: laidOut.way === way(v) && virtual.place(), left: laidOut.wrap.scrollLeft, focused: virtual.focused } : null;
     if (laidOut?.shape !== shape) slots.body.replaceChildren(tableView(v, shape));
+    if (stood) virtual.focused = stood.focused;
     for (const th of laidOut.wrap.querySelectorAll('th[data-prop]')) {
       const s = v.def.sort.find((x) => x.property === th.dataset.prop);
       if (s) th.setAttribute('aria-sort', s.direction === 'asc' ? 'ascending' : 'descending'); else th.removeAttribute('aria-sort');
     }
     list(groups ? linesOf(groups, folded(), here) : order, groups ? withLines(changed) : changed, editing != null);
+    if (stood) {
+      laidOut.wrap.scrollLeft = stood.left;
+      if (stood.place) virtual.scrollTo(stood.place);
+    }
     markStop();
     loose = groups ? groups.filter((g) => folded().has(g.id)).flatMap((g) => g.rows).map((r) => r.id).filter((id) => here.has(id)) : [];
     if (coming || !before || slots.body.contains(document.activeElement)) return;
@@ -510,6 +551,35 @@ function createDatabaseView(block, el, initial) {
     return { preventScroll: !el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) };
   }
 
+  // showFocus scrolls sideways until what has the focus stands beside the title
+  // and not behind it (rule 18). A browser takes no account of a fixed column.
+  // If the column is wider than the free part, its start shows, and for its edge
+  // the edge itself.
+  function showFocus() {
+    const at = document.activeElement;
+    const cell = laidOut?.wrap.contains(at) ? at.closest('[data-prop]') : null;
+    const title = cell?.parentNode.querySelector('.title');
+    if (!title || title === cell) return;
+    const { wrap } = laidOut;
+    const place = (el) => Number(el.getAttribute('aria-colindex'));
+    const [box, width] = [wrap.getBoundingClientRect(), title.getBoundingClientRect().width];
+    const before = place(cell) < place(title);
+    const from = box.left + cell.parentNode.firstChild.getBoundingClientRect().width + (before ? 0 : width);
+    const to = box.left + wrap.clientWidth - (before ? width : 0);
+    let r = cell.getBoundingClientRect();
+    if (r.width > to - from && at.matches('.col-resize')) r = at.getBoundingClientRect();
+    if (r.left < from || r.width > to - from) wrap.scrollLeft += r.left - from;
+    else if (r.right > to) wrap.scrollLeft += r.right - to;
+  }
+
+  // Every key shows the focus, before it does something and after it. What a key
+  // focuses later, such as Tab, comes before the next task.
+  const keyed = () => { byKey = true; setTimeout(() => { byKey = false; }); };
+  root.addEventListener('keydown', (e) => { if (!MODIFIERS.has(e.key)) { keyed(); showFocus(); } }, true);
+  root.addEventListener('keydown', (e) => { if (!MODIFIERS.has(e.key)) showFocus(); });
+  root.addEventListener('keyup', keyed, true); // a space presses a button here
+  root.addEventListener('focusin', () => { if (byKey) showFocus(); });
+
   const focusInside = () => (slots.body.contains(document.activeElement) ? scrollFor(document.activeElement) : null);
 
   // focusHeading focuses a part of the heading of a column. If the column is
@@ -534,15 +604,25 @@ function createDatabaseView(block, el, initial) {
     slots.body.querySelector(`.card[data-row=${id}]`)?.focus();
   }
 
+  // way tells whether a view has a sort, and by what it groups its rows.
+  const way = (v) => `${v.def.sort.length > 0}|${grouping()?.id}`;
+
   function tableShape(v) {
-    const by = grouping();
-    return [v.id, v.def.sort.length > 0, readOnly(), by && `${by.id}:${by.name}`, ...columns().map((p) => `${p.id}:${p.name}:${p.type}:${p.format}:${v.def.widths[p.id] ?? ''}`)].join('|');
+    return [v.id, way(v), readOnly(), v.def.wrap, grouping()?.name, ...columns().map((p) => `${p.id}:${p.name}:${p.type}:${p.format}:${v.def.widths[p.id] ?? ''}`)].join('|');
   }
 
   // ---- Table ----
 
+  // The title takes at most a part of the box, whatever its stored width. The
+  // style sheet says how much (--title-most), and titleMost gives it in pixels.
+  const shownWidth = (p, px) => (p.type === 'title' ? `min(${px}px, var(--title-most))` : `${px}px`);
+  const titleMost = () => Math.floor(slots.body.clientWidth * (phone() ? 0.5 : 0.6)) || MAX_WIDTH;
+  let relimit = null; // tells the edge of the title how far it goes now
+
   function tableView(v, shape) {
     const cols = columns();
+    const widths = cols.map((p) => v.def.widths[p.id] ?? defaultWidth(p));
+    relimit = null;
     const headRow = h('tr', { 'aria-rowindex': '1' },
       h('th', { scope: 'col', class: 'handle-col' }, h('span', { class: 'sr-only' }, 'Row actions')),
       cols.map((p, ci) => headerCell(v, p, ci)),
@@ -550,13 +630,13 @@ function createDatabaseView(block, el, initial) {
     sortable(headRow, 'th[data-prop]', 'prop', form.own, (id, target, side) => orderColumns(dropped(form.now().order, id, target, side), id));
     tableBody = h('tbody');
     const table = h('table', { class: 'dbt', 'aria-label': `${ctx.schema.title || 'Database'}, ${v.def.name}`, 'aria-rowcount': String(order.length + 1), 'aria-colcount': String(cols.length + 1) },
-      h('colgroup', {}, h('col', { class: 'handle-col' }), cols.map((p) => {
+      h('colgroup', {}, h('col', { class: 'handle-col' }), cols.map((p, ci) => {
         const col = h('col', { 'data-prop': p.id });
-        col.style.width = `${v.def.widths[p.id] ?? defaultWidth(p)}px`;
+        col.style.width = shownWidth(p, widths[ci]);
         return col;
       })),
       h('thead', {}, headRow), tableBody);
-    const wrap = h('div', { class: 'tablewrap', tabindex: '-1' }, table);
+    const wrap = h('div', { class: v.def.wrap ? 'tablewrap' : 'tablewrap oneline', tabindex: '-1' }, table);
     virtual = createVirtualRows({
       scroller: wrap,
       body: tableBody,
@@ -566,13 +646,13 @@ function createDatabaseView(block, el, initial) {
       onCount: (n) => table.setAttribute('aria-rowcount', String(n + 1)),
     });
     wrap.addEventListener('scroll', markStop); // the rows that came into sight are drawn
-    laidOut = { shape, wrap, cols: cols.map((p) => p.id) };
+    laidOut = { shape, way: way(v), wrap, cols: cols.map((p) => p.id), widths: cols.map((p, ci) => `${p.id}:${widths[ci]}`).join() };
     return wrap;
   }
 
   function headerCell(v, p, ci) {
     const width = v.def.widths[p.id] ?? defaultWidth(p);
-    return h('th', { scope: 'col', 'data-prop': p.id, 'aria-colindex': String(ci + 2) },
+    return h('th', { scope: 'col', class: p.type === 'title' ? 'title' : null, 'data-prop': p.id, 'aria-colindex': String(ci + 2) },
       readOnly()
         ? h('span', {}, p.name)
         : h('button', {
@@ -616,6 +696,7 @@ function createDatabaseView(block, el, initial) {
       ['Sort descending', () => sortBy(p.id, 'desc')],
       ['Filter by this property', () => {
         const at = heading(p.id);
+        if (!at) openChips();
         openPopover(root, at ?? buttonOf(ADD_FILTER), 'Add filter', filterForm(form, { property: p.id }), at ? back : { back: () => focusRole(ADD_FILTER) });
       }],
       ...[['Move left', -1], ['Move right', 1]].map(([label, step]) => (moved(form.now().order, p.id, step)
@@ -635,31 +716,42 @@ function createDatabaseView(block, el, initial) {
   }
 
   // Resizing changes the column locally while the pointer moves and writes
-  // the whole view definition once, on release or on Enter.
-  function resizeHandle(v, p, start) {
-    let px = start;
-    let committed = start;
+  // the whole view definition once, on release or on Enter. A title that is
+  // stored wider than the box lets it show starts at the width that it can have.
+  function resizeHandle(v, p, stored) {
+    const most = () => (p.type === 'title' ? titleMost() : MAX_WIDTH);
+    const start = () => Math.min(stored, most());
+    let px = null; // the width that a resize has reached
     const grip = h('span', {
       class: 'col-resize', role: 'separator', tabindex: '0', 'aria-orientation': 'vertical',
-      'aria-label': `Resize ${p.name}`, 'aria-valuemin': String(MIN_WIDTH), 'aria-valuemax': String(MAX_WIDTH), 'aria-valuenow': String(start),
+      'aria-label': `Resize ${p.name}`, 'aria-valuemin': String(MIN_WIDTH),
     });
+    const tell = () => {
+      grip.setAttribute('aria-valuemax', String(most()));
+      grip.setAttribute('aria-valuenow', String(px ?? start()));
+    };
+    tell();
+    if (p.type === 'title') relimit = tell;
     const show = (w) => {
-      px = clampWidth(w);
-      grip.setAttribute('aria-valuenow', String(px));
+      px = w == null ? null : Math.min(clampWidth(w), most());
+      tell();
       const col = laidOut?.wrap.querySelector(`col[data-prop=${p.id}]`);
-      if (col) col.style.width = `${px}px`;
+      if (col) col.style.width = shownWidth(p, px ?? stored);
     };
     const commit = () => {
-      if (px === committed) return;
-      committed = px;
+      const width = px;
+      if (width === start()) show(null);
+      if (px == null) return;
+      stored = width;
+      px = null;
       writeView(v, (current) => current.layout === 'table'
-        ? { ...current, widths: { ...current.widths, [p.id]: px } }
+        ? { ...current, widths: { ...current.widths, [p.id]: width } }
         : null);
     };
     grip.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       const x0 = e.clientX;
-      const w0 = px;
+      const w0 = px ?? start();
       const moveH = (m) => show(w0 + m.clientX - x0);
       const up = () => {
         document.removeEventListener('pointermove', moveH);
@@ -670,9 +762,9 @@ function createDatabaseView(block, el, initial) {
       document.addEventListener('pointerup', up);
     });
     grip.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); show(px + (e.key === 'ArrowRight' ? 10 : -10)); }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); show((px ?? start()) + (e.key === 'ArrowRight' ? 10 : -10)); }
       else if (e.key === 'Enter') { e.preventDefault(); commit(); }
-      else if (e.key === 'Escape') { e.preventDefault(); show(committed); }
+      else if (e.key === 'Escape') { e.preventDefault(); show(null); }
     });
     grip.addEventListener('blur', commit);
     return grip;
@@ -828,11 +920,17 @@ function createDatabaseView(block, el, initial) {
       td.append(shown == null ? h('span', { class: 'empty' }, 'Empty') : shown);
     }
     if (p.type === 'title' && hidden) td.append(h('span', { class: 'note' }, HIDDEN_NOTE));
-    if (p.type === 'title' && ctx.openRow) td.append(openButton(r, value));
-    if (others.length) td.append(h('span', { class: 'presence' }, `${others.join(', ')} editing`));
+    const open = p.type === 'title' && ctx.openRow ? openButton(r, value) : null;
+    const who = others.length ? h('span', { class: 'presence' }, `${others.join(', ')} editing`) : null;
+    if (open || who) td.append(h('span', { class: 'cell-end' }, open, who));
     td.addEventListener('focus', () => { focus = { row: r.id, col: ci, add: false }; if (virtual) virtual.focused = r.id; });
     td.addEventListener('keydown', (e) => cellKey(e, r, p, ci, td));
-    td.addEventListener('dblclick', () => startEdit(r, p, td));
+    td.addEventListener('dblclick', () => {
+      const opens = TYPED.has(p.type) && !readOnly();
+      if (opens) showFocus(); // a date opens at the place of its cell
+      startEdit(r, p, td);
+      if (opens) showFocus();
+    });
     td.addEventListener('click', () => {
       if (p.type === 'select' || p.type === 'multi_select') startEdit(r, p, td);
     });
@@ -1050,6 +1148,8 @@ function createDatabaseView(block, el, initial) {
 
   return {
     update,
+    // resized draws the rows that fit now that the box can have another size.
+    resized() { virtual?.paint(); relimit?.(); },
     stop() { held = null; leaveCell?.(); query.stop(); closePopover(root); },
     get view() { return view(); },
     get order() { return order; },

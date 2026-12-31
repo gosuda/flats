@@ -133,15 +133,32 @@ export function createVirtualRows({ scroller, body, renderRow, spacer, headerRow
     if (changed) relayout();
   }
 
-  // setRows replaces the order. The first visible row keeps its place on
-  // screen, unless the focused row is visible, which then stays put instead.
-  function setRows(next, changed, keepFocused = true) {
+  // place tells which row a person looks at, the focused one if it is visible,
+  // else the first visible one, and where it stands.
+  function place() {
     const scrollTop = scroller.scrollTop || 0;
     const at = index.get(focusedId);
-    let anchor = offsets[at + 1] > scrollTop && offsets[at] < scrollTop + height() ? focusedId : null;
-    if (anchor == null && ids.length) anchor = ids[windowFor(offsets, scrollTop, 1, 0).start];
-    const delta = anchor != null && index.has(anchor) ? offsets[index.get(anchor)] - scrollTop : 0;
-    const stood = heightAt(anchor);
+    const seen = offsets[at + 1] > scrollTop && offsets[at] < scrollTop + height();
+    const id = seen ? focusedId : ids[windowFor(offsets, scrollTop, 1, 0).start];
+    return { id, delta: index.has(id) ? offsets[index.get(id)] - scrollTop : 0, stood: heightAt(id) };
+  }
+
+  // scrollTo brings that row back to its place, also in another list.
+  function scrollTo({ id, delta, stood }) {
+    if (index.has(id)) scroller.scrollTop = Math.max(0, offsets[index.get(id)] - delta);
+    paint();
+    // Rows that were not measured before can have another height.
+    const stands = heightAt(id);
+    if (stood != null && stands != null && Math.abs(stands - stood) > 0.5) {
+      scroller.scrollTop += stands - stood;
+      paint();
+    }
+  }
+
+  // setRows replaces the order. The row that a person looks at keeps its place
+  // on screen.
+  function setRows(next, changed, keepFocused = true) {
+    const before = place();
     // Removing a focused row can blur its editor and synchronously repaint.
     ids = [...next];
     index = new Map(ids.map((id, i) => [id, i]));
@@ -152,21 +169,14 @@ export function createVirtualRows({ scroller, body, renderRow, spacer, headerRow
       el.remove();
     }
     if (changed !== undefined) invalidate(changed, keepFocused);
-    if (anchor != null && index.has(anchor)) scroller.scrollTop = Math.max(0, offsets[index.get(anchor)] - delta);
     onCount?.(ids.length);
-    paint();
-    // Rows that were not measured before can have another height.
-    const stands = heightAt(anchor);
-    if (stood != null && stands != null && Math.abs(stands - stood) > 0.5) {
-      scroller.scrollTop += stands - stood;
-      paint();
-    }
+    scrollTo(before);
   }
 
-  // heightAt is where a row stands in the box.
+  // heightAt is where a row stands below the head, which can change its height.
   function heightAt(id) {
     const el = rendered.get(id);
-    return el ? el.getBoundingClientRect().top - scroller.getBoundingClientRect().top : null;
+    return el ? el.getBoundingClientRect().top - body.getBoundingClientRect().top - (scroller.scrollTop || 0) : null;
   }
 
   // reveal materializes row i and scrolls just enough to show it.
@@ -201,6 +211,8 @@ export function createVirtualRows({ scroller, body, renderRow, spacer, headerRow
 
   return {
     setRows,
+    place,
+    scrollTo,
     reveal,
     rerender,
     paint,

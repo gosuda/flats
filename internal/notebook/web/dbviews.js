@@ -200,6 +200,8 @@ export function viewMenu(ctx, ui) {
   const group = h('select', { 'aria-label': 'Group by', onchange: () => change({ groupBy: group.value }) });
   const empty = h('input', { type: 'checkbox', onchange: () => change({ showEmpty: empty.checked }) });
   const by = h('label', {}, 'Group by ', group);
+  const wrap = h('input', { type: 'checkbox', onchange: () => change({ wrap: wrap.checked }) });
+  const wrapText = h('label', {}, wrap, 'Wrap text');
   const showEmpty = h('label', {}, empty, def.layout === 'kanban' ? 'Show empty columns' : 'Show empty groups');
   const needs = h('p', { class: 'note' }, 'Grouping needs a select property.');
   const remove = h('button', { type: 'button', class: 'btn danger', onclick: ui.remove }, 'Delete view');
@@ -220,6 +222,8 @@ export function viewMenu(ctx, ui) {
     listed = JSON.stringify(choices);
     group.value = v.def.groupBy ?? '';
     empty.checked = v.def.showEmpty;
+    wrap.checked = v.def.wrap;
+    wrapText.hidden = v.def.layout === 'kanban';
     by.hidden = !selects.length;
     showEmpty.hidden = !v.def.groupBy;
     needs.hidden = selects.length > 0;
@@ -229,7 +233,7 @@ export function viewMenu(ctx, ui) {
   update();
   const el = h('div', { class: 'db-menu' },
     h('p', { class: 'db-form-head' }, 'View'),
-    name.el, by, showEmpty, needs,
+    name.el, wrapText, by, showEmpty, needs,
     h('fieldset', { class: 'db-visible' }, h('legend', {}, 'Shown properties'), list,
       h('div', { class: 'db-form-row' },
         h('button', { type: 'button', class: 'btn', onclick: () => showAll(ctx) }, 'Show all'),
@@ -266,7 +270,7 @@ export function duplicateView(ctx) {
 }
 
 function newTableDefinition(schema, name) {
-  return { name, layout: 'table', visible: allIds(schema), widths: {}, groupBy: null, showEmpty: false, sort: [], filter: [] };
+  return { name, layout: 'table', visible: allIds(schema), widths: {}, groupBy: null, showEmpty: false, wrap: false, sort: [], filter: [] };
 }
 
 export function addViewMenu(ctx) {

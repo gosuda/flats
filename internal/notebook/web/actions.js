@@ -285,6 +285,8 @@ export function newPageLink(view, block, title = '') {
   };
 }
 
+// newDatabase makes a database whose first table does not wrap (rule 24). One of
+// an agent wraps, so the page says so in a second operation.
 export function newDatabase(view, block) {
   const ids = { database: newId('database'), block: newId('block'), title: newId('property'), view: newId('view') };
   return {
@@ -292,6 +294,9 @@ export function newDatabase(view, block) {
       op: 'create_database', ref: 'db', proposed_id: ids.database, block_ref: 'db-block', block_proposed_id: ids.block,
       place: { page: pageRef(view, block.page), parent: parentRef(view, block), after: ref(block) },
       title: '', title_property_proposed_id: ids.title, view_proposed_id: ids.view,
+    }, {
+      op: 'set_view', view: { tmp: 'db.view' },
+      definition: { name: 'Table', display: { layout: 'table', visible: [{ tmp: 'db.title' }], widths: [], wrap: false }, sort: [], filter: [] },
     }],
     ids,
   };
