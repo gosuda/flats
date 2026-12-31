@@ -448,14 +448,16 @@ function createDatabaseView(block, el, initial) {
   }
 
   // list draws the lines ids. If the one with the focus is gone, the next one
-  // below that is still there takes its place, else the one above.
+  // below that is still there takes its place, else the one above. For the line
+  // of a group that is a line, because its rows went elsewhere.
   function list(ids, changed, keepFocused) {
     const old = lines;
     lines = ids;
     virtual.setRows(ids, changed, keepFocused);
     const at = old.indexOf(focus.row);
     if (at < 0 || virtual.indexOf(focus.row) >= 0) return;
-    const row = [...old.slice(at + 1), ...old.slice(0, at).reverse()].find((id) => virtual.indexOf(id) >= 0) ?? null;
+    const left = [...old.slice(at + 1), ...old.slice(0, at).reverse()].filter((id) => virtual.indexOf(id) >= 0);
+    const row = (isLine(focus.row) && left.find(isLine)) || left[0] || null;
     focus = { row, col: focus.col, add: false };
     virtual.focused = row;
   }
@@ -770,10 +772,14 @@ function createDatabaseView(block, el, initial) {
   }
 
   // rowPopover opens the menu or a picker of a row. The focus goes back to
-  // where it was opened, which can be drawn again meanwhile.
+  // where it was opened, which can be drawn again or gone meanwhile.
   function rowPopover(r, anchor, label, content, { closed, ...how } = {}) {
     const pop = openPopover(root, anchor, label, content, {
-      back: () => (anchor.isConnected ? anchor.focus() : restoreFocus()),
+      back: () => {
+        if (anchor.isConnected) { anchor.focus(); return; }
+        if (virtual.indexOf(r.id) >= 0) focus = { row: r.id, col: focus.col, add: false };
+        restoreFocus();
+      },
       ...how,
       closed: () => { popped = null; closed?.(); hideLoose(); },
     });
@@ -785,7 +791,7 @@ function createDatabaseView(block, el, initial) {
     return h('div', { class: 'db-menu', role: 'menu' },
       ctx.openRow ? h('button', { type: 'button', role: 'menuitem', class: 'mi', onclick: () => { closePopover(root); ctx.openRow(r.id); } }, 'Open') : null,
       h('button', { type: 'button', role: 'menuitem', class: 'mi', onclick: () => { closePopover(root); createRow(groups ? { [grouping().id]: groupOf(r) } : {}, r, true); } }, 'Insert row above'),
-      h('button', { type: 'button', role: 'menuitem', class: 'mi danger', onclick: () => { closePopover(root); deleteRow(r); } }, 'Delete row'));
+      h('button', { type: 'button', role: 'menuitem', class: 'mi danger', onclick: () => { closePopover(root, true); deleteRow(r); } }, 'Delete row'));
   }
 
   const deleteRow = (r) => submit([ops.deleteRows([r])], 'Row deleted.');
@@ -879,7 +885,7 @@ function createDatabaseView(block, el, initial) {
     if (p.type === 'date') { editDate(r, p, td); return; }
     editing = { row: r.id, prop: p.id };
     let done = false;
-    const finish = (save) => {
+    const finish = (save, back = true) => {
       if (done) return true;
       const end = save ? ending(r, p, entry) : () => {};
       if (!end) return false;
@@ -889,12 +895,15 @@ function createDatabaseView(block, el, initial) {
       editing = null;
       if (rows.has(r.id)) {
         virtual?.rerender(new Set([r.id]), false);
-        restoreFocus();
+        if (back) restoreFocus(); else hideLoose();
       }
       return true;
     };
-    leaveCell = () => { if (!finish(true)) finish(false); };
-    const entry = valueEntry(p, r.cells[p.id], { save: () => finish(true), cancel: () => finish(false), leave: () => leaveCell?.() });
+    // A person who leaves for another place stays there. When only the window
+    // loses the focus, the field still has it.
+    leaveCell = (back) => finish(true, back) || finish(false, back);
+    const leave = () => leaveCell?.(document.activeElement === entry.input);
+    const entry = valueEntry(p, r.cells[p.id], { save: () => finish(true), cancel: () => finish(false), leave });
     td.replaceChildren(...entry.nodes);
     entry.input.focus();
   }
@@ -924,7 +933,7 @@ function createDatabaseView(block, el, initial) {
       now,
     });
     // The names of the row and the property tell others what is edited.
-    const pop = rowPopover(r, td, p.name, h('div', { 'data-row': r.id, 'data-prop': p.id }, entry.nodes), { back: restoreFocus, closed: () => finish(true) || finish(false), update: follow });
+    const pop = rowPopover(r, td, p.name, h('div', { 'data-row': r.id, 'data-prop': p.id }, entry.nodes), { closed: () => finish(true) || finish(false), update: follow });
     // A press on the frame leaves the focus where it is, so it is no leaving.
     pop.addEventListener('mousedown', (e) => { if (e.target === pop) e.preventDefault(); });
     editing = { row: r.id, prop: p.id };
