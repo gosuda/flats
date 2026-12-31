@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Store, Canonical, applyLocal, positionBetween, convertContent } from '../state.js';
+import { Store, Canonical, applyLocal, byPosition, positionBetween, convertContent } from '../state.js';
 import { page, block, para, pid, bid } from './page.mjs';
 
 const rid = (tag) => 'r_' + tag.padEnd(26, 'a');
@@ -311,6 +311,24 @@ test('an order holds what the writer did not know and leaves out what is gone', 
   assert.deepEqual(options('x'), [x, y]);
   assert.equal(applyLocal(items, { op: 'set_view_order', database: { id: did, inc: '4' }, views: [] }, new Map()), false);
   assert.equal(applyLocal(items, { op: 'set_option_order', property: ref('pr', 's', '4'), options: [] }, new Map()), false);
+});
+
+test('moved rows are at their new place before the host has confirmed it', () => {
+  const rows = () => new Map([...database(), ...[...'abcd'].map((k, i) => [dbId('r', k), { kind: 'row', ref: ref('r', k), ver: '5', v: {}, database: did, position: `B${i}`, cells: {} }]),
+    [dbId('r', 'z'), { kind: 'row', ref: ref('r', 'z'), ver: '5', v: {}, database: dbId('d', 'other'), position: 'B15', cells: {} }]]);
+  const order = (items) => [...items.values()].filter((r) => r.kind === 'row' && r.database === did).sort(byPosition).map((r) => r.ref.id.slice(2, 3)).join('');
+  for (const [what, moved, before, want] of [
+    ['up', 'c', 'b', 'acbd'], ['down', 'a', 'd', 'bcad'], ['to the start', 'd', 'a', 'dabc'], ['to the end', 'b', null, 'acdb'],
+    ['several, in the order of the list', 'da', 'c', 'bdac'], ['before one of them', 'bc', 'c', 'adbc'], ['before a row that is gone', 'a', 'x', 'bcda'],
+  ]) {
+    const items = rows();
+    assert.equal(applyLocal(items, { op: 'move_rows', rows: [...moved].map((k) => ref('r', k)), before: before && ref('r', before) }, new Map()), true);
+    assert.equal(order(items), want, what);
+    assert.equal(items.get(dbId('r', 'z')).position, 'B15', 'another database keeps its order');
+  }
+  const items = rows();
+  assert.equal(applyLocal(items, { op: 'move_rows', rows: [{ id: dbId('r', 'a'), inc: '4' }], before: null }, new Map()), false, 'the row is gone');
+  assert.equal(order(items), 'abcd');
 });
 
 test('a new name, color or format shows at once, and another type after the host has converted the cells', () => {

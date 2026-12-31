@@ -197,7 +197,7 @@ export function viewMenu(ctx, ui) {
     change({ visible: next });
     ctx.announce(`${propertyOf(s, id).name} is now property ${next.indexOf(id) + 1} of ${next.length}.`);
   });
-  const group = h('select', { 'aria-label': 'Group by', onchange: () => change({ groupBy: group.value || null }) });
+  const group = h('select', { 'aria-label': 'Group by', onchange: () => change({ groupBy: group.value }) });
   const empty = h('input', { type: 'checkbox', onchange: () => change({ showEmpty: empty.checked }) });
   const by = h('label', {}, 'Group by ', group);
   const showEmpty = h('label', {}, empty, def.layout === 'kanban' ? 'Show empty columns' : 'Show empty groups');

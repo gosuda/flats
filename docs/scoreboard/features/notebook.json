@@ -938,7 +938,13 @@
                 "a line tells its name, its state and its number",
                 "a folded line names who edits in it",
                 "a Public visitor folds and changes nothing",
-                "the settings of a table group it"
+                "the settings of a table group it",
+                "a new row waits for its place",
+                "a grouping that goes away under a press",
+                "the menu of a row gives the focus back",
+                "a line with the focus stays while the table scrolls",
+                "a dropped row gets the focus, and nothing else on the way",
+                "a drop on a line goes before the first row of now"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -949,6 +955,16 @@
               "node": "internal/notebook/web/testdata/db-table.test.mjs",
               "tests": [
                 "rows of different heights stay where they are when the order changes"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/state.test.mjs",
+              "tests": [
+                "moved rows are at their new place before the host has confirmed it"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -1095,7 +1111,8 @@
             {
               "node": "internal/notebook/web/testdata/grouped-table.test.mjs",
               "tests": [
-                "what a kept row says follows the filter of now"
+                "what a kept row says follows the filter of now",
+                "a row that leaves the filter with its group stays for the person who moved it"
               ],
               "via": {
                 "go": "./internal/notebook",

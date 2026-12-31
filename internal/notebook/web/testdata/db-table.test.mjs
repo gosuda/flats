@@ -927,6 +927,15 @@ test('rows of different heights stay where they are when the order changes', () 
     list.setRows(without('r60').toSpliced(to, 0, 'r60'));
     assert.ok(y('r60') >= 0 && y('r60') + heightOf('r60') <= 400, `${to}: ${y('r60')}`);
   }
+  // A focused row that is out of sight moves nothing, wherever it goes.
+  for (const [id, to] of [['r2', 30], ['r2', 100], ['r110', 100], ['r110', 20]]) {
+    const { list, y } = build();
+    list.focused = id;
+    list.paint();
+    const before = y('r59');
+    list.setRows(without(id).toSpliced(to, 0, id));
+    assert.ok(Math.abs(y('r59') - before) <= 1, `${to}: ${y('r59')}, not ${before}`);
+  }
   // A focused row that goes away moves nothing.
   const { list, y } = build();
   const before = y('r57');

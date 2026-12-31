@@ -359,6 +359,15 @@ function pagePlace(items, parent, before, tmp, moving) {
   return positionBetween(i > 0 ? sibs[i - 1].position : '', i < sibs.length ? sibs[i].position : '');
 }
 
+// rowGap returns the keys on both sides of the place before a row, or of the
+// end, among the rows of a database that do not move.
+function rowGap(items, database, before, moving = new Set()) {
+  const rows = [...items.values()].filter((r) => r.kind === 'row' && r.database === database && !moving.has(r.ref.id)).sort(byPosition);
+  const at = before ? rows.findIndex((r) => r.ref.id === before.ref.id) : -1;
+  const i = at < 0 ? rows.length : at;
+  return [rows[i - 1]?.position ?? '', rows[i]?.position ?? ''];
+}
+
 function blockSubtree(items, id) {
   const out = [id];
   for (let i = 0; i < out.length; i++) for (const b of items.values()) if (b.kind === 'block' && b.parent === out[i]) out.push(b.ref.id);
@@ -474,10 +483,6 @@ export function applyLocal(items, op, tmp) {
       const database = get(op.database); if (!database) return false;
       tmp.set(op.ref, op.proposed_id);
       if (items.has(op.proposed_id)) return true;
-      const rows = [...items.values()].filter((r) => r.kind === 'row' && r.database === database.ref.id).sort(byPosition);
-      const before = get(op.before);
-      let i = before ? rows.findIndex((r) => r.ref.id === before.ref.id) : rows.length;
-      if (i < 0) i = rows.length;
       const cells = {};
       for (const cell of op.cells) {
         const property = get(cell.property);
@@ -485,8 +490,18 @@ export function applyLocal(items, op, tmp) {
       }
       items.set(op.proposed_id, {
         kind: 'row', ref: { id: op.proposed_id, inc: '0' }, ver: '0', v: {}, database: database.ref.id,
-        position: positionBetween(i > 0 ? rows[i - 1].position : '', i < rows.length ? rows[i].position : ''), cells,
+        position: positionBetween(...rowGap(items, database.ref.id, get(op.before))), cells,
       });
+      return true;
+    }
+    case 'move_rows': {
+      const list = op.rows.map(get).filter(Boolean);
+      if (!list.length) return false;
+      let [after, before] = rowGap(items, list[0].database, get(op.before), new Set(list.map((r) => r.ref.id)));
+      for (const r of list) {
+        after = positionBetween(after, before);
+        items.set(r.ref.id, { ...r, position: after });
+      }
       return true;
     }
     case 'set_view': {

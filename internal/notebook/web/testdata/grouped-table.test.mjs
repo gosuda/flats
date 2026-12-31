@@ -9,6 +9,7 @@ import { fire, removals } from './dom.mjs';
 import { pid } from './page.mjs';
 import { HIDDEN_NOTE, SORTED_TABLE_NOTE } from '../table.js';
 import { byPosition, positionBetween } from '../state.js';
+import { orderRows } from '../query-worker.js';
 
 const each = async (t, cases, run) => { for (const [name, ...args] of cases) await t.test(name, (t) => run(t, ...args)); };
 const id = (prefix, tag) => prefix + tag.padEnd(25, 'q') + 'a';
@@ -138,10 +139,14 @@ test('the lines and their counts', async (t) => {
     a.change(option('select', 'Next', { ver: '20', ref: LATER, color: 'red' }));
     assert.equal(shown(a), 'Todo 3: a x e | Doing 3: b y f | Next 1: c | No value 2: d z');
     assert.ok(a.line('later').querySelector('.opt').className.includes('red'));
+    a.change(option('select', 'Next', { ver: '21', ref: LATER, color: 'green' }));
+    assert.ok(a.line('later').querySelector('.opt').className.includes('green'));
     a.gone(LATER);
     a.moves('c');
     a.change(status([O.doing, O.todo]));
     assert.equal(shown(a), 'Doing 3: b y f | Todo 3: a x e | No value 3: c d z', 'in the order of the options');
+    a.change({ ...property('select', { type: 'text' }), ver: '30' });
+    assert.equal(shown(a), 'a b x c y d e f z', 'a property of another type groups nothing');
   });
 });
 
@@ -207,6 +212,7 @@ test('a move changes the shared order as little as possible', async (t) => {
   ], async (t, { fold, ...view }, act, lines, order, ops, moved = '') => {
     const a = await start(t, { view, fold });
     act(a);
+    assert.equal(shown(a), lines, 'at once');
     if (ops.length) host(a);
     assert.equal(shown(a), lines);
     assert.deepEqual(names(a), ops);
@@ -241,6 +247,7 @@ test('with a sort only the group changes', async (t) => {
   const BEFORE = 'Todo 4: e c x a | Doing 3: f y b | Later 0: | No value 2: z d';
   await each(t, [
     ['a drop on a row', onRow('c', 'y'), 'Todo 3: e x a | Doing 4: f y c b | Later 0: | No value 2: z d', 'c Doing'],
+    ['a drop on a row far away', onRow('a', 'f'), 'Todo 3: e c x | Doing 4: f y b a | Later 0: | No value 2: z d', 'a Doing'],
     ['a drop on a line', onLine('c', 'later'), 'Todo 3: e x a | Doing 3: f y b | Later 1: c | No value 2: z d', 'c Later'],
     ['a drop in its own group', onRow('c', 'e'), BEFORE],
     ['a drop on its own line', onLine('c', 'todo'), BEFORE],
@@ -286,6 +293,50 @@ test('a new row goes where the person asks for it', async (t) => {
     if (act === below) a.focused(a.button('New row', a.db()));
     else a.focused(a.db().querySelector(`tr[data-row="${a.made}"] td.title`));
     assert.equal(whole(a), order);
+  });
+});
+
+test('a new row waits for its place', async (t) => {
+  // This worker answers when the test says so, as a busy browser does.
+  const asked = [];
+  let now = true;
+  globalThis.Worker = class {
+    postMessage({ id, schema, view, rows, keep }) {
+      asked.push(() => this.onmessage({ data: { id, order: orderRows(schema, view, rows, keep) } }));
+      if (now) this.answer();
+    }
+    answer() { for (const reply of asked.splice(0)) reply(); }
+    terminate() {}
+  };
+  t.after(() => { delete globalThis.Worker; });
+  const a = await start(t, { fold: ['doing'] });
+  a.at('c').focus();
+  a.moves('c', 'doing');
+  assert.equal(shown(a), 'Todo 3: a x e | Doing 4 folded: c | Later 0: | No value 2: d z');
+  now = false;
+  a.menu('c', 'Insert row above');
+  t.mock.timers.tick(1);
+  const made = a.ops()[0].proposed_id;
+  assert.ok(!a.db().querySelector(`tr[data-row="${made}"]`), 'the table was drawn without the row');
+  for (const reply of asked.splice(0)) reply();
+  a.focused(a.db().querySelector(`tr[data-row="${made}"] td.title`));
+});
+
+test('a grouping that goes away under a press', async (t) => {
+  await each(t, [
+    ['the button of a line', (a) => a.plus('doing'), (el) => el.click(), 'create_row'],
+    ['a drop on a line', (a) => a.line('doing'), (el) => fire(el, 'drop', { dataTransfer: { getData: () => rid('a') } })],
+  ], async (t, find, act, op) => {
+    const a = await start(t);
+    const el = find(a);
+    fire(el, 'pointerdown');
+    a.change(grouped({ ...PLAIN, ver: '30' }));
+    fire(document.body, 'pointerup');
+    act(el);
+    t.mock.timers.tick(1);
+    assert.deepEqual(names(a), op ? [op] : []);
+    for (const { cells } of a.ops()) assert.ok(!cells.some((c) => c.property.id === P.select), 'the row gets no value for it');
+    assert.ok(!a.line('doing'));
   });
 });
 
@@ -335,6 +386,30 @@ test('a row that a person is in stays in sight in a folded group', async (t) => 
       assert.equal(shown(a), 'Todo 4: a b x e | Doing 3 folded: | Later 0: | No value 2: d z', 'it hides when the person leaves it');
       a.focused(a.at('a'));
       assert.deepEqual(a.ops().map((o) => [Object.keys(P).find((k) => P[k] === o.cell.property.id), o.cell.value]), written);
+    }
+  });
+  await t.test('a row that the person has moved there', async (t) => {
+    for (const answer of [host, () => {}]) {
+      const a = await start(t, { fold: ['doing'] });
+      onLine('c', 'doing')(a);
+      answer(a);
+      a.focused(a.at('c'));
+      leave(a);
+      t.mock.timers.tick(1);
+      assert.equal(shown(a), 'Todo 3: a x e | Doing 4 folded: | Later 0: | No value 2: d z');
+      a.focused(a.at('a'));
+    }
+  });
+  await t.test('a press elsewhere closes the picker', async (t) => {
+    for (const tell of [true, false]) {
+      const a = await start(t, { fold: ['doing'] });
+      removals.tell = tell;
+      a.at('c', 'select').focus();
+      a.at('c', 'select').click();
+      into(a);
+      fire(document.body, 'pointerdown');
+      t.mock.timers.tick(1);
+      assert.equal(shown(a), 'Todo 3: a x e | Doing 4 folded: | Later 0: | No value 2: d z');
     }
   });
   await t.test('a row that nobody is in hides at once', async (t) => {
@@ -396,6 +471,7 @@ test('the focus goes to what stands beside a thing that is gone', async (t) => {
     ['a deleted row without groups', { view: PLAIN }, cell('c'), (a) => a.gone(rid('c')), cell('y')],
     ['the last row without groups', { view: PLAIN }, cell('z'), (a) => a.gone(rid('z')), cell('f')],
     ['the only row without groups', { rows: 'a', view: PLAIN }, cell('a'), (a) => a.gone(rid('a')), (a) => a.button('New row', a.db())],
+    ['the last column', {}, cell('c', 'select'), (a) => a.change(grouped({ visible: [P.title, P.number], ver: '30' })), cell('c')],
   ], async (t, options, from, change, to) => {
     for (const tell of [true, false]) {
       const a = await start(t, options);
@@ -418,6 +494,48 @@ test('the focus goes to what stands beside a thing that is gone', async (t) => {
   });
 });
 
+test('the menu of a row gives the focus back', async (t) => {
+  // A press on the handle does not focus it in every browser.
+  const open = async (t) => {
+    const a = await start(t);
+    a.handle('c').click();
+    assert.ok(a.active().closest('.db-pop'));
+    return a;
+  };
+  const a = await open(t);
+  a.press(a.active(), 'Escape');
+  a.focused(a.handle('c'));
+  const b = await open(t);
+  b.gone(rid('c'));
+  b.press(b.active(), 'Escape');
+  b.focused(b.at('e'), 'the row is gone');
+});
+
+test('a text is saved when the window loses the focus, and the row keeps it', async (t) => {
+  const a = await start(t);
+  a.at('c').focus();
+  a.press(a.active(), 'Enter');
+  const input = a.active();
+  input.value = 'later';
+  fire(input, 'blur'); // it is still the active element of the page
+  t.mock.timers.tick(1);
+  assert.deepEqual(a.ops().map((o) => o.cell.value), ['later']);
+  a.focused(a.at('c'));
+});
+
+test('a line with the focus stays while the table scrolls', async (t) => {
+  const letters = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  const a = await start(t, { rows: [...letters].map((x) => `${x}:todo`).join(' ') });
+  const [button, box] = [a.foldOf('todo'), a.db().querySelector('.tablewrap')];
+  button.focus();
+  box.clientHeight = 200;
+  box.scrollTop = 36 * 40;
+  fire(box, 'scroll');
+  assert.ok(!a.at('a'), 'the first row is out of sight');
+  assert.ok(button.isConnected);
+  a.focused(button);
+});
+
 test('the keys go through the lines and the rows', async (t) => {
   const a = await start(t);
   const press = (key, props) => { assert.equal(a.press(a.active(), key, props).defaultPrevented, true); assert.deepEqual(stops(a), [a.active()], 'one tab stop'); };
@@ -429,11 +547,14 @@ test('the keys go through the lines and the rows', async (t) => {
     ['End', () => a.plus('todo')], ['ArrowLeft', () => a.foldOf('todo')], ['PageDown', () => a.foldOf()], ['ArrowDown', () => a.at('d', 'number')],
     ['End', () => a.at('z', 'number'), { ctrlKey: true }], ['ArrowDown', () => a.at('z', 'number')], ['PageUp', () => a.at('x', 'number')],
     ['Home', () => a.foldOf('todo'), { ctrlKey: true }], ['End', () => a.at('z', 'number'), { ctrlKey: true }], ['Home', () => a.foldOf('todo'), { ctrlKey: true }],
-    ['PageUp', () => a.foldOf('todo')],
+    ['PageUp', () => a.foldOf('todo')], ['PageDown', () => a.foldOf()], ['PageDown', () => a.at('z', 'number')], ['PageUp', () => a.at('x', 'number')],
   ]) {
     press(key, props);
     a.focused(target(), key);
   }
+  a.foldOf('doing').focus();
+  press('PageUp');
+  a.focused(a.foldOf('todo'), 'not above the first line');
   for (const key of ['Enter', ' ', 'Tab', 'x']) assert.equal(a.press(a.active(), key).defaultPrevented, false, 'a button knows what to do');
   for (const props of [{ altKey: true }, { metaKey: true }]) assert.equal(a.press(a.active(), 'ArrowDown', props).defaultPrevented, false);
   a.focused(a.foldOf('todo'));
@@ -467,6 +588,7 @@ test('the texts of a table say what a drag does', async (t) => {
     ['grouped and sorted', { sort: BY_NUMBER }, SORTED, 'Row a actions. Drag to change Status', 'true'],
     ['neither', PLAIN, `${ALL}.`, 'Row a actions. Drag to reorder', 'true'],
     ['sorted', { ...PLAIN, sort: BY_NUMBER }, SORTED_TABLE_NOTE, 'Row a actions', null],
+    ['grouped by a property that is no column', { visible: [P.title] }, `${ALL} it or to change its Status.`, 'Row a actions. Drag to reorder or to change Status', 'true'],
   ], async (t, view, note, label, draggable) => {
     const a = await start(t, { view });
     assert.deepEqual(notes(a).filter((n) => /order|sort/.test(n)), [note]);
@@ -547,6 +669,7 @@ test('the settings of a table group it', async (t) => {
   assert.deepEqual([written(a).group_by.id, written(a).show_empty, written(a).layout], [P.select, false, 'table']);
   assert.ok(!hidden(label(a, 'Show empty groups')));
   assert.equal(shown(a), 'Todo 4: a x c e | Doing 3: b y f | No value 2: d z');
+  assert.equal(a.handle('a').getAttribute('aria-label'), 'Row a actions. Drag to reorder or to change Status', 'the rows are drawn again');
   const box = label(a, 'Show empty groups').querySelector('input');
   box.checked = true;
   fire(box, 'change');
@@ -639,5 +762,40 @@ test('a drop does nothing for a row that is gone or a thing that is no row', asy
   drop('');
   drop(rid('q'));
   fire(a.at('b').closest('tr'), 'drop', { dataTransfer: { getData: () => rid('b') } });
+  onLine('b', 'doing')(a);
   assert.deepEqual(a.ops(), []);
+  a.moves('c', 'doing');
+  t.mock.timers.tick(1);
+  a.focused(document.body, 'nobody asked for the focus');
+  a.tab('All').click();
+  fire(a.at('b').closest('tr'), 'drop', { dataTransfer: { getData: () => rid('b') } });
+  assert.deepEqual(a.ops(), [], 'nor on itself in a view without groups');
+});
+
+test('a dropped row gets the focus, and nothing else on the way', async (t) => {
+  // The press on the handle focuses it, and the cell that had the focus before
+  // can be far away, so a focus on it would scroll the table.
+  const a = await start(t);
+  a.at('f').focus();
+  a.handle('c').focus();
+  const seen = [];
+  a.at('f').addEventListener('focus', () => seen.push('f'));
+  onLine('c', 'doing')(a);
+  a.focused(a.at('c'));
+  assert.deepEqual(seen, []);
+});
+
+test('a drop on a line goes before the first row of now', async (t) => {
+  const a = await start(t);
+  a.change({ ...rowOf('y', 4, 'doing', { ver: String(++version) }), position: 'V05' });
+  assert.equal(shown(a), 'Todo 4: a x c e | Doing 3: y b f | Later 0: | No value 2: d z');
+  onLine('c', 'doing')(a);
+  assert.equal(a.ops()[0].before.id, rid('y'));
+});
+
+test('a row that leaves the filter with its group stays for the person who moved it', async (t) => {
+  const a = await start(t, { view: { filter: TODO } });
+  onLine('c', 'doing')(a);
+  assert.equal(shown(a), 'Todo 3: a x e | Doing 0: c | Later 0: | No value 0:');
+  assert.ok(a.at('c').textContent.includes(HIDDEN_NOTE));
 });

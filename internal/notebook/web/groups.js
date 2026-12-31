@@ -9,7 +9,7 @@ import { byColumn, columnsOf } from './kanban.js';
 // The list of a table holds the lines among the rows, under their own ids.
 const LINE = 'group:';
 export const lineOf = (group) => LINE + (group ?? '');
-export const isLine = (id) => id?.startsWith(LINE) ?? false;
+export const isLine = (id) => id?.startsWith(LINE);
 
 // groupsOf puts the rows of order into the groups that show: those with a row,
 // or all if the view shows empty ones. A row that only stays in sight does not
@@ -30,13 +30,12 @@ export const linesOf = (groups, folded, inside) => groups.flatMap((g) => {
   return [g.line, ...(folded.has(g.id) ? ids.filter((id) => inside.has(id)) : ids)];
 });
 
-// follower is the row behind x in the order of all rows, and behind is the one
-// that is there without r.
-const follower = (all, x) => all[all.findIndex((y) => y.id === x.id) + 1] ?? null;
-const behind = (all, x, r) => follower(all.filter((y) => y.id !== r.id), x);
+// follower is the row behind r in the order of all rows.
+const follower = (all, r) => all[all.findIndex((x) => x.id === r.id) + 1] ?? null;
 
 // A move is {to, before}: the group, and the row that r then stands before.
-// before is null for the end of all rows, and undefined if r keeps its place.
+// before is null for the end of all rows. If it is undefined or r itself, r
+// keeps its place.
 
 // arrowMove is the move of r by one step up (-1) or down (1), if there is one.
 // all are the rows in their manual order. With a sort only the group changes.
@@ -44,18 +43,12 @@ export function arrowMove(groups, all, r, step, sorted) {
   const at = groups.findIndex((g) => g.rows.some((x) => x.id === r.id));
   const list = groups[at]?.rows ?? [];
   const beside = list[list.findIndex((x) => x.id === r.id) + step];
-  if (beside && !sorted) return { to: groups[at].id, before: step < 0 ? beside : behind(all, beside, r) };
+  if (beside && !sorted) return { to: groups[at].id, before: step < 0 ? beside : follower(all, beside) };
   const next = groups[at + step];
   if (at < 0 || !next) return null;
   const end = next.rows.at(step < 0 ? -1 : 0);
   if (sorted || !end) return { to: next.id };
-  return { to: next.id, before: step < 0 ? behind(all, end, r) : end };
-}
-
-// lineMove is the move of r to the line of a group.
-export function lineMove(group, r) {
-  const [first] = group.rows;
-  return { to: group.id, before: first?.id === r.id ? undefined : first };
+  return { to: next.id, before: step < 0 ? follower(all, end) : end };
 }
 
 // keepsPlace tells whether r stands before the row already.

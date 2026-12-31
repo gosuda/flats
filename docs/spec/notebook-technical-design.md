@@ -1707,9 +1707,12 @@ change. The app keeps the folded groups for each view, and a rollback clears
 them. The rows of a folded group that a person is in stay in the list. They go
 when the focus has left them, which the view looks at after the focus has its new
 place. If the item with the focus leaves the list, the list of before tells which
-one takes its place. The scroll position follows the focused row, else the first
-visible one. Rows that were not measured yet can move it, so the list corrects the
-position by where the row really stands.
+one takes its place. The scroll position follows the focused row while that is in
+sight, else the first visible one. Rows that were not measured yet can move it, so
+the list corrects the position by where the row really stands. A moved row is
+drawn at its new place at once, together with its new group. Otherwise it would
+stand elsewhere in the group until the host answers, and take the scroll position
+with it.
 
 At 400 px the sidebar is a menu, rich text wraps, and the page has no
 horizontal scroll. Code and tables own their overflow. Kanban uses a column
