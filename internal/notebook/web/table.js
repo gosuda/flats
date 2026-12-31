@@ -26,7 +26,7 @@
 import {
   h, ops, moved, propertyOf, titleProperty, cellDisplay, valueEntry, optionPicker, propertyMenu,
   openPopover, closePopover, updatePopover, defaultPreview, filterDefaults, defaultWidth, clampWidth,
-  MIN_WIDTH, MAX_WIDTH, TYPE_NAMES, TYPED,
+  newUnit, MIN_WIDTH, MAX_WIDTH, TYPE_NAMES, TYPED,
 } from './dbschema.js';
 import {
   shownIds, dropped, hideProperties, forgetPlaces, tabBar, sortable, menu, viewMenu, duplicateView, addViewMenu, canAddView,
@@ -236,6 +236,7 @@ function createDatabaseView(block, el, initial) {
     close: () => closePopover(root, true),
     write: (def) => submit([ops.setView(schema, view(), def)]),
     onOps: submit,
+    own: newUnit(),
     announce,
     tell: (text) => ctx.tell(text),
     openView: (id, how) => ctx.openView(id, how),
@@ -452,7 +453,7 @@ function createDatabaseView(block, el, initial) {
       h('th', { scope: 'col', class: 'handle-col' }, h('span', { class: 'sr-only' }, 'Row actions')),
       cols.map((p, ci) => headerCell(v, p, ci)),
       readOnly() ? null : h('th', { scope: 'col', class: 'add-col' }, h('button', { type: 'button', 'aria-label': 'Add property', 'aria-haspopup': 'dialog', onclick: (e) => newProperty(e.currentTarget) }, '+')));
-    sortable(headRow, 'th[data-prop]', 'prop', (id, target, side) => orderColumns(dropped(form.now().order, id, target, side), id));
+    sortable(headRow, 'th[data-prop]', 'prop', form.own, (id, target, side) => orderColumns(dropped(form.now().order, id, target, side), id));
     tableBody = h('tbody');
     const table = h('table', { class: 'dbt', 'aria-label': `${ctx.schema.title || 'Database'}, ${v.def.name}`, 'aria-rowcount': String(order.length + 1), 'aria-colcount': String(cols.length + 1) },
       h('colgroup', {}, h('col', { class: 'handle-col' }), cols.map((p) => {

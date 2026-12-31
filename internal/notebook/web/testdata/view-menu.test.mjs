@@ -5,7 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { open, view, option, property, database, row, keyOf, address, settled, DB, O, P, R, V, ROWS } from './rows.mjs';
+import { open, openBoth, view, option, property, database, row, keyOf, address, settled, DB, O, P, R, V, ROWS } from './rows.mjs';
 import { pid } from './page.mjs';
 import { fire } from './dom.mjs';
 import { copyName } from '../dbviews.js';
@@ -318,6 +318,17 @@ test('a view that the host refuses goes away and says why', async (t) => {
     c.reject();
     assert.deepEqual(toasts(), ['The view was not added. Reason: quota.']);
   });
+  await each(t, [
+    ['a new name of a view', (a) => set(labelled(settings(a), 'View name'), 'Mine'), 'The view was not changed. Reason: name.'],
+    ['a new name of a property', (a) => { heading(a, 'number').click(); set(labelled(pop(a), 'Property name'), 'Mine'); }, 'The property was not changed. Reason: name.'],
+    ['a new color', (a) => { heading(a, 'select').click(); set(labelled(pop(a), 'Color of Todo'), 'red'); }, 'The option was not changed. Reason: name.'],
+  ], async (t, act, told) => {
+    const a = await open(t);
+    act(a);
+    assert.equal(a.ops().length, 1);
+    refuse(a, 'name');
+    assert.deepEqual(toasts(), [told]);
+  });
 });
 
 test('at a limit nothing is sent and the tab says so', async (t) => {
@@ -384,6 +395,30 @@ test('a tab moves with its menu and by dragging', async (t) => {
   assert.deepEqual(marks(a), []);
   drag(heading(a, 'number'), a.tab('Board'), 'after', (over) => assert.equal(over.defaultPrevented, false, 'a column does not go there'));
   assert.equal(a.ops().length, length);
+});
+
+test('what is dragged stays in its own table', async (t) => {
+  const a = await openBoth(t);
+  const theirTab = () => a.db2().querySelectorAll('[role=tab]')[1];
+  let mine = null;
+  const no = (over) => { mine = over.dataTransfer; assert.equal(over.defaultPrevented, false, 'there is no place for it'); };
+  drag(a.tab('Board'), theirTab(), 'after', no);
+  drag(heading(a, 'number'), a.db2().querySelector('th[data-prop] .th-name'), 'after', no);
+  drag(theirTab(), a.tab('Board'), 'before', no);
+  assert.equal(document.querySelectorAll('[data-drop]').length, 0, 'no line');
+  assert.deepEqual(a.ops(), []);
+  const b = await open(t);
+  const at = { dataTransfer: mine, clientX: 100 };
+  assert.equal(fire(b.tab('All'), 'dragover', at).defaultPrevented, false, 'a tab of another window');
+  fire(b.tab('All'), 'drop', at);
+  assert.deepEqual(b.ops(), []);
+});
+
+test('what goes away while it is dragged is not moved', async (t) => {
+  const a = await open(t);
+  drag(a.tab('Board'), a.tab('All'), 'before', () => a.gone(V.board));
+  drag(heading(a, 'url'), heading(a, 'number').closest('th'), 'before', () => theirs(a, [P.title, P.number]));
+  assert.deepEqual(a.ops(), []);
 });
 
 test('a move keeps what others did meanwhile', async (t) => {
@@ -661,6 +696,102 @@ test('a new property gets its name and type first, and its column shows at once'
   assert.equal(labelled(pop(b), 'Property name').value, 'Property 2', 'also before the host has confirmed the first');
   b.app.titleEl.focus();
   b.focused(b.app.titleEl);
+});
+
+test('the settings of a view follow the changes of others', async (t) => {
+  const a = await open(t);
+  settings(a, 'Board');
+  const group = labelled(pop(a), 'Group by');
+  const empty = () => pop(a).querySelectorAll('label').find((l) => l.textContent === 'Show empty columns').querySelector('input').checked;
+  const board = (group_by, show_empty) => a.delta([view('board', { display: { layout: 'kanban', group_by, visible: [P.number], show_empty } }, { ver: String(++ver) })]);
+  assert.deepEqual([group.value, group.children.map((o) => o.textContent), empty()], [P.select, ['Status'], true]);
+  a.delta([property('text', { name: 'Stage', type: 'select' })]);
+  board(P.text, false);
+  assert.deepEqual([group.value, group.children.map((o) => o.textContent), empty()], [P.text, ['Stage', 'Status'], false]);
+  set(group, P.select);
+  assert.equal(only(a, 'set_view').definition.display.group_by.id, P.select);
+  a.ack();
+  a.delta([view('board', { display: { layout: 'table', visible: [P.title, P.number], widths: [] } }, { ver: String(++ver) })]);
+  assert.ok(group.closest('[hidden]'), 'the property that grouped it is gone, so it is a table now');
+
+  const b = await open(t, { order: [V.table] });
+  settings(b);
+  const remove = () => [b.button('Delete view', pop(b)).disabled, pop(b).querySelectorAll('.note').some((n) => !n.hidden && n.textContent === 'A database keeps at least one view.')];
+  assert.deepEqual(remove(), [true, true]);
+  b.delta([database({ view_order: [V.table, V.board] }, { ver: '20' })]);
+  assert.deepEqual(remove(), [false, false]);
+  b.gone(V.board);
+  assert.deepEqual(remove(), [true, true]);
+});
+
+test('an open question has the name of now', async (t) => {
+  const a = await open(t);
+  const asked = () => pop(a).querySelector('.db-confirm p').textContent;
+  const yes = async (label) => { a.button(label, pop(a).querySelector('.db-confirm')).click(); await settled(); };
+  const rename = (name) => a.delta([{ ...property('number', { name }), ver: String(++ver) }]);
+  heading(a, 'number').click();
+  rename('Points');
+  pick(a, 'Delete property');
+  assert.equal(asked(), 'Delete “Points”? 4 rows lose a value.');
+  rename('Marks');
+  assert.equal(asked(), 'Delete “Marks”? 4 rows lose a value.');
+  await yes('Delete');
+  a.ack();
+  assert.deepEqual(toasts(), ['Property “Marks” deleted.']);
+
+  heading(a, 'select').click();
+  labelled(pop(a), 'Delete option Todo').click();
+  a.delta([option('select', 'Later', { ref: O.todo, ver: String(++ver) })]);
+  assert.equal(asked(), 'Delete “Later”? 2 rows lose a value.');
+  await yes('Delete');
+  a.ack();
+  assert.equal(toasts().at(-1), 'Option “Later” deleted.');
+});
+
+test('a change of a type keeps the name that someone else gives meanwhile', async (t) => {
+  const a = await open(t);
+  const asked = () => pop(a).querySelector('.db-confirm p').textContent;
+  // The number that the host gives a preview depends on the whole property.
+  a.app.fetch = async (_, { body }) => ({ ok: true, json: async () => ({ preview: body, emptied: 1, options_created: 0 }) });
+  heading(a, 'number').click();
+  set(labelled(pop(a), 'Type'), 'text');
+  await settled();
+  assert.match(asked(), /^Change Score from Number to Text\./);
+  a.delta([{ ...property('number', { name: 'Points' }), ver: String(++ver) }]);
+  assert.match(asked(), /^Change Points from Number to Text\./);
+  // The line holds one question at a time, and a rename changes the words of the one that is open.
+  pick(a, 'Delete property');
+  assert.match(asked(), /^Delete “Points”\?/);
+  set(labelled(pop(a), 'Type'), 'number');
+  set(labelled(pop(a), 'Type'), 'text');
+  await settled();
+  a.delta([{ ...property('number', { name: 'Marks' }), ver: String(++ver) }]);
+  assert.match(asked(), /^Change Marks from Number to Text\./);
+  pick(a, 'Change type');
+  await settled();
+  assert.deepEqual(a.ops(), [], 'it asks again');
+  pick(a, 'Change type');
+  await settled();
+  assert.deepEqual(only(a, 'set_property').definition, { name: 'Marks', type: 'text' });
+});
+
+test('a menu that is opened again before a type change ends follows it', async (t) => {
+  const a = await open(t);
+  const waiting = [];
+  a.app.fetch = () => new Promise((resolve) => waiting.push(() => resolve({ ok: true, json: async () => ({ preview: 'p', emptied: 1, options_created: 0 }) })));
+  const count = async () => { await settled(); waiting.shift()(); await settled(); };
+  heading(a, 'number').click();
+  set(labelled(pop(a), 'Type'), 'checkbox');
+  await count();
+  pick(a, 'Change type');
+  a.press(pop(a), 'Escape');
+  heading(a, 'number').click();
+  await count();
+  assert.equal(only(a, 'set_property').definition.type, 'checkbox');
+  a.delta([{ ...property('number', { type: 'checkbox' }), ver: String(++ver) }]); // the host converts the cells
+  assert.equal(labelled(pop(a), 'Type').value, 'checkbox');
+  set(labelled(pop(a), 'Property name'), 'Points');
+  assert.equal(ops(a, 'set_property')[1].definition.type, 'checkbox');
 });
 
 test('the settings of a property follow the changes of others', async (t) => {

@@ -1621,7 +1621,9 @@ Each entry has a number in `history.state`, one more than the entry before it.
 Only the entry with the number just below that of an open row is one step back
 from it. That step keeps the views that were opened beside the row. Every other
 step opens what its entry names. An entry of an earlier release has the mark but
-no number, and is never the one step back.
+no number, and is never the one step back. Two entries can have the same address,
+for example after the arrow keys went back to the view before. A step between
+them fires `popstate` and no `hashchange`, so the app takes the number there.
 
 A new view, a new property, an order and a new name are drawn from the overlay
 of unconfirmed actions with the rules of the host: an order leaves out what is
@@ -1634,7 +1636,9 @@ before that.
 
 An open form keeps the elements of its lines when their order or their content
 changes, so typed text and the focus stay. The tab remembers where in a view it
-hid a property, and how wide that was. The view stores only the shown ones.
+hid a property, and how wide that was. The view stores only the shown ones. What
+a person drags has a data type of its own table, so no other table, page or
+window offers it a place.
 
 A panel field and a table cell share the editor of a typed value. A field
 remembers the incarnation of the row and the property for which its text was

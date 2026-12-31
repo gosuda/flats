@@ -322,11 +322,12 @@ A typical flow:
       the panel. Previous, next and another row add none.
     - `?view=<view id>,…` at the end names the open view of each database on
       the page that has more than one. A reload and a copied address open these
-      views. A database that is not named shows its first view.
+      views. A database that is not named keeps its open view if the page was
+      open already, and else shows its first one.
     - A click on a tab adds one step to the browser's history. The arrow keys
       on the tabs, and another view beside an open row, add none.
-    - A link to a row or a block names no view and leaves the open ones of that
-      page as they are. An id of no view on the page leaves the address.
+    - A link to a row or a block names no view, so it leaves the open ones of
+      that page as they are. An id of no view on the page leaves the address.
     - An open view stays open when people reorder, add or delete others. If it
       is deleted, the first one opens.
     - Until the row is there the panel says "Loading…". If the open row is
@@ -362,8 +363,8 @@ A typical flow:
       that was drawn again. If it is gone, the focus goes to the one beside it,
       or to **Add filter** or **Add sort**.
     - The arrow keys open the tab beside the open one. Enter, Space or Down on
-      the open tab opens its menu, and after a choice there the focus is on the
-      tab of the view that is open then.
+      the open tab opens its menu. After a choice there the focus is on the tab
+      of the view that is open then, and for **Rename** in the field of its name.
     - Alt with an arrow key moves the column of a focused heading and the option
       of a focused name. A screen reader hears the new place of a view, a column,
       a shown property or an option.
@@ -427,16 +428,18 @@ Editing is available on Private routes only.
     - The menu of the open tab renames, duplicates, moves and deletes the view,
       and copies a link to it. A copy has every setting of the view, takes the
       next free name and opens. A reader who cannot write has only the link.
-    - Tabs and columns also move by dragging. The view settings list the shown
-      properties in their order, then the hidden ones, and the property settings
-      list the options. Both have buttons that move a line.
+    - Tabs and columns also move by dragging, within their database. The view
+      settings list the shown properties in their order, then the hidden ones,
+      and the property settings list the options. Both have buttons that move a
+      line.
     - A property that this person hid returns to its place with its width. In
       every other case it goes where the order of the database puts it.
-    - A new property gets its name and type first. A new view, a new property
-      and a new order show at once. If the host refuses one, it goes away, and
-      the notebook says why.
-    - An open form of a view shows what others change in it, and keeps a text
-      that is typed and not saved.
+    - A new property gets its name and type first. A new view, a new property,
+      and a new order, name, color or format show at once. If the host refuses
+      one, it goes away, and the notebook says why.
+    - The open settings of a view or a property show what others change in them,
+      and keep a text that is typed and not saved. The form of a sort key or a
+      filter keeps what the person has chosen in it, and writes only that one.
     - A date can be typed or picked, with or without a time, in a filter, a
       cell and the row panel. One visit to a date is one step for undo. An
       open cell or panel shows a date that another person changes, until

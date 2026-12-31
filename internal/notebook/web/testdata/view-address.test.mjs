@@ -4,7 +4,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { open, address, settled, view, row, property, database, DB, P, R, V } from './rows.mjs';
+import { open, openBoth, other, address, settled, view, row, property, database, DB, DB2, P, R, V, W } from './rows.mjs';
 import { page, block, para, pid, bid, editable } from './page.mjs';
 import { parseRoute, routeOf } from '../sidebar.js';
 
@@ -20,14 +20,6 @@ const visit = async (hash) => { location.hash = hash; await settled(); };
 // atEntry is the number of steps that the person can go back.
 const depth = () => history.state.n;
 
-// Another database on the page, or on page b.
-const DB2 = 'd_' + 'e'.padEnd(25, 'q') + 'a';
-const [W1, W2] = ['w', 'y'].map((x) => 'v_' + x.padEnd(25, 'q') + 'a');
-const other = (order = [W1, W2]) => [
-  { kind: 'database', ref: { id: DB2, inc: '5' }, ver: '5', v: {}, block: bid('db2'), title: 'Others', property_order: [P.title], view_order: order },
-  { ...property('title'), database: DB2 },
-  ...[W1, W2].map((ref, i) => ({ ...view('table', { name: `Other ${i + 1}`, display: { layout: 'table', visible: [P.title], widths: [] } }), ref: { id: ref, inc: '5' }, database: DB2 })),
-];
 const X_BLOCK = block('x', 'a', para('hello'), { position: 'A' });
 const DB_BLOCK = block('db', 'a', { kind: 'database', database: DB }, { position: 'C' });
 const DB2_BLOCK = block('db2', 'a', { kind: 'database', database: DB2 }, { position: 'B' });
@@ -62,30 +54,20 @@ test('an address holds a page, one part of it and views, and nothing else', () =
 });
 
 test('every database with a choice is named, in the order of the page', async (t) => {
-  const start = async (order) => {
-    const a = await open(t, { load: false });
-    a.welcome();
-    a.tree();
-    a.page([X_BLOCK, DB2_BLOCK, DB_BLOCK]);
-    a.schema();
-    a.window(0, other(order), true, DB2);
-    a.rows();
-    return Object.assign(a, { db2: () => a.app.pageView.entryOf(bid('db2')).db });
-  };
-  const a = await start();
-  shows(a, 'All', named(W1, V.table));
+  const a = await openBoth(t);
+  shows(a, 'All', named(W[0], V.table));
   tabs(a.db2())[1].click();
   a.tab('Open').click();
-  shows(a, 'Open', named(W2, V.open));
+  shows(a, 'Open', named(W[1], V.open));
   assert.equal(openTab(a.db2()), 'Other 2');
   a.tab('Open').click();
   a.button('Copy link', a.db()).click();
   await settled();
   assert.equal(globalThis.__clipboard.replace(/^[^#]*/, ''), address() + named(V.open), 'a link names its own view only');
   await step(-1);
-  shows(a, 'All', named(W2, V.table));
+  shows(a, 'All', named(W[1], V.table));
   assert.equal(openTab(a.db2()), 'Other 2', 'the other database stays as it was');
-  const b = await start([W1]);
+  const b = await openBoth(t, [W[0]]);
   shows(b, 'All', named(V.table), 'one view is no choice');
 });
 
@@ -94,7 +76,7 @@ test('a view is only looked for in its own database', async (t) => {
     ['no such view', named('v_' + 'z'.padEnd(25, 'q') + 'a')],
     ['no id at all', '?view=board,,v_x&x=1'],
     ['a second view of the database', named(V.table, V.board)],
-    ['a view of another page', named(W2)],
+    ['a view of another page', named(W[1])],
   ], async (t, list) => {
     const a = await open(t, { hash: address() + list });
     shows(a, 'All', named(V.table));
@@ -263,6 +245,8 @@ test('links in the open page leave the views and another page starts with the fi
   shows(a, 'All', named(V.table));
   await visit(address() + named(V.open));
   shows(a, 'Open', named(V.open), 'a link that names a view opens it');
+  a.app.go(`${pid('a')}${named(V.board)}`);
+  shows(a, 'Board', named(V.board), 'also a link on the page itself');
 });
 
 test('other people do not change which view is open', async (t) => {
@@ -302,6 +286,29 @@ test('a view that is opened beside an open row stays when the row closes', async
       assert.equal(history.length, before);
     });
   }
+});
+
+test('a step between two entries with the same address counts too', async (t) => {
+  const ways = [
+    ['the arrow keys went back to the first view', (a) => a.press(a.tab('By score'), 'ArrowLeft')],
+    ['someone deleted the view that was clicked', (a) => a.gone(V.sorted)],
+  ];
+  await each(t, ways.flatMap(([how, same]) => [[`${how}, back`, same, [-1], 1], [`${how}, back and forward`, same, [-1, 1], 2]]), async (t, same, steps, number) => {
+    const a = await open(t);
+    a.tab('By score').click();
+    same(a);
+    for (const n of steps) {
+      await step(n);
+      shows(a, 'All', named(V.table));
+    }
+    a.app.openRow(R.one);
+    assert.equal(depth(), number);
+    a.tab('Board').click();
+    await step(-1);
+    a.isClosed();
+    shows(a, 'Board', named(V.board), 'the view that was chosen beside the row');
+    assert.equal(depth(), number - 1);
+  });
 });
 
 test('every other step opens what its entry names', async (t) => {

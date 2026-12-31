@@ -5,6 +5,7 @@
 //   ctx.now()       {schema, views, view}: what is there at this moment
 //   ctx.write(def)  writes the open view and leaves the form open
 //   ctx.close()     closes the form and gives the focus back
+//   ctx.own         a word that only this table has, for what is dragged in it
 //   ctx.places      Map of view id -> Map of property id -> {order, width}: where
 //                   this tab hid a property, and how wide it was
 // and from the app what table.js documents.
@@ -17,8 +18,10 @@ const MAX_PROPERTIES = 32;
 
 // ---- Order ----
 
-// dropped gives list with id in the place before or after another one.
+// dropped gives list with id in the place before or after another one, or null
+// if one of the two is not in the list any more.
 export function dropped(list, id, target, side) {
+  if (!list.includes(id)) return null;
   const out = list.filter((x) => x !== id);
   if (!out.includes(target)) return null; // also if that is the moved one
   out.splice(out.indexOf(target) + (side === 'after' ? 1 : 0), 0, id);
@@ -103,14 +106,16 @@ export function tabBar(ctx, ui) {
       },
     }, v.def.name);
   }));
-  sortable(bar, '.vtab', 'view', (id, target, side) => ui.order(dropped(ctx.now().views.map((v) => v.id), id, target, side), id));
+  sortable(bar, '.vtab', 'view', ctx.own, (id, target, side) => ui.order(dropped(ctx.now().views.map((v) => v.id), id, target, side), id));
   return bar;
 }
 
 // sortable lets a person drag the elements of a list that match selector. Each
-// has its id in the data attribute key. drop(id, target, side) gets the place.
-export function sortable(host, selector, key, drop) {
-  const type = `text/x-notebook-${key}`;
+// has its id in the data attribute key. own is in the type of what is dragged,
+// so a list takes nothing from another table, page or window. drop(id, target,
+// side) gets the place.
+export function sortable(host, selector, key, own, drop) {
+  const type = `text/x-notebook-${key}-${own}`;
   const mark = (el, side) => {
     for (const x of host.querySelectorAll('[data-drop]')) if (x !== el) x.removeAttribute('data-drop');
     if (el) el.dataset.drop = side;
@@ -162,8 +167,7 @@ export function menu(label, items) {
 
 // viewMenu gives the form and what brings it in line with the view of now.
 export function viewMenu(ctx, ui) {
-  const { schema, views, view } = ctx.now();
-  const { def } = view;
+  const { def } = ctx.now().view;
   const change = (part) => ctx.write({ ...ctx.now().view.def, ...part });
   const names = () => ctx.now().views.map((v) => v.def.name);
   const name = nameInput('View name', def.name, (v) => (names().includes(v) ? 'Another view already has this name.' : (change({ name: v }), null)));
@@ -186,8 +190,14 @@ export function viewMenu(ctx, ui) {
     change({ visible: next });
     ctx.announce(`${propertyOf(s, id).name} is now property ${next.indexOf(id) + 1} of ${next.length}.`);
   });
+  const group = h('select', { 'aria-label': 'Group by', onchange: () => change({ groupBy: group.value }) });
+  const empty = h('input', { type: 'checkbox', onchange: () => change({ showEmpty: empty.checked }) });
+  const board = h('div', { class: 'db-menu' }, h('label', {}, 'Group by ', group), h('label', {}, empty, 'Show empty columns'));
+  const remove = h('button', { type: 'button', class: 'btn danger', onclick: ui.remove }, 'Delete view');
+  const only = h('p', { class: 'note' }, 'A database keeps at least one view.');
+  let listed = '';
   const update = () => {
-    const { schema: s, view: v } = ctx.now();
+    const { schema: s, views, view: v } = ctx.now();
     const shown = shownIds(s, v.def);
     const hidden = allIds(s).filter((id) => !shown.includes(id));
     name.show(v.def.name);
@@ -195,25 +205,25 @@ export function viewMenu(ctx, ui) {
       const prop = propertyOf(s, id);
       return { id, name: prop.name, prop, shown: shown.includes(id), locked: prop.type === 'title' && v.def.layout === 'table' };
     }), shown.length);
+    const selects = s.properties.filter((p) => p.type === 'select').map((p) => [p.id, p.name]);
+    if (listed !== JSON.stringify(selects)) group.replaceChildren(...selects.map(([id, text]) => h('option', { value: id }, text)));
+    listed = JSON.stringify(selects);
+    group.value = v.def.groupBy;
+    empty.checked = v.def.showEmpty;
+    board.hidden = v.def.layout !== 'kanban';
+    remove.disabled = views.length <= 1;
+    only.hidden = views.length > 1;
   };
   update();
-  const selects = schema.properties.filter((p) => p.type === 'select');
-  const kanban = def.layout === 'kanban'
-    ? [h('label', {}, 'Group by ', h('select', { 'aria-label': 'Group by', onchange: (e) => change({ groupBy: e.target.value }) },
-      selects.map((p) => h('option', { value: p.id, selected: p.id === def.groupBy }, p.name)))),
-    h('label', {}, h('input', { type: 'checkbox', checked: def.showEmpty, onchange: (e) => change({ showEmpty: e.target.checked }) }), 'Show empty columns')]
-    : [];
-  const last = views.length <= 1;
   const el = h('div', { class: 'db-menu' },
     h('p', { class: 'db-form-head' }, 'View'),
-    name.el, kanban,
+    name.el, board,
     h('fieldset', { class: 'db-visible' }, h('legend', {}, 'Shown properties'), list,
       h('div', { class: 'db-form-row' },
         h('button', { type: 'button', class: 'btn', onclick: () => showAll(ctx) }, 'Show all'),
         // A table keeps its title (viewToWire).
         h('button', { type: 'button', class: 'btn', onclick: () => hideProperties(ctx, allIds(ctx.now().schema)) }, 'Hide all'))),
-    h('button', { type: 'button', class: 'btn danger', disabled: last, title: last ? 'A database keeps at least one view.' : null, onclick: ui.remove }, 'Delete view'),
-    last ? h('p', { class: 'note' }, 'A database keeps at least one view.') : null);
+    remove, only);
   return { el, update };
 }
 

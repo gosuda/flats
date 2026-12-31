@@ -277,8 +277,8 @@ export function resize(px) {
 }
 
 // installDOM installs a fresh document, window globals, a location whose hash
-// setter fires hashchange like a browser, and a session history. A step in the
-// history takes effect later, also like in a browser.
+// setter fires popstate and hashchange like a browser, and a session history. A
+// step in the history takes effect later, also like in a browser.
 export function installDOM() {
   doc = new Document();
   htmlWrites.length = 0;
@@ -297,6 +297,7 @@ export function installDOM() {
   const visit = (i) => {
     const old = entries[at].hash;
     at = i;
+    for (const { fn } of win.listeners.get('popstate') || []) fn({ type: 'popstate', state: entries[at].state });
     if (entries[at].hash !== old) for (const { fn } of win.listeners.get('hashchange') || []) fn({ type: 'hashchange' });
   };
   const add = (hash, state) => { entries = [...entries.slice(0, at + 1), { hash, state }]; };

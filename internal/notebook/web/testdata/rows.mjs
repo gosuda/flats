@@ -165,6 +165,33 @@ export async function open(t, { hash, state, access = 'private', readOnly = null
   return a;
 }
 
+// A second database with two views, on the page or on page b.
+export const DB2 = id('d_', 'e');
+export const W = [id('v_', 'w'), id('v_', 'y')];
+const TITLE2 = id('pr_', 'z');
+export const other = (order = W) => [
+  item('database', DB2, { block: bid('db2'), title: 'Others', property_order: [TITLE2], view_order: order }),
+  item('property', TITLE2, { database: DB2, definition: { name: 'Name', type: 'title' }, option_order: [] }),
+  ...W.map((ref, i) => item('view', ref, { database: DB2, definition: { name: `Other ${i + 1}`, ...table({ display: { layout: 'table', visible: [TITLE2], widths: [] } }) } })),
+];
+
+// openBoth opens the page with the second database above the first one. order
+// sets the order of its views.
+export async function openBoth(t, order) {
+  const a = await open(t, { load: false });
+  a.welcome();
+  a.tree();
+  a.page([
+    block('x', 'a', para('hello'), { position: 'A' }),
+    block('db2', 'a', { kind: 'database', database: DB2 }, { position: 'B' }),
+    block('db', 'a', { kind: 'database', database: DB }, { position: 'C' }),
+  ]);
+  a.schema();
+  a.window(0, other(order), true, DB2);
+  a.rows();
+  return Object.assign(a, { db2: () => a.app.pageView.entryOf(bid('db2')).db });
+}
+
 const ids = (value) => (Array.isArray(value) ? value.map(ids) : value?.id ?? value);
 const name = (el) => (el ? `${el.tagName}.${el.className} “${el.textContent.slice(0, 40)}”` : 'nothing');
 export const keyOf = (names, ref) => Object.keys(names).find((k) => names[k] === ref) ?? ref;

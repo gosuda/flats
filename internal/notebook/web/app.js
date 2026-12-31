@@ -43,6 +43,9 @@ const REFUSED = {
   create_property: 'The property was not added.',
   set_view_order: 'The order was not changed.',
   set_option_order: 'The order was not changed.',
+  set_view: 'The view was not changed.',
+  set_property: 'The property was not changed.',
+  set_option: 'The option was not changed.',
 };
 
 const READ_ONLY = 'This notebook is over its disk quota. You can read it, but not edit it. Raise the quota or free space, then reload this page to edit.';
@@ -205,6 +208,9 @@ export class App {
       this.#route({ closed: !!waiting });
       for (const change of waiting || []) change();
     });
+    // A step to an entry with the same address shows nothing else, and only
+    // this event tells of it.
+    addEventListener('popstate', () => { if (location.hash === this.hash) this.entry = history.state?.n ?? null; });
     addEventListener('beforeunload', (e) => {
       if (!this.store.pending.size && !this.panel.typed) return;
       e.preventDefault();
@@ -711,6 +717,7 @@ export class App {
     const status = new Map();
     for (const g of m.outcomes || []) for (const i of g.indexes) status.set(i, g);
     const lost = [];
+    const refused = [];
     a.ops.forEach((op, i) => {
       const s = status.get(i);
       if (!s || s.status === 'applied' || s.status === 'adjusted') {
@@ -719,8 +726,9 @@ export class App {
       }
       if (op.op === 'set_cell') this.#lostCell(op);
       if (op.op === 'set_block' || op.op === 'create_block') lost.push({ op, s });
-      if (s.status !== 'ignored') this.#refused(op, s.reason || s.status);
+      if (s.status !== 'ignored') refused.push([op, s.reason || s.status]);
     });
+    this.#refused(refused);
     // A lost creation is kept next to the block it was placed after.
     const originalOf = (op) => (op.block ? op.block.id : op.place && (op.place.after || op.place.before) ? (op.place.after || op.place.before).id : null);
     if (lost.length) {
@@ -747,17 +755,17 @@ export class App {
         this.notice(`Your edit was refused (${m.code}).`, op.content, op.block ? op.block.id : null);
       }
     }
-    const told = a.ops.map((op) => this.#refused(op, m.code)).includes(true);
-    if (!told && !this.notices.length) toast(`Your edit was refused (${m.code}).`, { error: true });
+    if (!this.#refused(a.ops.map((op) => [op, m.code])) && !this.notices.length) toast(`Your edit was refused (${m.code}).`, { error: true });
     this.render();
   }
 
-  // #refused says that something new, or a new order, did not come to be. What
-  // the tab showed of it is gone then.
-  #refused(op, reason) {
-    const what = REFUSED[op.op];
-    if (what) toast(`${what} ${reason === 'item_limit' ? 'The database has reached a limit.' : `Reason: ${reason}.`}`, { error: true });
-    return !!what;
+  // #refused says that something new or changed did not come to be. What the tab
+  // showed of it is gone then. refused holds [operation, reason], and the first
+  // one speaks for the others of its action.
+  #refused(refused) {
+    const [op, reason] = refused.find(([op]) => REFUSED[op.op]) ?? [];
+    if (op) toast(`${REFUSED[op.op]} ${reason === 'item_limit' ? 'The database has reached a limit.' : `Reason: ${reason}.`}`, { error: true });
+    return !!op;
   }
 
   // #retain remembers this tab's acknowledged content writes, so an

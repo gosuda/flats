@@ -566,17 +566,23 @@ export function fieldError(field, message) {
 // and asks again on confirmation. If the answer changed, the person must
 // confirm the new numbers; nothing is written in between (TECH 6). A newer
 // question of the menu takes the place of a change that is not written yet.
-export async function changeType(ctx, prop, definition, ui) {
-  let shown = await ctx.preview(ref(prop), definition);
+// now gives the property of the moment, whose other settings stay.
+export async function changeType(ctx, now, type, ui) {
+  const count = async () => {
+    const prop = now();
+    const definition = definitionOf(prop, { type });
+    return { prop, definition, ...await ctx.preview(ref(prop), definition) };
+  };
+  let shown = await count();
   for (;;) {
-    ui.show(conversionText(prop, definition, shown));
+    const { prop, definition, preview } = shown;
+    ui.show(() => conversionText({ ...prop, name: (now() ?? prop).name }, definition, shown));
     if (!(await ui.confirm())) return false;
-    const now = await ctx.preview(ref(prop), definition);
-    if (now.preview === shown.preview && ui.newest()) {
-      ctx.onOps([ops.setProperty(prop, definition, shown.preview)]);
+    shown = await count();
+    if (shown.preview === preview && ui.newest()) {
+      ctx.onOps([ops.setProperty(prop, definition, preview)]);
       return true;
     }
-    shown = now;
     ui.changed();
   }
 }
@@ -614,11 +620,12 @@ export function lossText(name, { rows, loading }) {
 }
 
 // confirmLoss resolves to whether the person agreed to a number of rows that
-// still holds. A changed number is shown and asked again, as for a type.
+// still holds. A changed number is shown and asked again, as for a type. name
+// gives the name of the moment.
 export async function confirmLoss(name, count, ui) {
   let shown = count();
   for (;;) {
-    ui.show(lossText(name, shown));
+    ui.show(() => lossText(name(), shown));
     if (!(await ui.confirm())) return false;
     const now = count();
     if (now.rows === shown.rows) return true;
@@ -630,12 +637,14 @@ export async function confirmLoss(name, count, ui) {
 // questions is the place in a menu for one open question. A new question
 // answers the one before it with no, also when that one still waits for its
 // text. Cancel gives the focus back to the control that asked, so Escape
-// still closes the menu. dropped is the notice for a person who said yes when
-// the change is not made and the menu does not show the question any more.
+// still closes the menu. dropped gives the notice for a person who said yes
+// when the change is not made and the menu does not show the question any more.
+// update brings the names in an open question in line with those of now.
 function questions(status) {
   const box = h('div', { class: 'db-confirm' });
   let answer = null;
   let latest = null;
+  let words = null;
   const settle = (yes) => { const done = answer; answer = null; box.replaceChildren(); done?.(yes); };
   const ask = (yes, from, dropped) => {
     status.textContent = '';
@@ -645,7 +654,8 @@ function questions(status) {
     return {
       show(text) {
         if (latest !== mine) return;
-        box.append(h('p', { role: 'alert' }, text),
+        words = text;
+        box.append(h('p', { role: 'alert' }, text()),
           h('button', { type: 'button', class: 'btn primary', onclick: () => { agreed = true; settle(true); } }, yes),
           h('button', { type: 'button', class: 'btn', onclick: () => { settle(false); from.focus(); } }, 'Cancel'));
         box.querySelector('button').focus();
@@ -656,12 +666,16 @@ function questions(status) {
       // menu shows it.
       say(text) {
         if (latest === mine && box.isConnected) status.textContent = text;
-        else if (agreed) toast(dropped);
+        else if (agreed) toast(dropped());
       },
       changed() { this.say('The values changed while you were deciding. Check the new numbers.'); },
     };
   };
-  return { box, ask };
+  const update = () => {
+    const p = box.querySelector('p');
+    if (p && p.textContent !== words()) p.textContent = words();
+  };
+  return { box, ask, update };
 }
 
 // nameFault tells what is wrong with a name, or null.
@@ -798,6 +812,7 @@ export function propertyMenu(ctx, prop, ui) {
   // The property can have changed, or have been confirmed, since the menu opened.
   const now = () => propertyOf(ctx.now().schema, prop.id);
   const set = (changes) => { const p = now(); if (p) ctx.onOps([ops.setProperty(p, definitionOf(p, changes))]); };
+  const named = () => (now() ?? prop).name;
   const status = h('p', { class: 'db-status', role: 'status' });
   const question = questions(status);
   // The type can have changed since the menu opened, so only the value counts.
@@ -805,14 +820,15 @@ export function propertyMenu(ctx, prop, ui) {
   // An answer can come after the menu closed, and then another one may be open.
   const close = () => { if (el.isConnected) ui?.close?.(); };
   const remove = async (e) => {
-    if (!(await confirmLoss(prop.name, () => ctx.losing((cells) => holds(cells[prop.id])), question.ask('Delete', e.currentTarget)))) return;
-    ctx.onOps([ops.deleteProperty(prop)], `Property “${prop.name}” deleted.`);
+    if (!(await confirmLoss(named, () => ctx.losing((cells) => holds(cells[prop.id])), question.ask('Delete', e.currentTarget)))) return;
+    ctx.onOps([ops.deleteProperty(prop)], `Property “${named()}” deleted.`);
     close();
   };
   const removeOption = async (o, from) => {
     const chosen = (value) => (Array.isArray(value) ? value.includes(o.id) : value === o.id);
-    if (!(await confirmLoss(o.name, () => ctx.losing((cells) => chosen(cells[prop.id])), question.ask('Delete', from)))) return;
-    ctx.onOps([ops.deleteOption(o)], `Option “${o.name}” deleted.`);
+    const label = () => (optionsOf(ctx.now().schema, prop).find((x) => x.id === o.id) ?? o).name;
+    if (!(await confirmLoss(label, () => ctx.losing((cells) => chosen(cells[prop.id])), question.ask('Delete', from)))) return;
+    ctx.onOps([ops.deleteOption(o)], `Option “${label()}” deleted.`);
     close();
   };
   const typeSel = isTitle ? null : h('select', { 'aria-label': 'Type' }, TYPES.map((t) => h('option', { value: t }, TYPE_NAMES[t])));
@@ -824,14 +840,14 @@ export function propertyMenu(ctx, prop, ui) {
     let picks = 0;
     typeSel.addEventListener('change', () => {
       const pick = ++picks;
-      const asked = question.ask('Change type', typeSel, `The type of “${prop.name}” was not changed.`);
+      const asked = question.ask('Change type', typeSel, () => `The type of “${named()}” was not changed.`);
       const p = now();
       if (!p || p.inc === '0') { // the host counts what a change would empty
         typeSel.value = type;
         asked.say('The property is not saved yet.');
         return;
       }
-      changeType(ctx, p, definitionOf(p, { type: typeSel.value }), asked).then((done) => {
+      changeType(ctx, now, typeSel.value, asked).then((done) => {
         if (done) close();
         else if (pick === picks) typeSel.value = type;
       }).catch(() => {
@@ -861,6 +877,7 @@ export function propertyMenu(ctx, prop, ui) {
     formatSel.value = p.format || 'plain';
     options.el.hidden = type !== 'select' && type !== 'multi_select';
     options.update();
+    question.update();
   };
   update();
   const el = h('div', { class: 'db-menu' },
