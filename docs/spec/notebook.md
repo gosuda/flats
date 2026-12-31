@@ -215,6 +215,9 @@ A typical flow:
      id, a name unique within the property and a color. Rows store option
      ids, so renaming or recoloring an option changes it in every row at
      once. Deleting an option removes it from every row.
+   - Before the browser deletes a property or an option, it says how many
+     rows lose a value and asks. If that number changes before the answer,
+     it asks again.
    - Changing a property's type converts each value where a conversion is
      defined (number to text, text to number when it parses, select to
      multi-select, multi-select to select keeping the first option, text to
@@ -372,6 +375,11 @@ Editing is available on Private routes only.
       undone".
     - Undoing a person's own deletion restores the page, block or row with
       its original id.
+    - The undo and redo keys work wherever the focus is. An open text field,
+      such as a cell editor or the page title, keeps the browser's own undo.
+    - After a row, property, option or view is deleted, or a filter
+      condition is removed, a notice names it and offers **Undo**. It stays
+      for 10 seconds, or until Undo would no longer reverse that deletion.
     - Each tab has its own history. A reload or a whole-notebook rollback
       clears it.
 

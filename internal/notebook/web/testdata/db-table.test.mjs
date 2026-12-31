@@ -449,7 +449,7 @@ test('rows, properties and views can be added and deleted', () => {
   assert.deepEqual(sent.at(-1), [{ op: 'delete_view', view: { id: V.table, inc: '7' } }]);
 });
 
-test('property settings rename, delete and manage options', () => {
+test('property settings rename, delete and manage options', async () => {
   const { el, sent } = setup();
   el.querySelector(`th[data-prop=${P.status}] .th-name`).click();
   const pop = el.querySelector('.db-pop');
@@ -463,8 +463,12 @@ test('property settings rename, delete and manage options', () => {
   button(pop, 'Add option').click();
   assert.equal(sent.at(-1)[0].op, 'create_option');
   button(pop, 'Delete option Doing').click();
+  await agree(el);
   assert.deepEqual(sent.at(-1), [{ op: 'delete_option', option: { id: O.doing, inc: '7' } }]);
-  button(pop, 'Delete property').click();
+  assert.equal(el.querySelector('.db-pop'), null, 'the menu that still lists the option closes');
+  el.querySelector(`th[data-prop=${P.status}] .th-name`).click();
+  button(el, 'Delete property').click();
+  await agree(el);
   assert.deepEqual(sent.at(-1), [{ op: 'delete_property', property: { id: P.status, inc: '7' } }]);
   el.querySelector(`th[data-prop=${P.title}] .th-name`).click();
   const title = el.querySelector('.db-pop');
@@ -512,6 +516,145 @@ test('cancelling a type change writes nothing and restores the type', async () =
   await tick();
   assert.equal(sent.length, 0);
   assert.equal(type.value, 'number');
+});
+
+// ask opens the settings of prop and presses a deletion there.
+function ask(el, prop, label = 'Delete property') {
+  if (!el.querySelector('.db-pop')) el.querySelector(`th[data-prop=${prop}] .th-name`).click();
+  const asked = button(el.querySelector('.db-pop'), label);
+  asked.click();
+  return asked;
+}
+const question = (el) => el.querySelector('.db-confirm p')?.textContent;
+async function agree(el) {
+  button(el.querySelector('.db-confirm'), 'Delete').click();
+  await tick();
+}
+
+test('deleting a property or an option says first how many rows lose a value', async () => {
+  for (const [prop, label, text] of [
+    [P.status, 'Delete property', 'Delete “Status”? 5 rows lose a value.'],
+    [P.status, 'Delete option Todo', 'Delete “Todo”? 2 rows lose a value.'],
+    [P.status, 'Delete option Done', 'Delete “Done”? 1 row loses a value.'],
+    [P.done, 'Delete property', 'Delete “Finished”? 1 row loses a value.'],
+    [P.due, 'Delete property', 'Delete “Due”? No rows lose a value.'],
+  ]) {
+    const { el, sent, data, db, ctx } = setup();
+    data.rows = data.rows.map((r, i) => (i === 3 ? { ...r, cells: { ...r.cells, [P.done]: { type: 'checkbox', value: true } } } : r));
+    db.update(ctx);
+    ask(el, prop, label);
+    assert.equal(question(el), text);
+    await tick();
+    assert.equal(sent.length, 0, 'nothing is written before the answer');
+    await agree(el);
+    assert.equal(sent.length, 1);
+  }
+});
+
+test('an option of a multi-select counts every row that holds it', () => {
+  const { el, data, db, ctx } = setup();
+  ctx.schema.properties[1].definition.type = 'multi_select';
+  const held = [[O.todo], [O.todo, O.done], [O.done], [], [O.doing], [O.done, O.todo]];
+  data.rows = data.rows.map((r, i) => ({ ...r, cells: { ...r.cells, [P.status]: { type: 'multi_select', value: held[i] } } }));
+  db.update(ctx);
+  ask(el, P.status, 'Delete option Todo');
+  assert.equal(question(el), 'Delete “Todo”? 3 rows lose a value.');
+  ask(el, P.status);
+  assert.equal(question(el), 'Delete “Status”? 5 rows lose a value.');
+});
+
+test('the count says when rows are still loading', () => {
+  const { el } = setup({ loading: true });
+  ask(el, P.status);
+  assert.equal(question(el), 'Delete “Status”? 5 rows lose a value. Rows are still loading, so there may be more.');
+});
+
+test('a count that changed while the person was deciding is asked again', async () => {
+  const { el, sent, data, db, ctx } = setup();
+  ask(el, P.status, 'Delete option Todo');
+  data.rows = data.rows.filter((r) => r.ref.id !== row(0));
+  db.update(ctx);
+  await agree(el);
+  assert.equal(sent.length, 0, 'the person agreed to another number');
+  assert.equal(question(el), 'Delete “Todo”? 1 row loses a value.');
+  assert.match(el.querySelector('.db-status').textContent, /changed/);
+  await agree(el);
+  assert.deepEqual(sent, [[{ op: 'delete_option', option: { id: O.todo, inc: '7' } }]]);
+});
+
+test('Cancel keeps the property and gives the focus back to the button that asked', async () => {
+  const { el, sent } = setup();
+  for (const label of ['Delete property', 'Delete option Todo']) {
+    const asked = ask(el, P.status, label);
+    assert.equal(document.activeElement, button(el.querySelector('.db-confirm'), 'Delete'));
+    button(el.querySelector('.db-confirm'), 'Cancel').click();
+    await tick();
+    assert.equal(question(el), undefined);
+    assert.equal(document.activeElement, asked);
+  }
+  assert.equal(sent.length, 0);
+});
+
+test('a property menu has one open question at a time', async () => {
+  const { el, sent } = setup({ preview: async () => ({ preview: 'p', emptied: 2, options_created: 0 }) });
+  el.querySelector(`th[data-prop=${P.score}] .th-name`).click();
+  const type = labelled(el.querySelector('.db-pop'), 'select', 'Type');
+  type.value = 'checkbox';
+  type.dispatch('change');
+  await tick();
+  assert.match(question(el), /2 values will be emptied/);
+  ask(el, P.score);
+  await tick();
+  assert.equal(question(el), 'Delete “Score”? 6 rows lose a value.', 'the new question stays');
+  assert.equal(type.value, 'number', 'the type change was not made');
+  type.value = 'text';
+  type.dispatch('change');
+  await tick();
+  assert.match(question(el), /from Number to Text/);
+  button(el, 'Change type').click();
+  await tick();
+  assert.deepEqual(sent.map(([o]) => o.op), ['set_property'], 'the deletion was answered with no');
+});
+
+test('a type preview that arrives late does not replace a newer question', async () => {
+  let answer;
+  const { el, sent } = setup({ preview: () => new Promise((resolve) => { answer = resolve; }) });
+  el.querySelector(`th[data-prop=${P.score}] .th-name`).click();
+  const type = labelled(el.querySelector('.db-pop'), 'select', 'Type');
+  type.value = 'checkbox';
+  type.dispatch('change');
+  ask(el, P.score);
+  answer({ preview: 'p', emptied: 2, options_created: 0 });
+  await tick();
+  assert.equal(el.querySelectorAll('.db-confirm p').length, 1, 'the late question is not shown');
+  assert.equal(question(el), 'Delete “Score”? 6 rows lose a value.');
+  assert.equal(type.value, 'number', 'the type field shows the stored type');
+  button(el.querySelector('.db-confirm'), 'Cancel').click();
+  await tick();
+  assert.equal(sent.length, 0);
+});
+
+test('a type that is picked while another type is asked about replaces that question', async (t) => {
+  for (const [when, early] of [['after the first question', true], ['before the first preview arrives', false]]) await t.test(when, async () => {
+    const waiting = [];
+    const { el, sent } = setup({ preview: (_, def) => new Promise((resolve) => waiting.push([def.type, () => resolve({ preview: def.type, emptied: 2, options_created: 0 })])) });
+    const arrive = async (type) => { for (const [t, go] of waiting) if (t === type) go(); await tick(); };
+    el.querySelector(`th[data-prop=${P.score}] .th-name`).click();
+    const type = labelled(el.querySelector('.db-pop'), 'select', 'Type');
+    const pick = async (value) => { type.value = value; type.dispatch('change'); await tick(); };
+    await pick('checkbox');
+    if (early) await arrive('checkbox');
+    await pick('text');
+    await arrive('checkbox');
+    await arrive('text');
+    assert.equal(el.querySelectorAll('.db-confirm p').length, 1, 'one question is open');
+    assert.match(question(el), /from Number to Text/);
+    assert.equal(type.value, 'text', 'the field shows the type that is asked about');
+    button(el, 'Change type').click();
+    await tick();
+    await arrive('text');
+    assert.deepEqual(sent.map(([o]) => [o.op, o.definition.type]), [['set_property', 'text']]);
+  });
 });
 
 test('presence names who is editing a cell, not only a color', () => {

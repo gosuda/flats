@@ -720,6 +720,19 @@ Eviction says that no earlier undo is available. Undo-held deleted content
 and images remain sweep roots until their entries expire. Reconnect retains
 undo. Reload and whole-notebook rollback clear it for all affected sessions.
 
+The browser sends `undo` and `redo` from one key listener on the document.
+It leaves the keys alone during a composition and in a field with an undo of
+its own: a text input, a textarea, and the page title. A database deletion or
+filter removal carries its notice text when it is queued. The notice shows
+when the acknowledgement reports the action applied or adjusted. The server
+undoes only the newest entry of the session, so the browser drops the notice
+on the next action, on typing, when it sends a page recovery, on a reset, in a
+new session, and when the tab can no longer write. Until the host answers a
+page recovery, a deletion gets no notice, because the recovery can be the
+newer entry. A deletion without a notice is announced to screen readers
+instead. Without a connection it is announced at once, and its notice comes
+after the reconnect.
+
 ## 11. Whole-notebook rollback and page recovery
 
 ### 11.1 Whole-notebook rollback

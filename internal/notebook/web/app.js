@@ -12,7 +12,7 @@ import { ModelSelection, readCaret, readEndpoint, placeCaret, selectionText } fr
 import { Sidebar, resolveRoute, breadcrumb, routeOf } from './sidebar.js';
 import { SlashMenu, actionMenu, kindLabel } from './menu.js';
 import { Presence, activity } from './presence.js';
-import { undoOp, undoMessage } from './undo.js';
+import { undoOp, undoMessage, undoKey, keepsOwnUndo } from './undo.js';
 import * as paste from './paste.js';
 import { announce, nearestSurvivor } from './a11y.js';
 import { Theme } from './theme.js';
@@ -60,6 +60,8 @@ export class App {
     this.databases = new Map(); // block id -> {el, deps, handle} of mounted database views
     this.viewNotices = new Map(); // view id -> removal notice text (rule 10a)
     this.noticeVersion = 0;
+    this.offer = null; // {action, text, session, toast}: the deletion that Undo would reverse now
+    this.restores = 0; // page restores that the host has not answered
     this.#layout();
     this.theme = new Theme(() => this.#layoutClass());
     this.net = new Net(this.store, {
@@ -68,7 +70,7 @@ export class App {
       confirmCreation: (ref) => { this.pageView.confirmCreation(ref); this.editor.confirmCreation(ref); },
       ack: (a, m) => this.#ack(a, m),
       reject: (a, m) => this.#reject(a, m),
-      stopped: () => this.render(),
+      stopped: () => { this.#dropOffer(); this.render(); },
       presence: (m) => { this.presence.update(m); this.render(); },
       activity: (m) => activity(m, this.pageEl),
       overwrote: (list) => this.#overwrote(list),
@@ -98,6 +100,7 @@ export class App {
       session: () => this.net.open && this.writable() ? this.net.session : null,
       overQuota: () => this.net.readOnly === 'disk_quota',
       currentPages: () => new Set([...this.view().map.values()].filter((item) => item.kind === 'page').map((item) => item.ref.id)),
+      onRecovering: (request) => this.#restoring(request),
       onRecovered: ({ root }) => { if (root) this.go(root.id); this.render(); },
       onClose: () => { this.historyBtn.setAttribute('aria-expanded', 'false'); this.render(); },
     });
@@ -173,6 +176,7 @@ export class App {
       e.preventDefault();
       this.go(a.getAttribute('href').slice(2));
     });
+    document.addEventListener('keydown', (e) => this.#undoKey(e));
     document.addEventListener('copy', (e) => this.#copy(e));
     document.addEventListener('focusin', (e) => this.#focusin(e));
     document.addEventListener('focusout', (e) => {
@@ -252,6 +256,7 @@ export class App {
     // Announced here and not by the banner, which is inserted again whenever any banner changes.
     if (m.read_only) announce(`Read only. ${READ_ONLY}`);
     if (this.page) this.net.presence({ page: this.page, edit: null });
+    if (this.offer && (this.offer.session !== this.net.sessionId || !this.writable())) this.#dropOffer();
     this.render();
   }
 
@@ -261,7 +266,7 @@ export class App {
       const remote = !(d.from && d.from.session_id === this.net.sessionId);
       if (remote && (d.changes || []).some((c) => (c.ref && c.ref.id === this.run.block) || (c.deleted && c.deleted.id === this.run.block))) this.closeRun();
     }
-    if (d && d.reset) { this.open.clear(); this.selection.clear(); }
+    if (d && d.reset) { this.open.clear(); this.selection.clear(); this.#dropOffer(); }
     const tree = this.store.canonical.hasScope({ kind: 'tree' });
     if (!this.store.composing) {
       if (!this.page || (this.missing == null && tree && !this.view().get(this.page))) this.#route();
@@ -288,12 +293,18 @@ export class App {
   // ---- actions ----
 
   // queue sends ops as one action now. Typing held for the flush window is
-  // released first so actions keep their order.
-  queue(ops, { focus, close = true } = {}) {
+  // released first so actions keep their order. undoable is the text of the
+  // notice that offers Undo once the host has applied the action.
+  queue(ops, { focus, close = true, undoable } = {}) {
     if (!this.writable() || !ops.length) return null;
     this.closeRun();
     this.#releaseDraft();
+    this.#dropOffer();
     const a = this.store.pending.push({ action_id: act.newActionId(), ops, close });
+    if (undoable) {
+      this.offer = { action: a, text: undoable, session: this.net.sessionId, toast: null };
+      if (!this.net.open) this.#speakOffer();
+    }
     if (focus) this.focusAfter = focus;
     this.render();
     this.net.flush();
@@ -350,6 +361,7 @@ export class App {
   }
 
   #runFor(key, block) {
+    this.#dropOffer();
     if (this.run && this.run.key !== key) this.closeRun();
     if (!this.run) this.run = { key, block, action_id: act.newActionId(), idle: null };
     this.timers.clearTimeout(this.run.idle);
@@ -389,6 +401,52 @@ export class App {
     this.queue([undoOp(redo)]);
   }
 
+  // #undoKey runs the undo keys wherever the focus is, except in a field
+  // that has its own undo.
+  #undoKey(e) {
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || !this.writable()) return;
+    const step = undoKey(e);
+    if (!step || keepsOwnUndo(e.target)) return;
+    e.preventDefault();
+    this.undo(step === 'redo');
+  }
+
+  // The host undoes only the last entry of this session, so the notice goes
+  // away with anything that puts another entry on top or empties the stack.
+  // The notice speaks the deletion, or speakOffer if no notice comes. Without a
+  // connection both speak: the deletion at once, and the offer when it comes.
+  #showOffer(a, statuses) {
+    if (!this.offer || this.offer.action !== a) return;
+    const done = statuses.every((s) => s === 'applied' || s === 'adjusted');
+    if (done && !this.restores) {
+      this.offer.toast = toast(this.offer.text, { actions: [['Undo', () => this.undo(false)]] });
+      return;
+    }
+    if (done || statuses.every((s) => s === 'ignored')) this.#speakOffer();
+    this.offer = null;
+  }
+
+  // A restored page is an undo entry of its own. Until the host answers, that
+  // entry can be newer than any deletion, so no deletion offers Undo.
+  async #restoring(request) {
+    this.#dropOffer();
+    this.restores++;
+    try { await request; } catch { /* History shows the error. */ }
+    this.restores--;
+    this.#dropOffer();
+  }
+
+  #dropOffer() {
+    if (!this.offer) return;
+    if (this.offer.toast) this.offer.toast.remove(); else this.#speakOffer();
+    this.offer = null;
+  }
+
+  #speakOffer() {
+    if (!this.offer.spoken) announce(this.offer.text);
+    this.offer.spoken = true;
+  }
+
   // ---- results ----
 
   #ack(a, m) {
@@ -403,6 +461,7 @@ export class App {
       }
       if (op.op === 'set_block' || op.op === 'create_block') lost.push({ op, s });
     });
+    this.#showOffer(a, a.ops.map((_, i) => status.get(i)?.status));
     // A lost creation is kept next to the block it was placed after.
     const originalOf = (op) => (op.block ? op.block.id : op.place && (op.place.after || op.place.before) ? (op.place.after || op.place.before).id : null);
     if (lost.length) {
@@ -421,6 +480,7 @@ export class App {
   }
 
   #reject(a, m) {
+    this.#showOffer(a, ['refused']);
     for (const op of a.ops) {
       if ((op.op === 'set_block' || op.op === 'create_block') && op.content && (isText(op.content.kind) || op.content.kind === 'code')) {
         this.notice(`Your edit was refused (${m.code}).`, op.content, op.block ? op.block.id : null);
@@ -1033,7 +1093,7 @@ export class App {
       presence,
       notices: this.viewNotices,
       preview: (property, definition) => this.#conversionPreview(property, definition),
-      onOps: (ops) => this.queue(ops),
+      onOps: (ops, undoable) => this.queue(ops, { undoable }),
     };
     return { deps, ctx };
   }
