@@ -454,7 +454,7 @@ test('a remote change to another row keeps an open cell editor focused', async (
   const cell = t.cell(1);
   cell.focus();
   fire(cell, 'keydown', { key: 'Enter' });
-  const input = cell.querySelector('input');
+  const input = cell.querySelector('.cell-input');
   assert.equal(document.activeElement, input, 'the cell editor is open');
   input.value = 'Renamed';
   t.socket().recv({ t: 'delta', generation: 0, seq: '11', tree: [], changes: [dbRow(3, 'Remote', { ver: '11' })] });
@@ -546,6 +546,15 @@ test('the stylesheet styles every class the database views use', () => {
   const phone = css.slice(css.indexOf('@media (max-width: 720px)'));
   assert.match(phone, /\.kanban \{[^}]*flex-direction: column/);
   assert.match(css, /\.tablewrap \{[^}]*overflow-x: auto/);
+});
+
+test('the stylesheet shows the line breaks of a cell, in a table and in its editor', () => {
+  const css = readFileSync(new URL('../app.css', import.meta.url), 'utf8');
+  assert.match(css, /\.dbt td \{[^}]*white-space: pre-wrap/);
+  assert.match(css, /\.history-table td \{[^}]*white-space: pre-wrap/);
+  // The hidden copy that gives the editor its height has to wrap like it.
+  assert.match(css, /\.cell-grow > textarea, \.cell-grow::after \{[^}]*white-space: pre-wrap/);
+  assert.match(css, /\.cell-grow::after \{[^}]*content: attr\(data-text\)/);
 });
 
 test('the stylesheet styles every class of the History panel and shows it at phone width', () => {

@@ -3,10 +3,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dataTransfer } from './db-dom.mjs';
-import { setup, V, P, O, row, cellOf, renderedRows } from './db-fixture.mjs';
+import { setup, schema, views, id, V, P, O, row, cellOf, renderedRows } from './db-fixture.mjs';
 import { SORTED_TABLE_NOTE } from '../table.js';
 
 const labelled = (el, tag, label) => el.querySelectorAll(tag).find((n) => n.getAttribute('aria-label') === label) ?? null;
+const NOTES = id('pr_', 9);
 const button = (el, text) => el.querySelectorAll('button').find((b) => b.textContent === text || b.getAttribute('aria-label') === text);
 
 function drag(from, to) {
@@ -61,7 +62,7 @@ test('an open cell editor survives a remote change to another row', () => {
   const cell = cellOf(el, row(1), P.title);
   cell.focus();
   cell.dispatch('keydown', { key: 'Enter' });
-  const input = cell.querySelector('input');
+  const input = cell.querySelector('.cell-input');
   assert.equal(document.activeElement, input);
   input.value = 'Renamed';
   data.rows = data.rows.map((r) => (r.ref.id === row(5) ? { ...r, cells: { ...r.cells, [P.title]: { type: 'title', value: 'Remote' } } } : r));
@@ -98,6 +99,138 @@ test('typed cell editors refuse invalid input and write canonical values', () =>
   assert.equal(sent.at(-1)[0].cell.value, '2024-02-29T23:59:59');
   cellOf(el, row(0), P.done).querySelector('input').dispatch('change', { target: { checked: true } });
   assert.deepEqual(sent.at(-1)[0].cell, { property: { id: P.done, inc: '7' }, value: true });
+});
+
+const LINES = 'first line\nsecond line\n\nthird line';
+
+// linesSetup renders the table with a text column whose first cell, like the
+// title beside it, holds text with line breaks.
+function linesSetup(text = LINES) {
+  const all = schema();
+  all.properties.push({ ref: { id: NOTES, inc: '7' }, definition: { name: 'Notes', type: 'text' }, options: [] });
+  const shown = views();
+  shown[0].definition.display.visible.push({ id: NOTES, inc: '7' });
+  const t = setup({ schema: all, views: shown });
+  t.data.rows[0].cells[NOTES] = { type: 'text', value: text };
+  t.data.rows[0].cells[P.title] = { type: 'title', value: text };
+  t.db.update(t.ctx);
+  return t;
+}
+
+function openEditor(el, prop) {
+  const cell = cellOf(el, row(0), prop);
+  cell.focus();
+  cell.dispatch('keydown', { key: 'Enter' });
+  return cell.querySelector('.cell-input');
+}
+
+test('a cell that is opened and left without typing is not written', () => {
+  for (const text of [LINES, 'windows\r\nline', 'old\rmac', 'one line']) {
+    for (const prop of [NOTES, P.title]) {
+      for (const leave of [(field) => field.dispatch('keydown', { key: 'Enter' }), (field) => field.dispatch('blur'), (field) => field.dispatch('keydown', { key: 'Escape' })]) {
+        const { el, sent } = linesSetup(text);
+        leave(openEditor(el, prop));
+        assert.deepEqual(sent, [], `${JSON.stringify(text)} is not written`);
+        assert.equal(cellOf(el, row(0), prop).textContent, text);
+      }
+    }
+  }
+});
+
+test('an edit of a text or title cell keeps its line breaks', () => {
+  for (const prop of [NOTES, P.title]) {
+    const { el, sent } = linesSetup();
+    const field = openEditor(el, prop);
+    assert.equal(field.value, LINES, 'the editor shows the line breaks');
+    field.value = field.value.replace('second', '2nd');
+    field.dispatch('keydown', { key: 'Enter' });
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0][0].cell.value, 'first line\n2nd line\n\nthird line');
+  }
+});
+
+test('Shift+Enter adds a line to a text cell and Enter saves it', () => {
+  const { el, sent } = linesSetup();
+  const field = openEditor(el, NOTES);
+  const shifted = field.dispatch('keydown', { key: 'Enter', shiftKey: true });
+  assert.equal(shifted.defaultPrevented, false, 'the browser adds the line');
+  assert.equal(sent.length, 0);
+  field.value = `${LINES}\nfourth`;
+  field.dispatch('input');
+  assert.equal(field.parentNode.dataset.text, field.value, 'the copy that sizes the editor follows the text');
+  assert.equal(field.dispatch('keydown', { key: 'Enter' }).defaultPrevented, true);
+  assert.equal(sent[0][0].cell.value, `${LINES}\nfourth`);
+  // A number holds one line, so Shift+Enter saves it as before.
+  const score = openEditor(el, P.score);
+  score.value = '12';
+  score.dispatch('keydown', { key: 'Enter', shiftKey: true });
+  assert.equal(sent.at(-1)[0].cell.value, '12');
+});
+
+test('Escape discards what was typed in a cell and leaving the cell saves it', () => {
+  for (const [prop, typed] of [[NOTES, `${LINES}\nfourth`], [P.score, '12']]) {
+    const { el, sent } = linesSetup();
+    const dropped = openEditor(el, prop);
+    dropped.value = typed;
+    dropped.dispatch('keydown', { key: 'Escape' });
+    assert.ok(!dropped.isConnected, 'the editor is closed');
+    assert.equal(sent.length, 0);
+    const left = openEditor(el, prop);
+    left.value = typed;
+    left.dispatch('blur');
+    assert.deepEqual(sent.map(([o]) => o.cell.value), [typed]);
+  }
+});
+
+test('Enter and Escape that belong to an input method neither save nor discard a cell', () => {
+  for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
+    const { el, sent } = linesSetup();
+    const field = openEditor(el, NOTES);
+    field.value = '한';
+    for (const key of ['Enter', 'Escape']) {
+      assert.equal(field.dispatch('keydown', { key, ...composing }).defaultPrevented, false);
+      assert.equal(sent.length, 0);
+      assert.ok(field.isConnected, 'the editor stays open');
+    }
+    field.value = '한국어';
+    field.dispatch('keydown', { key: 'Enter' });
+    assert.equal(sent[0][0].cell.value, '한국어');
+  }
+});
+
+test('one Enter after a composition saves the text and adds no line', () => {
+  const line = (field) => field.dispatch('beforeinput', { inputType: 'insertLineBreak' });
+  for (const [order, enter] of [
+    ['a second key follows the one of the input method', (field) => field.dispatch('keydown', { key: 'Enter' })],
+    ['only the line break follows it', line],
+  ]) {
+    const { el, sent } = linesSetup();
+    const field = openEditor(el, NOTES);
+    field.value = '한국어';
+    field.dispatch('keydown', { key: 'Enter', keyCode: 229 });
+    assert.equal(sent.length, 0, order);
+    assert.ok(enter(field).defaultPrevented, order);
+    assert.equal(sent.length, 1, order);
+    assert.equal(sent[0][0].cell.value, '한국어', order);
+    assert.ok(!field.isConnected, 'the editor is closed');
+  }
+  const { el, sent } = linesSetup();
+  const field = openEditor(el, NOTES);
+  field.dispatch('keydown', { key: 'Enter', keyCode: 229, shiftKey: true });
+  assert.ok(!line(field).defaultPrevented, 'Shift+Enter still adds a line');
+  assert.equal(sent.length, 0);
+});
+
+test('an equal value that is typed differently is not written', () => {
+  const { el, sent } = setup();
+  const cell = cellOf(el, row(1), P.score);
+  cell.focus();
+  cell.dispatch('keydown', { key: 'Enter' });
+  const field = cell.querySelector('.cell-input');
+  field.value = field.value + '.0';
+  field.dispatch('keydown', { key: 'Enter' });
+  assert.ok(!field.isConnected);
+  assert.equal(sent.length, 0);
 });
 
 test('a select cell writes an option reference; a new option and its use are one unit', () => {

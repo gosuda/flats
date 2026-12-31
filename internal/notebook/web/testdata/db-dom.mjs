@@ -15,12 +15,19 @@ class El {
     this.dataset = {};
     this.style = {};
     this.listeners = new Map();
-    this.value = '';
+    this._value = '';
     this.checked = false;
     this.disabled = false;
     this.scrollTop = 0;
     this.clientHeight = 0;
     this._text = '';
+  }
+  // A one-line field drops line breaks from its value and a textarea turns
+  // each kind of line break into \n, as in a browser.
+  get value() { return this._value; }
+  set value(v) {
+    const s = String(v);
+    this._value = this.tagName === 'INPUT' ? s.replace(/[\r\n]/g, '') : this.tagName === 'TEXTAREA' ? s.replace(/\r\n?/g, '\n') : s;
   }
   get className() { return this.attrs.get('class') ?? ''; }
   set className(v) { this.attrs.set('class', String(v)); }
