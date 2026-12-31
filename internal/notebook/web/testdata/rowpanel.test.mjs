@@ -4,9 +4,9 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { open, address, settled, row, property, ROWS, NAMES, R, P, O } from './rows.mjs';
+import { open, address, settled, row, property, ROWS, NAMES, R, P, O, V, DB } from './rows.mjs';
 import { page, pid, bid } from './page.mjs';
-import { fire } from './dom.mjs';
+import { fire, removals } from './dom.mjs';
 
 const each = async (t, cases, run) => { for (const [name, ...args] of cases) await t.test(name, (t) => run(t, ...args)); };
 
@@ -148,6 +148,77 @@ test('Enter and Esc in a field belong to the field first', async (t) => {
   b.isOpen('one'); // a key that is held down is one step
 });
 
+test('Esc closes a picker that the focus has left before anything else', async (t) => {
+  const a = await open(t, { hash: address('one') });
+  const pop = () => a.panel.querySelector('.db-pop');
+  const pick = () => { a.field('select').querySelector('button').click(); assert.ok(pop()); };
+  pick();
+  const input = a.type('number', '12');
+  a.press(input, 'Escape');
+  assert.equal(pop(), null);
+  a.focused(input);
+  assert.equal(input.value, '12', 'the text is still there');
+  a.press(input, 'Escape');
+  assert.equal(input.value, '3');
+  a.isOpen('one');
+  pick();
+  a.panel.focus();
+  a.press(a.panel, 'Escape');
+  assert.equal(pop(), null);
+  a.isOpen('one');
+  a.press(a.panel, 'Escape');
+  a.isClosed();
+  assert.deepEqual(a.ops(), []);
+});
+
+test('a picker closes when its value can no longer be changed', async (t) => {
+  await each(t, [
+    ['the tab stops taking edits', (a) => a.app.net.stop('session_expired')],
+    ['the property has another type', (a) => a.delta([property('select', { type: 'text' })])],
+  ], async (t, change) => {
+    const a = await open(t, { hash: address('one') });
+    a.field('select').querySelector('button').click();
+    change(a);
+    assert.equal(a.panel.querySelector('.db-pop'), null);
+    a.focused(a.panel);
+  });
+  await t.test('and one of another property stays', async (t) => {
+    const a = await open(t, { hash: address('one') });
+    a.field('select').querySelector('button').click();
+    a.delta([property('multi', { type: 'text' })]);
+    assert.ok(a.panel.querySelector('.db-pop').contains(a.active()));
+  });
+  await t.test('in the table too', async (t) => {
+    const a = await open(t);
+    a.press(a.cell('one', 'select'), 'Enter');
+    assert.ok(a.db().querySelector('.db-pop').contains(a.active()));
+    a.app.net.stop('session_expired');
+    assert.equal(a.db().querySelector('.db-pop'), null);
+  });
+});
+
+test('a cell saves its text once when the view takes the editor away', async (t) => {
+  const kanban = { layout: 'kanban', group_by: P.select, visible: [P.number], show_empty: true };
+  await each(t, [
+    ['someone renames a property', (a) => a.delta([property('number', { name: 'Points' })]), (a) => a.cell('one')],
+    ['someone turns the view into a board', (a) => { const v = a.app.view().get(V.table); a.delta([{ ...v, ver: '11', definition: { ...v.definition, display: kanban } }]); }, (a) => a.card('one')],
+    ['the filter no longer shows the row', (a) => a.delta([row('one', { title: 'One', number: '3', select: O.doing }, { ver: '11' })]), (a) => a.cell('one'), 'Open'],
+    ['another page', () => { location.hash = '#/' + pid('b'); }, () => null],
+  ], async (t, change, target, tab = 'All') => {
+    for (const tells of [true, false]) {
+      const a = await open(t);
+      removals.tell = tells;
+      a.tab(tab).click();
+      a.press(a.cell('one'), 'Enter');
+      a.type('title', 'half typ', a.active());
+      change(a);
+      assert.deepEqual(a.edits(), [['one', 'title', 'half typ']]);
+      assert.deepEqual(a.notices(), []);
+      if (target(a)) a.focused(target(a));
+    }
+  });
+});
+
 // Every way to leave the row. The step that puts a field back is not one.
 const WAYS = [
   ['Close', (a) => a.button('Close').click()],
@@ -221,6 +292,36 @@ test('a value of a row, a property or a type that is gone is offered back once w
         assert.deepEqual(a.edits(), []);
       }
     }
+  });
+  await each(t, [
+    ['someone deletes the row', (a) => a.gone(R.one), 'The row you were editing was deleted.'],
+    ['someone deletes the property', (a, k) => a.delta([{ deleted: { id: P[k], inc: '5' } }]), 'The property you were editing was deleted.'],
+    ['someone changes its type', (a, k) => a.delta([property(k, { type: 'checkbox', format: undefined })]), null],
+    ['the tab stops taking edits', (a) => a.app.net.stop('session_expired'), null],
+    ['the notebook is full', (a) => a.reconnect({ session: undefined, session_id: undefined, read_only: 'disk_quota' }), null],
+  ], async (t, change, message) => {
+    for (const tells of [true, false]) for (const k of ['title', 'number', 'date', 'url']) {
+      for (const text of [TYPED[k][0], TYPED[k][2]]) {
+        if (k === 'title' && change.toString().includes('P[k]')) continue;
+        if (k === 'title' && change.toString().includes('checkbox')) continue;
+        const a = await open(t);
+        removals.tell = tells;
+        a.press(a.cell('one', k), 'Enter');
+        a.type(k, text, a.active());
+        change(a, k);
+        assert.deepEqual(a.notices(), [[message ?? `Your edit of ${NAMES[k]} was not saved.`, text]], `${k} in a cell`);
+        assert.deepEqual(a.edits(), []);
+        assert.equal(a.db().querySelector('.cell-input'), null);
+      }
+    }
+  });
+  await t.test('a cell offers only what was typed and not taken back', async (t) => {
+    const a = await open(t);
+    a.press(a.cell('one'), 'Enter');
+    a.press(a.type('title', 'draft', a.active()), 'Escape');
+    a.press(a.cell('one', 'number'), 'Enter');
+    a.app.net.stop('session_expired');
+    assert.deepEqual(a.notices(), []);
   });
   await t.test('an empty field is not offered', async (t) => {
     const a = await open(t, { hash: address('one') });
@@ -366,10 +467,10 @@ test('empty properties fold, and stay where they are while the person fills them
   assert.equal(fold.textContent, '3 empty properties');
   fold.click();
   assert.equal(fold.getAttribute('aria-expanded'), 'true');
-  assert.deepEqual(a.fields()[1], ['Notes', 'Tags', 'Due', 'Site']);
+  assert.deepEqual(a.fields()[1], ['Notes', 'Tags', 'Site'], 'and it stays above the line');
   const input = a.type('text', 'now filled');
   a.press(input, 'Enter');
-  assert.deepEqual(a.fields()[1], ['Notes', 'Tags', 'Due', 'Site']);
+  assert.deepEqual(a.fields()[1], ['Notes', 'Tags', 'Site']);
   a.focused(input);
   a.press(a.type('number', ''), 'Enter');
   assert.ok(a.fields()[0].includes('Score'), 'a cleared property does not jump away');
@@ -377,6 +478,46 @@ test('empty properties fold, and stay where they are while the person fills them
   assert.deepEqual(a.fields()[1], [], 'every row starts folded');
   a.button('Previous row').click();
   assert.ok(a.fields()[0].includes('Notes'));
+});
+
+test('a field keeps the focus and its text while other people change what stands around it', async (t) => {
+  const two = (cells, ver) => row('two', { title: 'Two', number: '9', select: O.doing, ...cells }, { ver });
+  await each(t, [['a browser that tells of a lost focus', true], ['one that does not', false]], async (t, tells) => {
+    const a = await open(t, { hash: address('two') });
+    removals.tell = tells;
+    a.delta([two({ text: 'theirs' }, '11')]);
+    assert.deepEqual(a.fields()[0], ['Name', 'Notes', 'Score', 'Done', 'Status']);
+    const input = a.type('text', 'half typ');
+    a.delta([two({}, '12')]);
+    a.focused(input, 'the text of the other person went away again');
+    a.delta([two({ multi: [O.red] }, '13')]);
+    a.focused(input, 'a property came up below');
+    const db = a.app.view().get(DB);
+    a.delta([{ ...db, property_order: [...db.property_order].reverse(), ver: '14' }]);
+    assert.deepEqual(a.fields()[0], ['Name', 'Tags', 'Status', 'Done', 'Score', 'Notes']);
+    a.focused(input, 'every property has another place');
+    a.delta([{ ...db, ver: '15' }]);
+    assert.deepEqual(a.fields()[0], ['Name', 'Notes', 'Score', 'Done', 'Status', 'Tags']);
+    a.focused(input, 'and is back in its first one');
+    a.delta([two({ url: 'https://two.test/', multi: [O.red] }, '16')]);
+    a.focused(input, 'a property came up below');
+    assert.equal(input.value, 'half typ');
+    assert.deepEqual(a.edits(), []);
+    assert.deepEqual(a.notices(), []);
+    a.press(input, 'Enter');
+    assert.deepEqual(a.edits(), [['two', 'text', 'half typ']]);
+  });
+});
+
+test('the name of a picker tells what is chosen', async (t) => {
+  const a = await open(t, { hash: address('one') });
+  const label = (k) => a.field(k).querySelector('.rowpanel-pick').getAttribute('aria-label');
+  assert.equal(label('select'), 'Status: Todo');
+  a.delta([row('one', { title: 'One', multi: [O.red, O.blue] }, { ver: '11' })]);
+  assert.equal(label('select'), 'Status: Empty');
+  assert.equal(label('multi'), 'Tags: Red, Blue');
+  a.delta([{ ...a.app.view().get(O.red), name: 'Crimson', ver: '12' }, property('multi', { name: 'Labels' })]);
+  assert.equal(label('multi'), 'Labels: Crimson, Blue');
 });
 
 test('an edit in the panel keeps the row in a filtered view', async (t) => {
@@ -466,6 +607,12 @@ test('the focus stays in the panel when a change takes the focused element away'
   a.gone(R.one);
   a.focused(a.panel);
   assert.equal(a.panel.querySelector('.db-pop'), null, 'the open picker is gone too');
+  for (const label of ['Delete row', 'Copy link']) {
+    const b = await open(t, { hash: address('one') });
+    b.button(label).focus();
+    b.gone(R.one);
+    b.focused(b.panel, `${label} is hidden`);
+  }
 });
 
 test('text of a row, a property and an option only ever becomes text', async (t) => {

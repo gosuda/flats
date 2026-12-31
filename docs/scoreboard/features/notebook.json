@@ -58,6 +58,7 @@
               "tests": [
                 "previous and next follow the rows of the view and keep the focus",
                 "previous and next go on from the last place of a row that left the view",
+                "a toggle that is closed again hides the view from the open row",
                 "the panel and History take turns"
               ],
               "via": {
@@ -630,7 +631,9 @@
                 "every way to leave the row saves a value that fits and offers back one that does not",
                 "a save does not write into the field, so the caret stays",
                 "a row that this tab made keeps the text of its fields when the host confirms it",
-                "edits of other people show at once and leave unsaved text alone"
+                "edits of other people show at once and leave unsaved text alone",
+                "a field keeps the focus and its text while other people change what stands around it",
+                "a cell saves its text once when the view takes the editor away"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -2737,6 +2740,7 @@
               "node": "internal/notebook/web/testdata/row-address.test.mjs",
               "tests": [
                 "a row opens from the table and from a card with the mouse and the keyboard",
+                "Open on the row that is open moves the focus into the panel",
                 "the keys and gestures of cells and cards keep their meaning",
                 "closing the panel returns the focus to the row in the view",
                 "closing the panel does not go to the block of the address behind it",
@@ -2751,6 +2755,9 @@
               "node": "internal/notebook/web/testdata/rowpanel.test.mjs",
               "tests": [
                 "Enter and Esc in a field belong to the field first",
+                "Esc closes a picker that the focus has left before anything else",
+                "a picker closes when its value can no longer be changed",
+                "the name of a picker tells what is chosen",
                 "the focus stays in the panel when a change takes the focused element away"
               ],
               "via": {

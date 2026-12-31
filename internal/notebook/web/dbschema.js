@@ -417,6 +417,9 @@ export function closePopover(host, refocus = false) {
   if (refocus && cur.anchor?.isConnected) cur.anchor.focus();
 }
 
+// popoverAnchor is the element whose popover is open in host, if any.
+export const popoverAnchor = (host) => host._dbPop?.anchor ?? null;
+
 // placePopover puts pop under its anchor, kept inside host's width.
 function placePopover(pop, host, anchor) {
   if (!anchor.getBoundingClientRect || !host.getBoundingClientRect) return;

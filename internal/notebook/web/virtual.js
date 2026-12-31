@@ -24,6 +24,34 @@ export function windowFor(offsets, scrollTop, viewport, overscan = OVERSCAN) {
   return { start: Math.max(0, lo - overscan), end: Math.min(n, Math.max(end, lo + 1) + overscan) };
 }
 
+// reconcile makes kids the children of body, in this order, without moving the
+// one that holds the focus: moving a focused element blurs it, and a blurred
+// field commits.
+export function reconcile(body, kids) {
+  const want = new Set(kids);
+  for (const c of [...body.children]) if (!want.has(c)) c.remove();
+  const active = document.activeElement;
+  const pivot = kids.find((k) => k.parentNode === body && active && k.contains(active));
+  if (pivot) {
+    const at = kids.indexOf(pivot);
+    for (let i = 0; i < at; i++) body.insertBefore(kids[i], pivot);
+    let prev = pivot;
+    for (let i = at + 1; i < kids.length; i++) {
+      if (prev.nextSibling !== kids[i]) body.insertBefore(kids[i], prev.nextSibling);
+      prev = kids[i];
+    }
+    return;
+  }
+  let cursor = body.firstChild;
+  for (const k of kids) {
+    if (k === cursor) {
+      cursor = cursor.nextSibling;
+      continue;
+    }
+    body.insertBefore(k, cursor);
+  }
+}
+
 // createVirtualRows renders rows into body (a tbody or list element) inside
 // the scrolling element scroller. renderRow(id, index) returns a fresh row
 // element; the list sets its aria-rowindex (header rows come first).
@@ -81,36 +109,8 @@ export function createVirtualRows({ scroller, body, renderRow, spacer, headerRow
     if (kids.length === 1) top.style.height = `${offsets[ids.length] ?? 0}px`;
     bottom.style.height = `${Math.max(0, offsets[ids.length] - offsets[prevEnd])}px`;
     kids.push(bottom);
-    reconcile(kids);
+    reconcile(body, kids);
     measure();
-  }
-
-  // reconcile puts body's children in kids order without moving the row
-  // that holds focus: moving a focused element blurs it, and a blurred cell
-  // editor commits.
-  function reconcile(kids) {
-    const want = new Set(kids);
-    for (const c of [...body.children]) if (!want.has(c)) c.remove();
-    const active = document.activeElement;
-    const pivot = kids.find((k) => k.parentNode === body && active && k.contains(active));
-    if (pivot) {
-      const at = kids.indexOf(pivot);
-      for (let i = 0; i < at; i++) body.insertBefore(kids[i], pivot);
-      let prev = pivot;
-      for (let i = at + 1; i < kids.length; i++) {
-        if (prev.nextSibling !== kids[i]) body.insertBefore(kids[i], prev.nextSibling);
-        prev = kids[i];
-      }
-      return;
-    }
-    let cursor = body.firstChild;
-    for (const k of kids) {
-      if (k === cursor) {
-        cursor = cursor.nextSibling;
-        continue;
-      }
-      body.insertBefore(k, cursor);
-    }
   }
 
   function gap(px) {

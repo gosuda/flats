@@ -1585,7 +1585,8 @@ buffers follow section 14 rather than this ordinary reconciliation path.
 The app owns one row panel for the notebook. It reads the row and the schema
 from the store, so a row of a database in a closed toggle opens too. A mounted
 database view gives only the order of its rows, the hidden properties, and the
-place where the focus returns. The app works out what the panel shows again on
+place where the focus returns. A view in a closed toggle can stay mounted, but
+it is not kept up to date, so it gives none of these. The app works out what the panel shows again on
 every change: the row when the store has it, "Loading…" while the page or one of
 its databases is not complete or is stale, and otherwise one of the two texts of
 [rule 13](notebook.md#viewing). A resync marks every page and database that the
@@ -1597,15 +1598,20 @@ Opening a row pushes one entry with a mark in `history.state`. Another row
 replaces the address and keeps the mark. Closing takes one step back if the
 entry has the mark, else it replaces the address. The browser takes that step
 later, so the panel closes first and every other address change waits for the
-step. An address that is opened before its page has loaded keeps its row or
-block until the page is there or is known not to have it.
+step. Every entry also gets a mark when it is first shown. When the row closes
+because the address changed to that of a block, the mark tells a step in the
+history, which returns to the row, from a new address, which goes to the block.
+An address that is opened before its page has loaded keeps its row or block until
+the page is there or is known not to have it.
 
 A panel field and a table cell share the editor of a typed value. A field
 remembers the incarnation of the row and the property for which its text was
 typed and writes to no other ([rule 33](notebook.md#concurrency-rules)). Leaving
 the row saves a value that fits and never waits. Any other typed text goes to the
 overwritten-text notice, and so does the text of a `set_cell` that the host did
-not apply. **Keep my text** splits a text that is longer than one block may be.
+not apply. A view that takes an open cell editor away ends it first in the same
+way, because not every browser fires `blur` for an element that is removed.
+**Keep my text** splits a text that is longer than one block may be.
 
 A database query worker returns ordered row ids over base windows plus the
 live-delta overlay. Sort and filter remain provisional and the view says

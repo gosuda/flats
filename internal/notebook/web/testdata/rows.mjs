@@ -103,6 +103,8 @@ export async function open(t, { hash, access = 'private', readOnly = null, width
     note: () => app.panel.note.textContent,
     fields: () => [app.panel.main, app.panel.rest].map((host) => (host.hidden ? [] : host.children.map((f) => f.querySelector('.rowpanel-name').textContent))),
     type: (k, text, input = a.input(k)) => { input.focus(); input.value = text; fire(input, 'input'); return input; },
+    unfold: () => { if (!a.fields()[1].length) app.panel.foldBtn.click(); },
+    fold: (tag = 'fold') => app.pageView.entryOf(bid(tag)).mark, // the button of a toggle
     active: () => document.activeElement,
     // focused compares without printing both elements when they differ.
     focused: (el, message = '') => assert.ok(el && document.activeElement === el, `${message || 'the focus'}: it is on ${name(document.activeElement)}, not on ${name(el)}`),

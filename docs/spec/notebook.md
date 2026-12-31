@@ -302,8 +302,10 @@ A typical flow:
     - A database row opens in a panel that shows its title and every property
       with its name. The panel stands beside the page, and over it when the
       window is at most 1,100 px wide. The top bar stays in reach.
-    - Properties that are empty when the row opens fold into one line.
-      Previous and next go through the rows in the order of the open view.
+    - Properties that are empty when the row opens fold into one line. One
+      that gets a value while the line is closed moves above it and stays.
+      Previous and next go through the rows in the order of the open view,
+      and are off while a closed toggle hides that view.
     - The panel and History take turns: opening one closes the other.
 13. **Routing.** The address of a page is `/#/<page id>`. Opening a notebook
     without a page id shows its first top-level page. An id that does not
@@ -337,8 +339,8 @@ A typical flow:
       rows, and use every database control.
     - Ctrl or Cmd+Enter opens the focused row, and Enter opens a card. The
       focus goes into the panel. Esc closes the panel, and the focus goes back
-      to the row. On a board without editing the arrow keys move between
-      cards.
+      to the row, or to the closed toggle that hides it. On a board without
+      editing the arrow keys move between cards.
     - A screen reader reads the page tree as a tree, headings as headings,
       lists as lists, to-dos as checkboxes and table views as tables.
     - Color is never the only way to convey meaning: option colors always

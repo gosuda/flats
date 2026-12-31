@@ -14,8 +14,9 @@
 'use strict';
 
 
-import { h, ops, cellDisplay, titleProperty, optionPicker, openPopover, closePopover, textEntry, TYPED } from './dbschema.js';
+import { h, ops, cellDisplay, titleProperty, optionPicker, openPopover, closePopover, popoverAnchor, optionsOf, textEntry, TYPED } from './dbschema.js';
 import { isEmpty } from './query-worker.js';
+import { reconcile } from './virtual.js';
 import { icon, plural } from './dom.js';
 
 const GONE = {
@@ -71,7 +72,8 @@ export class RowPanel {
     }
     this.note.hidden = !text;
     this.#head();
-    if (inside && !this.el.contains(document.activeElement)) this.focus();
+    // A browser takes the focus from an element that got hidden only later.
+    if (inside && (!this.el.contains(document.activeElement) || document.activeElement.closest('[hidden]'))) this.focus();
   }
 
   // leave saves what was typed and fits, and offers the rest back. It never
@@ -111,7 +113,15 @@ export class RowPanel {
   #key(e) {
     if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
     e.preventDefault();
-    if (!e.repeat) this.app.close(); // one key press is one step
+    if (!e.repeat) this.#back(); // one key press is one step
+  }
+
+  // #back takes one step out: of a picker that the focus has left, else of
+  // what was typed in the field entry, else of the panel.
+  #back(entry = null, value = null) {
+    if (popoverAnchor(this.body)) closePopover(this.body);
+    else if (entry?.typed) entry.show(value);
+    else this.app.close();
   }
 
   // ---- fields ----
@@ -130,19 +140,25 @@ export class RowPanel {
       if (f && f.kind === kind && sameInc(f.prop.inc, p.inc)) { f.prop = p; return [p.id, f]; }
       return [p.id, this.#field(p, kind)];
     }));
-    for (const f of old.values()) if (this.fields.get(f.prop.id) !== f) this.#offer(f);
+    for (const f of old.values()) {
+      if (this.fields.get(f.prop.id) === f) continue;
+      this.#offer(f);
+      if (f.control && popoverAnchor(this.body) === f.control) closePopover(this.body);
+    }
     for (const f of this.fields.values()) this.#show(f);
     this.#arrange();
   }
 
   // #arrange puts the fields that were empty when the row opened under the
-  // fold line. While the fold is closed, one that got a value stands above.
+  // fold line. While the fold is closed, one that gets a value moves above it
+  // and stays there, so it does not leave a person who then edits it.
   #arrange() {
     const { row } = this.model;
     const all = [...this.fields.values()];
-    const under = row ? all.filter((f) => this.folded.has(f.prop.id) && (this.unfolded || isEmpty(f.prop.type, row.cells[f.prop.id]))) : [];
-    place(this.main, all.filter((f) => !under.includes(f)).map((f) => f.el));
-    place(this.rest, under.map((f) => f.el));
+    if (!this.unfolded) for (const f of all) if (row && !isEmpty(f.prop.type, row.cells[f.prop.id])) this.folded.delete(f.prop.id);
+    const under = all.filter((f) => this.folded?.has(f.prop.id));
+    reconcile(this.main, all.filter((f) => !under.includes(f)).map((f) => f.el));
+    reconcile(this.rest, under.map((f) => f.el));
     this.rest.hidden = !this.unfolded;
     this.foldBtn.hidden = !under.length;
     this.foldBtn.setAttribute('aria-expanded', String(this.unfolded));
@@ -157,7 +173,7 @@ export class RowPanel {
     const display = (el) => (v) => el.replaceChildren(cellDisplay(this.model.schema, f.prop, v) ?? h('span', { class: 'empty' }, 'Empty'));
     if (this.model.readOnly) f.set = display(value);
     else if (TYPED.has(p.type)) {
-      const entry = textEntry(p, null, { save: () => this.#save(f), cancel: () => { if (entry.typed) entry.show(f.value); else this.app.close(); } });
+      const entry = textEntry(p, null, { save: () => this.#save(f), cancel: () => this.#back(entry, f.value) });
       entry.input.addEventListener('blur', () => this.#save(f));
       const link = h('span', { class: 'rowpanel-link' });
       value.append(...entry.nodes, link);
@@ -188,11 +204,15 @@ export class RowPanel {
     if (f.entry?.typed && !sameInc(f.row, row.inc)) this.#offer(f);
     f.row = row.inc;
     f.name.textContent = f.prop.name;
-    for (const el of [f.el, f.entry?.input ?? f.control]) el?.setAttribute('aria-label', f.prop.name);
+    f.el.setAttribute('aria-label', f.prop.name);
     const who = presence.filter((e) => e.edit.property?.id === f.prop.id).map((e) => e.label);
     f.who.textContent = who.length ? `${who.join(', ')} editing` : '';
     f.who.hidden = !who.length;
     f.value = row.cells[f.prop.id] ?? null;
+    // The name of a picker replaces its content for a screen reader, so it
+    // holds the chosen options too.
+    const chosen = PICKED.has(f.prop.type) ? optionsOf(schema, f.prop).filter((o) => [f.value].flat().includes(o.id)).map((o) => o.name).join(', ') || 'Empty' : '';
+    (f.entry?.input ?? f.control)?.setAttribute('aria-label', f.prop.name + (chosen && `: ${chosen}`));
     // An unchanged value keeps its nodes, and with them the focus on a link.
     const sig = JSON.stringify([f.value, schema.options[f.prop.id]]);
     if (f.sig !== sig) { f.sig = sig; f.set(f.value); }
@@ -230,9 +250,11 @@ export class RowPanel {
     if (!f.entry?.typed) return;
     const text = f.entry.input.value;
     f.entry.show(f.value);
-    if (text.trim()) this.app.offer(f.prop, text);
+    this.app.offer(f.prop, text);
   }
 }
+
+const PICKED = new Set(['select', 'multi_select']);
 
 // An item that this tab made has no incarnation until the host confirms it.
 const sameInc = (a, b) => a === b || a === '0';
@@ -245,11 +267,4 @@ function openLink(value) {
   a.setAttribute('aria-label', `Open ${value}`);
   a.replaceChildren('Open');
   return [a];
-}
-
-// place makes els the children of host and moves only what is not in place,
-// because a move takes the focus from an element.
-function place(host, els) {
-  for (const c of [...host.children]) if (!els.includes(c)) c.remove();
-  els.forEach((el, i) => { if (host.children[i] !== el) host.insertBefore(el, host.children[i] ?? null); });
 }

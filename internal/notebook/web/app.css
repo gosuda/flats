@@ -74,7 +74,7 @@ svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
 .people-wrap { position: relative; }
 .faces { display: flex; border: 0; background: none; padding: 0; cursor: pointer; }
 .face { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--presence); color: var(--bg); font-size: 12px; font-weight: 600; border: 2px solid var(--bg); margin-left: -6px; flex: none; }
-.menu.people { right: 0; top: 36px; width: 300px; }
+.menu.people { right: 0; top: 36px; width: 300px; z-index: 27; } /* over a row panel that covers the page */
 .verified { color: var(--ok); }
 .unverified { color: var(--warn); }
 

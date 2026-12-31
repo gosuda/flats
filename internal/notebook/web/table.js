@@ -9,8 +9,9 @@
 //   ctx.presence other editors: [{label, edit: {database, row, property}}]
 // and optionally ctx.loading (rows still streaming), ctx.readOnly,
 // ctx.notices (view id -> removal notice), ctx.preview (conversion preview
-// request), ctx.openRow (opens a row in the row panel) and ctx.onShown (the
-// shown rows, their order or the view may have changed). It returns
+// request), ctx.openRow (opens a row in the row panel), ctx.offer (offers back
+// the typed text of a cell that cannot be saved) and ctx.onShown (the shown
+// rows, their order or the view may have changed). It returns
 // {update(ctx), stop()} and what the row panel asks of the view.
 'use strict';
 
@@ -49,6 +50,9 @@ function createDatabaseView(block, el, initial) {
   let kept = new Set();
   let focus = { row: null, col: 0 };
   let editing = null;
+  // leaveCell ends the open cell editor. The view calls it when it takes the
+  // editor away, because not every browser then fires a blur event.
+  let leaveCell = null;
   let virtual = null;
   let tableBody = null;
   let laidOut = null;
@@ -209,6 +213,8 @@ function createDatabaseView(block, el, initial) {
     slots.notice.replaceChildren(...(notice ? [h('div', { class: 'banner info', role: 'status' }, notice)] : []));
     if (rebuild) slots.chips.replaceChildren(chips());
     slots.loading.replaceChildren(...(ctx.loading ? [h('p', { class: 'note db-loading', role: 'status' }, 'Loading rows. The order may change until every row has arrived.')] : []));
+    const shape = isBoard(v) ? 'board' : tableShape(v);
+    if (editing && (laidOut?.shape !== shape || !order.includes(editing.row))) leaveCell?.();
     const foot = [];
     if (!readOnly()) {
       if (v.def.sort.length) foot.push(h('p', { class: 'note db-sorted' }, v.def.layout === 'kanban' ? SORTED_KANBAN_NOTE : SORTED_TABLE_NOTE));
@@ -232,10 +238,7 @@ function createDatabaseView(block, el, initial) {
     if (!readOnly()) foot.push(h('button', { type: 'button', class: 'addrow', onclick: () => createRow({}) }, 'New row'));
     if (rebuild) slots.foot.replaceChildren(...foot);
     const hadFocus = slots.body.contains(document.activeElement);
-    const shape = tableShape(v);
-    if (!laidOut || laidOut.shape !== shape) {
-      slots.body.replaceChildren(tableView(v, shape));
-    }
+    if (laidOut?.shape !== shape) slots.body.replaceChildren(tableView(v, shape));
     virtual.setRows(order, changed, editing != null);
     if (hadFocus && !slots.body.contains(document.activeElement)) restoreFocus();
   }
@@ -443,21 +446,26 @@ function createDatabaseView(block, el, initial) {
     if (!TYPED.has(p.type)) return;
     editing = { row: r.id, prop: p.id };
     let done = false;
+    // Where the host would refuse the text, it is offered back at once.
+    const editable = () => !readOnly() && rows.has(r.id) && propertyOf(schema, p.id)?.type === p.type;
     const finish = (save) => {
       if (done) return true;
-      if (save) {
-        const got = entry.take();
-        if (got.error) return false;
-        if (!got.same) setCell(r, p, got.value);
-      }
-      done = true;
+      const got = save && editable() ? entry.take() : { same: true };
+      if (got.error) return false;
+      done = true; // what follows can draw the view and get here again
+      leaveCell = null;
+      if (!got.same) setCell(r, p, got.value);
+      else if (save && entry.typed) ctx.offer?.(r.id, p, entry.input.value);
       editing = null;
-      virtual?.rerender(new Set([r.id]), false);
-      restoreFocus();
+      if (rows.has(r.id)) {
+        virtual?.rerender(new Set([r.id]), false);
+        restoreFocus();
+      }
       return true;
     };
     const entry = textEntry(p, r.cells[p.id], { save: () => finish(true), cancel: () => finish(false) });
-    entry.input.addEventListener('blur', () => { if (!finish(true)) finish(false); });
+    leaveCell = () => { if (!finish(true)) finish(false); };
+    entry.input.addEventListener('blur', leaveCell);
     td.replaceChildren(...entry.nodes);
     entry.input.focus();
   }
@@ -535,7 +543,7 @@ function createDatabaseView(block, el, initial) {
 
   return {
     update,
-    stop() { query.stop(); closePopover(root); },
+    stop() { leaveCell?.(); query.stop(); closePopover(root); },
     get view() { return view(); },
     get order() { return order; },
     get kept() { return new Set(kept); },

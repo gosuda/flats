@@ -11,6 +11,12 @@ export const htmlWrites = [];
 
 let doc = null;
 
+// loseFocus takes the focus from what is about to leave its place.
+function loseFocus(n) {
+  if (!doc || doc.activeElement === doc.body || !n.contains(doc.activeElement)) return;
+  if (removals.tell) doc.activeElement.blur(); else doc.activeElement = doc.body;
+}
+
 class Node {
   constructor(nodeType, nodeName) {
     this.nodeType = nodeType;
@@ -39,9 +45,13 @@ class Node {
   removeChild(c) {
     const i = this.childNodes.indexOf(c);
     if (i < 0) throw new Error('NotFoundError: not a child');
-    this.childNodes.splice(i, 1);
+    // A focused element that is taken out, or only moved, loses the focus. The
+    // handler of its blur can change the tree too, but not take out the same node.
+    loseFocus(c);
+    const at = this.childNodes.indexOf(c);
+    if (at < 0) throw new Error('NotFoundError: moved in a blur event handler');
+    this.childNodes.splice(at, 1);
     c.parentNode = null;
-    if (doc && doc.activeElement && c.contains(doc.activeElement)) doc.activeElement = doc.body;
     return c;
   }
   replaceChild(n, old) { this.insertBefore(n, old); this.removeChild(old); return old; }
@@ -49,7 +59,7 @@ class Node {
   replaceWith(n) { this.parentNode.replaceChild(n, this); }
   append(...kids) { for (const k of kids) this.appendChild(typeof k === 'string' ? doc.createTextNode(k) : k); }
   prepend(...kids) { const f = this.firstChild; for (const k of kids) this.insertBefore(typeof k === 'string' ? doc.createTextNode(k) : k, f); }
-  replaceChildren(...kids) { for (const c of [...this.childNodes]) this.removeChild(c); this.append(...kids); }
+  replaceChildren(...kids) { for (const c of [...this.childNodes]) loseFocus(c); for (const c of [...this.childNodes]) this.removeChild(c); this.append(...kids); }
   get textContent() { return this.childNodes.map((c) => c.textContent).join(''); }
   set textContent(v) { this.replaceChildren(); if (v != null && v !== '') this.appendChild(doc.createTextNode(String(v))); }
 }
@@ -112,11 +122,11 @@ class Element extends Node {
   }
   removeEventListener(type, fn) { const l = this.listeners.get(type); if (l) this.listeners.set(type, l.filter((x) => x.fn !== fn)); }
   // Like a browser: blur and focus reach only their target, then focusout
-  // and focusin bubble. Nothing in an inert part takes the focus.
+  // and focusin bubble. Nothing in an inert or a hidden part takes the focus.
   focus() {
     const prev = doc.activeElement;
     if (prev === this) return;
-    for (let n = this; n; n = n.parentNode) if (n.inert) return;
+    for (let n = this; n; n = n.parentNode) if (n.inert || n.hidden) return;
     doc.activeElement = this;
     if (prev && prev !== doc.body) { fireOwn(prev, 'blur', { relatedTarget: this }); fire(prev, 'focusout', { relatedTarget: this }); }
     fireOwn(this, 'focus', { relatedTarget: prev });
@@ -249,6 +259,10 @@ class Document extends Node {
   removeEventListener(type, fn) { Element.prototype.removeEventListener.call(this, type, fn); }
 }
 
+// removals.tell says whether an element that loses the focus because it is taken
+// out gets a blur event. Chrome sends one, Safari and Firefox do not.
+export const removals = { tell: true };
+
 // resize gives the window another width, which media queries look at.
 let width = 1360, queries = [];
 export function resize(px) {
@@ -263,6 +277,7 @@ export function resize(px) {
 export function installDOM() {
   doc = new Document();
   htmlWrites.length = 0;
+  removals.tell = true;
   const g = globalThis;
   const win = { listeners: new Map() };
   win.addEventListener = (t, fn, o) => Element.prototype.addEventListener.call(win, t, fn, o);

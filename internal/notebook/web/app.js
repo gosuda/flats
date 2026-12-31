@@ -57,7 +57,6 @@ export class App {
     this.rowBlock = null;     // database block of that row, once the row was seen
     this.trail = null;        // {order, at}: the last place of that row in the view
     this.arrival = null;      // {row or block, from}: gets the focus once it is loaded
-    this.following = false;   // the address changes because of a link in the app
     this.leaving = null;      // address changes that wait for the step back of closeRow
     this.run = null;          // {key, action_id, idle}
     this.flushTimer = null;
@@ -93,7 +92,7 @@ export class App {
       assetExt: (hash) => this.store.canonical.assets.get(hash),
       renderDatabase: (block, el) => this.#database(block, el),
       toggleOpen: (id) => this.#toggle(id),
-      isOpen: (b) => (this.open.has(b.ref.id) ? this.open.get(b.ref.id) : !!b.content.open_default),
+      isOpen: (b) => this.#isOpen(b),
       selected: (id) => this.#selected().has(id),
       onCheck: (b, checked) => b && this.queue([act.setBlock(b, { ...b.content, checked })]),
       onLanguage: (b, language) => b && this.queue([act.setBlock(b, { ...b.content, language })]),
@@ -242,7 +241,8 @@ export class App {
 
   // #route shows what the address names. closed tells that the address changed
   // because the row panel closed, and focus is false when an opened row leaves
-  // the focus where it is.
+  // the focus where it is. Every entry of the history gets a mark when it is
+  // first shown, so a step back or forward is known from a new address.
   #route({ closed = false, focus = true } = {}) {
     const r = resolveRoute(this.view(), location.hash);
     // The page may simply not be loaded yet; the tree decides once it is.
@@ -251,28 +251,29 @@ export class App {
     const row = page && !this.leaving ? r.row || null : null;
     const was = { row: this.row, block: this.rowBlock };
     const from = document.activeElement;
-    const followed = this.following;
-    this.following = false;
-    closed ||= !!was.row && !row && page === this.page;
+    const shut = !!was.row && !row && page === this.page;
+    closed ||= shut && !!history.state?.seen;
     if (was.row && row !== was.row) this.panel.leave();
     if (row !== was.row) { this.row = row; this.rowBlock = null; this.trail = null; }
     this.missing = missing;
-    if (r.redirect && history.replaceState) history.replaceState(null, '', routeOf(page));
+    if (r.redirect || !history.state?.seen) this.#address(history.state, r.redirect ? routeOf(page) : location.hash);
     if (page || missing) this.#show(page);
     if (row && this.history.open) this.#toggleHistory(false);
     // Closing the panel to the address of a block returns to the row instead.
-    if (!row) this.arrival = r.block && (followed || !closed) ? { block: r.block, from } : null;
+    if (!row) this.arrival = r.block && !closed ? { block: r.block, from } : null;
     else if (row !== was.row) this.arrival = focus ? { row, from } : null;
     this.render();
-    if (closed && was.row && !this.arrival) this.#returnFocus(was.row, was.block);
+    if (shut && !this.arrival) this.#returnFocus(was.row, was.block);
   }
+
+  // #address changes the address without a new entry in the history.
+  #address(state, to) { history.replaceState({ ...state, seen: true }, '', to); }
 
   // go follows a link in the app: a page id, or a page id with '/' and the id
   // of a block or a row.
   go(to) {
     this.#side(false);
     this.#navigate(() => {
-      this.following = true;
       if (location.hash !== routeOf(to)) location.hash = routeOf(to);
       else this.#route();
     });
@@ -288,16 +289,18 @@ export class App {
   // address, with a mark that says that one step back closes the panel.
   openRow(id, { focus = true } = {}) {
     this.#navigate(() => {
+      if (id === this.row) { if (focus) this.panel.focus(); return; }
       const to = routeOf(this.page, id);
-      if (this.row) history.replaceState(history.state, '', to);
+      if (this.row) this.#address(history.state, to);
       else history.pushState({ row: true }, '', to);
       this.#route({ focus });
     });
   }
 
   // closeRow closes the panel at once and then takes the row out of the
-  // address. next is the row that gets the focus in place of the closed one.
-  closeRow(next = null) {
+  // address. next is the row that gets the focus in place of the closed one,
+  // and change is what the closed panel gives way to.
+  closeRow(next = null, change = () => this.render()) {
     if (!this.row) return;
     const { row, rowBlock } = this;
     this.panel.leave();
@@ -305,16 +308,16 @@ export class App {
     this.rowBlock = null;
     this.arrival = null;
     if (history.state?.row) { this.leaving = []; history.back(); }
-    else history.replaceState(null, '', routeOf(this.page));
-    this.render();
+    else this.#address(null, routeOf(this.page));
+    change();
     this.#returnFocus(next || row, rowBlock);
   }
 
   #deleteRow() {
     const { next, prev } = this.panel.model;
-    this.panel.leave(); // so that Undo brings back the newest text
-    this.queue([{ op: 'delete_rows', rows: [ref(this.view().get(this.row))] }], { undoable: 'Row deleted.' });
-    this.closeRow(next || prev);
+    const ops = [{ op: 'delete_rows', rows: [ref(this.view().get(this.row))] }];
+    // The panel saves its text first, so Undo brings back the newest one.
+    this.closeRow(next || prev, () => this.queue(ops, { undoable: 'Row deleted.' }));
   }
 
   // #returnFocus moves the focus from the closed panel to its row in the
@@ -323,13 +326,9 @@ export class App {
   #returnFocus(row, block) {
     const el = document.activeElement;
     if (el && el !== document.body && !this.panelEl.contains(el)) return;
+    const toggle = this.pageView.entryOf(this.#closedToggle(block));
     const mounted = this.databases.get(block);
-    if (mounted) { mounted.handle.focusRow(row); return; }
-    for (let b = this.view().get(block); b; b = this.view().get(b.parent)) {
-      const e = this.pageView.entryOf(b.ref.id);
-      if (e?.kind === 'toggle' && e.el.isConnected) { e.mark.focus(); return; }
-    }
-    this.titleEl.focus();
+    if (toggle) toggle.mark.focus(); else if (mounted) mounted.handle.focusRow(row); else this.titleEl.focus();
   }
 
   // #arrive gives the focus to what the address names once it is there,
@@ -370,7 +369,7 @@ export class App {
     const block = db && view.get(db.block);
     const here = block?.page === this.page;
     if (here) this.rowBlock = block.ref.id;
-    const handle = this.databases.get(this.rowBlock)?.handle;
+    const handle = this.#closedToggle(this.rowBlock) ? null : this.databases.get(this.rowBlock)?.handle;
     const shared = { id: this.row, readOnly: !this.writable(), ...this.#beside(handle?.shown) };
     if (!here) {
       const scopes = [{ kind: 'page', id: this.page }, ...this.#databases().map((id) => ({ kind: 'database', id }))];
@@ -706,13 +705,14 @@ export class App {
   // #lostCell offers back what a person typed into a cell when the host did
   // not apply it. A choice or a checkbox has no text to keep.
   #lostCell(op) {
-    if (typeof op.cell.value !== 'string' || !op.cell.value.trim()) return;
+    if (typeof op.cell.value !== 'string') return;
     const view = this.view();
     const { id } = op.cell.property;
     this.#lostValue(op.cell.value, { id, name: view.get(id)?.definition.name }, { row: op.row.id, deleted: !view.get(op.row.id) });
   }
 
   #lostValue(text, property, { row = this.row, deleted = false } = {}) {
+    if (!text.trim()) return;
     const view = this.view();
     const message = deleted ? 'The row you were editing was deleted.'
       : view.get(row) && !view.get(property.id) ? 'The property you were editing was deleted.'
@@ -1139,9 +1139,19 @@ export class App {
   #toggle(id) {
     const b = this.view().get(id);
     if (!b) return;
-    const open = this.open.has(id) ? this.open.get(id) : !!b.content.open_default;
-    this.open.set(id, !open);
+    this.open.set(id, !this.#isOpen(b));
     this.render();
+  }
+
+  #isOpen(b) { return this.open.get(b.ref.id) ?? !!b.content.open_default; }
+
+  // #closedToggle is the outermost closed toggle around a block, if any. The
+  // blocks in it can keep their elements, which nobody sees and which are not
+  // brought up to date.
+  #closedToggle(id) {
+    let found = null;
+    for (let b = this.view().get(id); b; b = this.view().get(b.parent)) if (b.content.kind === 'toggle' && !this.#isOpen(b)) found = b.ref.id;
+    return found;
   }
 
   // ---- slash menu ----
@@ -1287,20 +1297,21 @@ export class App {
     const rows = [];
     for (const it of view.map.values()) if (it.kind === 'row' && it.database === id) rows.push(it);
     const loading = this.store.canonical.loading({ kind: 'database', id });
-    const readOnly = !this.writable();
+    const writable = () => this.writable();
     const presence = this.presence.editors.filter((e) => e.edit && e.edit.database && e.edit.database.id === id);
-    const deps = [...items, ...views, ...rows, loading, readOnly, JSON.stringify(presence), this.noticeVersion];
+    const deps = [...items, ...views, ...rows, loading, writable(), JSON.stringify(presence), this.noticeVersion];
     const ctx = {
       schema,
       views,
       rows: () => rows,
       loading,
-      readOnly,
+      get readOnly() { return !writable(); }, // a view that is taken away asks before it saves
       presence,
       notices: this.viewNotices,
       preview: (property, definition) => this.#conversionPreview(property, definition),
       onOps: (ops, undoable) => this.queue(ops, { undoable }),
       openRow: (row) => this.openRow(row),
+      offer: (row, property, text) => this.#lostValue(text, property, { row, deleted: !this.view().get(row) }),
       onShown: () => { if (this.row) this.#renderRow(); },
     };
     return { deps, ctx };

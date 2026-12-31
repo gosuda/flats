@@ -156,6 +156,7 @@ test('the panel says that a row loads, was deleted or is not on the page', async
 
 test('a row stays in the open panel while its database loads again', async (t) => {
   const a = await open(t, { hash: address('two') });
+  a.unfold();
   const input = a.type('text', 'half a sen');
   a.resync();
   a.isOpen('two');
@@ -275,7 +276,7 @@ test('closing the panel returns the focus to the row in the view', async (t) => 
     ['the row that was opened last', {}, () => {}, (a) => a.cell('two'), 'two'],
     ['the first row of a filtered view', { hash: address('two') }, (a) => a.tab('Open').click(), (a) => a.cell('one'), 'two'],
     ['the view tab when nothing is left', { hash: address('two'), rows: [ROWS[1]] }, (a) => a.tab('Open').click(), (a) => a.tab('Open'), 'two'],
-    ['the toggle that hides the database', { hash: address('two'), inToggle: true }, () => {}, (a) => a.app.pageView.entryOf(bid('fold')).mark, 'two'],
+    ['the toggle that hides the database', { hash: address('two'), inToggle: true }, () => {}, (a) => a.fold(), 'two'],
   ], async (t, options, before, target, name = 'one') => {
     for (const close of [(a) => a.press(a.panel, 'Escape'), (a) => a.button('Close').click(), () => history.back()]) {
       await t.test('', async (t) => {
@@ -292,6 +293,67 @@ test('closing the panel returns the focus to the row in the view', async (t) => 
       });
     }
   });
+});
+
+test('a toggle that is closed again hides the view from the open row', async (t) => {
+  const steps = (a) => ['Previous row', 'Next row'].map((label) => a.button(label).getAttribute('aria-disabled'));
+  await each(t, [
+    ['Esc', (a) => a.press(a.panel, 'Escape')],
+    ['Close', (a) => a.button('Close').click()],
+    ['Back', () => history.back()],
+  ], async (t, close) => {
+    const a = await open(t, { inToggle: true });
+    a.fold().click();
+    a.app.openRow(R.two);
+    assert.deepEqual(steps(a), [null, null]);
+    a.fold().click();
+    assert.deepEqual(steps(a), ['true', 'true'], 'a view that nobody sees gives no order');
+    a.fold().click();
+    assert.deepEqual(steps(a), [null, null]);
+    a.fold().click();
+    a.panel.focus();
+    close(a);
+    await settled();
+    a.isClosed();
+    a.focused(a.fold());
+  });
+  await t.test('the outermost closed toggle takes the focus', async (t) => {
+    const a = await open(t, { inToggle: true });
+    a.delta([
+      block('outer', 'a', para('All of it', 'toggle'), { position: 'B' }),
+      block('fold', 'a', para('Details', 'toggle'), { position: 'B', parent: 'outer', ver: '11' }),
+    ]);
+    a.fold('outer').click();
+    a.fold().click();
+    a.app.openRow(R.two);
+    a.fold().click();
+    a.fold('outer').click();
+    a.panel.focus();
+    a.button('Close').click();
+    await settled();
+    a.focused(a.fold('outer'));
+  });
+  await t.test('a Public visitor gets the properties of the first saved view', async (t) => {
+    const a = await open(t, { access: 'public', inToggle: true });
+    a.fold().click();
+    a.tab('Board').click();
+    a.app.openRow(R.one);
+    assert.ok(!a.fields().flat().includes('Due'));
+    a.fold().click();
+    assert.ok(a.fields().flat().includes('Due'));
+  });
+});
+
+test('Open on the row that is open moves the focus into the panel', async (t) => {
+  const a = await open(t);
+  a.button('Open One', a.cell('one')).click();
+  a.press(a.type('number', '12'), 'Enter');
+  a.cell('one').focus();
+  a.press(a.active(), 'Enter', { ctrlKey: true });
+  a.focused(a.panel);
+  a.isOpen('one');
+  assert.equal(history.length, 2);
+  assert.deepEqual(a.edits(), [['one', 'number', '12']]);
 });
 
 test('closing the panel leaves the focus with a person who works elsewhere', async (t) => {
@@ -325,6 +387,40 @@ test('closing the panel does not go to the block of the address behind it', asyn
     a.app.go(`${pid('a')}/${bid('x')}`);
     a.isClosed(`#/${pid('a')}/${bid('x')}`);
     a.focused(editable(a.app, 'x'));
+  });
+  await t.test('and an address of the block that the person types does, but not a step back to it', async (t) => {
+    const a = await open(t);
+    a.button('Open Two', a.cell('two')).click();
+    a.type('number', '12');
+    const hash = `#/${pid('a')}/${bid('x')}`;
+    location.hash = hash;
+    a.isClosed(hash);
+    a.focused(editable(a.app, 'x'));
+    assert.deepEqual(a.edits(), [['two', 'number', '12']]);
+    history.back();
+    await settled();
+    a.isOpen('two');
+    a.panel.focus();
+    history.forward();
+    await settled();
+    a.isClosed(hash);
+    a.focused(a.cell('two'));
+  });
+  await t.test('also while the page loads again', async (t) => {
+    const a = await open(t);
+    a.button('Open Two', a.cell('two')).click();
+    a.resync();
+    location.hash = `#/${pid('a')}/${bid('new')}`;
+    a.tree();
+    a.page([block('new', 'a', para('new'), { position: 'A' })]);
+    a.focused(editable(a.app, 'new'));
+  });
+  await t.test('and an address of the page returns to the row', async (t) => {
+    const a = await open(t);
+    a.button('Open Two', a.cell('two')).click();
+    location.hash = address();
+    a.isClosed();
+    a.focused(a.cell('two'));
   });
 });
 
@@ -504,6 +600,7 @@ test('Delete row deletes, closes and goes on to the next row, and Undo brings it
     a.isClosed();
     a.focused(target(a));
     assert.deepEqual(a.ops().map((o) => o.op), ['set_cell', 'delete_rows'], 'Undo brings back the newest value');
+    assert.notEqual(a.spoken(), 'This row was deleted.', 'the person knows');
     a.ack(); a.ack();
     assert.ok(a.button('Undo', document.querySelector('.toasts')));
     assert.deepEqual(a.notices(), [], 'the person deleted the row, so nothing is offered back');
@@ -528,6 +625,7 @@ test('Delete row deletes, closes and goes on to the next row, and Undo brings it
 
 test('other people see which property a person edits in the panel, and the other way around', async (t) => {
   const a = await open(t, { hash: address('two') });
+  a.unfold();
   a.input('date').focus();
   a.timers.advance(50);
   const edit = { database: { id: DB, inc: '5' }, row: { id: R.two, inc: '5' }, property: { id: P.date, inc: '5' } };
