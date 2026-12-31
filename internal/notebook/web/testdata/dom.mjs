@@ -14,7 +14,11 @@ let doc = null;
 // loseFocus takes the focus from what is about to leave its place.
 function loseFocus(n) {
   if (!doc || doc.activeElement === doc.body || !n.contains(doc.activeElement)) return;
-  if (removals.tell) doc.activeElement.blur(); else doc.activeElement = doc.body;
+  if (removals.tell) {
+    const el = doc.activeElement;
+    if (el.typed) fire(el, 'change');
+    el.blur();
+  } else doc.activeElement = doc.body;
 }
 
 class Node {
@@ -211,6 +215,8 @@ export function fire(target, type, props = {}) {
     stopPropagation() { this.propagationStopped = true; },
     ...props,
   };
+  if (type === 'input') target.typed = true;
+  if (type === 'change') target.typed = false;
   const path = [];
   for (let n = target; n; n = n.parentNode) path.push(n);
   if (target.isConnected) path.push(globalThis.window);
@@ -265,7 +271,8 @@ class Document extends Node {
 }
 
 // removals.tell says whether an element that loses the focus because it is taken
-// out gets a blur event. Chrome sends one, Safari and Firefox do not.
+// out gets a blur event, and before it a change event if something was typed.
+// Chrome sends them, Safari and Firefox do not.
 export const removals = { tell: true };
 
 // resize gives the window another width, which media queries look at.
