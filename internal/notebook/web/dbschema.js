@@ -228,14 +228,17 @@ function textEntry(prop, value, { save, cancel, leave, now }) {
     get stored() { return stored; },
     get typed() { return input.value !== shown; },
     // take reads what was typed as {error}, {same: true} or {value}. A text
-    // that it accepts counts as shown, so a second call writes nothing.
+    // that it accepts counts as shown and stored, so a second call writes
+    // nothing and the value before it can be typed again.
     take() {
       if (input.value === shown) return { same: true };
       const got = parseInput(prop.type, input.value);
       fault(got.error || '');
       if (got.error) return got;
       shown = input.value;
-      return (got.value ?? null) === (stored ?? (lines ? '' : null)) ? { same: true } : got;
+      const before = stored;
+      stored = got.value;
+      return stored === before ? { same: true } : got;
     },
   };
 }
@@ -638,6 +641,7 @@ function questions(status) {
           h('button', { type: 'button', class: 'btn', onclick: () => { settle(false); from.focus(); } }, 'Cancel'));
         box.querySelector('button').focus();
       },
+      newest: () => latest === mine,
       confirm: () => (latest === mine ? new Promise((resolve) => { answer = resolve; }) : Promise.resolve(false)),
       // The status line belongs to the newest question too.
       say(text) { if (latest === mine) status.textContent = text; },
@@ -692,7 +696,8 @@ export function propertyMenu(ctx, schema, prop, ui) {
   const names = schema.properties.filter((p) => p !== prop).map((p) => p.name);
   const status = h('p', { class: 'db-status', role: 'status' });
   const question = questions(status);
-  const holds = (value) => !isEmpty(prop.type, value) && (prop.type !== 'checkbox' || value === true);
+  // The type can have changed since the menu opened, so only the value counts.
+  const holds = (value) => value != null && value !== '' && value !== false && !(Array.isArray(value) && !value.length);
   const remove = async (e) => {
     if (!(await confirmLoss(prop.name, () => ctx.losing((cells) => holds(cells[prop.id])), question.ask('Delete', e.currentTarget)))) return;
     ctx.onOps([ops.deleteProperty(prop)], `Property “${prop.name}” deleted.`);
@@ -715,7 +720,8 @@ export function propertyMenu(ctx, schema, prop, ui) {
       const def = definitionOf(prop, { type: typeSel.value });
       const asked = question.ask('Change type', typeSel);
       changeType(ctx, schema, prop, def, asked).then((done) => {
-        if (done) ui?.close?.();
+        // The change was confirmed, but a newer question keeps the menu.
+        if (done) { if (asked.newest()) ui?.close?.(); }
         else if (pick === picks) typeSel.value = prop.type;
       }).catch(() => {
         if (pick !== picks) return;
