@@ -246,8 +246,10 @@ A typical flow:
       unless its view says otherwise.
     - **Fixed columns.** The handle and the title of a row stay in sight when a
       table scrolls sideways, wherever the title stands in the order of the
-      columns. The title takes at most 60% of the width of the table, and half of
-      it at phone width. This limit does not change the stored width.
+      columns. In a table that scrolls sideways the title takes at most 60% of
+      the width that shows, and half of it at phone width. This limit does not
+      change the stored width. Columns that do not fill the table are stretched,
+      the title too, also beyond the limit.
     - **Groups of a table.** Each option of the grouping property has a line
       above its rows, in option order, and "No value" is the last one. The line
       has the number of its rows. It counts as the row count below does, so a
@@ -474,8 +476,9 @@ Editing is available on Private routes only.
     and resize columns.
     - A table that a person adds, with its database or as a new view, starts
       with **Wrap text** off. A copy keeps the setting of its original.
-    - A resize of the title starts at the width that it shows with and stops at
-      the limit of rule 10. Only a resize saves a width.
+    - A resize of the title starts at its stored width or at the limit of rule
+      10, whichever is less, and stops at that limit. Only a resize saves a
+      width.
     - Leaving a cell without a change writes nothing.
     - Title and text cells keep their line breaks, and a table shows them.
       Enter saves the cell and Shift+Enter adds a line.
