@@ -432,8 +432,9 @@ Editing is available on Private routes only.
       settings list the shown properties in their order, then the hidden ones,
       and the property settings list the options. Both have buttons that move a
       line.
-    - A property that this person hid returns to its place with its width. In
-      every other case it goes where the order of the database puts it.
+    - A property that this person hid returns to its place with its width.
+      **Show all** gives it its width too, but puts it where the order of the
+      database puts it, as in every other case.
     - A new property gets its name and type first. A new view, a new property,
       and a new order, name, color or format show at once. If the host refuses
       one, it goes away, and the notebook says why.

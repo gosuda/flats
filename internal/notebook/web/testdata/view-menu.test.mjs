@@ -493,8 +493,9 @@ const theirs = (a, visible, over = {}) => { while (a.app.store.pending.size) a.a
 
 test('a hidden property returns to its place with its width', async (t) => {
   const WIDE = { display: { layout: 'table', visible: [P.url, P.number, P.title, P.select], widths: [{ property: P.number, px: 222 }] } };
+  const TITLED = { display: { ...WIDE.display, widths: [...WIDE.display.widths, { property: P.title, px: 333 }] } };
   const tick = (a, name) => { const box = pop(a).querySelectorAll('.db-line').find((l) => l.querySelector('label').textContent === name).querySelector('input'); box.checked = !box.checked; fire(box, 'change'); };
-  const start = async (t) => { const a = await open(t, { items: [view('table', WIDE)] }); settings(a); return a; };
+  const start = async (t, over = WIDE) => { const a = await open(t, { items: [view('table', over)] }); settings(a); return a; };
   const last = (a) => { const { display } = ops(a, 'set_view').at(-1).definition; return [orderOf(P, display.visible), (display.widths ?? []).map((w) => w.px)]; };
   await t.test('hidden here', async (t) => {
     const a = await start(t);
@@ -530,13 +531,18 @@ test('a hidden property returns to its place with its width', async (t) => {
     tick(a, 'Score');
     assert.deepEqual(last(a)[0], ['url', 'title', 'number', 'select'], 'someone else hid it: behind the title, as in the database');
   });
-  await t.test('all at once, with its width', async (t) => {
-    const a = await start(t);
+  await t.test('all at once, and every column keeps its width', async (t) => {
+    const a = await start(t, TITLED);
     tick(a, 'Score');
     tick(a, 'Site');
+    assert.deepEqual(last(a), [['title', 'select'], [333]]);
     pick(a, 'Show all');
-    assert.deepEqual(last(a)[1], [222]);
-    assert.ok(last(a)[0].includes('number') && last(a)[0].includes('url'));
+    assert.equal(last(a)[0].length, 8);
+    assert.deepEqual(last(a)[1].sort(), [222, 333]);
+    pick(a, 'Hide all');
+    assert.deepEqual(last(a), [['title'], [333]]);
+    pick(a, 'Show all');
+    assert.deepEqual(last(a)[1].sort(), [222, 333]);
   });
   await t.test('Show all and Hide all', async (t) => {
     const a = await start(t);
