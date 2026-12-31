@@ -790,17 +790,9 @@ func (e *edit) schemaView(database ID, input ViewDef, adjust, stored bool) (Stor
 		filter.Property = Target{Ref: &p.Item.Ref}
 		typ := p.Item.Data.(Property).Definition.Type
 		if filter.Op.NeedsValue() && (typ == SelectType || typ == MultiSelectType) {
-			targets := []Target{}
-			if filter.Op == IsAnyOf {
-				if err := json.Unmarshal(filter.Value, &targets); err != nil {
-					return StoredView{}, nil, err
-				}
-			} else {
-				var target Target
-				if err := json.Unmarshal(filter.Value, &target); err != nil {
-					return StoredView{}, nil, err
-				}
-				targets = append(targets, target)
+			targets, err := filter.options()
+			if err != nil {
+				return StoredView{}, nil, err
 			}
 			valid := true
 			for i, target := range targets {

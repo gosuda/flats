@@ -1,8 +1,10 @@
 package notebook
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"iter"
 )
 
 type Operator string
@@ -95,6 +97,61 @@ func (f *Filter) UnmarshalJSON(data []byte) error {
 	v.Value = value
 	*f = Filter(v)
 	return nil
+}
+
+// options returns the options that the value of f names, in its order.
+func (f Filter) options() (targets []Target, err error) {
+	switch value := bytes.TrimSpace(f.Value); {
+	case f.Op == IsAnyOf:
+		err = json.Unmarshal(value, &targets)
+	case bytes.HasPrefix(value, []byte("{")):
+		targets = make([]Target, 1)
+		err = json.Unmarshal(value, &targets[0])
+	}
+	return targets, err
+}
+
+// Targets returns every property and option that f names.
+func (f Filter) Targets() ([]Target, error) {
+	options, err := f.options()
+	return append([]Target{f.Property}, options...), err
+}
+
+// keys yields the properties that v sorts and filters by, once for each use.
+func (v ViewDef) keys() iter.Seq[Target] {
+	return func(yield func(Target) bool) {
+		for _, s := range v.Sort {
+			if !yield(s.Property) {
+				return
+			}
+		}
+		for _, f := range v.Filter {
+			if !yield(f.Property) {
+				return
+			}
+		}
+	}
+}
+
+// queried returns the properties that v sorts or filters by.
+func (v ViewDef) queried() map[ID]bool {
+	ids := map[ID]bool{}
+	for t := range v.keys() {
+		if t.Ref != nil {
+			ids[t.Ref.ID] = true
+		}
+	}
+	return ids
+}
+
+// queries tells whether v sorts or filters by the property id.
+func (v ViewDef) queries(id ID) bool {
+	for t := range v.keys() {
+		if t.Ref != nil && t.Ref.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func canonicalFilterValue(op Operator, raw json.RawMessage) (json.RawMessage, error) {

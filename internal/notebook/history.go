@@ -1033,17 +1033,7 @@ func (runtime *historyRuntime) captureRevision(ctx context.Context, src Revision
 		} else {
 			c.view = ViewDef{Name: "History", Display: Display{Layout: "table", Visible: []Target{{Ref: &Ref{ID: d.PropertyOrder[0], Inc: 1}}}, Widths: []Width{}}, Sort: append([]Sort{}, q.Sort...), Filter: append([]Filter{}, q.Filter...)}
 		}
-		wanted := map[ID]bool{}
-		for _, key := range c.view.Sort {
-			if key.Property.Ref != nil {
-				wanted[key.Property.Ref.ID] = true
-			}
-		}
-		for _, key := range c.view.Filter {
-			if key.Property.Ref != nil {
-				wanted[key.Property.Ref.ID] = true
-			}
-		}
+		wanted := c.view.queried()
 		for id := range wanted {
 			p, err := loadRecord(ctx, tx, id)
 			if err != nil {

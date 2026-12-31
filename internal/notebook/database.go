@@ -983,17 +983,9 @@ func (e *edit) validateDatabases() error {
 				if !filter.Op.NeedsValue() || typ != SelectType && typ != MultiSelectType {
 					continue
 				}
-				targets := []Target{}
-				if filter.Op == IsAnyOf {
-					if err := json.Unmarshal(filter.Value, &targets); err != nil {
-						return err
-					}
-				} else {
-					var target Target
-					if err := json.Unmarshal(filter.Value, &target); err != nil {
-						return err
-					}
-					targets = append(targets, target)
+				targets, err := filter.options()
+				if err != nil {
+					return err
 				}
 				for _, target := range targets {
 					if !options[filter.Property.Ref.ID][target.Ref.ID] {

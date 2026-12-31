@@ -855,17 +855,7 @@ func (c *spillCapture) addRevisionCaptured(item Item, row bool, value revisionRa
 
 func (c *spillCapture) revisionQueryItem(ctx context.Context, tx *sql.Tx, item Item, fields map[string]revisionRange) (Item, error) {
 	row := item.Data.(Row)
-	wanted := map[ID]bool{}
-	for _, key := range c.view.Sort {
-		if key.Property.Ref != nil {
-			wanted[key.Property.Ref.ID] = true
-		}
-	}
-	for _, key := range c.view.Filter {
-		if key.Property.Ref != nil {
-			wanted[key.Property.Ref.ID] = true
-		}
-	}
+	wanted := c.view.queried()
 	cells := fields["cells"]
 	for property := range wanted {
 		value := revisionRange{file: cells.file}

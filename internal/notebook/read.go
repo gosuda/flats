@@ -429,17 +429,9 @@ func readQueryView(ctx context.Context, tx *sql.Tx, database, view ID, ref *Ref,
 		if !f.Op.NeedsValue() || p.Definition.Type != SelectType && p.Definition.Type != MultiSelectType {
 			continue
 		}
-		var options []Target
-		if f.Op == IsAnyOf {
-			if err := json.Unmarshal(f.Value, &options); err != nil {
-				return v, invalidRead("query_filter")
-			}
-		} else {
-			var option Target
-			if err := json.Unmarshal(f.Value, &option); err != nil {
-				return v, invalidRead("query_filter")
-			}
-			options = []Target{option}
+		options, err := f.options()
+		if err != nil {
+			return v, invalidRead("query_filter")
 		}
 		for _, option := range options {
 			if option.Ref == nil {

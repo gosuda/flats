@@ -229,14 +229,7 @@ func (c dbQueryColumn) operand(f Filter) dbQueryValue {
 		return dbQueryValue{}
 	}
 	if c.typ == SelectType || c.typ == MultiSelectType {
-		var targets []Target
-		if f.Op == IsAnyOf {
-			_ = json.Unmarshal(f.Value, &targets)
-		} else {
-			var target Target
-			_ = json.Unmarshal(f.Value, &target)
-			targets = []Target{target}
-		}
+		targets, _ := f.options()
 		v := dbQueryValue{ids: make([]ID, len(targets))}
 		for i, target := range targets {
 			v.ids[i] = target.Ref.ID
