@@ -63,16 +63,32 @@ test('a name that is typed when its view goes away changes no other view', async
 
 test('a button that is pressed when its view goes away changes no other view', async (t) => {
   const filter = [{ property: P.select, op: 'is', value: O.todo }];
-  const a = await open(t, { items: [view('table', { filter })] });
-  a.tab('Open').click();
-  const remove = a.button('Remove filter Status is Todo', a.db());
-  fire(remove, 'pointerdown');
-  a.gone(V.open);
-  fire(document.body, 'pointerup');
-  remove.click();
-  t.mock.timers.tick(1);
-  assert.equal(openTab(a).textContent, 'All');
-  assert.deepEqual(a.ops(), []);
+  const sort = [{ property: P.number, direction: 'desc' }];
+  const press = async (t, find) => {
+    const a = await open(t, { items: [view('table', { filter, sort }), view('open', { filter, sort })] });
+    a.tab('Open').click();
+    const button = find(a);
+    fire(button, 'pointerdown');
+    a.gone(V.open);
+    fire(document.body, 'pointerup');
+    button.click();
+    const opened = pop(a)?.getAttribute('aria-label') ?? null;
+    t.mock.timers.tick(1);
+    assert.equal(openTab(a).textContent, 'All');
+    assert.deepEqual(a.ops(), []);
+    return opened;
+  };
+  const named = (label) => (a) => a.button(label, a.db());
+  await each(t, [
+    ['the × of a condition', named('Remove filter Status is Todo')],
+    ['its tab', openTab],
+    ['View settings', named('View settings')],
+    ['a condition', named('Filter Status is Todo. Edit')],
+    ['a sort key', named('Sorted by Score, descending. Edit')],
+    ['Add filter', named('Add filter')],
+    ['a heading', (a) => heading(a, 'title')],
+  ], async (t, find) => assert.equal(await press(t, find), null, 'nothing opens'));
+  await t.test('Add view, which is for no view', async (t) => assert.equal(await press(t, named('Add view')), 'New view'));
 });
 
 test('the menu of the open tab opens with a click, a key and the right button', async (t) => {
