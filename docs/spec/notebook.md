@@ -344,6 +344,10 @@ A typical flow:
     - While a person presses on a database, the changes of others to it wait
       for the release, so the click counts. They also do not scroll back to a
       focused row that is out of sight.
+    - When a form of a view closes, the focus goes back to the chip or the
+      heading that it belongs to, also if that was drawn again. If it is gone,
+      the focus goes to the one beside it, or to **Add filter** or **Add
+      sort**.
     - A screen reader reads the page tree as a tree, headings as headings,
       lists as lists, to-dos as checkboxes and table views as tables.
     - Color is never the only way to convey meaning: option colors always
@@ -394,6 +398,16 @@ Editing is available on Private routes only.
     - The row panel edits every property of the row with the checks of a
       cell, also a property that the view hides. Leaving the row saves a value
       that fits its type and offers back one that does not (rule 32).
+    - A filter chip opens its condition. Only its × and **Remove filter**
+      remove it, and **Clear all** removes all conditions in one step.
+      A condition that someone else changed or removed meanwhile, or whose new
+      property or option is gone, is not written, and the form says so.
+    - The menu of a column heading sorts by the property, filters by it and
+      hides it. Sort keys move up and down. As in every form of a view, the
+      change is for everyone.
+    - A date can be typed or picked, with or without a time, in a filter, a
+      cell and the row panel. One visit to a date is one step for undo.
+    - A list of 10 or more options has a field that narrows it.
 25. **Personal undo and redo.** As on a board: undo reverses only the
     person's own edits, never other people's or agents'.
     - The unit is one typing run in one block (closed by a pause, a caret
@@ -409,6 +423,8 @@ Editing is available on Private routes only.
     - After a row, property, option or view is deleted, or a filter
       condition is removed, a notice names it and offers **Undo**. It stays
       for 10 seconds, or until Undo would no longer reverse that deletion.
+      The same notice tells of a filter that was saved without its condition,
+      because someone deleted the property or option at that moment.
     - Each tab has its own history. A reload or a whole-notebook rollback
       clears it.
 

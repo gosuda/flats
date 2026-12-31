@@ -1,0 +1,246 @@
+// The date field: a text with pickers for the day and the time, the same in a
+// filter, a table cell and the row panel. The text is the value, and one visit
+// to the field is one write.
+'use strict';
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { open, view, row, address, settled, P, R, V } from './rows.mjs';
+import { fire, removals } from './dom.mjs';
+import { valueEntry } from '../dbschema.js';
+
+const each = async (t, cases, run) => { for (const c of cases) await t.test(c[0], (t) => run(t, ...c.slice(1))); };
+const WHEN = '2026-12-31T09:08:07';
+const at = (date) => ({ rows: [row('one', { title: 'One', number: '3', select: null, date }), row('two', { title: 'Two', number: '9' })] });
+
+const entryIn = (host) => {
+  const [day, timed, time] = host.querySelectorAll('.date-parts input');
+  const text = host.querySelector('.cell-input');
+  const pick = (el, value) => { el.focus(); el.value = value; fire(el, 'input'); };
+  return {
+    text, day, time, timed, pick,
+    // tick changes the Time box, and like Safari it moves no focus.
+    tick: (on) => { timed.checked = on; fire(timed, 'change'); },
+    shows: () => [text.value, day.value, timed.checked, time.hidden ? null : time.value],
+  };
+};
+const pop = (a) => a.db().querySelector('.db-pop');
+const inCell = (a, name = 'one') => { a.press(a.cell(name, 'date'), 'Enter'); return entryIn(pop(a)); };
+const inPanel = (a) => entryIn(a.field('date'));
+const written = (a) => a.edits().map((e) => e[2]);
+
+test('the pickers show the date of the text and nothing for another text', async (t) => {
+  await open(t);
+  const field = (value) => {
+    const e = valueEntry({ type: 'date', name: 'Due' }, value, { save() {}, cancel() {} });
+    document.body.append(...e.nodes);
+    return Object.assign(entryIn(e.nodes[0]), { e });
+  };
+  assert.deepEqual(field(null).shows(), ['', '', false, null]);
+  assert.deepEqual(field('2026-12-31').shows(), ['2026-12-31', '2026-12-31', false, null]);
+  assert.deepEqual(field(WHEN).shows(), [WHEN, '2026-12-31', true, '09:08:07']);
+  assert.equal(field(WHEN).time.getAttribute('step'), '1', 'the field shows seconds');
+  assert.equal(field('2026-12-31T09:08:00').time.getAttribute('step'), '60');
+  const f = field(WHEN);
+  for (const [text, day, timed, time] of [
+    ['2027-01-02', '2027-01-02', false, null], ['2027-01-02T10:00:00', '2027-01-02', true, '10:00:00'],
+    ['2027-01-0', '', true, ''], ['tomorrow', '', true, ''], ['2027-02-30', '', true, ''], ['', '', true, ''], [' 2027-01-03 ', '2027-01-03', false, null],
+  ]) {
+    f.text.value = text;
+    fire(f.text, 'input');
+    assert.deepEqual(f.shows(), [text, day, timed, time]);
+  }
+  assert.equal(f.day.getAttribute('aria-label'), 'Day');
+  assert.equal(f.time.getAttribute('aria-label'), 'Time of day');
+  assert.equal(f.day.getAttribute('max'), '9999-12-31', 'a year has four digits');
+});
+
+test('a picker changes only its own part of the text', async (t) => {
+  await open(t);
+  await each(t, [
+    ['a new day keeps the time with its seconds', WHEN, (f) => f.pick(f.day, '2027-02-03'), '2027-02-03T09:08:07'],
+    ['a new day without a time', '2026-12-31', (f) => f.pick(f.day, '2027-02-03'), '2027-02-03'],
+    ['a new time keeps the day', WHEN, (f) => f.pick(f.time, '10:20'), '2026-12-31T10:20:00'],
+    ['a new time with seconds', WHEN, (f) => f.pick(f.time, '10:20:30'), '2026-12-31T10:20:30'],
+    ['a first time', '2026-12-31', (f) => { f.tick(true); assert.deepEqual(f.shows(), ['2026-12-31', '2026-12-31', true, '']); f.pick(f.time, '10:20'); }, '2026-12-31T10:20:00'],
+    ['no time any more', WHEN, (f) => f.tick(false), '2026-12-31'],
+    ['Time off and on again', WHEN, (f) => { f.tick(false); f.tick(true); assert.equal(f.time.value, ''); }, '2026-12-31'],
+    ['a day for a time that was chosen first', null, (f) => { f.tick(true); f.pick(f.time, '10:20'); assert.equal(f.text.value, ''); f.pick(f.day, '2027-02-03'); }, '2027-02-03T10:20:00'],
+    ['a day over a text that is no date', 'soon', (f) => f.pick(f.day, '2027-02-03'), '2027-02-03'],
+    ['a day that is emptied', WHEN, (f) => f.pick(f.day, ''), WHEN],
+    ['a year that is half typed', WHEN, (f) => { for (const y of ['0002', '0020', '0202']) f.pick(f.day, `${y}-12-31`); }, WHEN],
+    ['the whole year', WHEN, (f) => { for (const y of ['0002', '0020', '0202', '2027']) f.pick(f.day, `${y}-12-31`); }, '2027-12-31T09:08:07'],
+    ['a year of five digits', WHEN, (f) => f.pick(f.day, '12027-01-01'), WHEN],
+    ['a time that is emptied', WHEN, (f) => f.pick(f.time, ''), WHEN],
+    ['a time without a day', null, (f) => { f.tick(true); f.pick(f.time, '10:20'); }, ''],
+    ['Time off without a day', 'soon', (f) => { f.tick(true); f.tick(false); }, 'soon'],
+  ], (t, value, act, expected) => {
+    const e = valueEntry({ type: 'date', name: 'Due' }, value === 'soon' ? null : value, { save() {}, cancel() {} });
+    document.body.append(...e.nodes);
+    const f = entryIn(e.nodes[0]);
+    if (value === 'soon') { f.text.value = value; fire(f.text, 'input'); }
+    act(f);
+    assert.equal(f.text.value, expected);
+    assert.equal(e.typed, expected !== (value === 'soon' ? '' : value ?? ''));
+  });
+});
+
+test('a date cell opens at the cell and saves or discards with the keyboard', async (t) => {
+  const a = await open(t, at('2026-12-31'));
+  const f = inCell(a);
+  assert.equal(pop(a).getAttribute('aria-label'), 'Due');
+  a.focused(f.text, 'a date is typed as before');
+  a.type('date', '2027-01-05', f.text);
+  a.press(f.text, 'Enter');
+  assert.equal(pop(a), null);
+  assert.deepEqual(a.edits(), [['one', 'date', '2027-01-05']]);
+  a.focused(a.cell('one', 'date'));
+  assert.equal(a.cell('one', 'date').textContent, '2027-01-05');
+
+  const g = inCell(a);
+  g.pick(g.day, '2028-01-01');
+  const esc = a.press(g.day, 'Escape');
+  assert.equal(esc.defaultPrevented, true);
+  assert.equal(pop(a), null);
+  a.focused(a.cell('one', 'date'));
+  assert.equal(a.edits().length, 1, 'Esc writes nothing');
+
+  const h = inCell(a);
+  h.pick(h.day, '2028-01-01');
+  a.press(h.day, 'Enter');
+  assert.deepEqual(written(a), ['2027-01-05', '2028-01-01'], 'Enter saves from every part');
+  a.focused(a.cell('one', 'date'));
+
+  const i = inCell(a);
+  a.press(a.type('date', 'soon', i.text), 'Enter');
+  assert.match(pop(a).querySelector('.db-error').textContent, /YYYY-MM-DD/);
+  assert.equal(i.text.getAttribute('aria-invalid'), 'true');
+  a.press(a.type('date', '', i.text), 'Enter');
+  assert.deepEqual(written(a).at(-1), null, 'an empty text empties the cell');
+});
+
+test('leaving a date cell saves a changed date once, in every way', async (t) => {
+  const ways = [
+    ['the focus moves on', (a) => a.cell('two').focus()],
+    ['a press outside', (a) => fire(a.cell('two'), 'pointerdown')],
+    ['another view', (a) => a.tab('By score').click()],
+    ['another page', async () => { location.hash = address(null, 'b'); await settled(); }],
+    ['the host deletes the view', (a) => a.gone(V.table)],
+    ['another popover', (a) => a.button('Add filter', a.db()).click()],
+    ['a new column', (a) => a.delta([{ ...view('table', { display: { layout: 'table', visible: [P.title, P.text, P.date], widths: [] } }, { ver: '20' }) }])],
+  ];
+  for (const tells of [true, false]) await each(t, ways.map(([name, act]) => [`${name}${tells ? '' : ', without a blur event'}`, act]), async (t, act) => {
+    const a = await open(t, at('2026-12-31'));
+    removals.tell = tells;
+    const f = inCell(a);
+    f.pick(f.day, '2027-02-03');
+    f.tick(true);
+    f.pick(f.time, '10:20');
+    assert.deepEqual(a.ops(), [], 'nothing is written on the way');
+    await act(a);
+    assert.deepEqual(a.edits(), [['one', 'date', '2027-02-03T10:20:00']]);
+    assert.deepEqual(a.notices(), []);
+    assert.equal(pop(a)?.querySelector('.date-entry') ?? null, null);
+  });
+  await t.test('nothing was changed', async (t) => {
+    const a = await open(t, at(WHEN));
+    const f = inCell(a);
+    f.pick(f.day, '2026-12-31');
+    a.cell('two').focus();
+    assert.deepEqual(a.ops(), []);
+  });
+  await t.test('a text that is no date is dropped, as in every cell', async (t) => {
+    const a = await open(t, at(WHEN));
+    a.type('date', 'soon', inCell(a).text);
+    a.cell('two').focus();
+    assert.deepEqual([a.ops(), a.notices(), pop(a)], [[], [], null]);
+  });
+});
+
+// pressOn gives the focus to what takes it when the mouse goes down on el.
+const pressOn = (el) => {
+  fire(el, 'pointerdown');
+  while (el.getAttribute('tabindex') === null) el = el.parentNode;
+  el.focus();
+};
+
+test('going from one part to another does not leave the field, also over a part that takes no focus', async (t) => {
+  for (const show of [inCell, inPanel]) {
+    const a = await open(t, { ...at('2026-12-31'), hash: show === inPanel ? address('one') : undefined });
+    const f = show(a);
+    f.pick(f.day, '2027-02-03');
+    // Safari gives no focus to a checkbox on a click, so the day loses it to nothing.
+    fire(f.timed, 'pointerdown');
+    f.day.blur();
+    f.tick(true);
+    assert.deepEqual(a.ops(), []);
+    f.day.focus();
+    pressOn(f.timed.parentNode); // the word Time
+    assert.deepEqual(a.ops(), []);
+    f.pick(f.time, '10:20');
+    f.text.focus();
+    assert.deepEqual(a.ops(), []);
+    a.app.titleEl.focus();
+    assert.deepEqual(a.edits(), [['one', 'date', '2027-02-03T10:20:00']], 'one write for one visit');
+  }
+});
+
+test('a press outside leaves the field when the focus is on nothing', async (t) => {
+  const a = await open(t, { ...at('2026-12-31'), hash: address('one') });
+  const f = inPanel(a);
+  f.pick(f.day, '2027-02-03');
+  f.day.blur();
+  fire(f.timed, 'pointerdown');
+  assert.deepEqual(a.ops(), []);
+  fire(a.field('number'), 'pointerdown');
+  assert.deepEqual(a.edits(), [['one', 'date', '2027-02-03']]);
+});
+
+test('a date cell that was closed does not close what opens after it', async (t) => {
+  const a = await open(t, at('2026-12-31'));
+  a.press(inCell(a).text, 'Enter');
+  a.press(a.cell('one', 'select'), 'Enter');
+  const option = pop(a).querySelector('button');
+  fire(option, 'pointerdown');
+  assert.ok(option.isConnected, 'the options stay under the pointer');
+  a.delta([view('table', { display: { layout: 'table', visible: [P.title, P.text, P.date], widths: [] } }, { ver: '20' })]);
+  assert.ok(option.isConnected, 'also when the table gets another column');
+});
+
+test('the panel keeps a date that is typed over the changes of others and offers back what is no date', async (t) => {
+  const a = await open(t, { ...at('2026-12-31'), hash: address('one') });
+  const f = inPanel(a);
+  f.pick(f.day, '2027-02-03');
+  a.delta([row('one', { title: 'One', date: '2030-01-01' }, { inc: '5', ver: '20' })]);
+  assert.equal(f.text.value, '2027-02-03');
+  a.press(f.day, 'Escape');
+  assert.deepEqual(f.shows(), ['2030-01-01', '2030-01-01', false, null], 'Esc shows the value of now');
+  assert.ok(a.app.row, 'and leaves the panel open');
+  a.type('date', 'soon', f.text);
+  a.app.titleEl.focus();
+  assert.match(a.field('date').querySelector('.db-error').textContent, /YYYY-MM-DD/);
+  a.press(f.text, 'Escape');
+  a.type('date', 'later', f.text);
+  a.button('Close').click();
+  assert.deepEqual(a.notices(), [['Your edit of Due was not saved.', 'later']]);
+  assert.deepEqual(a.edits(), []);
+});
+
+test('a filter takes a date from the pickers', async (t) => {
+  const a = await open(t, { items: [view('table', { filter: [{ property: P.date, op: 'after', value: WHEN }] })] });
+  a.db().querySelector('.chip-edit').click();
+  const f = entryIn(pop(a));
+  assert.deepEqual(f.shows(), [WHEN, '2026-12-31', true, '09:08:07']);
+  f.pick(f.day, '2027-02-03');
+  a.press(f.day, 'Enter');
+  assert.deepEqual(a.ops().map((o) => o.definition.filter[0].value), ['2027-02-03T09:08:07']);
+  assert.equal(pop(a), null);
+});
+
+test('others see which date is edited', async (t) => {
+  const a = await open(t, at('2026-12-31'));
+  inCell(a);
+  a.timers.advance(50);
+  const { edit } = a.socket().frames('presence').at(-1);
+  assert.deepEqual([edit.row.id, edit.property.id], [R.one, P.date]);
+});

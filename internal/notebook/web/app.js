@@ -476,7 +476,9 @@ export class App {
 
   // queue sends ops as one action now. Typing held for the flush window is
   // released first so actions keep their order. undoable is the text of the
-  // notice that offers Undo once the host has applied the action.
+  // notice that offers Undo once the host has applied the action, or a function
+  // that then gives the text, or null for no notice. It gets whether the host
+  // adjusted the action.
   queue(ops, { focus, close = true, undoable } = {}) {
     if (!this.writable() || !ops.length) return null;
     this.closeRun();
@@ -484,7 +486,8 @@ export class App {
     this.#dropOffer();
     const a = this.store.pending.push({ action_id: act.newActionId(), ops, close });
     if (undoable) {
-      this.offer = { action: a, text: undoable, session: this.net.sessionId, toast: null };
+      const late = typeof undoable === 'function';
+      this.offer = { action: a, text: late ? null : undoable, late: late ? undoable : null, session: this.net.sessionId, toast: null };
       if (!this.net.open) this.#speakOffer();
     }
     if (focus) this.focusAfter = focus;
@@ -600,7 +603,8 @@ export class App {
   #showOffer(a, statuses) {
     if (!this.offer || this.offer.action !== a) return;
     const done = statuses.every((s) => s === 'applied' || s === 'adjusted');
-    if (done && !this.restores) {
+    if (done && this.offer.late) this.offer.text = this.offer.late(statuses.includes('adjusted'));
+    if (done && this.offer.text && !this.restores) {
       this.offer.toast = toast(this.offer.text, { actions: [['Undo', () => this.undo(false)]] });
       return;
     }
@@ -625,7 +629,8 @@ export class App {
   }
 
   #speakOffer() {
-    if (!this.offer.spoken) announce(this.offer.text);
+    if (!this.offer.text || this.offer.spoken) return;
+    announce(this.offer.text);
     this.offer.spoken = true;
   }
 
@@ -644,7 +649,6 @@ export class App {
       if (op.op === 'set_cell') this.#lostCell(op);
       if (op.op === 'set_block' || op.op === 'create_block') lost.push({ op, s });
     });
-    this.#showOffer(a, a.ops.map((_, i) => status.get(i)?.status));
     // A lost creation is kept next to the block it was placed after.
     const originalOf = (op) => (op.block ? op.block.id : op.place && (op.place.after || op.place.before) ? (op.place.after || op.place.before).id : null);
     if (lost.length) {
@@ -660,6 +664,7 @@ export class App {
       if (msg) toast(msg);
     }
     this.render();
+    this.#showOffer(a, a.ops.map((_, i) => status.get(i)?.status)); // it looks at the drawn view
   }
 
   #reject(a, m) {

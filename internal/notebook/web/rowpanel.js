@@ -14,7 +14,7 @@
 'use strict';
 
 
-import { h, ops, cellDisplay, titleProperty, optionPicker, openPopover, closePopover, popoverAnchor, optionsOf, textEntry, TYPED } from './dbschema.js';
+import { h, ops, cellDisplay, titleProperty, optionPicker, openPopover, closePopover, popoverAnchor, optionsOf, valueEntry, TYPED } from './dbschema.js';
 import { isEmpty } from './query-worker.js';
 import { reconcile } from './virtual.js';
 import { icon, plural } from './dom.js';
@@ -173,8 +173,8 @@ export class RowPanel {
     const display = (el) => (v) => el.replaceChildren(cellDisplay(this.model.schema, f.prop, v) ?? h('span', { class: 'empty' }, 'Empty'));
     if (this.model.readOnly) f.set = display(value);
     else if (TYPED.has(p.type)) {
-      const entry = textEntry(p, null, { save: () => this.#save(f), cancel: () => this.#back(entry, f.value) });
-      entry.input.addEventListener('blur', () => this.#save(f));
+      const save = () => this.#save(f);
+      const entry = valueEntry(p, null, { save, leave: save, cancel: () => this.#back(entry, f.value) });
       const link = h('span', { class: 'rowpanel-link' });
       value.append(...entry.nodes, link);
       f.entry = entry;

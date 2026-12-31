@@ -36,17 +36,26 @@ export const ROWS = [
 ];
 
 const table = (extra) => ({ display: { layout: 'table', visible: [P.title, P.number, P.select, P.date, P.url], widths: [] }, sort: [], filter: [], ...extra });
+const VIEWS = {
+  table: { name: 'All', ...table() },
+  sorted: { name: 'By score', ...table({ sort: [{ property: P.number, direction: 'desc' }] }) },
+  open: { name: 'Open', ...table({ filter: [{ property: P.select, op: 'is', value: O.todo }] }) },
+  board: { name: 'Board', display: { layout: 'kanban', group_by: P.select, visible: [P.number, P.url], show_empty: true }, sort: [], filter: [] },
+};
+
+// view is a saved view with some parts of its definition replaced.
+export const view = (k, over = {}, { ver = '5' } = {}) => ({ ...item('view', V[k], { database: DB, definition: { ...VIEWS[k], ...over } }), ver });
+
+export const option = (k, name, { ref = O[name.toLowerCase()], color = 'gray', ver = '5' } = {}) => ({ ...item('option', ref, { property: P[k], name, color }), ver });
+
 const schema = (over) => [
   item('database', DB, { block: bid('db'), title: 'Tasks', property_order: Object.values(P), view_order: [V.table, V.sorted, V.open, V.board], ...over }),
   ...Object.keys(P).map((k) => property(k)),
-  item('option', O.todo, { property: P.select, name: 'Todo', color: 'gray' }),
-  item('option', O.doing, { property: P.select, name: 'Doing', color: 'blue' }),
-  item('option', O.red, { property: P.multi, name: 'Red', color: 'red' }),
-  item('option', O.blue, { property: P.multi, name: 'Blue', color: 'blue' }),
-  item('view', V.table, { database: DB, definition: { name: 'All', ...table() } }),
-  item('view', V.sorted, { database: DB, definition: { name: 'By score', ...table({ sort: [{ property: P.number, direction: 'desc' }] }) } }),
-  item('view', V.open, { database: DB, definition: { name: 'Open', ...table({ filter: [{ property: P.select, op: 'is', value: O.todo }] }) } }),
-  item('view', V.board, { database: DB, definition: { name: 'Board', display: { layout: 'kanban', group_by: P.select, visible: [P.number, P.url], show_empty: true }, sort: [], filter: [] } }),
+  option('select', 'Todo'),
+  option('select', 'Doing', { color: 'blue' }),
+  option('multi', 'Red', { color: 'red' }),
+  option('multi', 'Blue', { color: 'blue' }),
+  ...Object.keys(V).map((k) => view(k)),
 ];
 
 export const settled = () => new Promise((resolve) => setImmediate(resolve));
@@ -54,12 +63,12 @@ export const address = (name, tag = 'a') => `#/${pid(tag)}${name ? '/' + (R[name
 
 // open starts the app. hash is the first address and access the route. With
 // load false the host only answers what the test tells it to. inToggle puts the
-// database into a closed toggle, order sets the order of the saved views, and
-// rows replaces the rows.
-export async function open(t, { hash, access = 'private', readOnly = null, width, load = true, inToggle = false, order, rows = ROWS } = {}) {
+// database into a closed toggle, order sets the order of the saved views, rows
+// replaces the rows, and items replaces or adds other parts of the database.
+export async function open(t, { hash, access = 'private', readOnly = null, width, load = true, inToggle = false, order, rows = ROWS, items: own = [] } = {}) {
   t.mock.timers.reset();
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const items = schema(order && { view_order: order });
+  const items = [...schema(order && { view_order: order }).filter((i) => !own.some((o) => o.ref.id === i.ref.id)), ...own];
   const blocks = [
     block('x', 'a', para('hello'), { position: 'A' }),
     ...(inToggle ? [block('fold', 'a', para('Details', 'toggle'), { position: 'B' })] : []),
@@ -92,6 +101,8 @@ export async function open(t, { hash, access = 'private', readOnly = null, width
 
     db: () => app.pageView.entryOf(bid('db')).db,
     cell: (name, k = 'title') => a.db().querySelector(`tr[data-row="${R[name]}"] td[data-prop="${P[k]}"]`),
+    // cellInput is the open editor of a cell. A date opens at its cell.
+    cellInput: (name, k) => (k === 'date' ? a.db().querySelector('.db-pop') : a.cell(name, k)).querySelector('.cell-input'),
     card: (name) => a.db().querySelector(`.card[data-row="${R[name]}"]`),
     tab: (name) => a.db().querySelectorAll('[role=tab]').find((b) => b.textContent === name),
     button: (label, host = app.panelEl) => host.querySelectorAll('button').find((b) => b.textContent === label || b.getAttribute('aria-label') === label),
@@ -150,4 +161,4 @@ export async function open(t, { hash, access = 'private', readOnly = null, width
 
 const ids = (value) => (Array.isArray(value) ? value.map(ids) : value?.id ?? value);
 const name = (el) => (el ? `${el.tagName}.${el.className} “${el.textContent.slice(0, 40)}”` : 'nothing');
-const keyOf = (names, ref) => Object.keys(names).find((k) => names[k] === ref) ?? ref;
+export const keyOf = (names, ref) => Object.keys(names).find((k) => names[k] === ref) ?? ref;

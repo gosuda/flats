@@ -724,7 +724,9 @@ The browser sends `undo` and `redo` from one key listener on the document.
 It leaves the keys alone during a composition and in a field with an undo of
 its own: a text input, a textarea, and the page title. A database deletion or
 filter removal carries its notice text when it is queued. The notice shows
-when the acknowledgement reports the action applied or adjusted. The server
+when the acknowledgement reports the action applied or adjusted. An edited
+filter carries a function instead, which gives a text only if the action was
+adjusted and the drawn view no longer has the condition. The server
 undoes only the newest entry of the session, so the browser drops the notice
 on the next action, on typing, when it sends a page recovery, on a reset, in a
 new session, and when the tab can no longer write. Until the host answers a
@@ -1587,13 +1589,13 @@ The app owns one row panel for the notebook. It reads the row and the schema
 from the store, so a row of a database in a closed toggle opens too. A mounted
 database view gives only the order of its rows, the hidden properties, and the
 place where the focus returns. A view in a closed toggle can stay mounted, but
-it is not kept up to date, so it gives none of these. The app works out what the panel shows again on
-every change: the row when the store has it, "Loading…" while the page or one of
-its databases is not complete or is stale, and otherwise one of the two texts of
-[rule 13](notebook.md#viewing). A resync marks every page and database that the
-tab holds as stale until its new capture. A reconnect does the same, except for
-a page that is watched without a database, because the host may go on from the
-watermark and never send that page again.
+it is not kept up to date, so it gives none of these. The app works out what the
+panel shows again on every change: the row when the store has it, "Loading…"
+while the page or one of its databases is not complete or is stale, and
+otherwise one of the two texts of [rule 13](notebook.md#viewing). A resync marks
+every page and database that the tab holds as stale until its new capture. A
+reconnect does the same, except for a page that is watched without a database,
+because the host may go on from the watermark and never send that page again.
 
 Opening a row pushes one entry with a mark in `history.state`. Another row
 replaces the address and keeps the mark. Closing takes one step back if the
@@ -1612,9 +1614,21 @@ the row saves a value that fits and never waits. Any other typed text goes to th
 overwritten-text notice, and so does the text of a `set_cell` that the host did
 not apply. A view that takes an open cell editor away ends it first in the same
 way, because not every browser fires `blur` for an element that is removed.
-While a pointer is down in a view, outside an open form, the view draws nothing.
-It draws what changed right after the release, so a click finds its element.
+While a pointer is down in a view, outside an open form, the view does not draw
+what others change. It does so right after the release, so a click finds its
+element.
+A date has a text field and pickers for the day and the time. The text is the
+value, and a picker changes only its own part of it. The group takes the focus
+of a press on its labels, and a focus that goes nowhere does not count as
+leaving, because Safari gives none to a checkbox on a click.
 **Keep my text** splits a text that is longer than one block may be.
+
+An open form of a view reads the view and the schema again on each press. It
+finds its condition by content, and by place among equal ones, and writes
+nothing if that is gone or the new one no longer fits. The chips are drawn again
+after a write, later than the write when the query runs in the worker. So the
+view keeps the role of the chip that gets the focus next, and drops it when the
+person has gone on elsewhere.
 
 A database query worker returns ordered row ids over base windows plus the
 live-delta overlay. Sort and filter remain provisional and the view says

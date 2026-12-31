@@ -1,0 +1,641 @@
+// Filters and sort keys in the app: the chips and their forms, the menu of a
+// column, what a form does when others changed the view meanwhile, and where
+// the focus goes. The views are shared, so nothing is written by looking.
+'use strict';
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { open, view, option, property, row, keyOf, address, DB, O, P, R, V, NAMES } from './rows.mjs';
+import { fire } from './dom.mjs';
+import { OPERATORS, needsValue, orderRows } from '../query-worker.js';
+
+const each = async (t, cases, run) => { for (const c of cases) await t.test(c[0], (t) => run(t, ...c.slice(1))); };
+const on = (k, op, value) => ({ property: P[k], op, ...(value === undefined ? {} : { value }) });
+const TODO = on('select', 'is', O.todo), HIGH = on('number', '>', '2'), DUE = on('date', 'after', '2026-01-02');
+const filtered = (...filter) => ({ items: [view('table', { filter })] });
+const sorted = (...sort) => ({ items: [view('table', { sort: sort.map(([k, direction]) => ({ property: P[k], direction })) })] });
+
+const writes = (a) => a.ops().filter((o) => o.op === 'set_view').map((o) => o.definition);
+const plain = (value) => (Array.isArray(value) ? value.map(plain) : value?.id ?? value);
+const filterOf = (def) => def.filter.map((f) => on(keyOf(P, f.property.id), f.op, plain(f.value)));
+const sortOf = (def) => def.sort.map((s) => `${keyOf(P, s.property.id)} ${s.direction}`);
+// saved is the filter of the one write that the test made.
+const saved = (a) => { assert.equal(a.ops().length, 1, 'one write'); return filterOf(writes(a)[0]); };
+const unwritten = (a) => assert.deepEqual(a.ops(), []);
+
+const chips = (a) => a.db().querySelector('.chips').children.map((c) => (c.classList.contains('pair') ? c.firstChild : c).textContent);
+const chip = (a, label) => a.db().querySelectorAll('.chip-edit').find((b) => b.textContent === label);
+const cross = (a, label) => a.button(`Remove filter ${label}`, a.db());
+const inBar = (a, label) => a.button(label, a.db().querySelector('.chips'));
+const pop = (a) => a.db().querySelector('.db-pop');
+const field = (a, label) => pop(a).querySelectorAll('select').find((s) => s.getAttribute('aria-label') === label);
+const choose = (a, label, value) => { const el = field(a, label); el.value = value; fire(el, 'change'); };
+const mark = (a, name, checked = true) => {
+  const box = pop(a).querySelectorAll('label').find((l) => l.textContent === name).querySelector('input');
+  box.checked = checked;
+  fire(box, 'change');
+};
+const marks = (a) => pop(a).querySelectorAll('.db-value input').filter((i) => i.checked).map((i) => keyOf(O, i.value));
+const apply = (a) => fire(pop(a).querySelector('form'), 'submit');
+const press = (a, label) => a.button(label, pop(a)).click();
+const said = (a) => pop(a)?.querySelector('.db-form-said')?.textContent;
+const wrong = (a) => pop(a).querySelectorAll('.db-error').map((e) => e.textContent).filter(Boolean);
+const offers = () => document.querySelectorAll('.toast').map((x) => x.querySelector('.toast-text').textContent);
+// theirs is the open view after someone else changed it.
+const theirs = (a, over, ver = '20', more = []) => a.delta([view('table', over, { ver }), ...more]);
+
+test('a click on a filter opens it and writes nothing, and only its × removes it', async (t) => {
+  const a = await open(t, filtered(TODO, HIGH));
+  assert.deepEqual(chips(a), ['Status is Todo', 'Score > 2', 'Clear all', 'Add filter', 'Sort']);
+  assert.equal(chip(a, 'Score > 2').getAttribute('aria-label'), 'Filter Score > 2. Edit');
+  chip(a, 'Status is Todo').click();
+  assert.equal(pop(a).getAttribute('aria-label'), 'Edit filter');
+  assert.deepEqual([field(a, 'Property').value, field(a, 'Condition').value, marks(a)], [P.select, 'is', ['todo']]);
+  a.press(a.active(), 'Escape');
+  assert.equal(pop(a), null);
+  unwritten(a);
+  cross(a, 'Status is Todo').click();
+  assert.equal(pop(a), null);
+  assert.deepEqual(saved(a), [HIGH]);
+  a.focused(chip(a, 'Score > 2'), 'after a removal the next filter');
+  a.ack();
+  assert.deepEqual(offers(), ['Filter “Status is Todo” removed.']);
+});
+
+test('a filter of every type and operator opens as it is, and Apply without a change writes nothing', async (t) => {
+  const VALUES = {
+    title: 'two\nlines ', text: ' a\nb', url: 'https://x.test/a b', number: '-3.50', date: '2026-12-31T09:08:07', multi: O.blue,
+  };
+  for (const k of Object.keys(NAMES)) {
+    for (const op of OPERATORS[k === 'multi' ? 'multi_select' : k]) {
+      const cond = on(k, op, !needsValue(op) ? undefined : k !== 'select' ? VALUES[k] : op === 'is any of' ? [O.doing, O.todo] : O.doing);
+      await t.test(`${k} ${op}`, async (t) => {
+        const a = await open(t, filtered(HIGH, cond));
+        const edit = a.db().querySelectorAll('.chip-edit')[1];
+        edit.click();
+        assert.deepEqual([field(a, 'Property').value, field(a, 'Condition').value], [P[k], op]);
+        if (!needsValue(op)) assert.equal(pop(a).querySelector('.db-value'), null);
+        else if (k === 'select' || k === 'multi') assert.deepEqual(marks(a).sort(), [cond.value].flat().map((o) => keyOf(O, o)).sort());
+        else assert.equal(pop(a).querySelector('.cell-input').value, cond.value);
+        apply(a);
+        assert.equal(pop(a), null, wrong.toString());
+        unwritten(a);
+        a.focused(edit);
+      });
+    }
+  }
+});
+
+test('Apply replaces only its filter, in one write', async (t) => {
+  const a = await open(t, { items: [view('table', { filter: [TODO, HIGH, DUE], sort: [{ property: P.title, direction: 'asc' }] })] });
+  chip(a, 'Score > 2').click();
+  choose(a, 'Condition', '≤');
+  a.press(a.type('number', '7', pop(a).querySelector('.cell-input')), 'Enter');
+  assert.deepEqual(saved(a), [TODO, on('number', '≤', '7'), DUE]);
+  const [def] = writes(a);
+  assert.deepEqual([def.name, sortOf(def), def.display.visible.length], ['All', ['title asc'], 5]);
+  assert.deepEqual(chips(a).slice(1, 4), ['Status is Todo', 'Score ≤ 7', 'Due after 2026-01-02']);
+  a.focused(chip(a, 'Score ≤ 7'), 'the changed filter');
+  theirs(a, { filter: [TODO, on('number', '≤', '7'), DUE] });
+  a.ack();
+  assert.deepEqual(offers(), [], 'a change is no deletion');
+  chip(a, 'Score ≤ 7').click();
+  press(a, 'Remove filter');
+  assert.deepEqual(filterOf(writes(a)[1]), [TODO, DUE]);
+  a.focused(chip(a, 'Due after 2026-01-02'));
+  a.ack();
+  assert.deepEqual(offers(), ['Filter “Score ≤ 7” removed.']);
+});
+
+test('the value stays when the property or the condition changes and it still fits', async (t) => {
+  const text = (a) => pop(a).querySelector('.cell-input')?.value;
+  const NEEDED = 'Enter a value, or choose “is empty”.';
+  await each(t, [
+    ['title to text', on('title', 'is', 'a\nb'), (a) => choose(a, 'Property', P.text), on('text', 'contains', 'a\nb')],
+    ['text to URL', on('text', 'is', 'abc'), (a) => choose(a, 'Property', P.url), on('url', 'contains', 'abc')],
+    ['another condition on a number', HIGH, (a) => choose(a, 'Condition', '='), on('number', '=', '2')],
+    ['another condition on a date', DUE, (a) => choose(a, 'Condition', 'is'), on('date', 'is', '2026-01-02')],
+    ['a condition without a value and back', DUE, (a) => { choose(a, 'Condition', 'is empty'); choose(a, 'Condition', 'before'); }, on('date', 'before', '2026-01-02')],
+    ['another property and back', HIGH, (a) => { choose(a, 'Property', P.checkbox); choose(a, 'Property', P.number); }, on('number', '=', '2')],
+    ['one option of a list', on('select', 'is any of', [O.doing]), (a) => choose(a, 'Condition', 'is'), on('select', 'is', O.doing)],
+    ['is not to is', on('select', 'is not', O.doing), (a) => choose(a, 'Condition', 'is'), on('select', 'is', O.doing)],
+    ['is to a list', TODO, (a) => { choose(a, 'Condition', 'is any of'); mark(a, 'Doing'); }, on('select', 'is any of', [O.todo, O.doing])],
+    ['a second option under is', TODO, (a) => { mark(a, 'Doing'); assert.equal(field(a, 'Condition').value, 'is any of'); }, on('select', 'is any of', [O.todo, O.doing])],
+    ['an operator without a value', TODO, (a) => choose(a, 'Condition', 'is not empty'), on('select', 'is not empty')],
+    ['number to date', HIGH, (a) => { choose(a, 'Property', P.date); assert.equal(text(a), ''); }, NEEDED],
+    ['number to text', HIGH, (a) => { choose(a, 'Property', P.text); assert.equal(text(a), ''); }, NEEDED],
+    ['two options to one', on('select', 'is any of', [O.todo, O.doing]), (a) => { choose(a, 'Condition', 'is not'); assert.deepEqual(marks(a), []); }, 'Choose an option.'],
+    ['options of another property', TODO, (a) => { choose(a, 'Property', P.multi); assert.deepEqual(marks(a), []); }, 'Choose an option.'],
+    ['no option left', TODO, (a) => { choose(a, 'Condition', 'is any of'); mark(a, 'Todo', false); }, 'Choose at least one option.'],
+    ['a text that is no number', HIGH, (a) => a.type('number', 'ten', pop(a).querySelector('.cell-input')), 'Enter a number such as 12, -3.5 or 1e3.'],
+  ], async (t, cond, change, expected) => {
+    const a = await open(t, filtered(cond));
+    a.db().querySelector('.chip-edit').click();
+    change(a);
+    apply(a);
+    if (typeof expected !== 'string') { assert.deepEqual(saved(a), [expected]); return; }
+    assert.deepEqual(wrong(a), [expected]);
+    assert.ok(pop(a).querySelector('.db-value').contains(a.active()), 'the focus is on the value');
+    unwritten(a);
+  });
+});
+
+test('a new filter on a select starts with a list of its options, and one of them fills a new row', async (t) => {
+  const a = await open(t);
+  inBar(a, 'Add filter').click();
+  assert.equal(pop(a).getAttribute('aria-label'), 'Add filter');
+  assert.equal(a.button('Remove filter', pop(a)), undefined);
+  choose(a, 'Property', P.select);
+  assert.equal(field(a, 'Condition').value, 'is any of');
+  assert.deepEqual(field(a, 'Condition').children.map((o) => o.value), OPERATORS.select, 'in the usual order');
+  assert.deepEqual(pop(a).querySelectorAll('.db-value .opt').map((o) => [o.textContent, o.className]), [['Todo', 'opt gray'], ['Doing', 'opt blue']]);
+  assert.deepEqual(pop(a).querySelectorAll('.db-value input').map((i) => i.getAttribute('type')), ['checkbox', 'checkbox']);
+  choose(a, 'Condition', 'is not');
+  assert.deepEqual(pop(a).querySelectorAll('.db-value input').map((i) => i.getAttribute('type')), ['radio', 'radio']);
+  mark(a, 'Todo');
+  mark(a, 'Doing');
+  assert.deepEqual(marks(a), ['todo', 'doing'], 'this DOM keeps no radio group');
+  choose(a, 'Condition', 'is any of');
+  assert.deepEqual(marks(a), ['doing'], 'only the last one was chosen');
+  apply(a);
+  assert.deepEqual(saved(a), [on('select', 'is', O.doing)]);
+  a.focused(chip(a, 'Status is Doing'), 'the new filter');
+  a.button('New row', a.db()).click();
+  const made = a.ops().at(-1);
+  assert.deepEqual([made.op, made.cells.map((c) => [keyOf(P, c.property.id), plain(c.value)])], ['create_row', [['select', O.doing]]]);
+});
+
+test('the form keeps apart the options of two properties', async (t) => {
+  const a = await open(t, { items: [property('multi', { type: 'select' }), view('table', { filter: [TODO, on('select', 'is', 'o_gone')] })] });
+  assert.equal(chips(a)[1], 'Status is deleted option');
+  chip(a, 'Status is Todo').click();
+  choose(a, 'Property', P.multi);
+  choose(a, 'Condition', 'is');
+  mark(a, 'Red');
+  assert.equal(field(a, 'Condition').value, 'is', 'one option of this property');
+  apply(a);
+  assert.deepEqual(saved(a)[0], on('multi', 'is', O.red));
+});
+
+test('Esc in the value closes the form and writes nothing', async (t) => {
+  for (const [cond, label] of [[HIGH, 'Score > 2'], [DUE, 'Due after 2026-01-02'], [on('text', 'is', 'a'), 'Notes is a']]) {
+    const a = await open(t, filtered(cond));
+    chip(a, label).click();
+    a.press(a.type(null, '2027', pop(a).querySelector('.cell-input')), 'Escape');
+    assert.equal(pop(a), null);
+    unwritten(a);
+    a.focused(chip(a, label));
+  }
+});
+
+test('Clear all removes every filter in one write and keeps the sort', async (t) => {
+  const a = await open(t, { items: [view('table', { filter: [TODO, HIGH], sort: [{ property: P.title, direction: 'desc' }] })] });
+  inBar(a, 'Clear all').focus();
+  a.active().click();
+  assert.deepEqual(saved(a), []);
+  assert.deepEqual(sortOf(writes(a)[0]), ['title desc']);
+  a.focused(inBar(a, 'Add filter'));
+  a.ack();
+  assert.deepEqual(offers(), ['All filters removed.']);
+  a.button('Undo', document.querySelector('.toast')).click();
+  assert.equal(a.ops().at(-1).op, 'undo');
+  theirs(a, { filter: [TODO] });
+  assert.equal(inBar(a, 'Clear all'), undefined, 'one filter has its own ×');
+});
+
+test('a filter that someone changed or removed meanwhile is not written', async (t) => {
+  const GONE = 'Someone changed or removed this filter. Nothing was saved.';
+  const acts = [
+    ['Apply after a change', (a) => { choose(a, 'Condition', '<'); apply(a); }],
+    ['Apply without a change', apply],
+    ['Remove filter', (a) => press(a, 'Remove filter')],
+  ];
+  const others = [
+    ['removed', [TODO], (a) => inBar(a, 'Add filter')],
+    ['changed', [TODO, on('number', '>', '3')], (a) => chip(a, 'Score > 3')],
+  ];
+  for (const [what, act] of acts) for (const [how, filter, next] of others) {
+    await t.test(`${what}, ${how}`, async (t) => {
+      const a = await open(t, filtered(TODO, HIGH));
+      chip(a, 'Score > 2').click();
+      theirs(a, { filter });
+      assert.ok(pop(a), 'the form stays open');
+      act(a);
+      unwritten(a);
+      assert.equal(said(a), GONE);
+      assert.equal(pop(a).querySelector('select'), null, 'the form is of no use any more');
+      a.focused(a.button('Close', pop(a)));
+      press(a, 'Close');
+      assert.equal(pop(a), null);
+      a.focused(next(a));
+    });
+  }
+  await t.test('the next click starts from the view of now', async (t) => {
+    const a = await open(t, filtered(HIGH));
+    chip(a, 'Score > 2').click();
+    theirs(a, { filter: [on('number', '>', '3')] });
+    apply(a);
+    press(a, 'Close');
+    chip(a, 'Score > 3').click();
+    assert.equal(pop(a).querySelector('.cell-input').value, '3');
+  });
+  await t.test('a filter that only moved is still found', async (t) => {
+    const a = await open(t, filtered(HIGH));
+    chip(a, 'Score > 2').click();
+    theirs(a, { filter: [TODO, DUE, HIGH] });
+    choose(a, 'Condition', '<');
+    apply(a);
+    assert.deepEqual(saved(a), [TODO, DUE, on('number', '<', '2')]);
+  });
+  await t.test('a list with its options in another order is the same filter', async (t) => {
+    const a = await open(t, filtered(on('select', 'is any of', [O.todo, O.doing])));
+    a.db().querySelector('.chip-edit').click();
+    theirs(a, { filter: [on('select', 'is any of', [O.doing, O.todo])] });
+    press(a, 'Remove filter');
+    assert.deepEqual(saved(a), []);
+  });
+});
+
+test('the place decides between two equal filters', async (t) => {
+  const twice = filtered(HIGH, TODO, HIGH);
+  const a = await open(t, twice);
+  a.db().querySelectorAll('.chip-edit')[2].click();
+  choose(a, 'Condition', '<');
+  apply(a);
+  assert.deepEqual(saved(a), [HIGH, TODO, on('number', '<', '2')]);
+  const b = await open(t, twice);
+  b.db().querySelectorAll('.chip-x')[2].click();
+  assert.deepEqual(saved(b), [HIGH, TODO]);
+  const c = await open(t, twice);
+  c.db().querySelectorAll('.chip-edit')[2].click();
+  c.press(c.active(), 'Escape');
+  c.focused(c.db().querySelectorAll('.chip-edit')[2]);
+});
+
+test('a filter whose new property or option is gone is not written, and the old one stays', async (t) => {
+  const CHANGED = 'This property or option was changed. Nothing was saved.';
+  const cases = [
+    ['the option was deleted', (a) => a.gone(O.doing)],
+    ['the property was deleted', (a) => a.gone(P.select)],
+    ['the property has another type', (a) => a.delta([property('select', { type: 'text' })])],
+  ];
+  for (const [what, change] of cases) for (const mode of ['changed', 'new']) {
+    await t.test(`${what}, a ${mode} filter`, async (t) => {
+      const a = await open(t, filtered(HIGH));
+      (mode === 'new' ? inBar(a, 'Add filter') : chip(a, 'Score > 2')).click();
+      choose(a, 'Property', P.select);
+      mark(a, 'Doing');
+      change(a);
+      apply(a);
+      unwritten(a);
+      assert.equal(said(a), CHANGED);
+      press(a, 'Close');
+      assert.deepEqual(chips(a).slice(0, 1), ['Score > 2']);
+      a.focused(mode === 'new' ? inBar(a, 'Add filter') : chip(a, 'Score > 2'));
+    });
+  }
+});
+
+test('a filter that the host could not keep says so and offers Undo', async (t) => {
+  const UNSAVED = 'The filter was not saved, because its property or option was deleted.';
+  const start = async (t) => {
+    const a = await open(t, filtered(HIGH));
+    chip(a, 'Score > 2').click();
+    choose(a, 'Property', P.select);
+    mark(a, 'Doing');
+    apply(a);
+    assert.deepEqual(saved(a), [on('select', 'is', O.doing)]);
+    return a;
+  };
+  const a = await start(t);
+  a.delta([{ deleted: { id: O.doing, inc: '5' } }, view('table', { filter: [] }, { ver: '21' })]);
+  a.ack('adjusted');
+  assert.deepEqual(offers(), [UNSAVED]);
+  a.button('Undo', document.querySelector('.toast')).click();
+  assert.equal(a.ops().at(-1).op, 'undo');
+
+  const b = await start(t);
+  b.delta([view('table', { filter: [on('select', 'is', O.doing)] }, { ver: '21' })]);
+  b.ack('adjusted');
+  assert.deepEqual(offers(), [], 'the host adjusted something else');
+  const c = await start(t);
+  c.ack('applied');
+  assert.deepEqual(offers(), []);
+  for (const filter of [[], [on('select', 'is', O.doing)]]) {
+    const d = await start(t);
+    d.tab('By score').click();
+    d.delta([view('table', { filter }, { ver: '21' })]);
+    d.ack('adjusted');
+    assert.deepEqual(offers(), filter.length ? [] : [UNSAVED], 'also when another view is open by then');
+  }
+  const e = await start(t);
+  e.delta([{ deleted: { id: V.table, inc: '5' } }]);
+  e.ack('adjusted');
+  assert.deepEqual(offers(), [], 'the view is gone');
+  const f = await open(t, filtered(HIGH));
+  f.socket().drop();
+  chip(f, 'Score > 2').click();
+  choose(f, 'Condition', '<');
+  apply(f);
+  assert.equal(f.spoken(), '', 'nothing to say without a connection either');
+  f.press(f.cell('four'), 'Delete', { shiftKey: true });
+  assert.equal(f.spoken(), 'Row deleted.');
+  chip(f, 'Score < 2').click();
+  choose(f, 'Condition', '>');
+  apply(f);
+  assert.equal(f.spoken(), 'Row deleted.', 'what was said before stays');
+});
+
+test('a form closes with its view', async (t) => {
+  const a = await open(t, filtered(HIGH));
+  chip(a, 'Score > 2').click();
+  a.gone(V.table);
+  assert.equal(pop(a), null, 'Apply would write to the view that is open now');
+});
+
+test('closing a form gives the focus to what now stands for its button', async (t) => {
+  const esc = (a) => a.press(a.active(), 'Escape');
+  await each(t, [
+    ['a filter drawn again', () => HIGH, (a) => theirs(a, { filter: [TODO, HIGH] }), (a) => chip(a, 'Score > 2')],
+    ['another filter at its place', () => HIGH, (a) => theirs(a, { filter: [TODO] }), (a) => chip(a, 'Status is Todo')],
+    ['no filter left', () => HIGH, (a) => theirs(a, { filter: [] }), (a) => inBar(a, 'Add filter')],
+  ], async (t, _, change, next) => {
+    const a = await open(t, filtered(HIGH));
+    const before = chip(a, 'Score > 2');
+    before.click();
+    change(a);
+    assert.equal(before.isConnected, false, 'the chips were drawn again');
+    esc(a);
+    a.focused(next(a));
+    unwritten(a);
+  });
+  await each(t, [
+    ['Add filter drawn again', 'Add filter', (a) => theirs(a, { filter: [TODO, HIGH] }), (a) => inBar(a, 'Add filter')],
+    ['Sort drawn again under another name', 'Sort', (a) => theirs(a, { sort: [{ property: P.number, direction: 'asc' }] }), (a) => inBar(a, 'Add sort')],
+  ], async (t, label, change, next) => {
+    const a = await open(t);
+    inBar(a, label).click();
+    change(a);
+    esc(a);
+    a.focused(next(a));
+  });
+  await t.test('a sort key that is gone', async (t) => {
+    const a = await open(t, sorted(['number', 'asc']));
+    inBar(a, 'Score ↑').click();
+    theirs(a, { sort: [] });
+    esc(a);
+    a.focused(inBar(a, 'Sort'));
+  });
+});
+
+test('the focus stays on its part of the bar when others change the view', async (t) => {
+  const a = await open(t, filtered(HIGH));
+  for (const [get, ver] of [[() => cross(a, 'Score > 2'), '20'], [() => chip(a, 'Score > 2'), '21'], [() => inBar(a, 'Add filter'), '22'], [() => inBar(a, 'Sort'), '23']]) {
+    const before = get();
+    before.focus();
+    theirs(a, { name: `All ${ver}`, filter: [HIGH] }, ver);
+    assert.equal(before.isConnected, false, 'the bar was drawn again');
+    a.focused(get());
+  }
+  a.cell('two').focus();
+  theirs(a, { name: 'All 24', filter: [HIGH] }, '24');
+  a.focused(a.cell('two'));
+  chip(a, 'Score > 2').click();
+  choose(a, 'Condition', '<');
+  apply(a);
+  a.focused(chip(a, 'Score < 2'));
+  a.active().blur();
+  theirs(a, { name: 'All 25', filter: [HIGH, TODO] }, '25');
+  a.focused(document.body, 'the focus came to the saved filter once');
+});
+
+// The query runs in a worker, so a view is drawn again later than its change.
+class QueryWorker {
+  static all = [];
+  constructor() { this.requests = []; QueryWorker.all.push(this); }
+  postMessage(request) { this.requests.push(request); }
+  terminate() {}
+  static flush() {
+    for (const w of QueryWorker.all) for (const { id, schema, view, rows, keep } of w.requests.splice(0)) w.onmessage({ data: { id, order: orderRows(schema, view, rows, keep) } });
+  }
+}
+
+test('the focus goes to the saved filter also when the view is drawn later', async (t) => {
+  globalThis.Worker = QueryWorker;
+  QueryWorker.all = [];
+  t.after(() => { delete globalThis.Worker; });
+  const start = async () => {
+    const a = await open(t, filtered(HIGH, TODO));
+    QueryWorker.flush();
+    chip(a, 'Score > 2').click();
+    choose(a, 'Condition', '<');
+    apply(a);
+    assert.equal(chip(a, 'Score < 2'), undefined, 'not drawn yet');
+    return a;
+  };
+  const a = await start();
+  QueryWorker.flush();
+  a.focused(chip(a, 'Score < 2'));
+  cross(a, 'Score < 2').focus();
+  a.active().click();
+  QueryWorker.flush();
+  a.focused(chip(a, 'Status is Todo'));
+  const b = await start();
+  b.app.titleEl.focus();
+  QueryWorker.flush();
+  assert.ok(chip(b, 'Score < 2'));
+  b.focused(b.app.titleEl, 'the person has gone on');
+});
+
+test('a sort key moves up and down, one write for each step', async (t) => {
+  const a = await open(t, sorted(['title', 'asc'], ['number', 'desc'], ['date', 'asc']));
+  const orders = () => writes(a).map((d) => sortOf(d).join(', '));
+  const head = () => pop(a).querySelector('.db-form-head').textContent;
+  const [up, down] = ['Move up', 'Move down'].map((label) => () => a.button(label, pop(a)));
+  inBar(a, 'Score ↓').click();
+  assert.equal(head(), 'Sort 2 of 3');
+  up().focus();
+  up().click();
+  assert.deepEqual(orders(), ['number desc, title asc, date asc']);
+  assert.deepEqual(chips(a).slice(0, 3), ['Score ↓', 'Name ↑', 'Due ↑']);
+  assert.equal(head(), 'Sort 1 of 3');
+  assert.deepEqual([up().disabled, down().disabled], [true, false]);
+  a.focused(down(), 'Move up is of no use any more');
+  down().click();
+  a.focused(down());
+  down().click();
+  assert.deepEqual(orders().slice(1), ['title asc, number desc, date asc', 'title asc, date asc, number desc']);
+  assert.deepEqual([up().disabled, down().disabled], [false, true]);
+  a.focused(up());
+  a.press(a.active(), 'Escape');
+  a.focused(inBar(a, 'Score ↓'));
+  assert.equal(a.ops().length, 3);
+
+  inBar(a, 'Due ↑').click();
+  choose(a, 'Direction', 'desc');
+  apply(a);
+  assert.deepEqual(orders().slice(3), ['title asc, date desc, number desc'], 'a changed key keeps its place');
+  a.focused(inBar(a, 'Due ↓'));
+  inBar(a, 'Name ↑').click();
+  press(a, 'Remove sort');
+  assert.deepEqual(orders().slice(4), ['date desc, number desc']);
+  a.focused(inBar(a, 'Add sort'));
+
+  const b = await open(t, sorted(['title', 'asc'], ['number', 'desc']));
+  inBar(b, 'Score ↓').click();
+  b.button('Move up', pop(b)).focus();
+  press(b, 'Move up');
+  b.focused(b.button('Move down', pop(b)), 'the other end of two keys');
+
+  inBar(a, 'Add sort').click();
+  assert.equal(up(), undefined, 'a new key has no place yet');
+  assert.equal(field(a, 'Sort by').value, P.title, 'the first property that is no key');
+  choose(a, 'Sort by', P.date);
+  apply(a);
+  assert.deepEqual(orders().slice(5), ['number desc, date asc'], 'a property is one key at most');
+});
+
+test('a sort key that someone removed is not moved or written', async (t) => {
+  for (const act of [(a) => press(a, 'Move up'), (a) => press(a, 'Remove sort'), apply]) {
+    const a = await open(t, sorted(['title', 'asc'], ['number', 'desc']));
+    inBar(a, 'Score ↓').click();
+    theirs(a, { sort: [{ property: P.title, direction: 'asc' }] });
+    act(a);
+    unwritten(a);
+    assert.equal(pop(a), null);
+    a.focused(inBar(a, 'Add sort'));
+  }
+  const a = await open(t, sorted(['number', 'desc']));
+  inBar(a, 'Score ↓').click();
+  assert.equal(a.button('Move up', pop(a)), undefined, 'one key has no order');
+  const b = await open(t, sorted(['title', 'asc'], ['number', 'desc'], ['date', 'asc']));
+  inBar(b, 'Score ↓').click();
+  theirs(b, { sort: [{ property: P.number, direction: 'desc' }] });
+  b.button('Move down', pop(b)).focus();
+  press(b, 'Move down');
+  unwritten(b);
+  b.focused(field(b, 'Sort by'));
+  assert.deepEqual(['Move up', 'Move down'].map((x) => b.button(x, pop(b)).disabled), [true, true], 'the other keys are gone');
+});
+
+const heading = (a, k) => a.db().querySelector(`th[data-prop="${P[k]}"]`);
+const menu = (a, k, item) => { heading(a, k).querySelector('.th-name').click(); if (item) press(a, item); };
+const directions = (a) => a.db().querySelectorAll('th[data-prop]').filter((th) => th.getAttribute('aria-sort')).map((th) => `${th.querySelector('.th-name').textContent} ${th.getAttribute('aria-sort')}`);
+
+test('the menu of a column sorts by it and keeps the other keys behind it', async (t) => {
+  const NEXT = [
+    ['no key yet', [], 'Sort ascending', 'number asc'],
+    ['another key', [['title', 'desc']], 'Sort descending', 'number desc, title desc'],
+    ['the last key', [['title', 'asc'], ['number', 'asc']], 'Sort ascending', 'number asc, title asc'],
+    ['the other direction', [['number', 'asc'], ['title', 'asc']], 'Sort descending', 'number desc, title asc'],
+    ['the first key already', [['number', 'asc'], ['title', 'asc']], 'Sort ascending', null],
+  ];
+  await each(t, NEXT, async (t, sort, item, expected) => {
+    const a = await open(t, sorted(...sort));
+    menu(a, 'number', item);
+    assert.equal(pop(a), null);
+    assert.deepEqual(writes(a).map((d) => sortOf(d).join(', ')), expected ? [expected] : []);
+    a.focused(heading(a, 'number').querySelector('.th-name'));
+    if (expected) assert.equal(directions(a).length, sort.some(([k]) => k === 'number') ? sort.length : sort.length + 1);
+  });
+  const a = await open(t);
+  menu(a, 'number');
+  assert.deepEqual(pop(a).querySelectorAll('.db-actions button').map((b) => b.textContent), ['Sort ascending', 'Sort descending', 'Filter by this property', 'Hide in this view']);
+  assert.match(pop(a).textContent, /Everyone sees this view’s sort and filter\./);
+  menu(a, 'title');
+  assert.equal(a.button('Hide in this view', pop(a)), undefined, 'a table always shows the title');
+  a.delta([property('url', { name: 'Address' })]);
+  a.press(a.active(), 'Escape');
+  a.focused(heading(a, 'title').querySelector('.th-name'), 'the heading was drawn again');
+});
+
+test('the heading tells a screen reader the sort of now', async (t) => {
+  const a = await open(t, sorted(['number', 'asc']));
+  assert.deepEqual(directions(a), ['Score ascending']);
+  menu(a, 'number', 'Sort descending');
+  assert.deepEqual(directions(a), ['Score descending']);
+  a.ack();
+  theirs(a, { sort: [{ property: P.title, direction: 'asc' }, { property: P.number, direction: 'asc' }] });
+  assert.deepEqual(directions(a), ['Name ascending', 'Score ascending']);
+  theirs(a, { sort: [{ property: P.number, direction: 'desc' }] }, '21');
+  assert.deepEqual(directions(a), ['Score descending']);
+});
+
+test('the menu of a column filters by it', async (t) => {
+  const a = await open(t);
+  menu(a, 'number', 'Filter by this property');
+  assert.equal(pop(a).getAttribute('aria-label'), 'Add filter');
+  assert.equal(field(a, 'Property').value, P.number);
+  a.press(a.active(), 'Escape');
+  a.focused(heading(a, 'number').querySelector('.th-name'));
+  menu(a, 'number', 'Filter by this property');
+  a.press(a.type('number', '4', pop(a).querySelector('.cell-input')), 'Enter');
+  assert.deepEqual(saved(a), [on('number', '=', '4')]);
+  a.focused(chip(a, 'Score = 4'));
+});
+
+test('hiding a column gives the focus to the next heading, else to the one before', async (t) => {
+  for (const [k, next] of [['number', 'select'], ['url', 'date']]) {
+    const a = await open(t);
+    menu(a, k, 'Hide in this view');
+    assert.equal(heading(a, k), null);
+    assert.equal(writes(a).length, 1);
+    assert.deepEqual(writes(a)[0].display.visible.map((r) => keyOf(P, r.id)), ['title', 'number', 'select', 'date', 'url'].filter((x) => x !== k));
+    a.focused(heading(a, next).querySelector('.th-name'));
+  }
+});
+
+test('the focus stays on a heading, or its resize handle, when the table is drawn again', async (t) => {
+  const a = await open(t);
+  for (const part of ['th-name', 'col-resize']) {
+    const before = heading(a, 'number').querySelector(`.${part}`);
+    before.focus();
+    a.delta([property('url', { name: `Site ${part}` })]);
+    assert.equal(before.isConnected, false);
+    a.focused(heading(a, 'number').querySelector(`.${part}`));
+  }
+});
+
+test('a reader sees the filters without anything to change them', async (t) => {
+  for (const more of [{ access: 'public' }, { readOnly: 'disk_quota' }]) {
+    const a = await open(t, { ...filtered(TODO, HIGH), ...more });
+    assert.deepEqual(chips(a), ['Status is Todo', 'Score > 2']);
+    assert.deepEqual(a.db().querySelectorAll('.chips button').map((b) => b.textContent), []);
+    assert.equal(heading(a, 'number').querySelector('button'), null);
+  }
+});
+
+const MANY = Array.from({ length: 40 }, (_, i) => `o_many${'abcdefghijklmnopqrstuvwxyz234567'[i >> 3]}${'abcdefgh'[i & 7]}${'q'.repeat(19)}a`);
+const many = (k, n = 40) => [
+  { ...property(k), option_order: MANY.slice(0, n) },
+  ...MANY.slice(0, n).map((ref, i) => option(k, `Team ${i + 1}`, { ref })),
+];
+
+test('a long list of options can be narrowed, and keeps the chosen ones', async (t) => {
+  const start = (t, k, n) => open(t, { hash: address('one'), rows: [row('one', { title: 'One', [k]: k === 'multi' ? [MANY[2]] : MANY[2] })], items: many(k, n) });
+  const places = [
+    ['a filter', 'select', (a) => { inBar(a, 'Add filter').click(); choose(a, 'Property', P.select); mark(a, 'Team 3'); return pop(a); }],
+    ['a table cell', 'select', (a) => { a.press(a.cell('one', 'select'), 'Enter'); return pop(a); }],
+    ['the row panel', 'multi', (a) => { a.field('multi').querySelector('.rowpanel-pick').click(); return a.panel.querySelector('.db-pop'); }],
+  ];
+  await each(t, places, async (t, k, show) => {
+    const a = await start(t, k);
+    const box = show(a);
+    const names = () => box.querySelectorAll('.opt').filter((o) => !o.closest('[hidden]')).map((o) => o.textContent);
+    const find = box.querySelector('.opt-find');
+    assert.equal(find.getAttribute('aria-label'), 'Find an option');
+    assert.equal(names().length, 40);
+    a.type(null, ' TEAM 2 ', find);
+    assert.deepEqual(names(), ['Team 2', 'Team 3', ...Array.from({ length: 10 }, (_, i) => `Team ${20 + i}`)]);
+    a.type(null, 'nothing', find);
+    assert.deepEqual(names(), ['Team 3'], 'the chosen option stays');
+    const enter = a.press(find, 'Enter');
+    assert.equal(enter.defaultPrevented, true, 'Enter does not send the form');
+    a.type(null, '', find);
+    assert.equal(names().length, 40);
+    unwritten(a);
+  });
+  await each(t, places, async (t, k, show) => {
+    assert.equal(show(await start(t, k, 9)).querySelector('.opt-find'), null);
+  });
+});

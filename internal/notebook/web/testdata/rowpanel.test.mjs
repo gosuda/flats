@@ -352,7 +352,7 @@ test('a typed value that the host does not apply is offered back', async (t) => 
       await t.test(`${what}: ${k} in a cell`, async (t) => {
         const a = await open(t);
         fire(a.cell('one', k), 'dblclick', {});
-        a.press(a.type(k, TYPED[k][0], a.cell('one', k).querySelector('.cell-input')), 'Enter');
+        a.press(a.type(k, TYPED[k][0], a.cellInput('one', k)), 'Enter');
         assert.equal(a.edits().length, 1);
         answer(a, k);
         assert.deepEqual(a.notices(), [[message(k), TYPED[k][1]]]);

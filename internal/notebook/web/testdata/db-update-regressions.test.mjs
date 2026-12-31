@@ -147,7 +147,7 @@ test('an open filter form appends to the latest filters without reverting other 
   prop.dispatch('change');
   op.value = 'contains';
   op.dispatch('change');
-  form.querySelector('.db-value').value = 'Task';
+  form.querySelector('.db-value textarea').value = 'Task';
   remote(f, (def) => {
     def.name = 'Remote'; def.filter = [finished]; def.sort = [scoreSort];
     def.display.widths = [width(P.score, 240)];
