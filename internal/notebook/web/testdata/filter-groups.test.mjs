@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { open, view, property, row, keyOf, O, P, R, V } from './rows.mjs';
 import { fire, task } from './dom.mjs';
+import { bid } from './page.mjs';
 import {
   each, on, any, all, TODO, HIGH, filtered, writes, plain, filterOf, saved, unwritten, chips, chip, cross, inBar, pop,
   field, choose, mark, bound, apply, press, said, wrong, offers, theirs, menu,
@@ -252,10 +253,10 @@ test('a view that this page writes before the host repaired it loses the same co
 test('the notice says what went from a filter and what stayed', async (t) => {
   const S = P.select;
   await each(t, [
-    ['a list lost an option', [`filter-value:${S}`], 'a deleted option from the filter on Status'],
-    ['a group lost a condition', [`filter-part:${S}`], 'the condition on Status from a filter with several'],
+    ['a list lost an option', [`filter-value:${S}`], 'a deleted option in the filter on Status'],
+    ['a group lost a condition', [`filter-part:${S}`], 'the condition on Status in a filter with several conditions'],
     ['several, and one of them twice', [`filter-option:${S}`, `filter-value:${S}`, `filter-value:${S}`, `filter:${P.number}`],
-      'the filter on Status, which named a deleted option, a deleted option from the filter on Status and the filter on Score'],
+      'the filter on Status, which named a deleted option, a deleted option in the filter on Status and the filter on Score'],
   ], async (t, removed, text) => {
     const a = await open(t);
     a.socket().recv({ t: 'view_adjustment', view: V.table, notice_seq: '31', removed });
@@ -297,6 +298,15 @@ test('a filter relative to today', async (t) => {
     for (const ref of Object.values(V)) a.gone(ref);
     wait(24 * 3600_000 * 7);
     assert.match(a.db().textContent, /This database has no views/);
+  });
+
+  await t.test('is not looked at any more when the table is gone', async () => {
+    const a = await start(t, WEEK);
+    const looks = () => document.listeners.get('visibilitychange')?.length ?? 0;
+    const before = looks();
+    a.delta([{ deleted: { id: bid('db'), inc: '5' } }]);
+    assert.equal(a.app.databases.size, 0);
+    assert.equal(looks(), before - 1);
   });
 
   await t.test('gives the rows of the day on which they were asked for', async () => {
@@ -372,6 +382,10 @@ test('the values that a filter gives a new row', async (t) => {
     ['none of', [on('select', 'is none of', [O.todo])], {}],
     ['a list of one', [on('select', 'is any of', [O.todo])], {}],
     ['between', [on('number', 'is between', ['1', '1'])], {}],
+    ['conditions that fit together', [on('date', 'is', '2026-01-05'), on('date', 'is between', ['2026-01-01', '2026-01-05']), TODO, on('select', 'is none of', [O.doing])], { date: '2026-01-05', select: O.todo }],
+    ['none of what it is', [TODO, on('select', 'is none of', [O.todo]), DONE], { checkbox: true }],
+    ['outside the range', [on('date', 'is', '2026-01-05'), on('date', 'is between', ['2026-02-01', '2026-02-02'])], {}],
+    ['two values', [on('text', 'is', 'a'), on('text', 'is', 'b')], {}],
   ], async (t, filter, expected) => {
     const a = await open(t, { ...filtered(...filter), now: '2026-07-05T23:59:30' });
     a.button('New row', a.db()).click();
