@@ -3,6 +3,7 @@ package notebook
 import (
 	"encoding/json"
 	"fmt"
+	"path"
 	"time"
 )
 
@@ -145,9 +146,9 @@ func readDay(today, zone *string, now time.Time) (CalendarDate, error) {
 		return CalendarDate(*today), nil
 	case zone != nil:
 		// LoadLocation reads "" as UTC, and Local as the zone of the host. Some
-		// systems keep that one as localtime beside the names.
+		// systems keep that one as localtime beside the names, which are paths.
 		at, err := time.LoadLocation(*zone)
-		if err != nil || *zone == "" || *zone == "Local" || *zone == "localtime" {
+		if err != nil || path.Clean(*zone) != *zone || *zone == "Local" || *zone == "localtime" {
 			return "", invalidRead("time_zone")
 		}
 		now = now.In(at)

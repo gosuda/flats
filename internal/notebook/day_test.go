@@ -56,6 +56,8 @@ func TestReadDay(t *testing.T) {
 		{today: "today", reason: "today"},
 		{zone: "Local", reason: "time_zone"},
 		{zone: "localtime", reason: "time_zone"},
+		{zone: "./UTC", reason: "time_zone"}, // also ./localtime
+		{zone: "Asia//Seoul", reason: "time_zone"},
 		{zone: "Mars/Olympus", reason: "time_zone"},
 		{zone: "../etc/passwd", reason: "time_zone"},
 		{today: "2024-02-29", zone: "UTC", reason: "today_and_time_zone"},

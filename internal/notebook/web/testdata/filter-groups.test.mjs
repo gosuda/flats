@@ -377,6 +377,7 @@ test('the values that a filter gives a new row', async (t) => {
     ['none of what it is', [TODO, on('select', 'is none of', [O.todo]), DONE], { checkbox: true }],
     ['outside the range', [on('date', 'is', '2026-01-05'), on('date', 'is between', ['2026-02-01', '2026-02-02'])], {}],
     ['two values', [on('text', 'is', 'a'), on('text', 'is', 'b')], {}],
+    ['a title', [on('title', 'is', 'a'), TODO], { title: 'a', select: O.todo }],
   ], async (t, filter, expected) => {
     const a = await open(t, { ...filtered(...filter), now: '2026-07-05T23:59:30' });
     a.button('New row', a.db()).click();
