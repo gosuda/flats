@@ -457,7 +457,8 @@ storage, they last until a reload. An entry of another form is ignored.
   A **Save for everyone** that is refused brings the list back, if the person did
   nothing after it.
 - A form can stay open while a property is deleted, or hidden from a Public
-  visitor. It then changes nothing and says so.
+  visitor. It then sets no filter and no sort by that property. For a hidden
+  property it says so. A filter or a sort that is there can still be removed.
 
 The search runs in the query worker after the filter. The worker returns the row
 order, the hidden properties in which it found a row, and which rows stay only
