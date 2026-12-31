@@ -155,13 +155,12 @@ export function filterForm(ctx, { cond = null, at = -1, property = null } = {}) 
       slot.querySelector('textarea, input')?.focus();
       return;
     }
-    let next = got.cond;
-    const p = propertyOf(now.schema, next.property);
-    const ids = hasOptions(prop()) ? listOf(next.value) : [];
+    const p = propertyOf(now.schema, got.cond.property);
+    const ids = hasOptions(prop()) ? listOf(got.cond.value) : [];
     if (p?.type !== prop().type || !ids.every((id) => optionsOf(now.schema, p).some((o) => o.id === id))) { say(CHANGED); return; }
-    if (cond && sameCondition(next, cond)) { ctx.close(); return; }
     // One option selects the same rows as `is`, which also fills a new row.
-    if (next.op === 'is any of' && ids.length === 1) next = { ...next, op: 'is', value: ids[0] };
+    const next = got.cond.op === 'is any of' && ids.length === 1 ? { ...got.cond, op: 'is', value: ids[0] } : got.cond;
+    if (cond && [got.cond, next].some((c) => sameCondition(c, cond))) { ctx.close(); return; }
     const filter = [...now.def.filter];
     filter[i] = next;
     ctx.save({ ...now.def, filter }, { kind: 'filter', cond: next, at: i }, (adjusted, saved) => (adjusted && saved && placeOf(saved.filter, next, i) < 0 ? UNSAVED : null));

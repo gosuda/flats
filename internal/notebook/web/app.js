@@ -1317,6 +1317,7 @@ export class App {
       onOps: (ops, undoable) => this.queue(ops, { undoable }),
       openRow: (row) => this.openRow(row),
       offer: (row, property, text) => this.#lostValue(text, property, { row, deleted: !this.view().get(row) }),
+      definitionOf: (id) => { const v = this.view().get(id); return v && normalizeView(v).def; },
       onShown: () => { if (this.row) this.#renderRow(); },
     };
     return { deps, ctx };

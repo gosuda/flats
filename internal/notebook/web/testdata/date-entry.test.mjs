@@ -107,7 +107,7 @@ test('a date cell opens at the cell and saves or discards with the keyboard', as
 
   const h = inCell(a);
   h.pick(h.day, '2028-01-01');
-  a.press(h.day, 'Enter');
+  assert.equal(a.press(h.day, 'Enter').defaultPrevented, true);
   assert.deepEqual(written(a), ['2027-01-05', '2028-01-01'], 'Enter saves from every part');
   a.focused(a.cell('one', 'date'));
 
@@ -196,6 +196,54 @@ test('a press outside leaves the field when the focus is on nothing', async (t) 
   assert.deepEqual(a.edits(), [['one', 'date', '2027-02-03']]);
 });
 
+test('a press on the frame of the popover keeps the date open', async (t) => {
+  const a = await open(t, at('2026-12-31'));
+  const f = inCell(a);
+  f.pick(f.day, '2027-02-03');
+  fire(pop(a), 'pointerdown');
+  assert.equal(fire(pop(a), 'mousedown').defaultPrevented, true, 'the browser moves no focus');
+  assert.equal(fire(f.day, 'mousedown').defaultPrevented, false);
+  a.focused(f.day);
+  a.press(f.day, 'Escape');
+  assert.deepEqual([pop(a), a.ops()], [null, []]);
+});
+
+test('the undo keys take back a picked date first, and then the last edit', async (t) => {
+  const undo = (a, el) => { el.focus(); return a.press(el, 'z', { metaKey: true }); };
+  for (const show of [inCell, inPanel]) {
+    const a = await open(t, { ...at(WHEN), hash: show === inPanel ? address('one') : undefined });
+    const f = show(a);
+    for (const [part, value] of [['day', '2027-02-03'], ['time', '10:20'], ['timed', null]]) {
+      if (value) f.pick(f[part], value); else f.tick(false);
+      assert.notEqual(f.text.value, WHEN);
+      assert.equal(undo(a, f[part]).defaultPrevented, true);
+      assert.deepEqual(f.shows(), [WHEN, '2026-12-31', true, '09:08:07']);
+      assert.deepEqual(a.ops(), [], 'nothing was saved yet');
+    }
+    for (const [part, props] of [['day', { metaKey: true }], ['time', { ctrlKey: true }], ['timed', { metaKey: true, shiftKey: true }]]) {
+      f[part].focus();
+      a.press(f[part], 'z', props);
+    }
+    assert.deepEqual(a.ops().map((o) => o.op), ['undo', 'undo', 'redo']);
+    f.pick(f.day, '2027-02-03');
+    a.press(f.day, 'z', { metaKey: true, shiftKey: true });
+    assert.equal(f.text.value, '2027-02-03T09:08:07', 'redo takes nothing back');
+    assert.equal(undo(a, f.text).defaultPrevented, false, 'the text has its own undo');
+    assert.equal(a.ops().filter((o) => o.op === 'undo').length, 2);
+  }
+});
+
+test('nothing listens for a press after a date was left', async (t) => {
+  const a = await open(t, at('2026-12-31'));
+  const count = () => document.listeners.get('pointerdown')?.length ?? 0;
+  const before = count();
+  inCell(a);
+  assert.ok(count() > before);
+  fire(a.cell('two'), 'pointerdown');
+  fire(a.cell('two'), 'pointerup');
+  assert.equal(count(), before);
+});
+
 test('a date cell that was closed does not close what opens after it', async (t) => {
   const a = await open(t, at('2026-12-31'));
   a.press(inCell(a).text, 'Enter');
@@ -215,7 +263,8 @@ test('the panel keeps a date that is typed over the changes of others and offers
   assert.equal(f.text.value, '2027-02-03');
   a.press(f.day, 'Escape');
   assert.deepEqual(f.shows(), ['2030-01-01', '2030-01-01', false, null], 'Esc shows the value of now');
-  assert.ok(a.app.row, 'and leaves the panel open');
+  a.press(f.day, 'Escape', { repeat: true });
+  assert.ok(a.app.row, 'and leaves the panel open, also when the key is held');
   a.type('date', 'soon', f.text);
   a.app.titleEl.focus();
   assert.match(a.field('date').querySelector('.db-error').textContent, /YYYY-MM-DD/);

@@ -647,6 +647,8 @@
                 "a click on a filter opens it and writes nothing, and only its × removes it",
                 "a filter of every type and operator opens as it is, and Apply without a change writes nothing",
                 "Apply replaces only its filter, in one write",
+                "Apply writes nothing when it comes to the same condition",
+                "what was wrong with a value goes away with another condition",
                 "the value stays when the property or the condition changes and it still fits",
                 "a new filter on a select starts with a list of its options, and one of them fills a new row",
                 "the form keeps apart the options of two properties",
@@ -660,6 +662,8 @@
                 "a sort key moves up and down, one write for each step",
                 "a sort key that someone removed is not moved or written",
                 "the menu of a column sorts by it and keeps the other keys behind it",
+                "the menu of a column that was deleted only closes",
+                "the filter form of a column opens at the heading that is there",
                 "the menu of a column filters by it",
                 "a long list of options can be narrowed, and keeps the chosen ones"
               ],
@@ -677,6 +681,9 @@
                 "leaving a date cell saves a changed date once, in every way",
                 "going from one part to another does not leave the field, also over a part that takes no focus",
                 "a press outside leaves the field when the focus is on nothing",
+                "a press on the frame of the popover keeps the date open",
+                "the undo keys take back a picked date first, and then the last edit",
+                "nothing listens for a press after a date was left",
                 "a date cell that was closed does not close what opens after it",
                 "the panel keeps a date that is typed over the changes of others and offers back what is no date",
                 "a filter takes a date from the pickers"
@@ -2818,6 +2825,7 @@
               "tests": [
                 "closing a form gives the focus to what now stands for its button",
                 "the focus stays on its part of the bar when others change the view",
+                "a change by someone else does not scroll back to a focused chip or heading",
                 "the focus goes to the saved filter also when the view is drawn later",
                 "the heading tells a screen reader the sort of now",
                 "hiding a column gives the focus to the next heading, else to the one before",

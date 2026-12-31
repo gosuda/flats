@@ -16,10 +16,11 @@ export function undoKey(e) {
 
 // keepsOwnUndo reports whether the browser has an undo of its own for what
 // is typed in el: a text field, or the page title. A block's text has none,
-// because the editor writes it from the model.
+// because the editor writes it from the model, and neither has a day or a time
+// picker.
 export function keepsOwnUndo(el) {
   if (el.tagName === 'TEXTAREA') return true;
-  if (el.tagName === 'INPUT') return !['checkbox', 'radio', 'button'].includes(el.getAttribute('type'));
+  if (el.tagName === 'INPUT') return !['checkbox', 'radio', 'button', 'date', 'time'].includes(el.getAttribute('type'));
   return !!(el.closest && el.closest('[contenteditable="true"]') && !el.closest('[data-field]'));
 }
 

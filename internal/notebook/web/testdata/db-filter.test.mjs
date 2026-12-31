@@ -5,9 +5,10 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { open, view, option, property, row, keyOf, address, DB, O, P, R, V, NAMES } from './rows.mjs';
+import { open, view, option, property, row, keyOf, address, settled, DB, O, P, R, V, NAMES } from './rows.mjs';
 import { fire } from './dom.mjs';
 import { OPERATORS, needsValue, orderRows } from '../query-worker.js';
+import { popoverAnchor } from '../dbschema.js';
 
 const each = async (t, cases, run) => { for (const c of cases) await t.test(c[0], (t) => run(t, ...c.slice(1))); };
 const on = (k, op, value) => ({ property: P[k], op, ...(value === undefined ? {} : { value }) });
@@ -107,6 +108,32 @@ test('Apply replaces only its filter, in one write', async (t) => {
   assert.deepEqual(offers(), ['Filter “Score ≤ 7” removed.']);
 });
 
+test('Apply writes nothing when it comes to the same condition', async (t) => {
+  for (const cond of [TODO, on('select', 'is any of', [O.todo])]) {
+    const a = await open(t, filtered(cond));
+    a.db().querySelector('.chip-edit').click();
+    choose(a, 'Condition', 'is any of');
+    apply(a);
+    assert.equal(pop(a), null);
+    unwritten(a);
+  }
+  const b = await open(t, filtered(on('select', 'is any of', [O.todo])));
+  b.db().querySelector('.chip-edit').click();
+  choose(b, 'Condition', 'is');
+  apply(b);
+  assert.deepEqual(saved(b), [TODO], 'this one also fills a new row');
+});
+
+test('what was wrong with a value goes away with another condition', async (t) => {
+  const a = await open(t);
+  inBar(a, 'Add filter').click();
+  choose(a, 'Property', P.select);
+  apply(a);
+  assert.deepEqual(wrong(a), ['Choose at least one option.']);
+  choose(a, 'Condition', 'is empty');
+  assert.deepEqual(wrong(a), []);
+});
+
 test('the value stays when the property or the condition changes and it still fits', async (t) => {
   const text = (a) => pop(a).querySelector('.cell-input')?.value;
   const NEEDED = 'Enter a value, or choose “is empty”.';
@@ -163,6 +190,13 @@ test('a new filter on a select starts with a list of its options, and one of the
   a.button('New row', a.db()).click();
   const made = a.ops().at(-1);
   assert.deepEqual([made.op, made.cells.map((c) => [keyOf(P, c.property.id), plain(c.value)])], ['create_row', [['select', O.doing]]]);
+  const b = await open(t);
+  inBar(b, 'Add filter').click();
+  choose(b, 'Property', P.select);
+  choose(b, 'Condition', 'is not');
+  mark(b, 'Doing');
+  apply(b);
+  assert.deepEqual(saved(b), [on('select', 'is not', O.doing)], 'only a list of one becomes “is”');
 });
 
 test('the form keeps apart the options of two properties', async (t) => {
@@ -328,6 +362,15 @@ test('a filter that the host could not keep says so and offers Undo', async (t) 
     d.ack('adjusted');
     assert.deepEqual(offers(), filter.length ? [] : [UNSAVED], 'also when another view is open by then');
   }
+  const wire = { property: { id: P.select, inc: '5' }, op: 'is', value: { id: O.doing, inc: '5' } };
+  for (const filter of [[], [wire]]) {
+    const d = await start(t);
+    location.hash = address(null, 'b');
+    await settled();
+    d.delta([view('table', { filter }, { ver: '21' })]);
+    d.ack('adjusted');
+    assert.deepEqual(offers(), filter.length ? [] : [UNSAVED], 'also when another page is open by then');
+  }
   const e = await start(t);
   e.delta([{ deleted: { id: V.table, inc: '5' } }]);
   e.ack('adjusted');
@@ -351,6 +394,10 @@ test('a form closes with its view', async (t) => {
   chip(a, 'Score > 2').click();
   a.gone(V.table);
   assert.equal(pop(a), null, 'Apply would write to the view that is open now');
+  const b = await open(t, filtered(HIGH));
+  chip(b, 'Score > 2').click();
+  b.tab('By score').click(); // Enter on the tab presses no pointer
+  assert.equal(pop(b), null, 'also when the person opens another view with the keyboard');
 });
 
 test('closing a form gives the focus to what now stands for its button', async (t) => {
@@ -407,6 +454,38 @@ test('the focus stays on its part of the bar when others change the view', async
   a.active().blur();
   theirs(a, { name: 'All 25', filter: [HIGH, TODO] }, '25');
   a.focused(document.body, 'the focus came to the saved filter once');
+  a.ack();
+  theirs(a, { filter: [HIGH, TODO] }, '26');
+  cross(a, 'Score > 2').click(); // Safari gives a button no focus on a click
+  a.focused(chip(a, 'Status is Todo'));
+  a.active().blur();
+  a.ack();
+  theirs(a, { filter: [HIGH, TODO] }, '27');
+  a.focused(document.body, 'also when it was on nothing before');
+});
+
+test('a change by someone else does not scroll back to a focused chip or heading', async (t) => {
+  await each(t, [
+    ['a chip', (a) => chip(a, 'Score > 2')],
+    ['Add sort', (a) => inBar(a, 'Sort')],
+    ['a heading', (a) => heading(a, 'number').querySelector('.th-name')],
+  ], async (t, get) => {
+    const a = await open(t, filtered(HIGH));
+    get(a).focus();
+    const change = (ver) => {
+      const before = get(a);
+      document.scrolledTo = null;
+      theirs(a, { name: `All ${ver}`, filter: [HIGH, TODO].slice(0, 1 + ver % 2) }, String(ver), [property('url', { name: `Site ${ver}` })]);
+      assert.equal(before.isConnected, false, 'it was drawn again');
+      a.focused(get(a));
+    };
+    document.under = a.app.article;
+    change(31);
+    assert.equal(document.scrolledTo, null, 'the person looks at another part of the page');
+    document.under = get(a);
+    change(32);
+    a.focused(document.scrolledTo, 'what was in sight stays in sight');
+  });
 });
 
 // The query runs in a worker, so a view is drawn again later than its change.
@@ -431,6 +510,7 @@ test('the focus goes to the saved filter also when the view is drawn later', asy
     choose(a, 'Condition', '<');
     apply(a);
     assert.equal(chip(a, 'Score < 2'), undefined, 'not drawn yet');
+    a.focused(chip(a, 'Score > 2'), 'what is typed until then goes to no other place');
     return a;
   };
   const a = await start();
@@ -561,6 +641,28 @@ test('the heading tells a screen reader the sort of now', async (t) => {
   assert.deepEqual(directions(a), ['Score descending']);
 });
 
+test('the menu of a column that was deleted only closes', async (t) => {
+  for (const item of ['Sort ascending', 'Sort descending', 'Filter by this property', 'Hide in this view']) {
+    const a = await open(t);
+    menu(a, 'number');
+    a.gone(P.number);
+    press(a, item);
+    assert.equal(pop(a), null, item);
+    unwritten(a);
+    a.focused(heading(a, 'select').querySelector('.th-name'));
+  }
+});
+
+test('the filter form of a column opens at the heading that is there', async (t) => {
+  const a = await open(t);
+  menu(a, 'number');
+  const before = popoverAnchor(pop(a).parentNode);
+  a.delta([property('url', { name: 'Address' })]);
+  press(a, 'Filter by this property');
+  assert.equal(before.isConnected, false);
+  assert.ok(popoverAnchor(pop(a).parentNode) === heading(a, 'number').querySelector('.th-name'));
+});
+
 test('the menu of a column filters by it', async (t) => {
   const a = await open(t);
   menu(a, 'number', 'Filter by this property');
@@ -638,4 +740,9 @@ test('a long list of options can be narrowed, and keeps the chosen ones', async 
   await each(t, places, async (t, k, show) => {
     assert.equal(show(await start(t, k, 9)).querySelector('.opt-find'), null);
   });
+  const a = await start(t, 'select');
+  a.delta([option('select', 'ΟΔΟΣ', { ref: MANY[0], ver: '20' })]);
+  a.press(a.cell('one', 'select'), 'Enter');
+  a.type(null, 'ΟΔΟΣ', pop(a).querySelector('.opt-find'));
+  assert.equal(pop(a).querySelectorAll('.opt').find((o) => o.textContent === 'ΟΔΟΣ').closest('[hidden]'), null, 'letters compare as in a filter');
 });

@@ -11,8 +11,9 @@
 // and optionally ctx.loading (rows still streaming), ctx.readOnly,
 // ctx.notices (view id -> removal notice), ctx.preview (conversion preview
 // request), ctx.openRow (opens a row in the row panel), ctx.offer (offers back
-// the typed text of a cell that cannot be saved) and ctx.onShown (the shown
-// rows, their order or the view may have changed). It returns
+// the typed text of a cell that cannot be saved), ctx.definitionOf (what a view
+// is now, also after the page was left) and ctx.onShown (the shown rows, their
+// order or the view may have changed). It returns
 // {update(ctx), stop()} and what the row panel asks of the view.
 'use strict';
 
@@ -170,11 +171,11 @@ function createDatabaseView(block, el, initial) {
   // focusChip focuses the button that has a role now: the chip of the same
   // condition or sort key, else of the condition at its place, else the button
   // that adds one.
-  function focusChip({ kind, cond, at, part = 'edit', property }) {
+  function focusChip({ kind, cond, at, part = 'edit', property }, how) {
     const find = (want) => [...chipOf].find(([, r]) => r.kind === kind && Object.keys(want).every((k) => r[k] === want[k]))?.[0];
     const chip = kind === 'sort' ? find({ property })
       : find({ part, at: cond ? placeOf(view().def.filter, cond, at) : at }) ?? find({ part: 'edit', at });
-    (chip ?? find({ part: 'add' }))?.focus();
+    (chip ?? find({ part: 'add' }))?.focus(how);
   }
 
   // What the forms need of the open view (dbforms.js).
@@ -185,8 +186,8 @@ function createDatabaseView(block, el, initial) {
     save(def, role, undoable) {
       closePopover(root, true);
       arrival = { role, from: document.activeElement };
-      const { id } = view(); // the answer of the host can come after the person opened another one
-      const late = (adjusted) => undoable(adjusted, views.find((v) => v.id === id)?.def);
+      const { id } = view(); // the answer of the host can come after the person opened another view or page
+      const late = (adjusted) => undoable(adjusted, ctx.definitionOf(id));
       submit([ops.setView(schema, view(), def)], typeof undoable === 'function' ? late : undoable);
     },
   };
@@ -269,11 +270,11 @@ function createDatabaseView(block, el, initial) {
     }
     if (!views.length) return;
     const at = document.activeElement;
-    const sent = arrival && (!at || at === document.body || at === arrival.from);
-    const role = sent ? arrival.role : chipOf.get(at);
+    const role = at === arrival?.from ? arrival.role : chipOf.get(at);
+    const how = role && scrollFor(at);
     arrival = null;
     draw(changed);
-    if (role) focusChip(role);
+    if (role) focusChip(role, how);
   }
 
   function draw(changed) {
@@ -324,24 +325,26 @@ function createDatabaseView(block, el, initial) {
     if (heading) focusHeading(heading, cols, { part: at.className, how: before }); else restoreFocus(before);
   }
 
-  // focusInside tells how to give the focus back after a repaint, if it is in
-  // the rows: without a scroll when the person scrolled away from it.
-  function focusInside() {
-    const el = document.activeElement;
-    if (!slots.body.contains(el)) return null;
+  // scrollFor tells how to focus what takes the place of el: without a scroll
+  // when the person scrolled away from el.
+  function scrollFor(el) {
     const r = el.getBoundingClientRect();
     return { preventScroll: !el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) };
   }
 
+  const focusInside = () => (slots.body.contains(document.activeElement) ? scrollFor(document.activeElement) : null);
+
   // focusHeading focuses a part of the heading of a column. If the column is
   // gone from cols, the next one takes its place, else the one before.
-  function focusHeading(id, cols, { part = 'th-name', how } = {}) {
+  function focusHeading(id, cols, { part, how } = {}) {
     const i = cols.indexOf(id);
-    for (const x of [...cols.slice(i), ...cols.slice(0, Math.max(0, i)).reverse()]) {
-      const el = laidOut?.wrap.querySelector(`th[data-prop=${x}] .${part}`);
+    for (const x of [...cols.slice(i), ...cols.slice(0, i).reverse()]) {
+      const el = heading(x, part);
       if (el) { el.focus(how); return; }
     }
   }
+
+  const heading = (id, part = 'th-name') => laidOut?.wrap.querySelector(`th[data-prop=${id}] .${part}`);
 
   const isBoard = (v) => v.def.layout === 'kanban' && !!propertyOf(schema, v.def.groupBy);
 
@@ -397,19 +400,21 @@ function createDatabaseView(block, el, initial) {
   }
 
   // columnMenu holds what the open view does with a property, above the
-  // settings of the property.
+  // settings of the property. The property can be gone at the press, and the
+  // heading can be another element by then.
   function columnMenu(p, button) {
-    const back = { back: () => focusHeading(p.id, laidOut?.cols ?? []) };
+    const { cols } = laidOut;
+    const back = { back: () => focusHeading(p.id, cols) };
     const items = [
       ['Sort ascending', () => sortBy(p.id, 'asc')],
       ['Sort descending', () => sortBy(p.id, 'desc')],
-      ['Filter by this property', () => openPopover(root, button, 'Add filter', filterForm(form, { property: p.id }), back)],
+      ['Filter by this property', () => openPopover(root, heading(p.id) ?? button, 'Add filter', filterForm(form, { property: p.id }), back)],
       p.type === 'title' ? null : ['Hide in this view', () => {
         const { def } = form.now();
         form.close();
         form.write({ ...def, visible: def.visible.filter((id) => id !== p.id) });
       }],
-    ].filter(Boolean);
+    ].filter(Boolean).map(([label, act]) => [label, () => (propertyOf(schema, p.id) ? act() : form.close())]);
     openPopover(root, button, `${p.name} settings`, propertyMenu({ ...ctx, preview: ctx.preview || defaultPreview, losing }, schema, p, { items, close: form.close }), back);
   }
 
@@ -621,7 +626,9 @@ function createDatabaseView(block, el, initial) {
       leave: () => closePopover(root),
     });
     // The names of the row and the property tell others what is edited.
-    openPopover(root, td, p.name, h('div', { 'data-row': r.id, 'data-prop': p.id }, entry.nodes), { back: restoreFocus, closed: () => finish(true) || finish(false) });
+    const pop = openPopover(root, td, p.name, h('div', { 'data-row': r.id, 'data-prop': p.id }, entry.nodes), { back: restoreFocus, closed: () => finish(true) || finish(false) });
+    // A press on the frame leaves the focus where it is, so it is no leaving.
+    pop.addEventListener('mousedown', (e) => { if (e.target === pop) e.preventDefault(); });
     editing = { row: r.id, prop: p.id };
     leaveCell = () => closePopover(root, true);
   }

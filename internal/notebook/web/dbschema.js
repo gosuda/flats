@@ -6,6 +6,7 @@
 
 import { needsValue, parseDecimal, isEmpty, fold } from './query-worker.js';
 import { SAFE_URL } from './richtext.js';
+import { undoKey } from './undo.js';
 
 export const TYPES = ['text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'url'];
 export const TYPE_NAMES = {
@@ -221,8 +222,9 @@ function textEntry(prop, value, { save, cancel, leave }) {
     input,
     show,
     fault,
-    // put changes the typed text for the person.
+    // put changes the typed text for the person, and back drops it.
     put(text) { input.value = text; fault(''); },
+    back() { show(stored); },
     get typed() { return input.value !== shown; },
     // take reads what was typed as {error}, {same: true} or {value}. A text
     // that it accepts counts as shown, so a second call writes nothing.
@@ -280,15 +282,20 @@ function dateEntry(prop, value, { save, cancel, leave }) {
     const [d] = parts(input.value);
     if (d) put(d, '');
   });
-  // The text field answers its own keys and stops them.
+  // The text field answers its own keys and stops them. The undo key on another
+  // part first takes back what was picked and not saved.
   box.addEventListener('keydown', (e) => {
-    e.stopPropagation();
-    if (e.key === 'Enter') { e.preventDefault(); save(); }
-    else if (e.key === 'Escape') { e.preventDefault(); if (!e.repeat) cancel(); }
+    const act = e.key === 'Enter' ? save
+      : e.key === 'Escape' ? () => { if (!e.repeat) cancel(); }
+        : undoKey(e) === 'undo' && text.typed ? () => { text.back(); look(); } : null;
+    if (!act) return;
+    e.preventDefault();
+    act();
   });
   if (leave) {
     const left = () => { document.removeEventListener('pointerdown', outside, true); if (box.isConnected) leave(); };
-    const outside = (e) => { if (!box.contains(e.target)) left(); };
+    // The frame of its popover belongs to the field too.
+    const outside = (e) => { if (!(box.closest('.db-pop') ?? box).contains(e.target)) left(); };
     box.addEventListener('focusin', () => document.addEventListener('pointerdown', outside, true));
     // Safari, and Firefox on macOS, give no focus to a checkbox or a button on a
     // click, so a focus that goes nowhere is no sign of leaving.

@@ -343,11 +343,11 @@ A typical flow:
       editing the arrow keys move between cards.
     - While a person presses on a database, the changes of others to it wait
       for the release, so the click counts. They also do not scroll back to a
-      focused row that is out of sight.
-    - When a form of a view closes, the focus goes back to the chip or the
-      heading that it belongs to, also if that was drawn again. If it is gone,
-      the focus goes to the one beside it, or to **Add filter** or **Add
-      sort**.
+      focused row, chip or heading that is out of sight.
+    - When a person closes a form of a view with Esc or one of its buttons, the
+      focus goes back to the chip or the heading that it belongs to, also if
+      that was drawn again. If it is gone, the focus goes to the one beside it,
+      or to **Add filter** or **Add sort**.
     - A screen reader reads the page tree as a tree, headings as headings,
       lists as lists, to-dos as checkboxes and table views as tables.
     - Color is never the only way to convey meaning: option colors always
@@ -419,7 +419,9 @@ Editing is available on Private routes only.
     - Undoing a person's own deletion restores the page, block or row with
       its original id.
     - The undo and redo keys work wherever the focus is. An open text field,
-      such as a cell editor or the page title, keeps the browser's own undo.
+      such as a cell editor or the page title, keeps the browser's own undo. In
+      the pickers of a date, undo first takes back what was picked and is not
+      saved yet.
     - After a row, property, option or view is deleted, or a filter
       condition is removed, a notice names it and offers **Undo**. It stays
       for 10 seconds, or until Undo would no longer reverse that deletion.
