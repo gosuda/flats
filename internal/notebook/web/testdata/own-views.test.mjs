@@ -419,6 +419,38 @@ test('nothing is deleted while the database loads', async (t) => {
   assert.deepEqual(chips(b).slice(0, 2), ['Score ↓', 'Status is Todo']);
 });
 
+test('a save waits until the page has what others changed', async (t) => {
+  const saves = (a, can, message) => assert.equal(a.button('Save for everyone', a.db()).disabled, !can, message);
+  const lose = (a) => { a.socket().drop(); saves(a, false, 'without a connection'); };
+  const back = (a, more) => { a.timers.advance(60000); a.socket().open(); a.welcome(more); };
+  await each(t, [
+    ['after a lost connection', (a) => { lose(a); back(a); }],
+    ['after a lost connection and a new session', (a) => { lose(a); back(a, { session: 'other', session_id: 'other' }); }],
+    ['after a message that did not arrive', (a) => { a.delta([], { seq: '99' }); saves(a, false, 'at once'); a.socket().open(); a.welcome(); }],
+    ['after the host skipped changes', (a) => a.resync()],
+  ], async (t, act) => {
+    const table = view('table', { filter: [TODO, HIGH] });
+    const a = await open(t, { items: [table] });
+    cut(a, 'Score > 2');
+    saves(a, true);
+    const early = a.button('Save for everyone', a.db());
+    act(a);
+    saves(a, false, 'before the database is there');
+    early.click();
+    unwritten(a);
+    says(a, FILTER, 'the person still sees it');
+    a.tree();
+    a.page();
+    table.definition.sort = by(['title', 'desc']);
+    a.schema();
+    saves(a, false, 'before the last rows');
+    a.rows();
+    saves(a, true);
+    share(a);
+    assert.deepEqual([written(a), sortOf(writes(a)[0])], [[TODO], ['title desc']], 'the sort of the others stays');
+  });
+});
+
 // ---- Undo ----
 
 test('the undo keys take back a personal change before an edit', async (t) => {
@@ -461,6 +493,35 @@ test('an edit is newer than the personal changes before it', async (t) => {
     assert.deepEqual(steps(a), ['undo']);
     assert.equal(chips(a)[0], 'Status is Todo');
     assert.equal(cross(a, 'Score > 2'), undefined, 'the personal change stays');
+  });
+});
+
+test('a rollback clears the personal changes before it', async (t) => {
+  await each(t, [
+    ['the undo keys', () => {}, key, ['undo']],
+    ['the redo keys', key, redo, ['redo']],
+  ], async (t, before, act, want) => {
+    const a = await open(t, both([TODO, HIGH]));
+    cut(a, 'Score > 2');
+    before(a);
+    const last = [chips(a), ownLine(a)];
+    a.delta([], { reset: true });
+    assert.deepEqual(offers(), [], 'the notice would take back something else');
+    a.all();
+    act(a);
+    assert.deepEqual(steps(a), want, 'the keys ask the host');
+    assert.deepEqual([chips(a), ownLine(a)], last, 'the personal filter is as it was');
+  });
+  await t.test('and those before a save that the host refuses', async (t) => {
+    const a = await open(t, both([TODO, HIGH]));
+    cut(a, 'Score > 2');
+    share(a);
+    a.delta([], { reset: true });
+    a.all();
+    a.ack('refused');
+    says(a, FILTER);
+    key(a);
+    assert.deepEqual([steps(a), ownLine(a)], [['undo'], FILTER]);
   });
 });
 

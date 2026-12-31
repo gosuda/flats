@@ -23,7 +23,8 @@
 //   ctx.onOps    submits browser operations as one action, with the notice
 //                that offers Undo (App.queue)
 //   ctx.presence other editors: [{label, edit: {database, row, property}}]
-// and optionally ctx.loading (rows still streaming), ctx.readOnly, ctx.isPublic
+// and optionally ctx.loading (rows still streaming), ctx.outdated (changes
+// of others can be missing), ctx.readOnly, ctx.isPublic
 // (a visitor, who finds out nothing about what the view hides),
 // ctx.notices (view id -> removal notice), ctx.preview (conversion preview
 // request), ctx.openRow (opens a row in the row panel), ctx.offer (offers back
@@ -416,7 +417,8 @@ function createDatabaseView(block, el, initial) {
   const both = (parts) => parts.join(' and ');
 
   // ownLine tells about the personal filter and sort, and has the buttons that
-  // end them. A save would leave out what the page has not loaded yet.
+  // end them. A save writes the whole view, so it waits until the page has what
+  // others changed.
   function ownLine() {
     const { own, changed, lost } = seen;
     const said = [
@@ -426,7 +428,7 @@ function createDatabaseView(block, el, initial) {
     ].filter(Boolean).join(' ');
     slots.said.textContent = said;
     slots.own.replaceChildren(...(said ? [
-      own.length && !readOnly() ? button({ kind: 'own', part: 'save' }, { class: 'btn', disabled: !!ctx.loading, onclick: saveOwn }, 'Save for everyone') : '',
+      own.length && !readOnly() ? button({ kind: 'own', part: 'save' }, { class: 'btn', disabled: !!ctx.outdated, onclick: saveOwn }, 'Save for everyone') : '',
       button({ kind: 'own', part: 'reset' }, { class: 'btn', onclick: resetOwn }, 'Reset'),
     ] : []));
   }
@@ -435,7 +437,7 @@ function createDatabaseView(block, el, initial) {
   const leaveLine = () => { arrival = { role: phone() ? { kind: 'chips' } : ADD_FILTER, from: document.activeElement }; };
 
   function saveOwn() {
-    if (!stands() || readOnly()) return;
+    if (!stands() || readOnly() || ctx.outdated) return;
     leaveLine();
     pressed = !byKey;
     const { def } = seen;
@@ -563,7 +565,7 @@ function createDatabaseView(block, el, initial) {
   function draw(changed) {
     const v = seen;
     drawnId = v.id;
-    const sig = JSON.stringify([v, views.map((x) => [x.id, x.def.name]), readOnly(), !!ctx.isPublic, !!ctx.loading, ctx.schema.title ?? '', schema.properties, schema.options]);
+    const sig = JSON.stringify([v, views.map((x) => [x.id, x.def.name]), readOnly(), !!ctx.isPublic, !!ctx.loading, !!ctx.outdated, ctx.schema.title ?? '', schema.properties, schema.options]);
     const rebuild = sig !== chrome;
     chrome = sig;
     if (rebuild) {

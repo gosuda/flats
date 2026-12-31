@@ -114,7 +114,7 @@ export class App {
       activity: (m) => activity(m, this.pageEl),
       overwrote: (list) => this.#overwrote(list),
       viewAdjustment: (m) => this.#viewAdjustment(m),
-      status: () => this.#status(),
+      status: () => (this.net.open ? this.#status() : this.render()), // a lost connection also changes what can be done
     }, { ...(connect ? { connect } : {}), timers, ...(now ? { now } : {}) });
     this.pageView = new PageView({
       writable: () => this.writable(),
@@ -557,7 +557,7 @@ export class App {
       const remote = !(d.from && d.from.session_id === this.net.sessionId);
       if (remote && (d.changes || []).some((c) => (c.ref && c.ref.id === this.run.block) || (c.deleted && c.deleted.id === this.run.block))) this.closeRun();
     }
-    if (d && d.reset) { this.open.clear(); this.folds.clear(); this.chips.clear(); this.selection.clear(); this.#dropAction(); }
+    if (d && d.reset) { this.open.clear(); this.folds.clear(); this.chips.clear(); this.selection.clear(); this.#edited(); }
     const tree = this.store.canonical.hasScope({ kind: 'tree' });
     if (!this.store.composing) {
       if (!this.page || (this.missing == null && tree && !this.view().get(this.page))) this.#route();
@@ -714,7 +714,7 @@ export class App {
   }
 
   // #edited runs before an edit, which is newer than what the undo keys and the
-  // notice would take back.
+  // notice would take back, and after a rollback, which leaves nothing of it.
   #edited() {
     this.#dropOffer();
     this.own.edited();
@@ -1456,7 +1456,7 @@ export class App {
     // Renders happen on every keystroke; a view needs work only when the
     // display state or what decorates it changed.
     this.#settleOwn(block.content.database);
-    const at = [this.view(), this.views.of(block.content.database), this.own.version, this.presence.editors, this.noticeVersion, this.writable()];
+    const at = [this.view(), this.views.of(block.content.database), this.own.version, this.presence.editors, this.noticeVersion, this.writable(), this.#outdated(block.content.database)];
     if (mounted && mounted.el === el && sameItems(mounted.at, at)) return;
     const data = this.#databaseData(block);
     if (!data) {
@@ -1490,7 +1490,8 @@ export class App {
     const writable = () => this.writable();
     const presence = this.presence.editors.filter((e) => e.edit && e.edit.database && e.edit.database.id === id);
     const open = this.views.of(id);
-    const deps = [...items, ...views, ...rows, open, this.own.version, loading, writable(), JSON.stringify(presence), this.noticeVersion];
+    const outdated = this.#outdated(id);
+    const deps = [...items, ...views, ...rows, open, this.own.version, loading, writable(), outdated, JSON.stringify(presence), this.noticeVersion];
     const ctx = {
       schema,
       views,
@@ -1509,6 +1510,7 @@ export class App {
       tell: (text) => toast(text),
       rows: () => rows,
       loading,
+      outdated,
       get readOnly() { return !writable(); }, // a view that is taken away asks before it saves
       presence,
       notices: this.viewNotices,
@@ -1520,6 +1522,10 @@ export class App {
     };
     return { deps, ctx };
   }
+
+  // #outdated tells whether the page can miss a change of others to a database:
+  // from a lost connection until the database has arrived again.
+  #outdated(id) { return !this.net.open || !this.store.canonical.hasScope({ kind: 'database', id }); }
 
   // #settleOwn ends the personal filters and sorts that everyone has now. A
   // write of this person that is on its way can still be refused.

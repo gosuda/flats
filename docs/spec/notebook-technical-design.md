@@ -436,24 +436,27 @@ storage, they last until a reload. An entry of another form is ignored.
 
 - At each drawing the page repairs a copy of a part by section 6 steps 1 to 3,
   and changes the stored part only when the person does. While the database
-  loads, nothing counts as deleted, and **Save for everyone** is off.
+  loads, nothing counts as deleted.
 - The line under the chips compares a part with the shared one, and `from` with
   the shared one that the host has confirmed. A part that is the same as the
   confirmed one ends, but only while no `set_view` of this tab on that view waits
   for the host.
-- **Save for everyone** is one `set_view` from the shared definition with the own
-  parts. While it is on its way, the page shows it as any pending edit. If the
-  host applies it, the parts that were sent end, and `from` of a part that the
-  person changed meanwhile becomes what the host stored. If the host refuses it
-  or the tab stops, the parts are in force again. **Reset** leaves a part alone
-  that is on its way.
+- **Save for everyone** is one `set_view` from the shared definition with the
+  own parts. It replaces the whole definition, so it is off while the page can
+  miss a change of someone else: from a lost connection or a resync until the
+  database has arrived again. While it is on its way, the page shows it as any
+  pending edit. If the host applies it, the parts that were sent end, and `from`
+  of a part that the person changed meanwhile becomes what the host stored. If
+  the host refuses it or the tab stops, the parts are in force again. **Reset**
+  leaves a part alone that is on its way.
 - Every other write of a view starts from the shared definition. A `create_row`
   with an own filter names no view, because the host would fill the row from the
   shared filter. The browser then sends the values of section 6.1, also the title.
 - The undo keys first go through the changes of the own parts since the last
   edit of this tab, over all views, and pass over deleted views. A change names
   only the parts that it changed, so taking back a sort leaves a filter alone
-  that ended meanwhile. An edit, an undo or a redo by the host clears that list.
+  that ended meanwhile. An edit, an undo or a redo by the host, or a rollback
+  clears that list. A tab that was not connected during the rollback keeps it.
   A **Save for everyone** that is refused brings the list back, if the person did
   nothing after it.
 - A form can stay open while a property is deleted, or hidden from a Public

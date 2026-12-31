@@ -13,7 +13,7 @@ export class FakeSocket {
   close() { this.closed = true; }
   open() { this.onopen(); return this.sent.at(-1); }
   recv(m) { task(() => this.onmessage({ data: JSON.stringify(m) })); }
-  drop() { this.closed = true; this.onclose && this.onclose(); }
+  drop() { this.closed = true; task(() => this.onclose && this.onclose()); }
   frames(t) { return this.sent.filter((m) => (m.type || m.t) === t); }
 }
 
