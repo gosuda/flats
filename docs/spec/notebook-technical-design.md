@@ -1650,9 +1650,9 @@ them fires `popstate` and no `hashchange`, so the app takes the number there. A
 person who asks for the open address again gets a new entry in the place of the
 old one, and it keeps the number.
 
-A new view, a new property, an order and a new name are drawn from the overlay
-of unconfirmed actions with the rules of the host: an order leaves out what is
-gone and appends what the writer did not know. An item that is not confirmed has
+A new view, a new property, an order, the place of a moved row and a new name are
+drawn from the overlay of unconfirmed actions with the rules of the host: an order
+leaves out what is gone and appends what the writer did not know. An item that is not confirmed has
 incarnation `0`. What was drawn for it, such as the handle of a column or an open
 form, still writes to it when the host has given it another one. A refusal drops
 the overlay. The view then opens from which the new one was made. The host
