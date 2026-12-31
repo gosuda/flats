@@ -460,8 +460,9 @@ storage, they last until a reload. An entry of another form is ignored.
   clears that list. A **Save for everyone** that is refused brings the list back,
   if the person did nothing after it.
 - Known gap: after a rollback the host does not pass the `reset` on to open tabs.
-  Such a tab keeps the list and the old content until it loads the database
-  again. A **Save for everyone** in it writes the old definition of the view back.
+  Such a tab keeps the list. It keeps the old content until it loads the
+  database again, and until then a **Save for everyone** in it writes the old
+  definition of the view back.
 - A form can stay open while a property is deleted, or hidden from a Public
   visitor. It then sets no filter and no sort by that property. For a hidden
   property it says so. A filter or a sort that is there can still be removed.
