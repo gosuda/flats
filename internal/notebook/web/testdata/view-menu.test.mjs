@@ -761,7 +761,8 @@ test('a change of a type keeps the name that someone else gives meanwhile', asyn
   assert.match(asked(), /^Change Points from Number to Text\./);
   // The line holds one question at a time, and a rename changes the words of the one that is open.
   pick(a, 'Delete property');
-  assert.match(asked(), /^Delete “Points”\?/);
+  a.delta([{ ...property('number', { name: 'Grades' }), ver: String(++ver) }]);
+  assert.match(asked(), /^Delete “Grades”\?/);
   set(labelled(pop(a), 'Type'), 'number');
   set(labelled(pop(a), 'Type'), 'text');
   await settled();
