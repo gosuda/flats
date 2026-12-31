@@ -89,6 +89,14 @@ test('a button that is pressed when its view goes away changes no other view', a
     ['a heading', (a) => heading(a, 'title')],
   ], async (t, find) => assert.equal(await press(t, find), null, 'nothing opens'));
   await t.test('Add view, which is for no view', async (t) => assert.equal(await press(t, named('Add view')), 'New view'));
+  await t.test('also when the person opens another view, before that one is drawn', async (t) => {
+    const a = await open(t, { items: [view('table', { filter, sort })] });
+    a.tab('Open').click();
+    a.queries.slow = true;
+    a.tab('All').click();
+    named('Remove filter Status is Todo')(a).click();
+    assert.deepEqual(a.ops(), []);
+  });
 });
 
 test('the menu of the open tab opens with a click, a key and the right button', async (t) => {
