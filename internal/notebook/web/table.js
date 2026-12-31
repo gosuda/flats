@@ -122,7 +122,12 @@ function createDatabaseView(block, el, initial) {
   // inGroup is the cell of a new row in a group. While a button is pressed,
   // someone else can take the grouping away.
   const inGroup = (id) => { const by = grouping(); return by ? { [by.id]: id } : {}; };
-  const groupOf = (r) => groups.find((g) => g.rows.some((x) => x.id === r.id))?.id ?? null;
+  // groupOf is the group of a row. The value tells it for a row that is in no
+  // list, because a filter took it while its menu was open.
+  const groupOf = (r) => {
+    const at = groups.find((g) => g.rows.some((x) => x.id === r.id));
+    return (at ? at.id : rows.get(r.id)?.cells[grouping()?.id]) ?? null;
+  };
   const folded = () => {
     if (!ctx.folds.has(viewId)) ctx.folds.set(viewId, new Set());
     return ctx.folds.get(viewId);

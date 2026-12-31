@@ -295,6 +295,29 @@ test('a new row goes where the person asks for it', async (t) => {
   });
 });
 
+test('Insert row above goes to the group of its row, also if a filter took the row meanwhile', async (t) => {
+  const theirs = (a, option) => a.change(rowOf('b', 1, option, { done: true, ver: String(++version) }));
+  await each(t, [
+    ['the group has other rows', {}, 'b:doing', O.doing, 'Todo 1: a | Doing 2: N f | Later 0: | No value 1: d'],
+    ['it was the only row of its group', { empty: false }, 'b:later', LATER, 'Todo 1: a | Doing 1: f | Later 1: N | No value 1: d'],
+    ['someone else moved it too', {}, 'b:doing', O.todo, 'Todo 2: a N | Doing 1: f | Later 0: | No value 1: d', (a) => theirs(a, 'todo')],
+    ['someone deleted its option too', {}, 'b:later', null, 'Todo 1: a | Doing 1: f | No value 2: N d', (a) => { theirs(a, 'later'); a.gone(LATER); }],
+    ['in No value', {}, 'b', null, 'Todo 1: a | Doing 1: f | Later 0: | No value 2: N d'],
+  ], async (t, view, row, value, lines, act = (a) => theirs(a, row.split(':')[1])) => {
+    const a = await start(t, { rows: `a:todo ${row} f:doing d`, view: { filter: NOT_DONE, ...view } });
+    a.handle('b').focus();
+    a.handle('b').click();
+    act(a);
+    assert.equal(a.at('b'), null, 'the filter took the row');
+    a.button('Insert row above', a.db().querySelector('.db-pop')).click();
+    const [{ proposed_id, cells }] = a.ops();
+    a.made = proposed_id;
+    const cell = cells.find((c) => c.property.id === P.select);
+    assert.equal(cell.value?.id ?? cell.value, value);
+    assert.equal(shown(a), lines);
+  });
+});
+
 test('a new row waits for its place', async (t) => {
   const a = await start(t, { fold: ['doing'] });
   a.at('c').focus();
