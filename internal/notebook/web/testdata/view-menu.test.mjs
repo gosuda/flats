@@ -91,6 +91,32 @@ test('a button that is pressed when its view goes away changes no other view', a
   await t.test('Add view, which is for no view', async (t) => assert.equal(await press(t, named('Add view')), 'New view'));
 });
 
+test('a press beside an open form keeps the length of the page for the click', async (t) => {
+  const end = (a) => a.db().querySelector('.db-pop-end');
+  await each(t, [['a release', 'pointerup'], ['a press that the browser takes back', 'pointercancel']], async (t, release) => {
+    const a = await open(t);
+    Object.assign(settings(a), { offsetTop: 40, offsetHeight: 420 });
+    fire(a.button('New row', a.db()), 'pointerdown');
+    assert.equal(pop(a), null);
+    assert.equal(end(a).style.top, '459px', 'its last line stays');
+    t.mock.timers.tick(1000);
+    assert.ok(end(a), 'also under a long press');
+    fire(document.body, release);
+    t.mock.timers.tick(200);
+    assert.ok(end(a), 'the click of a touch comes after the release');
+    t.mock.timers.tick(200);
+    assert.equal(end(a), null);
+  });
+  await t.test('not when the form closes in another way, or stays', async (t) => {
+    const a = await open(t);
+    fire(settings(a).querySelector('input'), 'pointerdown');
+    assert.ok(pop(a));
+    a.press(pop(a).querySelector('input'), 'Escape');
+    assert.equal(pop(a), null);
+    assert.equal(end(a), null);
+  });
+});
+
 test('the menu of the open tab opens with a click, a key and the right button', async (t) => {
   const ALL = ['Rename', 'Duplicate', 'Copy link', 'Move right', 'Delete view'];
   await each(t, [

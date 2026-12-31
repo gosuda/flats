@@ -276,6 +276,7 @@ table.dbt { border-collapse: separate; border-spacing: 0; table-layout: fixed; w
 .card .prop-name { color: var(--faint); }
 .kanban .addrow, .btn.more { align-self: flex-start; }
 .db-pop { position: absolute; z-index: 25; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, .14); width: 300px; max-width: calc(100vw - 24px); padding: 10px; max-height: 420px; overflow: auto; font-size: 14px; }
+.db-pop-end { position: absolute; width: 1px; height: 1px; visibility: hidden; }
 .db-pop select, .db-pop input:not([type="checkbox"], [type="radio"]), .date-parts input:not([type="checkbox"]) { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; min-width: 0; max-width: 100%; }
 .db-pop label { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
 .db-menu, .db-form { display: flex; flex-direction: column; gap: 8px; align-items: stretch; margin: 0; }

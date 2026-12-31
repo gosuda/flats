@@ -1682,7 +1682,9 @@ not apply. A view that takes an open cell editor away ends it first in the same
 way, because not every browser fires `blur` for an element that is removed.
 While a pointer is down in a view or an open form, the view does not draw
 what others change. It does so right after the release, so a click finds its
-element.
+element. An open form can make the page longer. A press beside the form closes
+it, and an empty element keeps that length until the click, because a shorter
+page would move under the pointer.
 A date has a text field and pickers for the day and the time. The text is the
 value, and a picker changes only its own part of it. The group takes the focus
 of a press on its labels, and a focus that goes nowhere does not count as

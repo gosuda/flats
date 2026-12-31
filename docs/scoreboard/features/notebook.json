@@ -762,6 +762,7 @@
                 "a view that the host refuses goes away and says why",
                 "a name that is typed when its view goes away changes no other view",
                 "a button that is pressed when its view goes away changes no other view",
+                "a press beside an open form keeps the length of the page for the click",
                 "at a limit nothing is sent and the tab says so",
                 "a tab moves with its menu and by dragging",
                 "what is dragged stays in its own table",

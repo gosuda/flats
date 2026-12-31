@@ -400,7 +400,9 @@ A typical flow:
       editing the arrow keys move between cards.
     - While a person presses on a database, the changes of others to it wait
       for the release, so the click counts. They also do not scroll back to a
-      focused row, chip or heading that is out of sight.
+      focused row, chip or heading that is out of sight. A press beside an open
+      form closes the form and counts too, also where the form made the page
+      longer.
     - When a person closes a form of a view with Esc or one of its buttons, the
       focus goes back to the chip or the heading that it belongs to, also if
       that was drawn again. If it is gone, the focus goes to the one beside it,
