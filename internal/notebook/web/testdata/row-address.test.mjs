@@ -37,9 +37,13 @@ test('the keys and gestures of cells and cards keep their meaning', async (t) =>
   a.press(a.cell('one'), 'Enter');
   assert.ok(a.cell('one').querySelector('.cell-input'), 'Enter edits the cell');
   a.press(a.active(), 'Escape');
+  const button = a.button('Open One', a.cell('one'));
+  fire(button, 'dblclick', {});
+  a.press(button, 'Enter');
+  assert.equal(a.db().querySelector('.cell-input'), null, 'the Open button does not edit the cell');
   a.db().querySelector(`tr[data-row="${R.one}"] .row-handle`).click();
   assert.deepEqual(a.db().querySelectorAll('.db-pop [role=menuitem]').map((b) => b.textContent), ['Open', 'Insert row above', 'Delete row']);
-  assert.match(a.button('Open One', a.cell('one')).getAttribute('title'), /^Open \((Ctrl\+|⌘)Enter\)$/);
+  assert.match(button.getAttribute('title'), /^Open \((Ctrl\+|⌘)Enter\)$/);
 
   a.tab('Board').click();
   a.card('one').querySelector('a').click();
@@ -138,6 +142,12 @@ test('the panel says that a row loads, was deleted or is not on the page', async
   await t.test('a link to a row that is not there', async (t) => {
     const a = await open(t, { hash: address('r_' + 'z'.repeat(26)) });
     assert.equal(a.note(), NONE);
+    for (const lost of [() => a.resync(), () => a.reconnect()]) {
+      lost();
+      assert.equal(a.note(), 'Loading…', 'changes may have been missed');
+      a.all();
+      assert.equal(a.note(), NONE);
+    }
     assert.ok(a.button('Close'));
     a.button('Close').click();
     a.isClosed();
@@ -461,11 +471,14 @@ test('Delete page and New page close the open row first', async (t) => {
   assert.equal(a.app.banners.parentNode, a.app.article, 'the question stands on the page');
   a.app.banners.querySelectorAll('button').find((b) => b.textContent === 'Cancel').click();
 
+  resize(900); // the panel covers the title
   a.button('Open One', a.cell('one')).click();
+  // A browser tells of a new address only after the click.
+  const { get, set } = Object.getOwnPropertyDescriptor(location, 'hash');
+  Object.defineProperty(location, 'hash', { get, set: (to) => { setImmediate(() => set.call(location, to)); } });
   a.app.newPageBtn.click();
   a.focused(a.app.titleEl);
-  await settled();
-  await settled();
+  for (let i = 0; i < 4; i++) await settled();
   assert.equal(a.panel.hidden, true);
   assert.notEqual(a.app.page, pid('a'));
   a.focused(a.app.titleEl);

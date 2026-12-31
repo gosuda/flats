@@ -244,12 +244,12 @@ export class Net {
     if (m.type === 'welcome') this.generation = Math.max(this.generation, 1);
     this.reconnectDelay = RETRY_MIN;
     this.inflight = null;
-    this.h.welcome?.(m);
     // hello named the page; visible databases need their own watch. A watch
     // makes the host send all its scopes. Without one, the host may go on from
     // the watermark and never send the page again.
     const { page, visible_databases: databases } = this.watching;
     this.store.canonical.outdate(databases.length ? null : page && `page:${page}`);
+    this.h.welcome?.(m);
     if (page && databases.length) this.watch(page, databases);
     this.flush();
     this.h.status?.();

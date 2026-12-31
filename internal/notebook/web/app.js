@@ -1299,11 +1299,7 @@ export class App {
       presence,
       notices: this.viewNotices,
       preview: (property, definition) => this.#conversionPreview(property, definition),
-      onOps: (ops, undoable) => {
-        // Who deletes the open row in the table leaves it, as in the panel.
-        if (ops.some((o) => o.op === 'delete_rows' && o.rows.some((r) => r.id === this.row))) this.panel.leave();
-        this.queue(ops, { undoable });
-      },
+      onOps: (ops, undoable) => this.queue(ops, { undoable }),
       openRow: (row) => this.openRow(row),
       onShown: () => { if (this.row) this.#renderRow(); },
     };

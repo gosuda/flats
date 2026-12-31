@@ -77,7 +77,6 @@ export class RowPanel {
   // leave saves what was typed and fits, and offers the rest back. It never
   // waits for the person, and a second call finds nothing to do.
   leave() {
-    closePopover(this.body);
     for (const f of this.fields.values()) if (!this.#save(f)) this.#offer(f);
   }
 
@@ -121,7 +120,7 @@ export class RowPanel {
     const { schema, row, visible, readOnly } = this.model;
     const title = titleProperty(schema);
     const props = [title, ...schema.properties.filter((p) => p !== title && (!visible || visible.has(p.id)))];
-    const empty = (p) => p !== title && p.type !== 'checkbox' && isEmpty(p.type, row.cells[p.id]);
+    const empty = (p) => p !== title && isEmpty(p.type, row.cells[p.id]);
     this.folded ??= new Set(props.filter(empty).map((p) => p.id));
     const old = this.fields;
     this.fields = new Map(props.map((p) => {

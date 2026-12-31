@@ -628,6 +628,8 @@
                 "every type of property is edited in the panel with the checks of a cell",
                 "one change is one write, however the field is left",
                 "every way to leave the row saves a value that fits and offers back one that does not",
+                "a save does not write into the field, so the caret stays",
+                "a row that this tab made keeps the text of its fields when the host confirms it",
                 "edits of other people show at once and leave unsaved text alone"
               ],
               "via": {

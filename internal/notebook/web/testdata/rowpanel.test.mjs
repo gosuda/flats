@@ -144,7 +144,8 @@ test('Enter and Esc in a field belong to the field first', async (t) => {
   b.press(b.active(), 'Escape');
   assert.equal(b.panel.querySelector('.db-pop'), null, 'Esc closes the picker first');
   b.focused(button);
-  b.isOpen('one');
+  b.press(button, 'Escape', { repeat: true });
+  b.isOpen('one'); // a key that is held down is one step
 });
 
 // Every way to leave the row. The step that puts a field back is not one.
@@ -201,6 +202,7 @@ test('a value of a row, a property or a type that is gone is offered back once w
     ['someone deletes the property', (a, k) => a.delta([{ deleted: { id: P[k], inc: '5' } }]), 'The property you were editing was deleted.'],
     ['someone changes its type', (a, k) => a.delta([property(k, { type: 'checkbox', format: undefined })]), null],
     ['the row was deleted and restored', (a) => a.delta([{ ...ROWS[0], ref: { id: R.one, inc: '12' }, ver: '12' }]), null],
+    ['the property was deleted and restored', (a, k) => a.delta([{ ...property(k), ref: { id: P[k], inc: '12' }, ver: '12' }]), null],
     ['the tab stops taking edits', (a) => a.app.net.stop('session_expired'), null],
     ['the notebook is full', (a) => a.reconnect({ session: undefined, session_id: undefined, read_only: 'disk_quota' }), null],
   ], async (t, change, message) => {
@@ -324,6 +326,33 @@ test('edits of other people show at once and leave unsaved text alone', async (t
   assert.equal(a.field('multi').querySelector('button').textContent, 'Blue');
   a.press(input, 'Escape');
   assert.equal(input.value, 'theirs', 'Esc goes back to what is saved now');
+});
+
+test('a row that this tab made keeps the text of its fields when the host confirms it', async (t) => {
+  const a = await open(t);
+  a.db().querySelectorAll('button').find((b) => b.textContent === 'New row').click();
+  const { n, ops: [{ proposed_id: id }] } = a.socket().frames('action').at(-1);
+  a.app.openRow(id);
+  const input = a.type('title', 'Fresh');
+  a.delta([row(id, { title: '' }, { inc: '11' })], { from: { session_id: 'me', n } });
+  a.ack();
+  assert.equal(input.value, 'Fresh');
+  a.focused(input);
+  assert.deepEqual(a.notices(), []);
+  a.press(input, 'Enter');
+  assert.deepEqual(a.edits(), [[id, 'title', 'Fresh']]);
+});
+
+test('a save does not write into the field, so the caret stays', async (t) => {
+  const a = await open(t, { hash: address('one') });
+  const input = a.type('text', 'Second note');
+  let writes = 0;
+  Object.defineProperty(input, 'value', { get: () => 'Second note', set: () => { writes++; } });
+  a.press(input, 'Enter');
+  a.delta([row('one', { title: 'One', text: 'Second note' }, { ver: '11' })]);
+  a.ack();
+  assert.deepEqual(a.edits(), [['one', 'text', 'Second note']]);
+  assert.equal(writes, 0);
 });
 
 test('empty properties fold, and stay where they are while the person fills them in', async (t) => {
