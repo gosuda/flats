@@ -295,6 +295,9 @@ table.dbt { border-collapse: separate; border-spacing: 0; table-layout: fixed; w
 .db-cond select { width: 100%; }
 .db-part { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
 .db-part > .db-cond { width: 100%; }
+/* A form with several parts is longer than its popover, and its buttons stay in sight. */
+.db-pop:has(.db-part) { scroll-padding: 10px 0 64px; }
+.db-pop:has(.db-part) .db-form-row { position: sticky; bottom: -10px; margin: 0 -10px -10px; padding: 10px; background: var(--bg); border-top: 1px solid var(--line); }
 .db-join { margin: -2px 0; font-size: 12px; font-weight: 600; color: var(--muted); }
 .db-slot { display: flex; flex-direction: column; gap: 8px; }
 .db-slot:empty { display: none; }
