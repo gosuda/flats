@@ -429,6 +429,21 @@ test('edits of other people show at once and leave unsaved text alone', async (t
   assert.equal(input.value, 'theirs', 'Esc goes back to what is saved now');
 });
 
+test('a value can go back to the one before, also when someone else saved the same text', async (t) => {
+  for (const [k, before, after] of [['title', 'One', 'Uno'], ['text', null, 'mine'], ['number', '3', '4'], ['date', null, '2027-05-05'], ['url', null, 'https://uno.test/']]) await t.test(k, async (t) => {
+    const a = await open(t, { hash: address('one') });
+    const cells = { title: 'One', number: '3' };
+    a.delta([row('one', { ...cells, [k]: before }, { ver: '11' })]);
+    const enter = (text) => { a.press(a.type(k, text), 'Enter'); };
+    a.type(k, after);
+    a.delta([row('one', { ...cells, [k]: after }, { ver: '12' })]);
+    enter(after);
+    enter(before ?? '');
+    assert.deepEqual(a.edits().map(([, , value]) => value), [after, before ?? (k === 'text' ? '' : null)]);
+    assert.equal(a.input(k).value, before ?? '');
+  });
+});
+
 test('a row that this tab made keeps the text of its fields when the host confirms it', async (t) => {
   const a = await open(t);
   a.db().querySelectorAll('button').find((b) => b.textContent === 'New row').click();

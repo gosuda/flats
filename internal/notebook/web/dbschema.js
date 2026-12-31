@@ -215,14 +215,17 @@ export function textEntry(prop, value, { save, cancel }) {
     show,
     get typed() { return input.value !== shown; },
     // take reads what was typed as {error}, {same: true} or {value}. A text
-    // that it accepts counts as shown, so a second call writes nothing.
+    // that it accepts counts as shown and stored, so a second call writes
+    // nothing and the value before it can be typed again.
     take() {
       if (input.value === shown) return { same: true };
       const got = parseInput(prop.type, input.value);
       fault(got.error || '');
       if (got.error) return got;
       shown = input.value;
-      return (got.value ?? null) === (stored ?? (lines ? '' : null)) ? { same: true } : got;
+      const before = stored;
+      stored = got.value;
+      return stored === before ? { same: true } : got;
     },
   };
 }
