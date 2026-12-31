@@ -948,7 +948,7 @@ function createDatabaseView(block, el, initial) {
       const opens = TYPED.has(p.type) && !readOnly();
       if (opens) showFocus(); // a date opens at the place of its cell
       startEdit(r, p, td);
-      if (opens) showFocus();
+      if (opens) showFocus(); // a browser can scroll to an editor that is wider than its place
     });
     td.addEventListener('click', () => {
       if (p.type === 'select' || p.type === 'multi_select') startEdit(r, p, td);

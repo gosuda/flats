@@ -19,6 +19,7 @@ test('Full width in the page menu is on until someone turns it off, for everyone
   assert.equal(narrow(a), false);
   const off = item(a);
   assert.equal(off.getAttribute('aria-checked'), 'true');
+  assert.ok(off.querySelector('svg'), 'with a tick');
   off.click();
   assert.deepEqual(a.ops(), [{ op: 'set_page_layout', page: { id: pid('a'), inc: '5' }, narrow: true }]);
   assert.equal(narrow(a), true, 'before the host answers');
@@ -26,6 +27,7 @@ test('Full width in the page menu is on until someone turns it off, for everyone
   a.ack();
   const on = item(a);
   assert.equal(on.getAttribute('aria-checked'), 'false');
+  assert.equal(on.querySelector('svg'), null);
   on.click();
   assert.equal(a.ops().at(-1).narrow, false);
   assert.equal(narrow(a), false);

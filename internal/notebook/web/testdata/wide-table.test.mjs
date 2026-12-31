@@ -90,7 +90,9 @@ test('what stands at the end of a cell is one part, with Open first', async (t) 
 function layout(a, box, part = 0.6) {
   const proto = Object.getPrototypeOf(document.body);
   const plain = proto.getBoundingClientRect;
-  let left = 0;
+  // A table that is drawn anew starts at its left end.
+  const lefts = new WeakMap();
+  const leftOf = () => lefts.get(table(a)) ?? 0;
   const columns = () => {
     const list = table(a).querySelectorAll('col[data-prop]').map((c) => {
       const [, px, most] = /^(?:min\()?(\d+)px(, var\(--title-most\)\))?$/.exec(c.style.width);
@@ -101,8 +103,9 @@ function layout(a, box, part = 0.6) {
     return Object.assign(list, { most: Math.max(0, x + 44 - box) });
   };
   Object.defineProperty(proto, 'clientWidth', { configurable: true, get() { return this.matches('.tablewrap, .db-body') ? box : 0; } });
-  Object.defineProperty(proto, 'scrollLeft', { configurable: true, get() { return this === table(a) ? left : 0; }, set(v) { if (this !== table(a)) return; assert.ok(Number.isFinite(v), `scrolled to ${v}`); left = Math.max(0, Math.min(v, columns().most)); } });
+  Object.defineProperty(proto, 'scrollLeft', { configurable: true, get() { return lefts.get(this) ?? 0; }, set(v) { if (this !== table(a)) return; assert.ok(Number.isFinite(v), `scrolled to ${v}`); lefts.set(this, Math.max(0, Math.min(v, columns().most))); } });
   proto.getBoundingClientRect = function () {
+    const left = leftOf();
     const rect = (x, width) => ({ left: x, right: x + width, width, top: 0, bottom: 24, height: 24 });
     if (!table(a)?.contains(this) || this === table(a)) return rect(0, box);
     if (this.matches('.handle-col')) return rect(0, 32);
@@ -124,7 +127,7 @@ function layout(a, box, part = 0.6) {
     if (c.title) return 'ok';
     const title = cols.find((x) => x.title);
     const [from, to] = c.x < title.x ? [32, box - title.width] : [32 + title.width, box];
-    const start = c.x - left;
+    const start = c.x - leftOf();
     if (c.width > to - from) {
       if (at.matches('.col-resize')) return start + c.width - 4 >= from && start + c.width + 3 <= to ? 'ok' : `the edge is at ${start + c.width}`;
       return start === from ? 'ok' : `it starts at ${start}, not at ${from}`;
@@ -248,6 +251,105 @@ test('after a change of the columns the focus still shows, unless the person scr
   assert.equal(a.where(), 'ok');
 });
 
+// The title is 240 px wide, so what stands behind it begins at 272 px.
+test('only what a key does and what others do to the columns shows the focus', async (t) => {
+  const columns = (over) => shape({ visible: ORDERS.first.map((k) => P[k]), widths: sizes({ text: 420, url: 420, ...over }), wrap: false });
+  const start = async () => {
+    const a = await placed(t, 'first', 1000);
+    a.cell('two', 'number').focus();
+    a.press(a.active(), 'ArrowLeft');
+    a.press(a.active(), 'ArrowRight');
+    t.mock.timers.tick(1);
+    assert.equal(a.where(), 'ok');
+    document.under = a.active(); // it is in sight
+    return a;
+  };
+  const inSight = (a) => { a.focused(a.cell('two', 'number')); document.under = a.active(); };
+
+  await t.test('a width that the mouse changes', async () => {
+    const a = await start();
+    const at = a.scrolled();
+    fire(grip(a, 'text'), 'pointerdown', { clientX: 500 });
+    fire(document, 'pointermove', { clientX: 900, buttons: 1 });
+    fire(document, 'pointerup', { clientX: 900 });
+    t.mock.timers.tick(1);
+    assert.equal(a.ops().length, 1);
+    assert.equal(a.scrolled(), at, 'the table stands still under the mouse');
+    assert.notEqual(a.where(), 'ok');
+    a.delta([view('table', columns({ text: 820 }), { ver: '20' })]);
+    a.ack();
+    inSight(a);
+    a.delta([view('table', columns({ text: 700 }), { ver: '21' })]);
+    t.mock.timers.tick(1);
+    assert.equal(a.where(), 'ok', 'a change of someone else after it');
+  });
+
+  await t.test('a change of someone else that leaves the columns alone', async () => {
+    const a = await start();
+    a.scroll(1e6);
+    const at = a.scrolled();
+    assert.match(a.where(), /^number is at 236 /, 'a part of the cell is behind the title');
+    a.delta([row('one', { title: 'Other', number: '3' }, { ver: '20' })]);
+    t.mock.timers.tick(1);
+    assert.equal(a.scrolled(), at);
+  });
+
+  await t.test('a column that moves with the keys', async () => {
+    const a = await start();
+    const heading = () => a.db().querySelector(`th[data-prop="${P.number}"] .th-name`);
+    heading().focus();
+    document.under = heading();
+    a.queries.slow = true; // the table is drawn after the key
+    for (const key of ['ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft']) {
+      a.press(a.active(), key, { altKey: true });
+      t.mock.timers.tick(1);
+      a.queries.answer();
+      a.focused(heading());
+      assert.equal(a.where(), 'ok', `after ${key}`);
+      document.under = heading();
+    }
+  });
+
+  await t.test('a column that moves with a space on its menu', async () => {
+    const a = await start();
+    a.scroll(0);
+    a.db().querySelector(`th[data-prop="${P.number}"] .th-name`).click();
+    const item = a.button('Move right', pop(a));
+    item.focus();
+    fire(item, 'keydown', { key: ' ' });
+    t.mock.timers.tick(1);
+    a.queries.slow = true;
+    document.under = a.db().querySelector(`th[data-prop="${P.number}"] .th-name`);
+    fire(item, 'keyup', { key: ' ' });
+    item.click(); // the browser presses the button after the key
+    t.mock.timers.tick(1);
+    a.queries.answer();
+    a.focused(a.db().querySelector(`th[data-prop="${P.number}"] .th-name`));
+    assert.equal(a.where(), 'ok');
+  });
+
+  await t.test('an edge that the keys move', async () => {
+    const a = await start();
+    grip(a, 'number').focus();
+    for (let i = 0; i < 60; i++) {
+      a.press(a.active(), 'ArrowRight');
+      assert.equal(a.where(), 'ok', `after ${i + 1} steps`);
+    }
+  });
+
+  await t.test('a double-click on a date', async () => {
+    const a = await start();
+    const date = a.cell('two', 'date');
+    a.scroll(600);
+    date.focus({ preventScroll: true });
+    assert.notEqual(a.where(), 'ok');
+    fire(date, 'dblclick');
+    assert.ok(pop(a), 'the pickers are open');
+    date.focus({ preventScroll: true });
+    assert.equal(a.where(), 'ok', 'and stand at the whole cell');
+  });
+});
+
 test('the table stays where it was scrolled to when its columns change', async (t) => {
   const many = Array.from({ length: 60 }, (_, i) => row(`r_${'abcdefghijklmnopqrstuvwxyz'[i % 26]}${i < 26 ? 'a' : i < 52 ? 'b' : 'c'}${'q'.repeat(23)}a`, { title: `Row ${i}`, number: String(i) }, { position: `V${String(i).padStart(3, '0')}` }));
   const a = await placed(t, 'first', 700, { rows: many });
@@ -261,6 +363,24 @@ test('the table stays where it was scrolled to when its columns change', async (
   change({ number: 300 }, '21', { sort: [{ property: P.number, direction: 'desc' }] });
   assert.equal(table(a).scrollTop ?? 0, 0, 'a first sort starts at the top');
   assert.equal(a.scrolled(), 120, 'and stays at its columns');
+  Object.assign(table(a), { clientHeight: 400, scrollTop: 720 });
+  fire(table(a), 'scroll');
+  a.delta([view('table', { ...shape({ visible: ORDERS.first.map((k) => P[k]), widths: [], wrap: false, group_by: P.select, show_empty: true }), sort: [{ property: P.number, direction: 'desc' }] }, { ver: '22' })]);
+  assert.equal(table(a).scrollTop ?? 0, 0, 'another grouping too');
+});
+
+test('a cell with the focus that is out of sight keeps it when the columns change', async (t) => {
+  const many = Array.from({ length: 60 }, (_, i) => row(`r_${String(i).padStart(2, '0')}${'q'.repeat(22)}a`, { title: `Row ${i}` }, { position: `V${String(i).padStart(3, '0')}` }));
+  const a = await placed(t, 'first', 700, { rows: many });
+  const cell = () => a.db().querySelector(`tr[data-row="${many[2].ref.id}"] td.title`);
+  cell().focus();
+  Object.assign(table(a), { clientHeight: 400, scrollTop: 1440 });
+  fire(table(a), 'scroll');
+  a.focused(cell());
+  document.under = null;
+  a.delta([view('table', shape({ visible: ORDERS.first.map((k) => P[k]), widths: sizes({ number: 300 }), wrap: false }), { ver: '20' })]);
+  a.focused(cell());
+  assert.equal(table(a).scrollTop, 1440);
 });
 
 // ---- The width of the title ----
@@ -357,4 +477,22 @@ test('the chips open when the focus has to go to one', async (t) => {
   resize(1360);
   a.db().querySelector(`th[data-prop="${P.number}"] .th-name`).click();
   assert.equal(fold(a)[2], false);
+});
+
+test('a filter from the menu of a column that someone else hides opens the chips', async (t) => {
+  const a = await open(t, { width: 400, items: [view('table')] });
+  a.db().querySelector(`th[data-prop="${P.number}"] .th-name`).click();
+  a.delta([view('table', shape({ visible: [P.title, P.select] }), { ver: '20' })]);
+  assert.equal(fold(a)[2], false);
+  a.button('Filter by this property', pop(a)).click();
+  assert.equal(fold(a)[2], true, 'the form stands at the button there');
+  assert.equal(pop(a).getAttribute('aria-label'), 'Add filter');
+});
+
+test('a rollback folds the chips again', async (t) => {
+  const a = await open(t, { width: 400, items: [view('table', two)] });
+  a.db().querySelector('.chip-fold').click();
+  a.delta([], { reset: true });
+  a.all();
+  assert.deepEqual(fold(a), ['2 filters, 1 sort', 'false', false]);
 });

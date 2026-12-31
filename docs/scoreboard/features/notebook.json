@@ -1039,6 +1039,16 @@
                 "go": "./internal/notebook",
                 "test": "TestWebClient"
               }
+            },
+            {
+              "node": "internal/notebook/web/testdata/actions.test.mjs",
+              "tests": [
+                "a new database proposes all four identities, and its table does not wrap"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ],
           "missing": "No check in the repository runs a browser, so the height of the rows and the ellipsis are only checked by hand."
@@ -1058,8 +1068,10 @@
                 "Tab shows the headings and their edges",
                 "a press and a focus of the page itself scroll nothing, a double-click shows the editor",
                 "a focus on the title does not scroll sideways",
+                "only what a key does and what others do to the columns shows the focus",
                 "after a change of the columns the focus still shows, unless the person scrolled away from it",
                 "the table stays where it was scrolled to when its columns change",
+                "a cell with the focus that is out of sight keeps it when the columns change",
                 "a resize of the title starts at what it can have and stops there",
                 "the limit of the title follows the box, and other columns have none"
               ],
@@ -1105,7 +1117,9 @@
               "node": "internal/notebook/web/testdata/wide-table.test.mjs",
               "tests": [
                 "one button stands for the chips on a phone",
-                "the chips open when the focus has to go to one"
+                "the chips open when the focus has to go to one",
+                "a filter from the menu of a column that someone else hides opens the chips",
+                "a rollback folds the chips again"
               ],
               "via": {
                 "go": "./internal/notebook",

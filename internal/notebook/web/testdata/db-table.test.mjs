@@ -887,7 +887,7 @@ test('rows of different heights stay where they are when the order changes', () 
   // In this list every third row is tall. The box and the rows get real places.
   const ids = Array.from({ length: 120 }, (_, i) => `r${i}`);
   const heightOf = (id) => (Number(id.slice(1)) % 3 ? 36 : 150);
-  const build = () => {
+  const build = (head = 0) => {
     installDOM();
     const box = mount(400);
     const body = document.createElement('tbody');
@@ -897,12 +897,12 @@ test('rows of different heights stay where they are when the order changes', () 
     const above = (el) => body.children.slice(0, body.children.indexOf(el)).reduce((sum, c) => sum + heightIn(c), 0);
     let top = 0;
     Object.defineProperty(box, 'scrollTop', { get: () => top, set: (v) => { top = Math.max(0, Math.min(v, body.children.reduce((sum, c) => sum + heightIn(c), 0) - 400)); } });
-    body.getBoundingClientRect = () => ({ top: -top });
+    body.getBoundingClientRect = () => ({ top: head - top });
     const element = (id) => {
       const el = document.createElement('tr');
       if (id) el.dataset.row = id;
       Object.defineProperty(el, 'offsetHeight', { get: () => heightIn(el) });
-      el.getBoundingClientRect = () => ({ top: above(el) - top });
+      el.getBoundingClientRect = () => ({ top: head + above(el) - top });
       return el;
     };
     const list = createVirtualRows({ scroller: box, body, renderRow: element, spacer: () => element() });
@@ -942,4 +942,9 @@ test('rows of different heights stay where they are when the order changes', () 
   const before = y('r57');
   list.setRows(without('r60'));
   assert.equal(y('r57'), before);
+  // Another list with a higher head brings a row to the same place below it.
+  const [low, high] = [build(40), build(60)];
+  high.list.reveal(0);
+  high.list.scrollTo(low.list.place());
+  assert.equal(high.y('r60') - 60, low.y('r60') - 40);
 });
