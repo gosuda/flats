@@ -245,6 +245,16 @@ test('the Undo notice goes away when it would undo something else or nothing', a
   }
 });
 
+test('a page restore is newer than an own filter or sort', async (t) => {
+  const a = await open(t);
+  a.button('Remove filter Status is Todo').click();
+  await restore(a);
+  await a.restored(true);
+  a.press(document.body, 'z', { ctrlKey: true });
+  assert.deepEqual(a.steps(), ['undo']);
+  assert.equal(a.button('Remove filter Status is Todo'), undefined, 'the own filter stays');
+});
+
 test('the Undo notice stays for ten seconds and over a reconnect of the same session', async (t) => {
   const a = await open(t);
   deleteRow(a);

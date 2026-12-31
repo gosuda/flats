@@ -60,6 +60,8 @@ export const NOT_FOUND_NOTE = 'Does not match your search.';
 const DRAG_ROW = 'Drag a row by its handle, or press Alt and an arrow key,';
 const HELD = 'text/x-notebook-row'; // the row that is dragged
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
+const NOT_OFFERED = 'This property was deleted or hidden. Nothing was changed.';
+const namesOf = ({ filter = [], sort = [] }) => [...conditionsOf(filter), ...sort].map((x) => x.property);
 const rowsText = (n) => `${n} ${n === 1 ? 'row' : 'rows'}`;
 
 // OPEN_KEYS names the key that opens the focused row, for tooltips.
@@ -396,6 +398,8 @@ function createDatabaseView(block, el, initial) {
     change(content, role, text) {
       if (role) closePopover(root, true);
       if (!stands()) return;
+      const known = new Set([...offered().map((p) => p.id), ...namesOf(seen.def)]);
+      if (!namesOf(content).every((id) => known.has(id))) { ctx.tell(NOT_OFFERED); return; }
       if (role) arrival = { role, from: document.activeElement };
       pressed = !byKey;
       ctx.onOwn(() => ctx.own.change(schema, view(), content), text);

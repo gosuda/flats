@@ -22,8 +22,9 @@ export function searchField(value, changed) {
   input.addEventListener('compositionend', () => { composing = false; tell(); });
   input.addEventListener('input', tell);
   input.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229 || !input.value) return;
-    e.preventDefault();
+    if (e.key !== 'Escape' || !input.value) return;
+    e.preventDefault(); // Chrome clears a search field itself, also during a composition
+    if (e.isComposing || e.keyCode === 229) return;
     input.value = '';
     tell();
   });

@@ -445,13 +445,19 @@ storage, they last until a reload. An entry of another form is ignored.
   parts. While it is on its way, the page shows it as any pending edit. If the
   host applies it, the parts that were sent end, and `from` of a part that the
   person changed meanwhile becomes what the host stored. If the host refuses it
-  or the tab stops, the parts are in force again.
+  or the tab stops, the parts are in force again. **Reset** leaves a part alone
+  that is on its way.
 - Every other write of a view starts from the shared definition. A `create_row`
   with an own filter names no view, because the host would fill the row from the
   shared filter. The browser then sends the values of section 6.1, also the title.
 - The undo keys first go through the changes of the own parts since the last
-  edit of this tab, over all views, and pass over deleted views. An edit, an undo
-  or a redo by the host clears that list.
+  edit of this tab, over all views, and pass over deleted views. A change names
+  only the parts that it changed, so taking back a sort leaves a filter alone
+  that ended meanwhile. An edit, an undo or a redo by the host clears that list.
+  A **Save for everyone** that is refused brings the list back, if the person did
+  nothing after it.
+- A form can stay open while a property is deleted, or hidden from a Public
+  visitor. It then changes nothing and says so.
 
 The search runs in the query worker after the filter. The worker returns the row
 order, the hidden properties in which it found a row, and which rows stay only
@@ -461,6 +467,8 @@ worker. On a Public route the request names only the properties that the view
 shows or groups by, and the title. During a composition a single letter from the
 Hangul Compatibility Jamo at the end of the text does not count, because it is on
 the way to a syllable. Nothing is written into the field while a person types.
+Esc clears it, but not during a composition. The page then also stops the browser
+from doing so.
 
 ## 7. Operations and apply results
 

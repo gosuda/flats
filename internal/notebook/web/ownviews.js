@@ -41,8 +41,8 @@ export class OwnViews {
   constructor(storage) {
     this.storage = storage;
     this.views = new Map(); // view id -> {filter, sort}, the parts that are personal
-    // The personal changes since the last edit, as [view id, parts before, parts
-    // after], and those that were taken back.
+    // The personal changes since the last edit, as [view id, before, after], and
+    // those that were taken back. A change holds only the parts that it changed.
     this.done = [];
     this.undone = [];
     this.saving = new Map(); // view id -> the parts that are on their way to the host, for each save
@@ -50,30 +50,42 @@ export class OwnViews {
     try { this.views = read(storage().getItem(KEY)); } catch { /* nothing that can be read */ }
   }
 
-  #set(id, parts) {
+  #set(id, changed) {
+    const parts = Object.fromEntries(Object.entries({ ...this.views.get(id), ...changed }).filter(([, part]) => part));
     if (Object.keys(parts).length) this.views.set(id, parts); else this.views.delete(id);
     this.version++;
     try { this.storage().setItem(KEY, JSON.stringify([...this.views])); } catch { /* it lasts until a reload */ }
   }
 
-  // change gives a view a filter or a sort of its own, or both. def is the
-  // shared definition that the page shows.
+  // change gives a view a filter or a sort of its own. def is the shared
+  // definition that the page shows. It returns false if nothing is different.
   change(schema, { id, def }, content) {
-    const before = this.views.get(id) ?? {};
-    const after = { ...before };
+    const mine = this.views.get(id) ?? {};
+    const after = {};
     for (const [part, now] of Object.entries(content)) {
-      const types = Object.fromEntries(conditionsOf(now).map(({ property }) => [property, propertyOf(schema, property)?.type ?? before[part]?.types[property]]));
-      after[part] = { now, from: before[part]?.from ?? def[part], types };
+      if (same(part, now, mine[part]?.now ?? def[part])) continue;
+      const types = Object.fromEntries(conditionsOf(now).map(({ property }) => [property, propertyOf(schema, property)?.type ?? mine[part]?.types[property]]));
+      after[part] = { now, from: mine[part]?.from ?? def[part], types };
     }
-    this.#step(id, before, after);
+    return this.#step(id, after);
   }
 
-  reset(id) { this.#step(id, this.views.get(id) ?? {}, {}); }
+  // reset ends the parts that are in force. A part that is on its way to the
+  // host is not, and comes back if the host refuses it.
+  reset(id) { return this.#step(id, Object.fromEntries(Object.keys(this.#inForce(id)).map((part) => [part, null]))); }
 
-  #step(id, before, after) {
-    this.done.push([id, before, after]);
+  #inForce(id) {
+    const saves = [...this.saving.get(id) ?? []];
+    return Object.fromEntries(Object.entries(this.views.get(id) ?? {}).filter(([part, mine]) => !saves.some((sent) => sent[part] === mine)));
+  }
+
+  #step(id, after) {
+    const changed = Object.keys(after);
+    if (!changed.length) return false;
+    this.done.push([id, Object.fromEntries(changed.map((part) => [part, this.views.get(id)?.[part]])), after]);
     this.undone = [];
     this.#set(id, after);
+    return true;
   }
 
   // edited forgets the steps, because an edit of the notebook is newer.
@@ -99,23 +111,29 @@ export class OwnViews {
   // settle ends the parts that are the same as the shared ones. The caller asks
   // only while no write of this person to the view is on its way.
   settle(id, def) {
-    const parts = Object.entries(this.views.get(id) ?? {});
-    const left = parts.filter(([part, { now }]) => !same(part, now, def[part]));
-    if (left.length < parts.length) this.#set(id, Object.fromEntries(left));
+    const ended = Object.entries(this.views.get(id) ?? {}).filter(([part, { now }]) => same(part, now, def[part]));
+    if (ended.length) this.#set(id, Object.fromEntries(ended.map(([part]) => [part, null])));
   }
 
-  // save is asked when the parts of a view go to the host. It returns what to
-  // call with the definition that the host stored, or with null if it did not.
+  // save is asked when the parts of a view go to the host, before the edit that
+  // takes them there. It returns what to call with the definition that the host
+  // stored, or with null if it did not. newest tells that the person did nothing
+  // after the save. Then the steps before a refused one count again.
   save(id) {
     const sent = this.views.get(id) ?? {};
+    const steps = [this.done, this.undone];
     if (!this.saving.has(id)) this.saving.set(id, new Set());
     this.saving.get(id).add(sent);
-    return (def) => {
+    return (def, newest) => {
       this.saving.get(id).delete(sent);
+      if (!def) {
+        if (newest) [this.done, this.undone] = steps;
+        return;
+      }
       const parts = this.views.get(id) ?? {};
-      const steps = [...this.done, ...this.undone].filter(([view]) => view === id).flatMap(([, before, after]) => [before, after]);
-      if (def) for (const x of [parts, ...steps]) for (const part of Object.keys(x)) x[part].from = def[part];
-      this.#set(id, Object.fromEntries(Object.entries(parts).filter(([part, x]) => !def || x !== sent[part])));
+      const kept = [...this.done, ...this.undone].filter(([view]) => view === id).flatMap(([, before, after]) => [before, after]);
+      for (const x of [parts, ...kept]) for (const part of PARTS) if (x[part]) x[part].from = def[part];
+      this.#set(id, Object.fromEntries(PARTS.filter((part) => parts[part] === sent[part]).map((part) => [part, null])));
     };
   }
 
@@ -126,16 +144,16 @@ export class OwnViews {
   // the definition that the host has. That of view has also a save on its way.
   look(schema, view, { loading = false, shared = view.def } = {}) {
     const out = { ...view, def: { ...view.def }, filter: false, sort: false, own: [], changed: [], lost: [] };
-    const parts = this.views.get(view.id) ?? {};
-    const saves = [...this.saving.get(view.id) ?? []];
-    const everyone = saves.length ? view.def : shared;
+    const parts = this.#inForce(view.id); // the page shows the others as shared
+    const saves = !!this.saving.get(view.id)?.size;
+    const everyone = saves ? view.def : shared;
     for (const part of PARTS) {
       const mine = parts[part];
-      if (!mine || saves.some((sent) => sent[part] === mine)) continue; // the page shows the save
+      if (!mine) continue;
       const now = out.def[part] = mend(schema, part, mine, loading);
       out[part] = true;
       if (!same(part, now, everyone[part])) out.own.push(part);
-      if (!saves.length && !same(part, mine.from, shared[part])) out.changed.push(part);
+      if (!saves && !same(part, mine.from, shared[part])) out.changed.push(part);
       if (!same(part, mine.now, now)) out.lost.push(part);
     }
     return out;

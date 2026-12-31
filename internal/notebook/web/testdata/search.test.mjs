@@ -8,7 +8,7 @@ import { open, openBoth, view, row, property, option, keyOf, address, settled, D
 import { block, bid } from './page.mjs';
 import { fire } from './dom.mjs';
 import { answer, normalizeRows, normalizeSchema, normalizeView, searcher } from '../query-worker.js';
-import { each, on, any, TODO, HIGH, filtered, unwritten, chips, inBar, cross, pop, choose, mark, apply, menu, share, theirs } from './filters.mjs';
+import { each, on, any, TODO, HIGH, filtered, unwritten, chips, inBar, cross, pop, choose, mark, bound, apply, menu, share, theirs, offers } from './filters.mjs';
 
 const field = (a, db = a.db()) => db.querySelector('.db-find');
 const count = (a) => a.db().querySelector('.db-search .note').textContent;
@@ -175,8 +175,8 @@ test('Esc clears the field, but not during a composition', async (t) => {
   const a = await open(t);
   seek(a, 'one');
   for (const props of [{ isComposing: true }, { keyCode: 229 }]) {
-    assert.equal(a.press(field(a), 'Escape', props).defaultPrevented, false);
-    assert.equal(field(a).value, 'one');
+    assert.equal(a.press(field(a), 'Escape', props).defaultPrevented, true, 'or Chrome clears it');
+    assert.deepEqual([field(a).value, count(a)], ['one', '1 of 4']);
   }
   assert.equal(a.press(field(a), 'Escape').defaultPrevented, true);
   assert.deepEqual([field(a).value, shown(a).length, count(a)], ['', 4, '']);
@@ -304,6 +304,27 @@ test('a visitor chooses only among what the view shows', async (t) => {
   assert.ok(b.button('Filter Notes contains note. Edit', b.db()), 'someone who can edit has every property');
   inBar(b, 'Add filter').click();
   assert.equal(names(b, 'Property').length, 8);
+});
+
+test('a visitor names nothing that went out of sight while a form was open', async (t) => {
+  const hide = (a) => theirs(a, { display: { layout: 'table', visible: [P.title], widths: [] } });
+  const said = 'This property was deleted or hidden. Nothing was changed.';
+  await each(t, [
+    ['a filter', (a) => { inBar(a, 'Add filter').click(); choose(a, 'Property', P.number); choose(a, 'Condition', '>'); hide(a); a.press(a.type(null, '2', bound(a, 0)), 'Enter'); }],
+    ['a sort', (a) => { inBar(a, 'Sort').click(); choose(a, 'Sort by', P.number); hide(a); apply(a); }],
+  ], async (t, act) => {
+    const a = await open(t, { access: 'public' });
+    act(a);
+    assert.deepEqual([chips(a), shown(a).length, offers()], [['Add filter', 'Sort'], 4, [said]]);
+    assert.equal(pop(a), null);
+  });
+  const a = await open(t);
+  inBar(a, 'Add filter').click();
+  choose(a, 'Property', P.number);
+  choose(a, 'Condition', '>');
+  hide(a);
+  a.press(a.type(null, '2', bound(a, 0)), 'Enter');
+  assert.equal(chips(a)[0], 'Score > 2', 'someone who can edit has every property');
 });
 
 // ---- Rows that stay ----

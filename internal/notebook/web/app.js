@@ -106,8 +106,8 @@ export class App {
       ack: (a, m) => this.#ack(a, m),
       reject: (a, m) => this.#reject(a, m),
       stopped: () => {
-        this.#dropAction();
         for (const a of this.saves.keys()) this.#saved(a, []);
+        this.#dropAction();
         this.render();
       },
       presence: (m) => { this.presence.update(m); this.render(); },
@@ -721,11 +721,12 @@ export class App {
   }
 
   // #changeOwn runs act, which changes a filter or a sort that only this person
-  // sees. text is for the notice with Undo.
+  // sees, and tells whether it did. text is for the notice with Undo.
   #changeOwn(act, text) {
-    this.#dropOffer();
-    act();
-    if (text) this.offer = { text, spoken: true, toast: toast(text, { actions: [['Undo', () => this.undo(false)]] }) };
+    if (act()) {
+      this.#dropOffer();
+      if (text) this.offer = { text, spoken: true, toast: toast(text, { actions: [['Undo', () => this.undo(false)]] }) };
+    }
     this.render();
   }
 
@@ -737,8 +738,9 @@ export class App {
     const a = this.queue([op], { undoable: (adjusted) => (adjusted && lost()) || 'Saved for everyone.' });
     if (!a) { done(null); return; }
     this.saves.set(a, (applied, adjusted) => {
-      done(applied ? this.#stored(id) : null);
-      const text = adjusted && this.offer?.action !== a && lost();
+      const newest = this.offer?.action === a;
+      done(applied ? this.#stored(id) : null, newest);
+      const text = adjusted && !newest && lost();
       if (text) toast(text); // something newer has taken the notice
     });
   }

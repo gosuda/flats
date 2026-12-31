@@ -81,6 +81,48 @@ test('what is not saved stays with this person', async (t) => {
   });
 });
 
+test('the undo keys take back what a refused save left', async (t) => {
+  const start = async (t) => { const a = await open(t, both([TODO, HIGH])); change(a); a.ack(); cut(a, 'Score > 2'); cut(a, 'Status is Todo'); key(a); share(a); return a; };
+  await each(t, [
+    ['the host refuses the write', (a) => a.ack('refused'), TWO],
+    ['the host rejects the message', (a) => a.reject(), TWO],
+    ['the page stops before the answer', (a) => a.stop(), ['Status is Todo', 'Add filter', 'Sort']], // it still shows what it sent
+  ], async (t, act, last) => {
+    const a = await start(t);
+    act(a);
+    redo(a);
+    assert.equal(chips(a)[0], 'Add filter');
+    key(a);
+    assert.equal(ownLine(a), FILTER);
+    key(a);
+    assert.deepEqual([chips(a), steps(a), ownLine(a)], [last, [], '']);
+  });
+  await each(t, [
+    ['an edit is newer', change, ['undo']],
+    ['another own change is newer', (a) => menu(a, 'title', 'Sort descending'), []],
+  ], async (t, act, want) => {
+    const a = await start(t);
+    act(a);
+    a.ack('refused');
+    key(a);
+    assert.deepEqual([steps(a), chips(a)[0], ownLine(a)], [want, 'Status is Todo', FILTER]);
+  });
+});
+
+test('a reset leaves what is on its way to the host', async (t) => {
+  const a = await open(t, both([TODO, HIGH]));
+  cut(a, 'Score > 2');
+  share(a);
+  menu(a, 'title', 'Sort descending');
+  says(a, SORT);
+  a.button('Reset', a.db()).click();
+  assert.deepEqual(offers(), ['Your sort was reset.']);
+  says(a, '');
+  a.ack('refused');
+  says(a, FILTER, 'the save was refused, so it is in force again');
+  assert.deepEqual(chips(a).slice(0, 2), ['Status is Todo', 'Add filter']);
+});
+
 test('a change before the answer stays', async (t) => {
   await each(t, [
     ['another filter', (a) => { inBar(a, 'Add filter').click(); choose(a, 'Property', P.title); a.press(a.type(null, 'o', bound(a, 0)), 'Enter'); }, ['Status is Todo', 'Name contains o']],
@@ -126,6 +168,16 @@ test('after a save the own filter compares with what the host stored', async (t)
     says(a, '');
     add(a, 'o');
     says(a, FILTER, 'the shared one is about to change');
+  });
+  await t.test('but not the one of another view', async (t) => {
+    const a = await start(t);
+    share(a);
+    a.tab('By score').click();
+    for (const text of ['o', 'e']) add(a, text);
+    answer(a);
+    key(a);
+    assert.deepEqual(chips(a).slice(0, 2), ['Score ↓', 'Name contains o']);
+    says(a, FILTER);
   });
   await t.test('also if something was deleted from it', async (t) => {
     const a = await open(t, both([]));
@@ -428,6 +480,50 @@ test('a change of the redo keys ends with the next personal change', async (t) =
   assert.deepEqual([steps(b), chips(b)], [['redo'], TWO], 'and with the next edit');
 });
 
+test('the undo keys leave a part alone that ended meanwhile', async (t) => {
+  await each(t, [
+    ['because everyone has it now', (a) => { menu(a, 'title', 'Sort descending'); theirs(a, { filter: [HIGH] }); says(a, SORT); }],
+    ['because it was saved', (a) => { share(a); menu(a, 'title', 'Sort descending'); theirs(a, { filter: [HIGH] }); a.ack(); says(a, SORT); }],
+  ], async (t, act) => {
+    const a = await open(t, both([TODO, HIGH]));
+    cut(a, 'Status is Todo');
+    act(a);
+    theirs(a, { filter: [] }, '30');
+    says(a, SORT);
+    key(a);
+    assert.deepEqual([chips(a), shown(a).length], [['Add filter', 'Sort'], 4]);
+    says(a, '');
+    redo(a);
+    assert.equal(chips(a)[0], 'Name ↓');
+    says(a, SORT);
+  });
+});
+
+test('a form without a change is no change', async (t) => {
+  await each(t, [
+    ['a shared sort', () => {}, 'Name ↑'],
+    ['an own sort', (a) => { inBar(a, 'Name ↑').click(); choose(a, 'Direction', 'desc'); apply(a); }, 'Name ↓'],
+  ], async (t, act, label) => {
+    const a = await open(t, both([], by(['title'])));
+    change(a);
+    a.ack();
+    act(a);
+    const line = ownLine(a);
+    inBar(a, label).click();
+    apply(a);
+    assert.equal(pop(a), null);
+    a.focused(inBar(a, label));
+    assert.equal(ownLine(a), line);
+    key(a);
+    assert.deepEqual([chips(a)[0], steps(a)], ['Name ↑', line ? [] : ['undo']]);
+  });
+  const a = await open(t, both([HIGH], by(['title'])));
+  cut(a, 'Score > 2');
+  inBar(a, 'Name ↑').click();
+  apply(a);
+  assert.deepEqual(offers(), ['Filter “Score > 2” removed.'], 'so the last one can still go back');
+});
+
 test('what went says so and offers Undo', async (t) => {
   await each(t, [
     ['a filter', (a) => cut(a, 'Score > 2'), 'Filter “Score > 2” removed.'],
@@ -717,13 +813,18 @@ test('an own filter relative to today follows the day', async (t) => {
 });
 
 test('a sort form that is open while its key goes changes nothing', async (t) => {
-  const a = await open(t, both([], by(['title'])));
-  inBar(a, 'Name ↑').click();
-  theirs(a, { sort: [] });
-  press(a, 'Remove sort');
-  assert.equal(pop(a), null);
-  says(a, '');
-  assert.deepEqual(offers(), []);
+  await each(t, [
+    ['from the sort', 'title', 'Name ↑', (a) => theirs(a, { sort: [] })],
+    ['with its property', 'number', 'Score ↑', (a) => a.delta([{ deleted: { id: P.number, inc: '5' } }, view('table', { sort: [] }, { ver: '20' })])],
+  ], async (t, k, label, act) => {
+    const a = await open(t, both([], by([k])));
+    inBar(a, label).click();
+    act(a);
+    press(a, 'Remove sort');
+    assert.equal(pop(a), null);
+    says(a, '');
+    assert.deepEqual(offers(), []);
+  });
 });
 
 test('the line stays in sight at phone width and takes no room without a text', async (t) => {
