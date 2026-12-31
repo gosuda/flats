@@ -423,7 +423,9 @@ export function clampWidth(px) {
 export function viewToWire(schema, view) {
   const prop = (id) => propertyOf(schema, id);
   const visible = view.visible.map(prop).filter(Boolean);
-  const display = view.layout === 'kanban' && prop(view.groupBy)
+  const board = view.layout === 'kanban' && prop(view.groupBy);
+  if (!board && !visible.some((p) => p.type === 'title')) visible.unshift(titleProperty(schema)); // a table keeps it
+  const display = board
     ? { layout: 'kanban', group_by: ref(prop(view.groupBy)), visible: visible.map(ref), show_empty: !!view.showEmpty }
     : {
       layout: 'table',
@@ -432,7 +434,6 @@ export function viewToWire(schema, view) {
         .map((p) => ({ property: ref(p), px: clampWidth(view.widths[p.id]) })),
       ...(prop(view.groupBy) ? { group_by: ref(prop(view.groupBy)), show_empty: !!view.showEmpty } : {}),
     };
-  if (display.layout === 'table' && !visible.some((p) => p.type === 'title')) display.visible.unshift(ref(titleProperty(schema)));
   return {
     name: view.name,
     display,
