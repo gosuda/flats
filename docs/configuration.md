@@ -1142,6 +1142,7 @@ does not change it.
 |---|---|
 | 2 | A table that groups its rows (**Group by** in the view settings) |
 | 3 | A page whose width was set (**Full width** in the page menu), or a table with **Wrap text** off |
+| 4 | A filter with parts of which one must hold (**Or…** in the filter form), or with one of the conditions "is none of", "contains any of", "contains all of", "contains none of", "is between" and "is relative to today" |
 
 A table that a person adds starts with **Wrap text** off, so the first new table
 or database takes the notebook to 3.

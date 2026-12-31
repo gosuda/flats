@@ -38,7 +38,10 @@ notebook (`refusal.invalid`); notebook tools refuse other types
      the page as Markdown instead (Markdown, below).
    - `{slug, database}` returns rows, optionally with an ad-hoc `sort` and
      `filter`, or `{slug, database, view}` returns them through a saved view.
-     Give a view or a sort and filter, not both.
+     Give a view or a sort and filter, not both. If the filter is relative
+     to today, send the user's `today` (`"2026-10-30"`) or `time_zone`
+     (`"Asia/Seoul"`), not both. Without them the day in UTC counts. The
+     result has the day that was used as `today`.
    - A selector is an id (`"p_…"`) or a full reference
      (`{"id": "p_…", "inc": "7"}`), so you can follow a page link or a tree
      entry directly.
@@ -189,8 +192,9 @@ recorded; the call itself applied, so do not resend it with a new `op_id`.
   first and check with the user before a change that empties values; the earlier
   values stay in the revision recorded before it. Deleting a property or an
   option also removes the sort keys, filter conditions and columns of views
-  that used it. A kanban grouped by a deleted property becomes a table, and a
-  table loses that grouping.
+  that used it. A list of options in a condition loses only the deleted one,
+  and the condition goes with its last option. A kanban grouped by a deleted
+  property becomes a table, and a table loses that grouping.
 - A view is `{name, display, sort, filter}`. `display` is
   `{layout: "table", visible, widths}`,
   `{layout: "table", visible, widths, group_by, show_empty}` or
@@ -200,15 +204,32 @@ recorded; the call itself applied, so do not resend it with a new `op_id`.
   write replaces the whole view, so a table without `group_by` loses its groups,
   and one without `wrap` wraps. Send back `wrap: false` if you read it. A group
   is not a sort: rows read through the view come in its sort order, else in the
-  manual order. Filter conditions all must hold:
+  manual order.
+- A filter is a list of which every entry must hold. An entry is a condition
+  `{property, op, value}` or a group `{"any": [part, part, …]}`, of which at
+  least one part must hold. A part is a condition or
+  `{"all": [condition, condition, …]}`. Nothing nests deeper. The operators:
   - title, text and URL: `contains`, `does not contain`, `is`, `is not`,
     `is empty`, `is not empty`;
-  - number: `=`, `≠`, `<`, `≤`, `>`, `≥`, `is empty`, `is not empty`;
-  - select: `is`, `is not`, `is any of`, `is empty`, `is not empty`;
-  - multi-select: `contains`, `does not contain`, `is empty`, `is not empty`;
+  - number: `=`, `≠`, `<`, `≤`, `>`, `≥`, `is between` (`["1", "5"]`, both
+    count), `is empty`, `is not empty`;
+  - select: `is`, `is not`, `is any of`, `is none of`, `is empty`,
+    `is not empty`;
+  - multi-select: `contains`, `does not contain`, `contains any of`,
+    `contains all of`, `contains none of`, `is empty`, `is not empty`;
   - date: `is`, `before`, `after`, `on or before`, `on or after`,
-    `is empty`, `is not empty`;
+    `is between` (two days, both count), `is relative to today`, `is empty`,
+    `is not empty`;
   - checkbox: `is checked`, `is not checked`.
+- `any of`, `all of` and `none of` take a list of option references. The value
+  of `is relative to today` is `"today"`, `"yesterday"`, `"tomorrow"`,
+  `"this week"`, `"last week"`, `"next week"`, `"this month"`,
+  `"last month"`, `"next month"`, `{"past_days": 7}` or `{"next_days": 7}`
+  (1 to 3,650, today included). A week starts on Monday. People see such a view
+  for the day of their own device.
+- `create_row` with a `view` fills the values of its `is` and `is checked`
+  conditions, but not those in a group, and no day for a condition relative to
+  today. Send that value yourself.
 - A view write is checked against the current schema when it applies. A
   view naming a deleted property or option, or a setting that does not fit
   the property's current type, refuses the whole call.

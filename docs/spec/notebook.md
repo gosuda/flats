@@ -263,19 +263,31 @@ A typical flow:
     - **Sort.** An ordered list of properties, each ascending or descending.
       Empty values sort last in both directions. Ties keep the manual row
       order.
-    - **Filter.** A list of conditions that all must hold (AND). Each
-      condition names a property, an operator and a value:
+    - **Filter.** A list of entries that all must hold (AND). An entry is a
+      condition, or a group of parts of which at least one must hold (OR). A
+      part is a condition, or several conditions that all must hold. Groups go
+      no deeper. A condition names a property, an operator and a value:
 
       | Property type | Operators |
       |---|---|
       | Title, Text, URL | contains, does not contain, is, is not, is empty, is not empty |
-      | Number | =, ≠, <, ≤, >, ≥, is empty, is not empty |
-      | Select | is, is not, is any of, is empty, is not empty |
-      | Multi-select | contains, does not contain, is empty, is not empty |
-      | Date | is, before, after, on or before, on or after, is empty, is not empty |
+      | Number | =, ≠, <, ≤, >, ≥, is between, is empty, is not empty |
+      | Select | is, is not, is any of, is none of, is empty, is not empty |
+      | Multi-select | contains, does not contain, contains any of, contains all of, contains none of, is empty, is not empty |
+      | Date | is, before, after, on or before, on or after, is between, is relative to today, is empty, is not empty |
       | Checkbox | is checked, is not checked |
 
-      Text comparison ignores letter case.
+      Text comparison ignores letter case. Both ends of "is between" count,
+      and a last day without a time stands for its whole day. An empty cell
+      matches "is none of" and "contains none of", and it matches neither "is
+      between" nor "is relative to today".
+
+      The value of "is relative to today" is today, yesterday, tomorrow, this,
+      last or next week or month, or the past or next 1 to 3,650 days, which
+      include today. A week goes from Monday to Sunday for everyone. Today is
+      the day of the viewer's device. If it changes while such a view is open,
+      the view shows the rows of the new day within a minute. Nothing is
+      written for that.
     - **Manual order.** Each database has one stored row order, shared by all
       its views. Without a sort, a table shows rows in that order and a
       kanban column shows its cards in that order. Dragging a row in a
@@ -312,10 +324,15 @@ A typical flow:
       longer fit it. A kanban whose grouping property is deleted or stops
       being a select becomes a table view with the same name and settings. A
       table loses such a grouping and keeps the rest.
-    - When an option is deleted, filter conditions that name it are removed.
+    - When an option is deleted, a condition with several options loses this
+      one, and a condition that names no other option is removed.
+    - Conditions in a group go in the same way. A group with one part or one
+      condition left becomes that one, and an empty group goes. A view whose
+      filter has no entry left shows every row.
     - Each view changed this way shows a notice the next time someone opens
-      it, naming what was removed. The notice is not content and is not
-      saved in history.
+      it, naming what was removed. For a filter it says whether the whole
+      condition went, one of its options, or a condition of a group. The
+      notice is not content and is not saved in history.
     - A view write, from a person or an agent, is checked against the schema
       when it applies, not against what the writer saw. A person's view
       write that names a missing property or option, or a setting that does
@@ -323,14 +340,17 @@ A typical flow:
       as adjusted. An agent's call with such a view write is refused whole
       (rule 36).
 11. **Rows that stop matching.** A row added in a filtered view gets the
-    values that make it match the view's `is` and `is checked` conditions,
-    so it does not disappear at once. If a row the person added or edited in
-    this view, including a card they moved to another column or a row they
-    moved to another group, no longer matches, the view keeps it visible to
-    that person until they leave the view, marked as hidden by the filter.
-    Other people's views follow the filter at once. A row that is added on the
-    line of a group, or above a row of a grouped table, gets the value of that
-    group, whatever the filter says, and its group opens.
+    values that make it match the view's `is` and `is checked` conditions, so
+    it does not disappear at once. A person's row also gets the day of today
+    for a condition relative to today, if it then matches every condition on
+    that property. A condition in a group gives no value. If a row the person
+    added or edited in this view, including a card they moved to another
+    column or a row they moved to another group, no longer matches, the view
+    keeps it visible to that person until they leave the view, marked as
+    hidden by the filter. Other people's views follow the filter at once. A
+    row that is added on the line of a group, or above a row of a grouped
+    table, gets the value of that group, whatever the filter says, and its
+    group opens.
 
 ## Viewing
 
@@ -485,10 +505,16 @@ Editing is available on Private routes only.
     - The row panel edits every property of the row with the checks of a
       cell, also a property that the view hides. Leaving the row saves a value
       that fits its type and offers back one that does not (rule 32).
-    - A filter chip opens its condition. Only its × and **Remove filter**
-      remove it, and **Clear all** removes all conditions in one step.
-      A condition that someone else changed or removed meanwhile, or whose new
-      property or option is gone, is not written, and the form says so.
+    - A filter chip opens its condition or its group. Only its × and **Remove
+      filter** remove it, and **Clear all** removes the whole filter in one step.
+      In the form, **Or…** adds a part and **And…** adds a condition to a part.
+      Each condition then has a × of its own, and nothing is written before
+      **Apply**. A second option turns "is" into "is any of", "is not" into "is
+      none of", "contains" into "contains any of" and "does not contain" into
+      "contains none of". A list of one option is saved with the operator for
+      one.
+    - A condition or a group that someone else changed or removed meanwhile, or
+      whose new property or option is gone, is not written, and the form says so.
     - The menu of a column heading sorts by the property, filters by it, moves
       it and hides it. Sort keys move up and down. As in every form of a view,
       the change is for everyone.
@@ -530,8 +556,8 @@ Editing is available on Private routes only.
     - After a row, property, option or view is deleted, or a filter
       condition is removed, a notice names it and offers **Undo**. It stays
       for 10 seconds, or until Undo would no longer reverse that deletion.
-      The same notice tells of a filter that was saved without its condition,
-      because someone deleted the property or option at that moment.
+      The same notice tells of a filter that was not saved, or not saved in
+      part, because someone deleted the property or option at that moment.
     - Each tab has its own history. A reload or a whole-notebook rollback
       clears it.
 
@@ -660,7 +686,9 @@ ordinary disconnections. These rules match the board's.
       ids kept in a form `markdown_to_blocks` and the agent can refer to.
     - With a database, it returns rows, optionally through one of its views
       or an ad-hoc sort and filter of the same kinds as views, in pages of
-      results.
+      results. For a filter relative to today the read takes a day or the name
+      of a time zone. Without them the day in UTC counts. The result names the
+      day, which stays the same for all pages of the read.
     - Every page of one read comes from the same state, even when people
       edit meanwhile. The host keeps that state for a limited time; when it
       has expired, the read says so and the agent reads again.

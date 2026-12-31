@@ -355,11 +355,12 @@ another confirmation and cause no content mutation.
 Every schema edit repairs saved views in the same transaction
 ([rule 10a](notebook.md#databases)):
 
-1. Remove sort keys and filter conditions that no longer fit the property type.
+1. Remove sort keys and filter conditions that no longer fit the property type, also conditions in a group.
 2. Remove deleted visible properties and their widths.
-3. Remove filter conditions naming a deleted option, including a whole condition with a deleted member in its option set.
-4. Convert a kanban whose grouping property is gone or no longer select to a table with the same name and still-valid visibility, sort, and filter. Take the grouping away from a table in the same case, and keep its widths.
-5. Advance each changed view's definition version and append a runtime adjustment notice.
+3. Take a deleted option out of each option set, and remove a condition that loses its only option. A stored empty option set names no deleted option and stays.
+4. Replace a group with one part left by this part. If this is an `all` in the list, its conditions stand in the list. Remove an empty group, so none is ever evaluated.
+5. Convert a kanban whose grouping property is gone or no longer select to a table with the same name and still-valid visibility, sort, and filter. Take the grouping away from a table in the same case, and keep its widths.
+6. Advance each changed view's definition version and append a runtime adjustment notice.
 
 A property type change does not remove a still-existing visible property
 merely because its type changed. Both layouts can display every N1 type.
@@ -376,26 +377,51 @@ removal. A tab shows notices newer than its view-open watermark. Reload can show
 them again. Notices never enter revisions, and rollback never manufactures
 notices attributed to historical editors.
 
+`removed` names each part as `<kind>:<id of its property>`. For a filter the
+kind is `filter` or `filter-option` if the whole entry of the list went,
+because of its property or of a deleted option. It is `filter-value` if a
+condition lost one of its options, and `filter-part` if a condition went and
+something of its entry stayed. A page skips a kind that it does not know. So a
+tab from before `filter-value` and `filter-part` existed shows no notice for
+those two, and never one that says that a filter went while it stayed.
+
 ### 6.1 Query semantics
 
-All filter conditions are ANDed. The operator applicability table is exactly
-[rule 10](notebook.md#databases). Text uses Unicode simple case folding,
-without locale collation or normalization. Go and JavaScript use the same
-checked-in fold data and comparison vectors, not unrelated lowercase APIs.
-Numbers compare exactly. Dates compare calendar parts, then wall-clock time,
-with a date-only value before timed values on that date. False sorts before
-true. Selects compare option ranks. Multi-selects compare sorted sequences
-of option ranks lexicographically. Text and URLs compare folded code-point
-sequences. Empty values sort last in either direction. Ties use manual row
-order, then row id.
+The entries of a filter are ANDed. An entry is a condition or
+`{any: Part[]}` with at least two parts, and a part is a condition or
+`{all: Condition[]}` with at least two conditions. The host refuses other
+shapes from a page and from an agent. The operator applicability table is
+exactly [rule 10](notebook.md#databases). The operator, not the JSON shape,
+says what a value is, because a list can hold options, numbers or days, and an
+object can be an option or a period. `filter.go` and `query-worker.js` have one
+table each for it.
+
+`is relative to today` is evaluated as `is between` with the first and the last
+day of its period. The browser passes the day of its clock with each query to
+the worker. While the open view has such a condition, the page compares the day
+once a minute and when it becomes visible, and runs the query again after a
+change. A timer to midnight would be late after the computer slept. The host
+evaluates such a condition only in reads (section 16.1). `query_vectors.json`
+and `periods.json` hold the cases that Go and JavaScript share.
+
+Text uses Unicode simple case folding, without locale collation or
+normalization. Go and JavaScript use the same checked-in fold data and
+comparison vectors, not unrelated lowercase APIs. Numbers compare exactly.
+Dates compare calendar parts, then wall-clock time, with a date-only value
+before timed values on that date. False sorts before true. Selects compare
+option ranks. Multi-selects compare sorted sequences of option ranks
+lexicographically. Text and URLs compare folded code-point sequences. Empty
+values sort last in either direction. Ties use manual row order, then row id.
 
 New rows in a filtered view receive defaults from `is` and `is checked`
-conditions before explicit assignments. Contradictory conditions do not
-invent a matching value. The new row remains visible to its creator as
-hidden by the filter. Each tab keeps its own touched, nonmatching row ids
-until leaving that view. Other tabs and Public viewers apply the filter at
-once. This state is not stored in cells or revisions
-([rule 11](notebook.md#databases)).
+conditions of the list, not of a group, before explicit assignments. The host
+has no day for a new row. The browser sends today's day as a value of the row
+if the row then matches every condition of the list on that property.
+Contradictory conditions do not invent a matching value. The new row remains
+visible to its creator as hidden by the filter. Each tab keeps its own
+touched, nonmatching row ids until leaving that view. Other tabs and Public
+viewers apply the filter at once. This state is not stored in cells or
+revisions ([rule 11](notebook.md#databases)).
 
 ## 7. Operations and apply results
 
@@ -725,22 +751,22 @@ Eviction says that no earlier undo is available. Undo-held deleted content
 and images remain sweep roots until their entries expire. Reconnect retains
 undo. Reload and whole-notebook rollback clear it for all affected sessions.
 
-The browser sends `undo` and `redo` from one key listener on the document.
-It leaves the keys alone during a composition and in a field with an undo of
-its own: a text input, a textarea, and the page title. The pickers of a date have
-none, so an undo key there first drops what was typed or picked. A database deletion or
-filter removal carries its notice text when it is queued. The notice shows
-when the acknowledgement reports the action applied or adjusted. An edited
-filter carries a function instead, which gives a text only if the action was
-adjusted and the view no longer has the condition, also when the person has left
-the page by then. The server
-undoes only the newest entry of the session, so the browser drops the notice
-on the next action, on typing, when it sends a page recovery, on a reset, in a
-new session, and when the tab can no longer write. Until the host answers a
-page recovery, a deletion gets no notice, because the recovery can be the
-newer entry. A deletion without a notice is announced to screen readers
-instead. Without a connection it is announced at once, and its notice comes
-after the reconnect.
+The browser sends `undo` and `redo` from one key listener on the document. It
+leaves the keys alone during a composition and in a field with an undo of its
+own: a text input, a textarea, and the page title. The pickers of a date have
+none, so an undo key there first drops what was typed or picked. A database
+deletion or filter removal carries its notice text when it is queued. The
+notice shows when the acknowledgement reports the action applied or adjusted.
+An edited filter carries a function instead, which gives a text only if the
+action was adjusted and the view no longer has the filter as it was sent, also
+when the person has left the page by then. The text tells whether a part of it
+stayed. The server undoes only the newest entry of the session, so the browser
+drops the notice on the next action, on typing, when it sends a page recovery,
+on a reset, in a new session, and when the tab can no longer write. Until the
+host answers a page recovery, a deletion gets no notice, because the recovery
+can be the newer entry. A deletion without a notice is announced to screen
+readers instead. Without a connection it is announced at once, and its notice
+comes after the reconnect.
 
 ## 11. Whole-notebook rollback and page recovery
 
@@ -823,6 +849,7 @@ what a reader of the content must know:
 | 1 | the first form of every item |
 | 2 | a table that groups its rows |
 | 3 | the width of a page and a table without wrapping |
+| 4 | a group in a filter, and the operators `is none of`, `contains any of`, `contains all of`, `contains none of`, `is between` and `is relative to today` |
 
 It goes up in the transaction that first stores the new form, by whatever way
 that comes: a person, an agent, undo, a rollback or a recovered page. Opening a
@@ -1239,11 +1266,19 @@ router ([rule 60](notebook.md#lifecycle-and-access)).
 
 `get_notebook` accepts one selector: tree by default, page, database, an
 opaque content cursor, or `{op_id, cursor}` for a stored write-result mapping.
-Mapping reads use section 16.2, not the snapshot-spill lifetime below.
-A page returns its header, nested blocks, inline database schemas, properties,
+Mapping reads use section 16.2, not the snapshot-spill lifetime below. A page
+returns its header, nested blocks, inline database schemas, properties,
 options, views, and order vectors. Database rows hydrate through a separate
-database query. A query can select a saved view or supply
-ad-hoc sort and filter, never both. Every mutable returned item includes
+database query. A query can select a saved view or supply ad-hoc sort and
+filter, never both. A database query also takes `today`, a day from 1900
+through 2999, or `time_zone`, an IANA name, never both. An unknown zone, an
+empty name and `Local` are refused. Without them the day in UTC counts. If the
+view or the filter has a condition relative to today, every part of the result
+carries the day as `today`. The rows are fixed when the read starts, so a
+cursor keeps its day over midnight. The program embeds Go's time zone data for
+hosts that have none, and data of the system comes first.
+
+Every mutable returned item includes
 `id`, `inc`, and `ver`, with references in exactly the shape accepted by
 `update_notebook`. Cell assignments return property references and option
 references alongside canonical stored ids.
@@ -2279,8 +2314,12 @@ Table        = {layout: table, visible: Target<property>[],
 Kanban       = {layout: kanban, group_by: Target<property>,
                visible: Target<property>[], show_empty: bool}
 Sort         = {property: Target<property>, direction: asc | desc}[]
-Filter       = {property: Target<property>, op: applicable-operator,
-               value?: typed-value-with-option-references}[]
+Condition    = {property: Target<property>, op: applicable-operator,
+               value?: typed-value-with-option-references | Period}
+Period       = today | yesterday | tomorrow | this week | last week | next week
+               | this month | last month | next month
+               | {past_days: integer} | {next_days: integer}
+Filter       = (Condition | {any: (Condition | {all: Condition[]})[]})[]
 ViewDef      = {name: string, display: Table | Kanban, sort: Sort, filter: Filter}
 ```
 
@@ -2378,11 +2417,12 @@ instead use guards.
 ```text
 ReadQuery = {slug: string, page?: typed-page-selector, database?: typed-db-selector,
              format?: structured | markdown, view?: typed-view-selector,
-             sort?: Sort, filter?: Filter, limit?: integer, cursor?: string} |
+             sort?: Sort, filter?: Filter, today?: day, time_zone?: string,
+             limit?: integer, cursor?: string} |
             {slug: string, op_id: string, cursor: string}
 MappingResult = {op_id: string, total: integer, entries: MappingEntry[],
                  next: string | null, complete: bool}
-ReadResult = {state: State, revision: integer | null, pending: bool,
+ReadResult = {state: State, revision: integer | null, pending: bool, today?: day,
               tree?: PageHeader[], page?: PageData, rows?: RowData[],
               markdown?: string, references?: ReferenceEntry[],
               next: string | null, complete: bool, warnings: Warning[]}

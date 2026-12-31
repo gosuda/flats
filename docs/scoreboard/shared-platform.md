@@ -641,7 +641,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| flats list with 100 flats | p95 of 200 ms | 46.9 ms (2026-12-26, `15fea49`) | 100% |
+| flats list with 100 flats | p95 of 200 ms | 46.9 ms (2026-12-26, `15fea49`, older source) | 100% |
 
 Not proven:
 
