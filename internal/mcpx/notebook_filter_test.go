@@ -47,13 +47,13 @@ func TestNotebookFilterAdapters(t *testing.T) {
 	}
 	ops := []any{
 		map[string]any{"op": "create_database", "ref": "db", "block_ref": "owner", "place": map[string]any{"page": page, "parent": nil, "before": nil}, "title": "Tasks", "title_property_name": "Task"},
-		property("points", "number"), property("stage", "select"), property("tags", "multi_select"), property("due", "date"),
+		property("points", "number"), property("stage", "select"), property("tags", "multi_select"), property("due", "date"), property("day", "date"),
 		option("open", "stage"), option("doing", "stage"), option("done", "stage"),
 		option("red", "tags"), option("blue", "tags"),
 	}
 	row := func(title string, cells map[string]any) {
 		values := []any{map[string]any{"property": tmp("db.title"), "value": title}}
-		for _, name := range []string{"points", "stage", "tags", "due"} {
+		for _, name := range []string{"points", "stage", "tags", "due", "day"} {
 			if value, ok := cells[name]; ok {
 				values = append(values, map[string]any{"property": tmp(name), "value": value})
 			}
@@ -66,11 +66,12 @@ func TestNotebookFilterAdapters(t *testing.T) {
 	row("d", map[string]any{"points": "8", "due": "2026-10-25"})
 	row("e", map[string]any{"due": "2026-11-02"})
 	row("f", map[string]any{"due": "2026-09-30"})
-	// The rows of the time zones are named by their day.
+	// The rows of the time zones are named by their day, which has a property of
+	// its own, so the date of this machine changes nothing for the others.
 	now := time.Now().UTC()
 	for n := -2; n <= 2; n++ {
 		day := now.AddDate(0, 0, n).Format(time.DateOnly)
-		row(day, map[string]any{"due": day})
+		row(day, map[string]any{"day": day})
 	}
 	written, err := e.svc.UpdateNotebook(t.Context(), slug, integratedNotebookJSON(t, map[string]any{"op_id": "filtered", "ops": ops}), core.ViaMCP)
 	if err != nil {
@@ -187,9 +188,8 @@ func TestNotebookFilterAdapters(t *testing.T) {
 				return refs
 			}
 			relative := func(value any) []any { return []any{condition("due", "is relative to today", value)} }
-			// The rows without a letter have another day than these filters name, or
-			// they are kept out by this condition.
-			old := condition("due", "before", "2026-12-01")
+			// The rows of the time zones have no due day.
+			dated := condition("due", "after", "2000-01-01")
 			cases := []struct {
 				name   string
 				filter []any
@@ -198,10 +198,10 @@ func TestNotebookFilterAdapters(t *testing.T) {
 			}{
 				{"number is between", []any{condition("points", "is between", []string{"2.5", "5"})}, []string{"b", "c"}, ""},
 				{"date is between", []any{condition("due", "is between", []string{"2026-10-29", "2026-10-30"})}, []string{"a", "b"}, ""},
-				{"is none of", []any{old, condition("stage", "is none of", options("open", "doing"))}, []string{"c", "d", "e", "f"}, ""},
+				{"is none of", []any{dated, condition("stage", "is none of", options("open", "doing"))}, []string{"c", "d", "e", "f"}, ""},
 				{"contains any of", []any{condition("tags", "contains any of", options("red", "blue"))}, []string{"a", "b", "c"}, ""},
 				{"contains all of", []any{condition("tags", "contains all of", options("red", "blue"))}, []string{"b"}, ""},
-				{"contains none of", []any{old, condition("tags", "contains none of", options("red"))}, []string{"c", "d", "e", "f"}, ""},
+				{"contains none of", []any{dated, condition("tags", "contains none of", options("red"))}, []string{"c", "d", "e", "f"}, ""},
 				{"any", []any{map[string]any{"any": []any{condition("stage", "is", ref("open")), condition("points", "=", "8")}}}, []string{"a", "d"}, ""},
 				{"any with all", []any{map[string]any{"any": []any{
 					condition("points", "=", "8"),
@@ -239,7 +239,7 @@ func TestNotebookFilterAdapters(t *testing.T) {
 						day["time_zone"] = name
 					}
 					earliest := time.Now().In(at).Format(time.DateOnly)
-					rows, today := read(t, relative("today"), day)
+					rows, today := read(t, []any{condition("day", "is relative to today", "today")}, day)
 					latest := time.Now().In(at).Format(time.DateOnly)
 					if today != earliest && today != latest || !slices.Equal(rows, []string{today}) {
 						t.Fatalf("read = %v on %q, want the row of %s", rows, today, latest)
