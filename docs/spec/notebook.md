@@ -406,7 +406,9 @@ Editing is available on Private routes only.
       hides it. Sort keys move up and down. As in every form of a view, the
       change is for everyone.
     - A date can be typed or picked, with or without a time, in a filter, a
-      cell and the row panel. One visit to a date is one step for undo.
+      cell and the row panel. One visit to a date is one step for undo. An
+      open cell or panel shows a date that another person changes, until
+      something is entered.
     - A list of 10 or more options has a field that narrows it.
 25. **Personal undo and redo.** As on a board: undo reverses only the
     person's own edits, never other people's or agents'.
@@ -420,8 +422,8 @@ Editing is available on Private routes only.
       its original id.
     - The undo and redo keys work wherever the focus is. An open text field,
       such as a cell editor or the page title, keeps the browser's own undo. In
-      the pickers of a date, undo first takes back what was picked and is not
-      saved yet.
+      the pickers of a date, undo first takes back what was typed or picked in
+      that date and is not saved yet. Redo does not bring it back.
     - After a row, property, option or view is deleted, or a filter
       condition is removed, a notice names it and offers **Undo**. It stays
       for 10 seconds, or until Undo would no longer reverse that deletion.

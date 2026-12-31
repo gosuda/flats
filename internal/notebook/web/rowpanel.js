@@ -174,7 +174,7 @@ export class RowPanel {
     if (this.model.readOnly) f.set = display(value);
     else if (TYPED.has(p.type)) {
       const save = () => this.#save(f);
-      const entry = valueEntry(p, null, { save, leave: save, cancel: () => this.#back(entry, f.value) });
+      const entry = valueEntry(p, null, { save, leave: save, cancel: () => this.#back(entry, f.value), now: () => f.value });
       const link = h('span', { class: 'rowpanel-link' });
       value.append(...entry.nodes, link);
       f.entry = entry;

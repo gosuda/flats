@@ -661,6 +661,14 @@ test('the filter form of a column opens at the heading that is there', async (t)
   press(a, 'Filter by this property');
   assert.equal(before.isConnected, false);
   assert.ok(popoverAnchor(pop(a).parentNode) === heading(a, 'number').querySelector('.th-name'));
+  a.press(a.active(), 'Escape');
+  menu(a, 'number');
+  theirs(a, { display: { layout: 'table', visible: [P.title, P.date], widths: [] } });
+  press(a, 'Filter by this property');
+  assert.ok(popoverAnchor(pop(a).parentNode) === a.button('Add filter', a.db()), 'someone hid the column meanwhile');
+  assert.equal(field(a, 'Property').value, P.number);
+  a.press(a.active(), 'Escape');
+  a.focused(a.button('Add filter', a.db()));
 });
 
 test('the menu of a column filters by it', async (t) => {

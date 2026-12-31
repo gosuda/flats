@@ -166,15 +166,15 @@ export function cellDisplay(schema, prop, value) {
 
 // valueEntry is the field of a value that a person types: a title, a text, a
 // number, a date or a URL. A table cell, the row panel and the filter form use
-// it. save and cancel answer Enter and Escape, and leave runs when the person
-// goes on elsewhere.
+// it. save and cancel answer Enter and Escape, leave runs when the person goes on
+// elsewhere, and now gives the stored value of now, if that can change.
 export function valueEntry(prop, value, on) {
   return (prop.type === 'date' ? dateEntry : textEntry)(prop, value, on);
 }
 
 // A field can show a value other than the stored one, so typed compares with
 // what the field showed, not with the value.
-function textEntry(prop, value, { save, cancel, leave }) {
+function textEntry(prop, value, { save, cancel, leave, now }) {
   // A one-line input would drop the line breaks of a title or a text.
   const lines = prop.type === 'title' || prop.type === 'text';
   const input = lines
@@ -224,7 +224,8 @@ function textEntry(prop, value, { save, cancel, leave }) {
     fault,
     // put changes the typed text for the person, and back drops it.
     put(text) { input.value = text; fault(''); },
-    back() { show(stored); },
+    back() { show(now ? now() : stored); },
+    get stored() { return stored; },
     get typed() { return input.value !== shown; },
     // take reads what was typed as {error}, {same: true} or {value}. A text
     // that it accepts counts as shown, so a second call writes nothing.
@@ -249,8 +250,8 @@ function parts(text) {
 // dateEntry is a text field with pickers for the day and the time. The text is
 // the value, and a picker only changes its own part of the text. The group is
 // one field: going from one part to another does not leave it.
-function dateEntry(prop, value, { save, cancel, leave }) {
-  const text = textEntry(prop, value, { save, cancel });
+function dateEntry(prop, value, { save, cancel, leave, now }) {
+  const text = textEntry(prop, value, { save, cancel, now });
   const { input } = text;
   const day = h('input', { type: 'date', 'aria-label': 'Day', max: '9999-12-31' });
   const timed = h('input', { type: 'checkbox' });
@@ -283,7 +284,7 @@ function dateEntry(prop, value, { save, cancel, leave }) {
     if (d) put(d, '');
   });
   // The text field answers its own keys and stops them. The undo key on another
-  // part first takes back what was picked and not saved.
+  // part first takes back what was typed or picked and not saved.
   box.addEventListener('keydown', (e) => {
     const act = e.key === 'Enter' ? save
       : e.key === 'Escape' ? () => { if (!e.repeat) cancel(); }
@@ -307,6 +308,7 @@ function dateEntry(prop, value, { save, cancel, leave }) {
     input,
     show(next) { text.show(next); look(); },
     fault: text.fault,
+    get stored() { return text.stored; },
     get typed() { return text.typed; },
     take: text.take,
   };

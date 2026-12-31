@@ -723,7 +723,7 @@ undo. Reload and whole-notebook rollback clear it for all affected sessions.
 The browser sends `undo` and `redo` from one key listener on the document.
 It leaves the keys alone during a composition and in a field with an undo of
 its own: a text input, a textarea, and the page title. The pickers of a date have
-none, so an undo key there first drops what was picked. A database deletion or
+none, so an undo key there first drops what was typed or picked. A database deletion or
 filter removal carries its notice text when it is queued. The notice shows
 when the acknowledgement reports the action applied or adjusted. An edited
 filter carries a function instead, which gives a text only if the action was

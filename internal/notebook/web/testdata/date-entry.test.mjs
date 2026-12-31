@@ -233,6 +233,47 @@ test('the undo keys take back a picked date first, and then the last edit', asyn
   }
 });
 
+test('an open date follows its cell, and the undo key shows the date of now', async (t) => {
+  let ver = 30;
+  const theirs = (a, date, cells) => a.delta([row('one', { title: 'One', number: '3', select: null, date, ...cells }, { ver: String(++ver) })]);
+  for (const show of [inCell, inPanel]) {
+    const a = await open(t, { ...at(WHEN), hash: show === inPanel ? address('one') : undefined });
+    const f = show(a);
+    f.day.focus();
+    theirs(a, '2027-02-03');
+    assert.deepEqual(f.shows(), ['2027-02-03', '2027-02-03', false, null], 'as after an undo');
+    a.focused(f.day);
+    f.pick(f.day, '2027-02-04');
+    theirs(a, '2030-05-05T06:07:00');
+    assert.equal(f.text.value, '2027-02-04');
+    a.press(f.day, 'z', { metaKey: true });
+    assert.deepEqual(f.shows(), ['2030-05-05T06:07:00', '2030-05-05', true, '06:07:00']);
+    theirs(a, WHEN);
+    assert.equal(f.text.value, WHEN, 'also back to a date that it showed before');
+    theirs(a, '2030-05-05');
+    f.timed.checked = true;
+    f.pick(f.time, '10:00');
+    a.press(f.time, 'Enter');
+    assert.deepEqual(written(a), ['2030-05-05T10:00:00']);
+    assert.deepEqual(a.ops().map((o) => o.op), ['set_cell'], 'nothing was undone');
+  }
+  const a = await open(t, { rows: [row('one', { title: 'One' })] });
+  const f = inCell(a);
+  f.day.focus();
+  let writes = 0;
+  const { set, get } = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(f.day), 'value') ?? {};
+  Object.defineProperty(f.day, 'value', { configurable: true, get() { return get ? get.call(this) : ''; }, set(v) { writes++; set?.call(this, v); } });
+  a.delta([row('one', { title: 'Another' }, { ver: '20' })]);
+  assert.equal(writes, 0, 'a half typed day stays, because the browser clears it with every new value');
+  theirs(a, '2027-02-03');
+  theirs(a, '2027-02-03', { title: 'Third' });
+  assert.equal(writes, 1);
+  theirs(a, null);
+  assert.equal(f.text.value, '', 'also back to what it was at first');
+  a.gone(R.one);
+  assert.deepEqual([pop(a), a.ops(), a.notices()], [null, [], []], 'the row is gone and nothing was entered');
+});
+
 test('nothing listens for a press after a date was left', async (t) => {
   const a = await open(t, at('2026-12-31'));
   const count = () => document.listeners.get('pointerdown')?.length ?? 0;
@@ -284,6 +325,36 @@ test('a filter takes a date from the pickers', async (t) => {
   a.press(f.day, 'Enter');
   assert.deepEqual(a.ops().map((o) => o.definition.filter[0].value), ['2027-02-03T09:08:07']);
   assert.equal(pop(a), null);
+});
+
+test('the undo key in a filter takes back what was typed or picked, and then the last edit', async (t) => {
+  const a = await open(t, { items: [view('table', { filter: [{ property: P.date, op: 'after', value: WHEN }] })] });
+  const undone = (f, start, act, el) => {
+    act();
+    assert.notDeepEqual(f.shows(), start);
+    el.focus();
+    assert.equal(a.press(el, 'z', { metaKey: true }).defaultPrevented, true);
+    assert.deepEqual(f.shows(), start);
+    assert.ok(pop(a), 'the form stays open');
+  };
+  a.db().querySelector('.chip-edit').click();
+  let f = entryIn(pop(a));
+  let start = f.shows();
+  undone(f, start, () => f.pick(f.day, '2027-02-03'), f.day);
+  undone(f, start, () => f.pick(f.time, '10:20'), f.time);
+  undone(f, start, () => a.type(null, '2030-01-01', f.text), f.timed);
+  a.press(f.day, 'Escape');
+  a.button('Add filter', a.db()).click();
+  const property = pop(a).querySelector('select');
+  property.value = P.date;
+  fire(property, 'change');
+  f = entryIn(pop(a));
+  start = f.shows();
+  assert.equal(start[0], '');
+  undone(f, start, () => f.pick(f.day, '2027-02-03'), f.day);
+  assert.deepEqual(a.ops(), []);
+  a.press(f.day, 'z', { metaKey: true });
+  assert.deepEqual(a.ops().map((o) => o.op), ['undo']);
 });
 
 test('others see which date is edited', async (t) => {

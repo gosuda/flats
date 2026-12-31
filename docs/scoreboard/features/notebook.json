@@ -683,10 +683,12 @@
                 "a press outside leaves the field when the focus is on nothing",
                 "a press on the frame of the popover keeps the date open",
                 "the undo keys take back a picked date first, and then the last edit",
+                "an open date follows its cell, and the undo key shows the date of now",
                 "nothing listens for a press after a date was left",
                 "a date cell that was closed does not close what opens after it",
                 "the panel keeps a date that is typed over the changes of others and offers back what is no date",
-                "a filter takes a date from the pickers"
+                "a filter takes a date from the pickers",
+                "the undo key in a filter takes back what was typed or picked, and then the last edit"
               ],
               "via": {
                 "go": "./internal/notebook",

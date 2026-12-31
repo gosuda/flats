@@ -107,6 +107,7 @@ function createDatabaseView(block, el, initial) {
       if (!held) virtual?.setRows(order);
     }
     for (const id of kept) if (!rows.has(id)) kept.delete(id);
+    editing?.follow?.();
     if (!views.length) {
       for (const slot of Object.values(slots)) slot.replaceChildren();
       slots.body.append(h('p', { class: 'note' }, 'This database has no views.'));
@@ -168,15 +169,19 @@ function createDatabaseView(block, el, initial) {
   let chipOf = new Map();
   let arrival = null;
 
+  const ADD_FILTER = { kind: 'filter', part: 'add' };
+
   // focusChip focuses the button that has a role now: the chip of the same
   // condition or sort key, else of the condition at its place, else the button
   // that adds one.
   function focusChip({ kind, cond, at, part = 'edit', property }, how) {
-    const find = (want) => [...chipOf].find(([, r]) => r.kind === kind && Object.keys(want).every((k) => r[k] === want[k]))?.[0];
+    const find = (want) => chipFor({ kind, ...want });
     const chip = kind === 'sort' ? find({ property })
       : find({ part, at: cond ? placeOf(view().def.filter, cond, at) : at }) ?? find({ part: 'edit', at });
     (chip ?? find({ part: 'add' }))?.focus(how);
   }
+
+  const chipFor = (want) => [...chipOf].find(([, r]) => Object.keys(want).every((k) => r[k] === want[k]))?.[0];
 
   // What the forms need of the open view (dbforms.js).
   const form = {
@@ -224,9 +229,9 @@ function createDatabaseView(block, el, initial) {
     });
     if (readOnly()) return bar;
     if (filter.length > 1) bar.append(button({ kind: 'filter', part: 'clear' }, { class: 'chip', onclick: () => clearFilters(form) }, 'Clear all'));
-    const [addFilter, addSort] = [{ kind: 'filter', part: 'add' }, { kind: 'sort', part: 'add' }];
+    const addSort = { kind: 'sort', part: 'add' };
     bar.append(
-      button(addFilter, { class: 'chip', ...opens(addFilter, 'Add filter', () => filterForm(form)) }, 'Add filter'),
+      button(ADD_FILTER, { class: 'chip', ...opens(ADD_FILTER, 'Add filter', () => filterForm(form)) }, 'Add filter'),
       button(addSort, { class: 'chip', ...opens(addSort, 'Sort', () => sortForm(form)) }, sort.length ? 'Add sort' : 'Sort'));
     return bar;
   }
@@ -400,15 +405,18 @@ function createDatabaseView(block, el, initial) {
   }
 
   // columnMenu holds what the open view does with a property, above the
-  // settings of the property. The property can be gone at the press, and the
-  // heading can be another element by then.
+  // settings of the property. At the press of an item the property can be gone,
+  // and the heading can be another element, or none if the view hides the column.
   function columnMenu(p, button) {
     const { cols } = laidOut;
     const back = { back: () => focusHeading(p.id, cols) };
     const items = [
       ['Sort ascending', () => sortBy(p.id, 'asc')],
       ['Sort descending', () => sortBy(p.id, 'desc')],
-      ['Filter by this property', () => openPopover(root, heading(p.id) ?? button, 'Add filter', filterForm(form, { property: p.id }), back)],
+      ['Filter by this property', () => {
+        const at = heading(p.id);
+        openPopover(root, at ?? chipFor(ADD_FILTER), 'Add filter', filterForm(form, { property: p.id }), at ? back : { back: () => focusChip(ADD_FILTER) });
+      }],
       p.type === 'title' ? null : ['Hide in this view', () => {
         const { def } = form.now();
         form.close();
@@ -609,8 +617,13 @@ function createDatabaseView(block, el, initial) {
 
   // A date opens at its cell, because a cell can be too narrow for the
   // pickers. Whatever closes it saves a date that fits, as leaving a cell does.
+  // Until something is entered it follows the cell, which the undo keys and
+  // other people change. An update without a change of the cell leaves a picker
+  // alone, because a new value would clear a half typed one.
   function editDate(r, p, td) {
     let open = true;
+    const now = () => rows.get(r.id)?.cells[p.id] ?? null;
+    const follow = () => { if (!entry.typed && now() !== entry.stored) entry.show(now()); };
     const finish = (save) => {
       if (!open) return true;
       const end = save ? ending(r, p, entry) : () => {};
@@ -624,12 +637,13 @@ function createDatabaseView(block, el, initial) {
       save: () => { if (finish(true)) closePopover(root, true); },
       cancel: () => { finish(false); closePopover(root, true); },
       leave: () => closePopover(root),
+      now,
     });
     // The names of the row and the property tell others what is edited.
     const pop = openPopover(root, td, p.name, h('div', { 'data-row': r.id, 'data-prop': p.id }, entry.nodes), { back: restoreFocus, closed: () => finish(true) || finish(false) });
     // A press on the frame leaves the focus where it is, so it is no leaving.
     pop.addEventListener('mousedown', (e) => { if (e.target === pop) e.preventDefault(); });
-    editing = { row: r.id, prop: p.id };
+    editing = { row: r.id, prop: p.id, follow };
     leaveCell = () => closePopover(root, true);
   }
 
