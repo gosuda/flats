@@ -2,7 +2,6 @@
 // property in option order, plus "No value", each above its rows.
 'use strict';
 
-
 import { propertyOf } from './dbschema.js';
 import { matchesView } from './query-worker.js';
 import { byColumn, columnsOf } from './kanban.js';
