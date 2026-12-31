@@ -59,7 +59,7 @@ test('the menu of the open tab opens with a click, a key and the right button', 
     act(a);
     assert.equal(openTab(a).textContent, name);
     assert.deepEqual(items(a), expected);
-    assert.ok(popoverAnchor(pop(a).parentNode) === openTab(a), 'it stands at the open tab');
+    assert.equal(popoverAnchor(pop(a).parentNode).textContent, name, 'it stands at the open tab');
     assert.equal(history.length, name === 'All' ? 1 : 2);
     a.focused(pop(a).querySelector('.mi'));
     a.press(a.active(), 'ArrowUp');

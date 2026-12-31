@@ -133,6 +133,10 @@ function createDatabaseView(block, el, initial) {
   // so a remote edit elsewhere never replaces the row someone is in.
   let signatures = new Map();
   let shared = '';
+  // What the next drawing draws anew, or null for everything. An answer of the
+  // query can stand for more than one update.
+  let stale = new Set();
+  const outdate = (changed) => { stale = stale && changed && new Set([...stale, ...changed]); };
 
   function update(next) {
     ctx = next ?? ctx;
@@ -167,11 +171,11 @@ function createDatabaseView(block, el, initial) {
     }
     signatures = nextSignatures;
     const nextShared = JSON.stringify([ctx.presence || [], view().def, schema.options, !!ctx.readOnly]);
-    const all = nextShared !== shared;
+    outdate(nextShared === shared ? changed : null);
     shared = nextShared;
     query.run(schema, view().def, fresh, [...kept], (ids) => {
       order = ids.filter((id) => rows.has(id));
-      paint(all ? null : changed);
+      paint(new Set());
       ctx.onShown?.();
     });
   }
@@ -352,10 +356,10 @@ function createDatabaseView(block, el, initial) {
   const letGo = (e) => {
     if (e.type === 'pointermove' && e.buttons !== 0) return;
     for (const type of RELEASE) document.removeEventListener(type, letGo, true);
-    setTimeout(() => { const now = held; held = null; if (now?.late) paint(now.changed); }); // the click comes first
+    setTimeout(() => { const now = held; held = null; if (now?.late) paint(new Set()); }); // the click comes first
   };
   root.addEventListener('pointerdown', () => {
-    held ??= { late: false, changed: new Set() };
+    held ??= { late: false };
     for (const type of RELEASE) document.addEventListener(type, letGo, true);
   });
 
@@ -363,12 +367,15 @@ function createDatabaseView(block, el, initial) {
   // that was saved, another view, or a row that was added or moved sends it
   // elsewhere and the person has not gone on. A row can come later.
   function paint(changed = null) {
-    if (held) {
-      held.late = true;
-      held.changed = held.changed && changed && new Set([...held.changed, ...changed]);
-      return;
-    }
+    outdate(changed);
+    if (held) { held.late = true; return; }
     if (!views.length) return;
+    if (editing && !order.includes(editing.row)) {
+      const { row } = editing;
+      leaveCell?.();
+      // What is saved keeps its row (rule 11). The query has been asked again.
+      if (kept.has(row)) return;
+    }
     const at = document.activeElement;
     const awaited = at === arrival?.from ? arrival : null;
     const later = awaited?.role.kind === 'row' && !order.includes(awaited.role.row);
@@ -376,7 +383,9 @@ function createDatabaseView(block, el, initial) {
     const how = role && scrollFor(at);
     arrival = later ? awaited : null;
     coming = role?.row ?? null;
-    draw(changed);
+    const now = stale;
+    stale = new Set();
+    draw(now);
     coming = null;
     if (role) focusRole(role, how);
     updatePopover(root);
@@ -401,7 +410,7 @@ function createDatabaseView(block, el, initial) {
     const by = grouping();
     groups = by && groupsOf(schema, v.def, rows, order, kept);
     const shape = isBoard(v) ? 'board' : tableShape(v);
-    if (editing && (laidOut?.shape !== shape || !order.includes(editing.row))) leaveCell?.();
+    if (editing && laidOut?.shape !== shape) leaveCell?.();
     const foot = [];
     if (!readOnly()) {
       if (v.def.sort.length) foot.push(h('p', { class: 'note db-sorted' }, by ? `Rows follow this view’s sort. ${DRAG_ROW} to change its ${by.name}.` : v.def.layout === 'kanban' ? SORTED_KANBAN_NOTE : SORTED_TABLE_NOTE));
@@ -704,12 +713,12 @@ function createDatabaseView(block, el, initial) {
 
   // drawn holds what the line of each group shows. withLines adds the lines
   // that show something else now to the rows that changed. A change of the
-  // options or of who edits draws everything again.
+  // options draws everything again.
   const drawn = new Map();
   function withLines(changed) {
     const out = changed && new Set(changed);
     for (const g of groups) {
-      const sig = `${!!ctx.loading} ${g.count} ${folded().has(g.id)}`;
+      const sig = JSON.stringify([!!ctx.loading, g.count, folded().has(g.id), editorsIn(g)]);
       if (drawn.get(g.line) !== sig) out?.add(g.line);
       drawn.set(g.line, sig);
     }
@@ -719,8 +728,7 @@ function createDatabaseView(block, el, initial) {
   // editorsIn names who edits in a folded group, where no cell shows it.
   function editorsIn(g) {
     if (!folded().has(g.id)) return [];
-    const ids = new Set(g.rows.map((r) => r.id));
-    return [...new Set((ctx.presence || []).filter((e) => ids.has(e.edit?.row?.id)).map((e) => e.label))];
+    return [...new Set((ctx.presence || []).filter((e) => g.rows.some((r) => r.id === e.edit?.row?.id)).map((e) => e.label))];
   }
 
   function lineElement(g, cols) {
@@ -773,8 +781,11 @@ function createDatabaseView(block, el, initial) {
     const pop = openPopover(root, anchor, label, content, {
       back: () => {
         if (anchor.isConnected) { anchor.focus(); return; }
-        if (virtual.indexOf(r.id) >= 0) focus = { row: r.id, col: focus.col, add: false };
+        const there = virtual.indexOf(r.id) >= 0;
+        if (there) focus = { row: r.id, col: focus.col, add: false };
         restoreFocus();
+        // A pick brings back a row that a filter took away meanwhile.
+        if (!there && kept.has(r.id)) arrival = { role: { kind: 'row', row: r.id, col: focus.col }, from: document.activeElement };
       },
       ...how,
       closed: () => { popped = null; closed?.(); hideLoose(); },
@@ -841,9 +852,10 @@ function createDatabaseView(block, el, initial) {
   function markStop() {
     const id = virtual.indexOf(focus.row) >= 0 ? focus.row : lines[0];
     const tr = virtual.element(id);
+    const cells = [...(tr?.querySelectorAll('td[data-prop]') ?? [])];
     const el = isLine(id)
       ? (focus.add && tr?.querySelector('.group-add')) || tr?.querySelector('.fold')
-      : tr?.querySelectorAll('td')[Math.min(focus.col, laidOut.cols.length - 1) + 1];
+      : cells[focus.col] ?? cells.at(-1);
     if (!el) return null;
     for (const other of tableBody.querySelectorAll('[tabindex="0"]')) if (other !== el) other.setAttribute('tabindex', '-1');
     el.setAttribute('tabindex', '0');

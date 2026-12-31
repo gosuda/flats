@@ -223,6 +223,20 @@ class QueryWorker {
   terminate() {}
 }
 
+test('two changes before the first answer both show', (t) => {
+  const previous = globalThis.Worker;
+  globalThis.Worker = QueryWorker;
+  t.after(() => { if (previous === undefined) delete globalThis.Worker; else globalThis.Worker = previous; });
+  const f = mounted(t);
+  QueryWorker.current.flush();
+  for (const n of [1, 3]) {
+    f.data.rows = f.data.rows.map((r) => (r.ref.id === row(n) ? { ...r, cells: { ...r.cells, [P.title]: { type: 'title', value: `new ${n}` } } } : r));
+    f.db.update(f.ctx);
+  }
+  QueryWorker.current.flush();
+  assert.deepEqual([1, 3].map((n) => cellOf(f.el, row(n), P.title).textContent), ['new 1', 'new 3']);
+});
+
 for (const blurOnRemoval of [false, true]) {
   test(`deleted rows leave the virtual list before a delayed query or partial repaint${blurOnRemoval ? ', including synchronous blur' : ''}`, (t) => {
     const previous = globalThis.Worker;

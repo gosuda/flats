@@ -1148,7 +1148,8 @@ grouping ([What to back up](#what-to-back-up)). If the older release also does
 not know the `user_version` of `flats.db`, the backup must be from before that
 upgrade. Restore `flats.db` and the flat directories together, because a
 `notebook.db` alone does not match what `flats.db` records of it. Every change
-since the backup is lost.
+since the backup is lost. Notebook pages that are still open from the newer
+release stop taking edits then, so reload them.
 
 ## Starting
 

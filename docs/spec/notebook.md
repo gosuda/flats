@@ -387,9 +387,9 @@ A typical flow:
       or to **Add filter** or **Add sort**.
     - The arrow keys of a table also stop at the lines of its groups and keep the
       column. On a line, Left goes to the button that folds and Right to the one
-      that adds a row. A row that goes to another group keeps the focus and its
-      height on the screen, as far as the table can scroll. A screen reader hears
-      the new group.
+      that adds a row. A row that a key moves to another group keeps the focus
+      and its height on the screen, as far as the table can scroll. A dropped row
+      gets the focus where it lands. A screen reader hears the new group.
     - If a row or a line with the focus goes away, the focus goes to the next one
       below, else to the one above, else to **New row** or the open tab. After a
       line it goes to another line, if there is one.

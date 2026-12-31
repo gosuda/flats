@@ -4,7 +4,8 @@
 
 import assert from 'node:assert/strict';
 import { startApp, page, block, para, pid, bid, FakeSocket } from './page.mjs';
-import { fire } from './dom.mjs';
+import { fire, post, task } from './dom.mjs';
+import { orderRows } from '../query-worker.js';
 
 const id = (prefix, tag) => prefix + tag.padEnd(25, 'q') + 'a';
 export const DB = id('d_', 'd');
@@ -71,9 +72,23 @@ export const place = () => location.hash.split('?')[0];
 // load false the host only answers what the test tells it to. inToggle puts the
 // database into a closed toggle, order sets the order of the saved views, rows
 // replaces the rows, and items replaces or adds other parts of the database.
+// The query of a view answers as the worker of a browser does: after the event
+// or message that asks for it. A test that sets slow says itself when, with
+// answer.
 export async function open(t, { hash, state, access = 'private', readOnly = null, width, load = true, inToggle = false, order, rows = ROWS, items: own = [] } = {}) {
   t.mock.timers.reset();
   t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { setTimeout } = globalThis;
+  globalThis.setTimeout = (fn, ms) => setTimeout(() => task(fn), ms);
+  const queries = { slow: false, asked: [], answer() { for (const reply of queries.asked.splice(0)) reply(); } };
+  globalThis.Worker = class {
+    postMessage({ id, schema, view, rows, keep }) {
+      queries.asked.push(() => this.onmessage({ data: { id, order: orderRows(schema, view, rows, keep) } }));
+      if (!queries.slow) post(queries.answer);
+    }
+    terminate() {}
+  };
+  t.after(() => { delete globalThis.Worker; });
   const items = [...schema(order && { view_order: order }).filter((i) => !own.some((o) => o.ref.id === i.ref.id)), ...own];
   const blocks = [
     block('x', 'a', para('hello'), { position: 'A' }),
@@ -91,6 +106,8 @@ export async function open(t, { hash, state, access = 'private', readOnly = null
     t: 'snapshot', generation: app.net.generation, seq: String(seq), scope, spill: 's', spill_part: 0, part: 0, parts: 1, data: { items: data }, ...more,
   });
   Object.assign(a, {
+    queries,
+    stop: () => task(() => app.net.stop('session_expired')),
     welcome: (more = {}) => send({ t: 'welcome', access, ...(readOnly ? { read_only: readOnly } : { session: 'tok', session_id: 'me' }), me: { label: 'Ann', verified: true }, ...more }),
     tree: (list = pages) => snapshot({ kind: 'tree' }, list),
     page: (list = blocks) => snapshot({ kind: 'page', id: pid('a') }, list),
