@@ -82,7 +82,7 @@ func TestNotebookSchemaOperations(t *testing.T) {
 	resolved := notebookResolveSchema(t, schema)
 	defs := schema["$defs"].(map[string]any)
 	variants := schema["properties"].(map[string]any)["ops"].(map[string]any)["items"].(map[string]any)["oneOf"].([]map[string]any)
-	if len(variants) != 30 {
+	if len(variants) != 31 {
 		t.Fatalf("got %d operations", len(variants))
 	}
 	for _, variant := range variants {

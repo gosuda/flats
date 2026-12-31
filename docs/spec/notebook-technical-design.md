@@ -168,7 +168,8 @@ incarnations and zero-incarnation agent references are refused.
 
 ### 4.2 Typed content
 
-Pages store a plain title, parent, and sibling position. Blocks store a page,
+Pages store a plain title, parent, sibling position, and `full_width` only when
+it is true. Blocks store a page,
 optional parent block, sibling position, and a tagged content value.
 The content tags are `paragraph`, `heading1`, `heading2`, `heading3`,
 `bullet`, `numbered`, `todo`, `toggle`, `quote`, `callout`, `code`, `divider`,
@@ -218,6 +219,7 @@ can submit an arbitrary JSON path or change part of a group.
 |---|---|---|
 | Page | `title` | Title |
 | Page | `place` | Parent and position |
+| Page | `layout` | Whether the page has the full width |
 | Block | `content` | Kind and every field of that kind |
 | Block | `place` | Page, parent block, and position |
 | Database | `title` | Database title |
@@ -228,7 +230,7 @@ can submit an arbitrary JSON path or change part of a group.
 | Option | `definition` | Name and color |
 | Row | `cell:<property id>` | One typed cell value |
 | Row | `place` | Manual row position |
-| View | `definition` | Name, layout, visible properties, widths, grouping, sort, and filter |
+| View | `definition` | Name, layout, visible properties, widths, wrapping, grouping, sort, and filter |
 
 `group_versions` stores the last assigned sequence per group. An accepted
 absolute assignment advances its group version even if the value is equal.
@@ -236,6 +238,8 @@ Otherwise an intervening equal write could disappear from undo guards.
 Different groups never share a compare-and-swap requirement. Same-group
 writes follow writer queue order, including text as one whole group
 ([rules 30 and 31](notebook.md#concurrency-rules)).
+The `layout` group is newer than the others. A page has a version for it only
+after the first write. Before that its incarnation counts.
 
 An item's `ver` is the maximum of its incarnation, own group versions, and
 aggregate version. A row aggregate includes its cells. A database aggregate
@@ -402,7 +406,7 @@ with unrelated optional fields.
 
 | Family | Operations |
 |---|---|
-| Pages | `create_page`, `set_page_title`, `move_page`, `delete_page`, `duplicate_page` |
+| Pages | `create_page`, `set_page_title`, `set_page_layout`, `move_page`, `delete_page`, `duplicate_page` |
 | Blocks | `create_block`, `set_block`, `turn_blocks`, `move_blocks`, `delete_blocks`, `duplicate_blocks` |
 | Databases | `create_database`, `set_database_title`. Delete and move through the owner block |
 | Properties | `create_property`, `set_property`, `delete_property`, `set_property_order` |
@@ -818,10 +822,14 @@ what a reader of the content must know:
 |---|---|
 | 1 | the first form of every item |
 | 2 | a table that groups its rows |
+| 3 | the width of a page and a table without wrapping |
 
 It goes up in the transaction that first stores the new form, by whatever way
 that comes: a person, an agent, undo, a rollback or a recovered page. Opening a
-notebook does not raise it. So an older release that accepts `flats.db` still
+notebook does not raise it. A width that is set to normal raises it too, because
+the page then has a version for `layout`. The host writes `full_width` only when
+it is true and `wrap` only when it is false, so a notebook that uses neither
+keeps its bytes and revision hashes. So an older release that accepts `flats.db` still
 opens a notebook in which nobody used the form, and refuses the others before it
 writes. The number never goes down, because revisions keep the form.
 
@@ -1581,7 +1589,7 @@ external runtime dependency.
 | `table.js`, `groups.js`, `kanban.js` | Typed cells, schema and view controls, conversion confirmation, groups of a table, row and card movement |
 | `dbschema.js`, `dbforms.js`, `dbviews.js` | Typed value parsing and editors, property, view, filter and sort forms, tabs, lists that can be reordered, and the operations they send |
 | `rowpanel.js` | The fields of one open row, saving and offering back on leaving, and folded empty properties |
-| `query-worker.js`, `virtual.js` | Database evaluation away from the main thread, measured windows, focus pinning, scroll anchoring |
+| `query-worker.js`, `virtual.js`, `fill.js` | Database evaluation away from the main thread, measured windows, focus pinning, scroll anchoring, and the height of a last table |
 | `presence.js`, `undo.js`, `history.js` | Private activity, inverse results, historical reads, pins, recovery, rollback |
 | `paste.js`, `a11y.js` | Clipboard discrimination, staged images, focus movement, announcements, and keyboard parity |
 
@@ -1713,6 +1721,23 @@ the list corrects the position by where the row really stands. A moved row is
 drawn at its new place at once, together with its new group. Otherwise it would
 stand elsewhere in the group until the host answers, and take the scroll position
 with it.
+
+The handle and the title are sticky cells. The title sticks at both edges of the
+box, so it is in sight wherever it stands in the order. Its column is the least
+of its stored width and a part of the box. Browsers do not count a sticky cell
+when they scroll to the focus. So the table scrolls sideways itself: before and
+after the work of a key, after a double-click opens a cell, and after a drawing
+with other columns if the focus was in sight. A drawing that shows what a press
+did scrolls nothing. The borders of the table are separate, because collapsed
+ones do not move with a sticky cell. A change of the columns draws the table
+anew and keeps both scroll positions. Only the first sort and a new grouping
+start at the top.
+
+`fill.js` measures how much of the window is free for a last table: the height
+of the scrolled part, less what stands above and below the box. The result does
+not depend on the height that the box has. The app measures again in the frame
+after the page or the window has another size, and when another block is last.
+Each table then draws the rows that fit.
 
 At 400 px the sidebar is a menu, rich text wraps, and the page has no
 horizontal scroll. Code and tables own their overflow. Kanban uses a column
@@ -2247,7 +2272,7 @@ CellInput    = {property: Target<property>, value: typed-value}
 OptionInput  = Target<option> | null
 MultiInput   = Target<option>[]
 Table        = {layout: table, visible: Target<property>[],
-               widths: [{property: Target<property>, px: integer}],
+               widths: [{property: Target<property>, px: integer}], wrap?: bool,
                group_by?: Target<property>, show_empty?: bool}
 Kanban       = {layout: kanban, group_by: Target<property>,
                visible: Target<property>[], show_empty: bool}
@@ -2258,7 +2283,8 @@ ViewDef      = {name: string, display: Table | Kanban, sort: Sort, filter: Filte
 ```
 
 Irrelevant kind-specific fields are invalid, not silently retained. A `Table` has
-`group_by` and `show_empty` together or neither. A cell's
+`group_by` and `show_empty` together or neither, and wraps without `wrap`. A
+page is read with `full_width: true` or without the field. A cell's
 property type determines its input union. Select input uses `OptionInput`
 and multi-select uses `MultiInput`, so existing options carry incarnations.
 Content page-link targets remain ids without incarnations by design.
@@ -2273,6 +2299,7 @@ Operation =
   {op: create_page, ref: name, parent: Target<page> | null,
    before: Target<page> | null, title: string}
 | {op: set_page_title, page: Target<page>, title: string}
+| {op: set_page_layout, page: Target<page>, full_width: bool}
 | {op: move_page, page: Target<page>, parent: Target<page> | null,
    before: Target<page> | null}
 | {op: delete_page, page: Target<page>}
@@ -2402,7 +2429,7 @@ flat quota. Stored write-result mappings are persistent quota-counted SQL
 rows, not snapshot spills, and do not use this idle lifetime.
 
 ```text
-C -> S hello {version: 1 | 2, session?: token, watermark?: decimal,
+C -> S hello {version: 1 | 2 | 3, session?: token, watermark?: decimal,
               pending: {count: integer, first_n?: decimal}, name?: string,
               page?: page-id, pending_scopes?: Scope[],
               spill?: opaque-string, next_window?: integer}

@@ -106,6 +106,8 @@ A typical flow:
    - Each page has an id unique within the notebook, a title (plain text,
      possibly empty), a parent page or none, a position among its siblings,
      and a list of blocks.
+   - A page has the normal width or the full width, the same for everyone. A
+     new page has the normal one.
    - Pages without a parent are top-level pages. A new notebook has one
      top-level page.
    - The tree is at most **8 levels** deep: a top-level page is level 1. A
@@ -234,8 +236,18 @@ A typical flow:
 10. **Views.** Each database has at least one view. A view has an id, a name,
     a layout and its settings:
     - **Table.** Rows as lines and properties as columns. Settings: visible
-      properties and their order, column widths, and, if the table groups its
-      rows, a select property and whether empty groups are shown.
+      properties and their order, column widths, whether text wraps, and, if the
+      table groups its rows, a select property and whether empty groups are
+      shown.
+    - **Wrap text.** With it off a cell shows one line and the rows are lower. An
+      ellipsis stands for what does not fit, and a space for a line break. The row
+      panel shows the whole value. An open cell still grows, and the note of a row
+      that the filter hides (rule 11) keeps a line of its own. A table wraps
+      unless its view says otherwise.
+    - **Fixed columns.** The handle and the title of a row stay in sight when a
+      table scrolls sideways, wherever the title stands in the order of the
+      columns. The title takes at most 60% of the width of the table, and half of
+      it at phone width. This limit does not change the stored width.
     - **Groups of a table.** Each option of the grouping property has a line
       above its rows, in option order, and "No value" is the last one. The line
       has the number of its rows. It counts as the row count below does, so a
@@ -324,6 +336,12 @@ A typical flow:
     its subpages, and the expanded state is personal and not saved. The main
     area shows the selected page: its breadcrumb (ancestors), title and
     blocks.
+    - On a page with the full width, databases, images, code and dividers use
+      all of it. The title and the texts stay as wide as on a normal page. The
+      number of rows stands beside **New row** if both fit.
+    - If a table is the last block of a page, it ends at the bottom of the
+      window, and only the table scrolls. If other content leaves it less than
+      320 px, the page scrolls as with any other table.
     - A database row opens in a panel that shows its title and every property
       with its name. The panel stands beside the page, and over it when the
       window is at most 1,100 px wide. The top bar stays in reach.
@@ -368,7 +386,9 @@ A typical flow:
 17. **Phone width.** At about 400 px the sidebar becomes a menu and the page
     never scrolls sideways; only code blocks and table views scroll inside
     their own box. The row panel covers the page, and what it covers takes no
-    focus.
+    focus. One button stands for the filters and sorts of a view, tells how many
+    there are, and opens and closes them. A tab keeps that for each view until a
+    reload.
 18. **Accessibility.**
     - With the keyboard alone, people move through the sidebar, open a page,
       move between blocks, edit text, change block kinds, reorder blocks and
@@ -385,6 +405,12 @@ A typical flow:
       focus goes back to the chip or the heading that it belongs to, also if
       that was drawn again. If it is gone, the focus goes to the one beside it,
       or to **Add filter** or **Add sort**.
+    - What has the focus in a table shows beside the title and not behind it,
+      after every key, after a double-click that opens a cell, and when someone
+      else changes the columns while it is in sight. A single press scrolls
+      nothing.
+    - An empty cell is blank until it has the focus or the pointer. A screen
+      reader hears "Empty".
     - The arrow keys of a table also stop at the lines of its groups and keep the
       column. On a line, Left goes to the button that folds and Right to the one
       that adds a row. A row that a key moves to another group keeps the focus
@@ -439,11 +465,15 @@ Editing is available on Private routes only.
 23. **Pages.** People create a page from the sidebar, as a subpage from a
     page's menu, or as a page link block with "New page". They rename a page
     in its title, drag pages in the sidebar to reorder or nest them, and
-    delete a page from its menu.
+    delete a page or change its width from its menu.
 24. **Databases.** People edit cells in place, add and delete rows,
     properties, options and views, change a view's sort, filter and grouping,
     drag rows (table, without sort or into another group) and cards (kanban),
     and resize columns.
+    - A table that a person adds, with its database or as a new view, starts
+      with **Wrap text** off. A copy keeps the setting of its original.
+    - A resize of the title starts at the width that it shows with and stops at
+      the limit of rule 10. Only a resize saves a width.
     - Leaving a cell without a change writes nothing.
     - Title and text cells keep their line breaks, and a table shows them.
       Enter saves the cell and Shift+Enter adds a line.
@@ -526,6 +556,7 @@ are overwritten together.
     |---|---|
     | Page title | the page's title |
     | Page place | the page's parent and position among its siblings |
+    | Page width | whether the page has the full width |
     | Block content | the block's kind and every field of that kind (rich text, checked, tone, language, asset, alt, caption, target) |
     | Block place | the block's page, parent block and position |
     | Database title | the database's title |

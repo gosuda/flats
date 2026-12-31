@@ -81,6 +81,39 @@
           "missing": "No check shows that the expanded state of the sidebar is personal and not saved."
         },
         {
+          "id": "full-width-page",
+          "page": "docs/spec/notebook.md",
+          "under": "Viewing",
+          "rule": "12",
+          "starts": "Layout. A sidebar lists the page",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestPageLayoutForms",
+                "TestPageWidthIsUndoneAlone",
+                "TestWidthOfSomeoneElseKeepsANewPage",
+                "TestEveryReaderTellsTheWidth",
+                "TestLayoutIsKept"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/page-width.test.mjs",
+              "tests": [
+                "Full width in the page menu writes the width for everyone and shows at once",
+                "a width that the host refuses goes back, and the page says so",
+                "everyone sees the width, and only a writer changes it",
+                "another page has its own width"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check in the repository runs a browser, so the widths of texts, tables and images on the screen are only checked by hand."
+        },
+        {
           "id": "page-addresses-and-unknown",
           "page": "docs/spec/notebook.md",
           "under": "Viewing",
@@ -807,6 +840,7 @@
         "internal/notebook/query.go",
         "internal/notebook/reader_query.go",
         "internal/notebook/schema.go",
+        "internal/notebook/web/fill.js",
         "internal/notebook/web/groups.js",
         "internal/notebook/web/kanban.js",
         "internal/notebook/web/openviews.js",
@@ -973,6 +1007,111 @@
             }
           ],
           "missing": "No check in the repository runs a browser, so real drags, touch and the place of a row on the screen are only checked by hand."
+        },
+        {
+          "id": "one-line-table",
+          "page": "docs/spec/notebook.md",
+          "under": "Databases",
+          "rule": "10",
+          "starts": "Views. Each database has at least",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestWrapForms",
+                "TestLayoutIsKept",
+                "TestRepairKeepsWrapping",
+                "TestNewTablesOfAgentsWrap"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/wide-table.test.mjs",
+              "tests": [
+                "a view says whether it wraps, and one that says nothing wraps",
+                "a board has no setting for it",
+                "every other change of a view keeps the setting",
+                "a table that a person adds does not wrap",
+                "what stands at the end of a cell is one part, with Open first"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check in the repository runs a browser, so the height of the rows and the ellipsis are only checked by hand."
+        },
+        {
+          "id": "title-stays-in-sight",
+          "page": "docs/spec/notebook.md",
+          "under": "Databases",
+          "rule": "10",
+          "starts": "Views. Each database has at least",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/wide-table.test.mjs",
+              "tests": [
+                "the focus shows beside the title after every key",
+                "a key shows the focus also if it was scrolled away before",
+                "Tab shows the headings and their edges",
+                "a press and a focus of the page itself scroll nothing, a double-click shows the editor",
+                "a focus on the title does not scroll sideways",
+                "after a change of the columns the focus still shows, unless the person scrolled away from it",
+                "the table stays where it was scrolled to when its columns change",
+                "a resize of the title starts at what it can have and stops there",
+                "the limit of the title follows the box, and other columns have none"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check in the repository runs a browser, so the place of the title at each sideways position is only checked by hand."
+        },
+        {
+          "id": "last-table-fills-the-window",
+          "page": "docs/spec/notebook.md",
+          "under": "Viewing",
+          "rule": "12",
+          "starts": "Layout. A sidebar lists the page",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/page-width.test.mjs",
+              "tests": [
+                "the last table takes what the window leaves free",
+                "only a table that is the last block of the page fills the window",
+                "a table draws the rows that fit once its box has another height",
+                "fill leaves a page without blocks alone"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check in the repository runs a browser, so the foot at the bottom of the window is only checked by hand."
+        },
+        {
+          "id": "one-button-for-the-chips",
+          "page": "docs/spec/notebook.md",
+          "under": "Viewing",
+          "rule": "17",
+          "starts": "Phone width. At about 400 px",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/wide-table.test.mjs",
+              "tests": [
+                "one button stands for the chips on a phone",
+                "the chips open when the focus has to go to one"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check in the repository runs a browser, so the chips at phone width are only checked by hand."
         },
         {
           "id": "address-names-open-views",
@@ -3148,8 +3287,61 @@
               "go": "./internal/notebook",
               "tests": [
                 "TestGroupedTableRaisesTheNumber",
-                "TestGroupedTableIsCopiedWithItsPage"
+                "TestGroupedTableIsCopiedWithItsPage",
+                "TestLayoutRaisesTheNumber"
               ]
+            }
+          ]
+        },
+        {
+          "id": "number-for-grouped-tables",
+          "page": "docs/configuration.md",
+          "under": "Versions > notebook.db",
+          "starts": "2 | A table that groups its rows",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestGroupedTableRaisesTheNumber"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "number-for-widths-and-one-line-tables",
+          "page": "docs/configuration.md",
+          "under": "Versions > notebook.db",
+          "starts": "3 | A page whose width was set",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestLayoutRaisesTheNumber"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "new-tables-need-it",
+          "page": "docs/configuration.md",
+          "under": "Versions > notebook.db",
+          "starts": "A table that a person adds starts with",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestLayoutRaisesTheNumber"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/wide-table.test.mjs",
+              "tests": [
+                "a table that a person adds does not wrap"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ]
         },
@@ -3179,14 +3371,14 @@
               }
             }
           ],
-          "missing": "No check runs a program of an older release on a notebook with a grouped table."
+          "missing": "No check runs a program of an older release on a notebook with a number that it does not know."
         },
         {
           "id": "older-release-needs-a-backup",
           "page": "docs/configuration.md",
           "under": "Versions > notebook.db",
           "starts": "To run an older release after that",
-          "missing": "No check restores a backup from before the first grouping and serves it with an older release."
+          "missing": "No check restores a backup from before the number went up and serves it with an older release."
         }
       ],
       "no_speed": "Safety only: it works or it does not",

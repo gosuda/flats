@@ -120,11 +120,11 @@ operations or none, and is one revision.
   is a list item, to-do or toggle block, or `null` for the page level;
   `before: null` means at the end.
 - Items and values you do not name stay as they are. Each write replaces one
-  whole value group: a page's title or place, a block's content or place, a
-  database title, a property's name and type, an option's name and color, an
+  whole value group: a page's title, place or width, a block's content or place,
+  a database title, a property's name and type, an option's name and color, an
   order, one cell, a row's place, or one view's definition.
-- Operations: `create_page`, `set_page_title`, `move_page`, `delete_page`
-  (with its subtree), `duplicate_page`; `create_block`, `set_block`,
+- Operations: `create_page`, `set_page_title`, `set_page_layout`, `move_page`,
+  `delete_page` (with its subtree), `duplicate_page`; `create_block`, `set_block`,
   `turn_blocks`, `move_blocks`, `delete_blocks`, `duplicate_blocks`;
   `create_database`, `set_database_title`; `create_property`,
   `set_property`, `delete_property`, `set_property_order`; `create_option`,
@@ -164,6 +164,9 @@ recorded; the call itself applied, so do not resend it with a new `op_id`.
   `bold`, `italic`, `strike` and `code`; a link is `{"url": "https://…"}`
   (`http`, `https` or `mailto`) or `{"page": "p_…"}`. Rich text never holds
   HTML.
+- A page is as wide as a text needs. `set_page_layout {page, full_width: true}`
+  gives a page with wide tables or images the whole window, for everyone. A page
+  that has it reads with `full_width: true`.
 - Pages nest at most 8 levels; blocks nest at most 6 levels below the page,
   and only under list items, to-dos and toggles.
 - `set_block` replaces the block's whole content and can turn a text kind
@@ -192,10 +195,12 @@ recorded; the call itself applied, so do not resend it with a new `op_id`.
   `{layout: "table", visible, widths}`,
   `{layout: "table", visible, widths, group_by, show_empty}` or
   `{layout: "kanban", group_by, visible, show_empty}`, where `group_by` is a
-  select property. A write replaces the whole view, so a table without
-  `group_by` loses its groups. A group is not a sort: rows read through the view
-  come in its sort order, else in the manual order. Filter conditions all must
-  hold:
+  select property. A table also takes `wrap`: with `false` each row is one line
+  and a value that does not fit is cut. That suits many rows with long texts. A
+  write replaces the whole view, so a table without `group_by` loses its groups,
+  and one without `wrap` wraps. Send back `wrap: false` if you read it. A group
+  is not a sort: rows read through the view come in its sort order, else in the
+  manual order. Filter conditions all must hold:
   - title, text and URL: `contains`, `does not contain`, `is`, `is not`,
     `is empty`, `is not empty`;
   - number: `=`, `≠`, `<`, `≤`, `>`, `≥`, `is empty`, `is not empty`;
