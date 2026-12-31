@@ -136,7 +136,7 @@ export class RowPanel {
     this.fields = new Map(props.map((p) => {
       const f = old.get(p.id);
       // Another type or incarnation is another property, with a new editor.
-      const kind = [p.type, p.format, readOnly].join();
+      const kind = [p.type, readOnly].join();
       if (f && f.kind === kind && sameInc(f.prop.inc, p.inc)) { f.prop = p; return [p.id, f]; }
       return [p.id, this.#field(p, kind)];
     }));
@@ -214,7 +214,7 @@ export class RowPanel {
     const chosen = PICKED.has(f.prop.type) ? optionsOf(schema, f.prop).filter((o) => [f.value].flat().includes(o.id)).map((o) => o.name).join(', ') || 'Empty' : '';
     (f.entry?.input ?? f.control)?.setAttribute('aria-label', f.prop.name + (chosen && `: ${chosen}`));
     // An unchanged value keeps its nodes, and with them the focus on a link.
-    const sig = JSON.stringify([f.value, schema.options[f.prop.id]]);
+    const sig = JSON.stringify([f.value, f.prop.format, schema.options[f.prop.id]]);
     if (f.sig !== sig) { f.sig = sig; f.set(f.value); }
   }
 

@@ -429,6 +429,29 @@ test('edits of other people show at once and leave unsaved text alone', async (t
   assert.equal(input.value, 'theirs', 'Esc goes back to what is saved now');
 });
 
+test('another format of a number leaves what a person types alone and shows for a reader', async (t) => {
+  const format = (a) => a.delta([property('number', { type: 'number', format: 'comma' })]);
+  await t.test('while a person types', async (t) => {
+    const a = await open(t, { hash: address('one') });
+    const input = a.input('number');
+    input.focus();
+    a.type('number', '12345');
+    format(a);
+    a.focused(input);
+    assert.deepEqual([input.value, a.notices(), a.edits()], ['12345', [], []]);
+    a.press(input, 'Enter');
+    assert.deepEqual(a.edits(), [['one', 'number', '12345']]);
+  });
+  await t.test('for a reader', async (t) => {
+    const a = await open(t, { hash: address('one'), access: 'public' });
+    a.delta([row('one', { number: '12345' }, { ver: '11' })]);
+    const shown = () => a.field('number').querySelector('.rowpanel-value').textContent;
+    assert.equal(shown(), '12345');
+    format(a);
+    assert.equal(shown(), '12,345');
+  });
+});
+
 test('a value can go back to the one before, also when someone else saved the same text', async (t) => {
   for (const [k, before, after] of [['title', 'One', 'Uno'], ['text', null, 'mine'], ['number', '3', '4'], ['date', null, '2027-05-05'], ['url', null, 'https://uno.test/']]) await t.test(k, async (t) => {
     const a = await open(t, { hash: address('one') });
