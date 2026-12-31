@@ -61,7 +61,6 @@ const DRAG_ROW = 'Drag a row by its handle, or press Alt and an arrow key,';
 const HELD = 'text/x-notebook-row'; // the row that is dragged
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
 const NOT_OFFERED = 'This property was deleted or hidden. Nothing was changed.';
-const namesOf = ({ filter = [], sort = [] }) => [...conditionsOf(filter), ...sort].map((x) => x.property);
 const rowsText = (n) => `${n} ${n === 1 ? 'row' : 'rows'}`;
 
 // OPEN_KEYS names the key that opens the focused row, for tooltips.
@@ -242,6 +241,13 @@ function createDatabaseView(block, el, initial) {
   // searches, filters and sorts only by these (rule 57).
   const openIds = () => new Set([titleProperty(schema).id, ...shownIds(schema, view().def), view().def.groupBy]);
   const offered = () => (ctx.isPublic ? schema.properties.filter((p) => openIds().has(p.id)) : schema.properties);
+  // refused says so if a form or a menu names a property that went meanwhile.
+  const refused = (ids) => {
+    const known = new Set(offered().map((p) => p.id));
+    const wrong = !ids.every((id) => known.has(id));
+    if (wrong) ctx.tell(NOT_OFFERED);
+    return wrong;
+  };
 
   function searched() {
     if (!sought) return null;
@@ -395,11 +401,10 @@ function createDatabaseView(block, el, initial) {
     tell: (text) => ctx.tell(text),
     openView: (id, how) => ctx.openView(id, how),
     get places() { return ctx.places; },
-    change(content, role, text) {
+    change(content, sets, role, text) {
       if (role) closePopover(root, true);
       if (!stands()) return;
-      const known = new Set([...offered().map((p) => p.id), ...namesOf(seen.def)]);
-      if (!namesOf(content).every((id) => known.has(id))) { ctx.tell(NOT_OFFERED); return; }
+      if (refused(conditionsOf(sets).map((one) => one.property))) return;
       if (role) arrival = { role, from: document.activeElement };
       pressed = !byKey;
       ctx.onOwn(() => ctx.own.change(schema, view(), content), text);
@@ -841,6 +846,7 @@ function createDatabaseView(block, el, initial) {
       ['Sort ascending', () => sortBy(p.id, 'asc')],
       ['Sort descending', () => sortBy(p.id, 'desc')],
       ['Filter by this property', () => {
+        if (refused([p.id])) { form.close(); return; }
         const at = heading(p.id);
         if (!at) openChips();
         openPopover(root, at ?? buttonOf(ADD_FILTER), 'Add filter', filterForm(form, { property: p.id }), at ? back : { back: () => focusRole(ADD_FILTER) });
@@ -861,7 +867,8 @@ function createDatabaseView(block, el, initial) {
     const { def } = form.now();
     form.close();
     if (def.sort[0]?.property === property && def.sort[0].direction === direction) return;
-    form.change({ sort: [{ property, direction }, ...def.sort.filter((s) => s.property !== property)] });
+    const key = { property, direction };
+    form.change({ sort: [key, ...def.sort.filter((s) => s.property !== property)] }, [key]);
   }
 
   // Resizing changes the column locally while the pointer moves and writes

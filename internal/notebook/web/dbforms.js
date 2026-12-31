@@ -5,9 +5,11 @@
 //   ctx.now()    {schema, def, offered}: the schema, the open view as the person
 //                sees it, and the properties to choose from
 //   ctx.close()  closes the form and gives the focus back
-//   ctx.change(content, role, text)  changes the filter or the sort. With a role
-//                it closes the form and gives the focus to the chip with that
-//                role (table.js), and text goes to the notice with Undo.
+//   ctx.change(content, sets, role, text)  changes the filter or the sort.
+//                sets are the conditions or the sort key that the person sets,
+//                and none for a removal. With a role it closes the form and
+//                gives the focus to the chip with that role (table.js), and
+//                text goes to the notice with Undo.
 //   ctx.shares   whether this person can save the change for everyone
 'use strict';
 
@@ -85,17 +87,17 @@ export function removeFilter(ctx, entry, at) {
   const { schema, def } = ctx.now();
   const i = placeOf(def.filter, entry, at);
   if (i < 0) return false;
-  ctx.change({ filter: def.filter.filter((_, j) => j !== i) }, { kind: 'filter', at: i }, `Filter “${filterLabel(schema, entry)}” removed.`);
+  ctx.change({ filter: def.filter.filter((_, j) => j !== i) }, [], { kind: 'filter', at: i }, `Filter “${filterLabel(schema, entry)}” removed.`);
   return true;
 }
 
 export function removeSort(ctx, key) {
   const { schema, def } = ctx.now();
-  ctx.change({ sort: def.sort.filter((s) => s.property !== key) }, { kind: 'sort' }, `Sort by ${propertyOf(schema, key).name} removed.`);
+  ctx.change({ sort: def.sort.filter((s) => s.property !== key) }, [], { kind: 'sort' }, `Sort by ${propertyOf(schema, key).name} removed.`);
 }
 
 export function clearFilters(ctx) {
-  ctx.change({ filter: [] }, { kind: 'filter' }, 'All filters removed.');
+  ctx.change({ filter: [] }, [], { kind: 'filter' }, 'All filters removed.');
 }
 
 // ---- The fields of a condition ----
@@ -296,7 +298,7 @@ export function filterForm(ctx, { entry = null, at = -1, property = null } = {})
     const next = entriesOf(read.map((part) => part.map(({ cond }) => simpler(cond))));
     if (entry && [typed, next].some((list) => list.length === 1 && sameFilter(list[0], entry))) { ctx.close(); return; }
     const others = now.def.filter.filter((_, j) => j !== i);
-    ctx.change({ filter: [...others.slice(0, i), ...next, ...others.slice(i)] }, { kind: 'filter', entry: next[0], at: i });
+    ctx.change({ filter: [...others.slice(0, i), ...next, ...others.slice(i)] }, next, { kind: 'filter', entry: next[0], at: i });
   }
 
   // A part is added at the end, and a condition at the end of its part.
@@ -356,7 +358,7 @@ export function sortForm(ctx, key = null) {
     const at = place();
     const sort = ctx.now().def.sort.filter((s, i) => i !== at && s.property !== replacement.property);
     sort.splice(at < 0 ? sort.length : at, 0, replacement);
-    ctx.change({ sort }, { kind: 'sort', property: replacement.property });
+    ctx.change({ sort }, [replacement], { kind: 'sort', property: replacement.property });
   };
 
   const head = h('p', { class: 'db-form-head' });
@@ -381,7 +383,7 @@ export function sortForm(ctx, key = null) {
     if (now.sort[to]) {
       const sort = [...now.sort];
       [sort[at], sort[to]] = [sort[to], sort[at]];
-      ctx.change({ sort });
+      ctx.change({ sort }, [now.sort[at]]);
     }
     order();
   };

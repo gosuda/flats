@@ -8,7 +8,7 @@ import { open, openBoth, view, row, property, option, keyOf, address, settled, D
 import { block, bid } from './page.mjs';
 import { fire } from './dom.mjs';
 import { answer, normalizeRows, normalizeSchema, normalizeView, searcher } from '../query-worker.js';
-import { each, on, any, TODO, HIGH, filtered, unwritten, chips, inBar, cross, pop, choose, mark, bound, apply, menu, share, theirs, offers } from './filters.mjs';
+import { each, on, any, TODO, HIGH, filtered, unwritten, chips, inBar, cross, pop, choose, mark, bound, apply, menu, share, theirs, offers, press } from './filters.mjs';
 
 const field = (a, db = a.db()) => db.querySelector('.db-find');
 const count = (a) => a.db().querySelector('.db-search .note').textContent;
@@ -307,7 +307,7 @@ test('a visitor chooses only among what the view shows', async (t) => {
 });
 
 test('a visitor names nothing that went out of sight while a form was open', async (t) => {
-  const hide = (a) => theirs(a, { display: { layout: 'table', visible: [P.title], widths: [] } });
+  const hide = (a, def = {}) => theirs(a, { ...def, display: { layout: 'table', visible: [P.title], widths: [] } });
   const said = 'This property was deleted or hidden. Nothing was changed.';
   await each(t, [
     ['a filter', (a) => { inBar(a, 'Add filter').click(); choose(a, 'Property', P.number); choose(a, 'Condition', '>'); hide(a); a.press(a.type(null, '2', bound(a, 0)), 'Enter'); }],
@@ -317,6 +317,25 @@ test('a visitor names nothing that went out of sight while a form was open', asy
     act(a);
     assert.deepEqual([chips(a), shown(a).length, offers()], [['Add filter', 'Sort'], 4, [said]]);
     assert.equal(pop(a), null);
+  });
+  // The same with a form of what the view already has.
+  const SCORE = on('number', '>', '2');
+  const sort = [{ property: P.title, direction: 'asc' }, { property: P.number, direction: 'asc' }];
+  await each(t, [
+    ['a filter chip', { filter: [SCORE] }, 'Filter Score > 2. Edit', (a) => a.press(a.type(null, '4', bound(a, 0)), 'Enter')],
+    ['a second part', { filter: [SCORE] }, 'Filter Score > 2. Edit', (a) => { press(a, 'Or…'); choose(a, 'Property', P.title, 1); a.press(a.type(null, 'one', bound(a, 1)), 'Enter'); }],
+    ['a sort chip', { sort }, 'Sorted by Score, ascending. Edit', (a) => { choose(a, 'Direction', 'desc'); apply(a); }],
+    ['the place of a sort', { sort }, 'Sorted by Score, ascending. Edit', (a) => press(a, 'Move up'), true],
+    ['a sort from a heading', { sort }, null, (a) => press(a, 'Sort descending')],
+    ['a filter from a heading', { sort }, null, (a) => press(a, 'Filter by this property')],
+  ], async (t, def, chip, act, stays = false) => {
+    const a = await open(t, { access: 'public', items: [view('table', def)] });
+    const before = shown(a);
+    if (chip) a.button(chip, a.db()).click();
+    else menu(a, 'number');
+    hide(a, def);
+    act(a);
+    assert.deepEqual([shown(a), offers(), a.db().querySelector('.db-own').textContent, pop(a) !== null], [before, [said], '', stays]);
   });
   const a = await open(t);
   inBar(a, 'Add filter').click();
