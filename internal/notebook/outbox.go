@@ -71,11 +71,19 @@ func contentBucket(id ID) string {
 	return hex.EncodeToString(h[:1])
 }
 
-// contentSources holds identities, not a second mutable copy of notebook data.
-// A caller encodes one bucket at a time from its transaction.
-func contentSources(ctx context.Context, tx *sql.Tx) ([]contentSource, error) {
-	sources := map[string]*contentSource{"notebook.json": {path: "notebook.json"}}
+// contentSources says which items are in which file, for the files of the set
+// and all images, or for the whole notebook without a set. It holds
+// identities, not a second mutable copy of notebook data. A caller encodes one
+// bucket at a time from its transaction.
+func contentSources(ctx context.Context, tx *sql.Tx, set contentSet) ([]contentSource, error) {
+	sources := map[string]*contentSource{}
+	if set == nil || set.has("notebook.json") {
+		sources["notebook.json"] = &contentSource{path: "notebook.json"}
+	}
 	add := func(path string, page, id ID) {
+		if set != nil && !set.has(path) {
+			return
+		}
 		s := sources[path]
 		if s == nil {
 			s = &contentSource{path: path, page: page}
@@ -83,17 +91,35 @@ func contentSources(ctx context.Context, tx *sql.Tx) ([]contentSource, error) {
 		}
 		s.ids = append(s.ids, id)
 	}
+	var pages, databases string
+	if set != nil {
+		inPages, inDatabases := set.owners()
+		var err error
+		if pages, err = idList(inPages); err != nil {
+			return nil, err
+		}
+		if databases, err = idList(inDatabases); err != nil {
+			return nil, err
+		}
+	}
 	queries := []struct {
 		query string
 		kind  Kind
+		owner string
+		among string
 	}{
-		{`SELECT p.id,p.id,'' FROM pages p JOIN items i ON i.id=p.id WHERE i.alive=1 ORDER BY p.id`, PageKind},
-		{`SELECT b.id,b.page,'' FROM blocks b JOIN items i ON i.id=b.id JOIN items p ON p.id=b.page WHERE i.alive=1 AND p.alive=1 ORDER BY b.id`, BlockKind},
-		{`SELECT d.id,b.page,'' FROM databases d JOIN items i ON i.id=d.id JOIN blocks b ON b.id=d.block JOIN items bi ON bi.id=b.id JOIN items p ON p.id=b.page WHERE i.alive=1 AND bi.alive=1 AND p.alive=1 ORDER BY d.id`, DatabaseKind},
-		{`SELECT r.id,b.page,r.database_id FROM rows r JOIN items i ON i.id=r.id JOIN databases d ON d.id=r.database_id JOIN items di ON di.id=d.id JOIN blocks b ON b.id=d.block JOIN items bi ON bi.id=b.id JOIN items p ON p.id=b.page WHERE i.alive=1 AND di.alive=1 AND bi.alive=1 AND p.alive=1 ORDER BY r.id`, RowKind},
+		{`SELECT p.id,p.id,'' FROM pages p JOIN items i ON i.id=p.id WHERE i.alive=1`, PageKind, "p.id", pages},
+		{`SELECT b.id,b.page,'' FROM blocks b JOIN items i ON i.id=b.id JOIN items p ON p.id=b.page WHERE i.alive=1 AND p.alive=1`, BlockKind, "b.page", pages},
+		{`SELECT d.id,b.page,'' FROM databases d JOIN items i ON i.id=d.id JOIN blocks b ON b.id=d.block JOIN items bi ON bi.id=b.id JOIN items p ON p.id=b.page WHERE i.alive=1 AND bi.alive=1 AND p.alive=1`, DatabaseKind, "d.id", databases},
+		{`SELECT r.id,b.page,r.database_id FROM rows r JOIN items i ON i.id=r.id JOIN databases d ON d.id=r.database_id JOIN items di ON di.id=d.id JOIN blocks b ON b.id=d.block JOIN items bi ON bi.id=b.id JOIN items p ON p.id=b.page WHERE i.alive=1 AND di.alive=1 AND bi.alive=1 AND p.alive=1`, RowKind, "r.database_id", databases},
 	}
 	for _, q := range queries {
-		rows, err := tx.QueryContext(ctx, q.query)
+		var args []any
+		if set != nil {
+			q.query += ` AND ` + q.owner + ` IN (SELECT value FROM json_each(?))`
+			args = append(args, q.among)
+		}
+		rows, err := tx.QueryContext(ctx, q.query, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -111,20 +137,20 @@ func contentSources(ctx context.Context, tx *sql.Tx) ([]contentSource, error) {
 				rows.Close()
 				return nil, err
 			}
-			prefix := "pages/" + string(page) + "/"
+			prefix := pageFolder(page)
 			switch q.kind {
 			case PageKind:
 				add(prefix+"page.json", page, id)
 			case BlockKind:
 				add(prefix+"blocks/"+contentBucket(id)+".json", page, id)
 			case DatabaseKind:
-				add(prefix+"databases/"+string(id)+"/schema.json", page, id)
+				add(databaseFolder(page, id)+"schema.json", page, id)
 			case RowKind:
 				if err := database.ValidateKind(DatabaseKind); err != nil {
 					rows.Close()
 					return nil, err
 				}
-				add(prefix+"databases/"+string(database)+"/rows/"+contentBucket(id)+".json", page, id)
+				add(databaseFolder(page, database)+"rows/"+contentBucket(id)+".json", page, id)
 			}
 		}
 		err = rows.Err()
@@ -161,10 +187,36 @@ func contentSources(ctx context.Context, tx *sql.Tx) ([]contentSource, error) {
 	}
 	out := make([]contentSource, 0, len(sources))
 	for _, source := range sources {
+		slices.Sort(source.ids)
 		out = append(out, *source)
 	}
 	slices.SortFunc(out, func(a, b contentSource) int { return strings.Compare(a.path, b.path) })
 	return out, nil
+}
+
+func idList(ids []ID) (string, error) {
+	if ids == nil {
+		ids = []ID{}
+	}
+	data, err := json.Marshal(ids)
+	return string(data), err
+}
+
+func queryIDs(ctx context.Context, q dbReader, query string, args ...any) ([]ID, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []ID
+	for rows.Next() {
+		var id ID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 func contentItem(item Item) (map[string]json.RawMessage, error) {
@@ -184,6 +236,26 @@ func contentItem(item Item) (map[string]json.RawMessage, error) {
 	return fields, nil
 }
 
+func contentItems(ctx context.Context, tx *sql.Tx, ids []ID) ([]map[string]json.RawMessage, error) {
+	records, err := loadRecords(ctx, tx, ids)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]map[string]json.RawMessage, 0, len(ids))
+	for _, id := range ids {
+		record, ok := records[id]
+		if !ok {
+			return nil, fmt.Errorf("missing content item %s", id)
+		}
+		fields, err := contentItem(record.Item)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, fields)
+	}
+	return items, nil
+}
+
 func encodeContentSource(ctx context.Context, tx *sql.Tx, source contentSource) ([]byte, error) {
 	if source.path == "notebook.json" {
 		return []byte(`{"format":1}`), nil
@@ -194,17 +266,9 @@ func encodeContentSource(ctx context.Context, tx *sql.Tx, source contentSource) 
 	if strings.HasSuffix(source.path, "/schema.json") {
 		return encodeContentSchema(ctx, tx, source.ids[0])
 	}
-	items := make([]map[string]json.RawMessage, 0, len(source.ids))
-	for _, id := range source.ids {
-		record, err := loadRecord(ctx, tx, id)
-		if err != nil {
-			return nil, err
-		}
-		fields, err := contentItem(record.Item)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, fields)
+	items, err := contentItems(ctx, tx, source.ids)
+	if err != nil {
+		return nil, err
 	}
 	if strings.HasSuffix(source.path, "/page.json") {
 		return CanonicalJSON(items[0])
@@ -229,37 +293,13 @@ func encodeContentSchema(ctx context.Context, tx *sql.Tx, id ID) ([]byte, error)
 		{"options", `SELECT o.id FROM options o JOIN items i ON i.id=o.id JOIN properties p ON p.id=o.property_id JOIN items pi ON pi.id=p.id WHERE p.database_id=? AND i.alive=1 AND pi.alive=1 ORDER BY o.id`},
 		{"views", `SELECT v.id FROM views v JOIN items i ON i.id=v.id WHERE v.database_id=? AND i.alive=1 ORDER BY v.id`},
 	} {
-		rows, err := tx.QueryContext(ctx, child.query, id)
+		ids, err := queryIDs(ctx, tx, child.query, id)
 		if err != nil {
 			return nil, err
 		}
-		var ids []ID
-		for rows.Next() {
-			var childID ID
-			if err := rows.Scan(&childID); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			ids = append(ids, childID)
-		}
-		err = rows.Err()
-		if closeErr := rows.Close(); err == nil {
-			err = closeErr
-		}
+		values, err := contentItems(ctx, tx, ids)
 		if err != nil {
 			return nil, err
-		}
-		values := make([]map[string]json.RawMessage, 0, len(ids))
-		for _, childID := range ids {
-			record, err := loadRecord(ctx, tx, childID)
-			if err != nil {
-				return nil, err
-			}
-			value, err := contentItem(record.Item)
-			if err != nil {
-				return nil, err
-			}
-			values = append(values, value)
 		}
 		fields[child.key], err = CanonicalJSON(values)
 		if err != nil {
@@ -296,61 +336,6 @@ func newestContentFiles(ctx context.Context, tx *sql.Tx) ([]File, error) {
 		return nil, fmt.Errorf("notebook newest file list: %w", err)
 	}
 	return files, nil
-}
-
-func syncContentFiles(ctx context.Context, tx *sql.Tx, seq Sequence) error {
-	if seq == 0 {
-		return fmt.Errorf("content synchronization requires a positive sequence")
-	}
-	sources, err := contentSources(ctx, tx)
-	if err != nil {
-		return err
-	}
-	newest, err := newestContentFiles(ctx, tx)
-	if err != nil {
-		return err
-	}
-	previous := make(map[string]File, len(newest))
-	for _, f := range newest {
-		previous[f.Path] = f
-	}
-	current, err := currentContentFiles(ctx, tx)
-	if err != nil {
-		return err
-	}
-	present := make(map[string]bool, len(sources))
-	for _, source := range sources {
-		f := File{Path: source.path}
-		var dirty Sequence
-		if source.file != nil {
-			f = *source.file
-		} else {
-			data, err := encodeContentSource(ctx, tx, source)
-			if err != nil {
-				return fmt.Errorf("encode %s: %w", source.path, err)
-			}
-			f.Hash, f.Size = contentHash(data), int64(len(data))
-			if previous[f.Path] != f {
-				dirty = seq
-			}
-		}
-		var page any
-		if source.page != "" {
-			page = source.page
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO files(path,page,bytes,dirty_seq,hash) VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET page=excluded.page,bytes=excluded.bytes,dirty_seq=excluded.dirty_seq,hash=excluded.hash WHERE files.page IS NOT excluded.page OR files.bytes<>excluded.bytes OR files.dirty_seq<>excluded.dirty_seq OR files.hash IS NOT excluded.hash`, f.Path, page, f.Size, strconv.FormatUint(uint64(dirty), 10), f.Hash); err != nil {
-			return err
-		}
-		present[f.Path] = true
-	}
-	for _, f := range current {
-		if !present[f.Path] {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM files WHERE path=?`, f.Path); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }
 
 func writeContentFileList(w io.Writer, files []File) error {
@@ -398,7 +383,13 @@ func recordOutbox(ctx context.Context, tx *sql.Tx, kind, message, opID string, a
 	for _, f := range newest {
 		oldHashes[f.Hash] = true
 	}
-	sources, err := contentSources(ctx, tx)
+	changed := contentSet{}
+	for _, f := range files {
+		if !strings.HasPrefix(f.Path, "assets/") && !oldHashes[f.Hash] {
+			changed[f.Path] = true
+		}
+	}
+	sources, err := contentSources(ctx, tx, changed)
 	if err != nil {
 		return 0, err
 	}
@@ -408,7 +399,7 @@ func recordOutbox(ctx context.Context, tx *sql.Tx, kind, message, opID string, a
 	}
 	hashes := []string{}
 	for _, f := range files {
-		if strings.HasPrefix(f.Path, "assets/") || oldHashes[f.Hash] {
+		if !changed[f.Path] || oldHashes[f.Hash] {
 			continue
 		}
 		source, ok := byPath[f.Path]

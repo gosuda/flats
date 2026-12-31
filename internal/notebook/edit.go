@@ -33,10 +33,6 @@ func applyEdit(ctx context.Context, tx *sql.Tx, opts editOptions, ops []Operatio
 	if err := e.checkGuards(opts.Guards); err != nil {
 		return result, err
 	}
-	before, err := measureEditUsage(ctx, tx)
-	if err != nil {
-		return result, err
-	}
 	if _, err := tx.ExecContext(ctx, `SAVEPOINT notebook_action`); err != nil {
 		return result, err
 	}
@@ -70,6 +66,7 @@ func applyEdit(ctx context.Context, tx *sql.Tx, opts editOptions, ops []Operatio
 		for i := start; i < end && failure == nil; i++ {
 			failureIndex = i
 			e.index = i
+			e.startStep()
 			if _, err := tx.ExecContext(ctx, `SAVEPOINT notebook_operation`); err != nil {
 				return rollback(err)
 			}
@@ -86,10 +83,7 @@ func applyEdit(ctx context.Context, tx *sql.Tx, opts editOptions, ops []Operatio
 				failure = e.apply(ops[i])
 			}
 			if failure == nil {
-				failure = e.validateStructure()
-			}
-			if failure == nil {
-				failure = e.validateDatabases()
+				failure = e.finishStep()
 			}
 			if failure != nil {
 				if _, err := tx.ExecContext(ctx, `ROLLBACK TO notebook_operation`); err != nil {
@@ -155,7 +149,7 @@ func applyEdit(ctx context.Context, tx *sql.Tx, opts editOptions, ops []Operatio
 		}
 		start = end
 	}
-	if err := checkEditUsage(ctx, tx, before, opts.Limits); err != nil {
+	if err := e.finishAction(opts.Limits); err != nil {
 		_, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO notebook_action`)
 		_, releaseErr := tx.ExecContext(ctx, `RELEASE notebook_action`)
 		if rollbackErr != nil || releaseErr != nil || !opts.Browser {

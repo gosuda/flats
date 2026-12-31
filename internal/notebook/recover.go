@@ -122,7 +122,7 @@ func (in *Instance) Recover(ctx context.Context, src RevisionSource, page ID, pl
 		return WriteResult{}, err
 	}
 	var result WriteResult
-	err = in.write(ctx, func(tx *sql.Tx) error {
+	err = in.edit(ctx, func(tx *sql.Tx) error {
 		s, err := readSession(ctx, tx, contentHash([]byte(session)), in.now())
 		if err != nil {
 			return err
@@ -142,10 +142,6 @@ func (in *Instance) Recover(ctx context.Context, src RevisionSource, page ID, pl
 			return err
 		}
 		if err := in.closeGroups(ctx, tx, true); err != nil {
-			return err
-		}
-		before, err := measureEditUsage(ctx, tx)
-		if err != nil {
 			return err
 		}
 		seq, err := nextSequence(ctx, tx)
@@ -217,13 +213,7 @@ func (in *Instance) Recover(ctx context.Context, src RevisionSource, page ID, pl
 				}
 			}
 		}
-		if err := e.validateStructure(); err != nil {
-			return err
-		}
-		if err := e.validateDatabases(); err != nil {
-			return err
-		}
-		if err := checkEditUsage(ctx, tx, before, nil); err != nil {
+		if err := e.finishStep(); err != nil {
 			return err
 		}
 		if err := installRevisionAssets(ctx, tx, source.store, hashes); err != nil {
@@ -232,13 +222,13 @@ func (in *Instance) Recover(ctx context.Context, src RevisionSource, page ID, pl
 		if err := refreshHistoryAssets(ctx, tx); err != nil {
 			return err
 		}
+		if err := e.finishAction(nil); err != nil {
+			return err
+		}
 		if err := e.refreshChanges(); err != nil {
 			return err
 		}
 		if err := recordUndo(e, editOptions{Browser: true, Session: s.hash, Seq: seq, ActionID: op, Close: true, Now: in.now(), UndoBudget: undoBudget(in.b.Limits().DiskQuota)}); err != nil {
-			return err
-		}
-		if err := syncContentFiles(ctx, tx, seq); err != nil {
 			return err
 		}
 		if err := touchGroup(ctx, tx, s, in.now()); err != nil {

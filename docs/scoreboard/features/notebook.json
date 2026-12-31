@@ -23,7 +23,9 @@
               "go": "./internal/notebook",
               "tests": [
                 "TestEditCurrentTreeLimitsCyclesAndCascade",
-                "TestEditReferenceModelDepthAndRevival"
+                "TestEditReferenceModelDepthAndRevival",
+                "TestEditChecksNamedStructure",
+                "TestEditChecksFindDamage"
               ]
             },
             {
@@ -764,6 +766,7 @@
       "paths": [
         "internal/notebook/edit.go",
         "internal/notebook/edit_types.go",
+        "internal/notebook/edit_writes.go",
         "internal/notebook/group_values.go",
         "internal/notebook/groups.go",
         "internal/notebook/identity.go",
@@ -1529,6 +1532,7 @@
       "what": "The host records a revision after a pause in people's edits and after each agent write, and keeps recording correctly after a crash.",
       "paths": [
         "internal/notebook/outbox.go",
+        "internal/notebook/content_set.go",
         "internal/notebook/writer.go",
         "internal/notebook/measure.go",
         "internal/notebook/pagechanges.go",
@@ -1603,7 +1607,14 @@
               "tests": [
                 "TestWriterOutboxCanonicalFiles",
                 "TestWriterOutboxEqualForceAndHashReuse",
-                "TestWriterOutboxMovesDeletionsAndAssets"
+                "TestWriterOutboxMovesDeletionsAndAssets",
+                "TestEditFilesOfAcceptedOperations",
+                "TestFilesAreRightAfterOpening",
+                "TestFilesAfterRollbackToOtherBytes",
+                "TestFilesStayRight",
+                "TestFilesAreSynchronizedOnce",
+                "TestEditNotesFewFiles",
+                "TestSyncReplacesDifferences"
               ]
             },
             {
@@ -2182,6 +2193,7 @@
         "internal/notebook/quota.go",
         "internal/notebook/measure.go",
         "internal/notebook/edit_admission.go",
+        "internal/notebook/edit_writes.go",
         "internal/notebook/receipts.go"
       ],
       "requirements": [
@@ -2198,7 +2210,14 @@
                 "TestContentAdmission",
                 "TestAdmissionMeasuresIndependently",
                 "TestDatabaseAdmissionFinalCapsAndRollback",
-                "TestEditAdmissionAndGuardRollback"
+                "TestEditAdmissionAndGuardRollback",
+                "TestEditLimitsOfItems",
+                "TestEditLimitsOfOwners",
+                "TestEditLimitsAfterMove",
+                "TestEditLimitsOfUndoComponents",
+                "TestEditLimitsAcrossUndoComponents",
+                "TestItemUsage",
+                "TestEditChecksEqualWholeNotebook"
               ]
             }
           ],
@@ -2220,7 +2239,10 @@
                 "TestHistoryRollbackClearsUndoAndPreservesSurvivors",
                 "TestWriterRefusesEditLargerThanFreeSpace",
                 "TestWriterRefusalThatIsNotStoredKeepsItsNumber",
-                "TestWriterReserveStorageFailureIsNotTheQuota"
+                "TestWriterReserveStorageFailureIsNotTheQuota",
+                "TestQuotaTrialBound",
+                "TestQuotaTrialDecision",
+                "TestQuotaTrialEdits"
               ]
             },
             {
