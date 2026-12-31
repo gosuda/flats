@@ -9,6 +9,7 @@ import { SORTED_TABLE_NOTE } from '../table.js';
 const labelled = (el, tag, label) => el.querySelectorAll(tag).find((n) => n.getAttribute('aria-label') === label) ?? null;
 const NOTES = id('pr_', 9);
 const button = (el, text) => el.querySelectorAll('button').find((b) => b.textContent === text || b.getAttribute('aria-label') === text);
+const submitForm = (el) => el.querySelector('.db-pop form').dispatch('submit');
 
 function drag(from, to) {
   const dt = dataTransfer();
@@ -357,8 +358,8 @@ test('a row created in a filtered view gets matching defaults and stays marked w
   assert.ok(tr, 'the row is retained');
   assert.ok(tr.className.includes('hidden-by-filter'));
   assert.match(tr.textContent, /Hidden by this view’s filter/);
-  db.selectView(V.table);
-  db.selectView(V.filtered);
+  ctx.openView(V.table);
+  ctx.openView(V.filtered);
   assert.equal(el.querySelector(`tr[data-row=${row(0)}]`), null, 'leaving the view drops it');
 });
 
@@ -374,6 +375,8 @@ for (const visible of [[P.title], []]) {
     const before = structuredClone(ctx.views);
 
     button(el, 'Add property').click();
+    assert.equal(sent.length, 0, 'the form asks first');
+    submitForm(el);
     assert.equal(sent.length, 1, 'creation and visibility are submitted as one action');
     assert.equal(sent[0].length, 2);
     const [create, set] = sent[0];
@@ -401,7 +404,7 @@ for (const visible of [[P.title], []]) {
     assert.deepEqual(el.querySelectorAll('th[data-prop]').map((th) => th.dataset.prop), [P.title, fresh.id]);
     assert.equal(el.querySelector(`th[data-prop=${fresh.id}] .th-name`).textContent, 'Property');
     assert.deepEqual(ctx.views.slice(1), before.slice(1), 'all other saved views stay unchanged');
-    db.selectView(V.sorted);
+    ctx.openView(V.sorted);
     assert.equal(el.querySelector(`th[data-prop=${fresh.id}]`), null);
     db.stop();
   });
@@ -416,6 +419,7 @@ test('adding a property preserves view changes received since the header rendere
   db.update(ctx);
   assert.equal(button(el, 'Add property'), add, 'the header is reused');
   add.click();
+  submitForm(el);
   const [create, set] = sent[0];
   assert.ok(set, 'the action also updates the view');
   assert.deepEqual(set.view, target.ref);
@@ -429,6 +433,7 @@ test('adding a property preserves view changes received since the header rendere
 test('rows, properties and views can be added and deleted', () => {
   const { el, sent } = setup();
   button(el, 'Add property').click();
+  submitForm(el);
   const [prop] = sent.at(-1);
   assert.equal(prop.op, 'create_property');
   assert.deepEqual(prop.definition, { name: 'Property', type: 'text' });

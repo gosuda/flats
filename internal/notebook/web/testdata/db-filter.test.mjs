@@ -620,7 +620,7 @@ test('the menu of a column sorts by it and keeps the other keys behind it', asyn
   });
   const a = await open(t);
   menu(a, 'number');
-  assert.deepEqual(pop(a).querySelectorAll('.db-actions button').map((b) => b.textContent), ['Sort ascending', 'Sort descending', 'Filter by this property', 'Hide in this view']);
+  assert.deepEqual(pop(a).querySelectorAll('.db-actions button').map((b) => b.textContent), ['Sort ascending', 'Sort descending', 'Filter by this property', 'Move left', 'Move right', 'Hide in this view']);
   assert.match(pop(a).textContent, /Everyone sees this view’s sort and filter\./);
   menu(a, 'title');
   assert.equal(a.button('Hide in this view', pop(a)), undefined, 'a table always shows the title');

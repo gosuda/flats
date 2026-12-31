@@ -4,6 +4,11 @@
 // The page editor calls renderDatabase(block, el, ctx) with
 //   ctx.schema   database schema: {database, properties, options}
 //   ctx.views    saved views in view order
+//   ctx.open     the id of the open view, and ctx.openView(id, {replace, from})
+//                asks for another one (App.openView)
+//   ctx.places   where hidden properties stood (dbviews.js)
+//   ctx.tell     shows a notice
+//   ctx.copyView copies the address of a view
 //   ctx.rows()   current rows (captured windows plus overlays)
 //   ctx.onOps    submits browser operations as one action, with the notice
 //                that offers Undo (App.queue)
@@ -19,11 +24,14 @@
 
 
 import {
-  h, ops, propertyOf, titleProperty, cellDisplay, valueEntry, optionPicker, propertyMenu,
-  openPopover, closePopover, defaultPreview, filterDefaults, defaultWidth, clampWidth,
+  h, ops, moved, propertyOf, titleProperty, cellDisplay, valueEntry, optionPicker, propertyMenu,
+  openPopover, closePopover, updatePopover, defaultPreview, filterDefaults, defaultWidth, clampWidth,
   MIN_WIDTH, MAX_WIDTH, TYPE_NAMES, TYPED,
 } from './dbschema.js';
-import { viewMenu, addViewMenu, addProperty } from './dbviews.js';
+import {
+  shownIds, dropped, hideProperties, forgetPlaces, tabBar, sortable, menu, viewMenu, duplicateView, addViewMenu, canAddView,
+  propertyForm, canAddProperty,
+} from './dbviews.js';
 import { filterForm, sortForm, filterLabel, placeOf, removeFilter, clearFilters } from './dbforms.js';
 import { createQuery, indexSchema, matchesView, normalizeRows, normalizeSchema, normalizeView } from './query-worker.js';
 import { createVirtualRows } from './virtual.js';
@@ -71,20 +79,15 @@ function createDatabaseView(block, el, initial) {
   const announce = (text) => { live.textContent = ''; live.textContent = text; };
   const submit = (list, undoable) => { if (list.length && !readOnly()) ctx.onOps(list, undoable); };
   // Open controls may outlive a view update; apply only their change at commit.
+  // One that was drawn before the host confirmed the view knows no incarnation.
   const writeView = (target, change) => {
-    const current = views.find((v) => v.id === target.id && v.inc === target.inc);
+    const current = views.find((v) => v.id === target.id && (v.inc === target.inc || target.inc === '0'));
     if (!current) return;
     const next = change(current.def);
     if (next) submit([ops.setView(schema, current, next)]);
   };
   const touched = (id) => { kept.add(id); };
-  const columns = () => {
-    const v = view().def;
-    const list = v.visible.map((id) => propertyOf(schema, id)).filter(Boolean);
-    const title = titleProperty(schema);
-    if (!list.includes(title)) list.unshift(title);
-    return list;
-  };
+  const columns = () => shownIds(schema, { ...view().def, layout: 'table' }).map((id) => propertyOf(schema, id));
 
   // Row signatures let an update rebuild only rows whose content changed,
   // so a remote edit elsewhere never replaces the row someone is in.
@@ -95,11 +98,9 @@ function createDatabaseView(block, el, initial) {
     ctx = next ?? ctx;
     schema = indexSchema(normalizeSchema(ctx.schema));
     views = (ctx.views || []).map((v) => normalizeView(v));
-    if (!views.some((v) => v.id === viewId)) {
-      viewId = views[0]?.id ?? null;
-      kept = new Set();
-      closePopover(root); // a form of the view that is gone
-    }
+    forgetPlaces(ctx.places, views);
+    const open = views.some((v) => v.id === ctx.open) ? ctx.open : views[0]?.id ?? null;
+    if (open !== viewId) enter(open);
     const fresh = normalizeRows(ctx.rows());
     rows = new Map(fresh.map((r) => [r.id, r]));
     const remaining = order.filter((id) => rows.has(id));
@@ -108,7 +109,6 @@ function createDatabaseView(block, el, initial) {
       if (!held) virtual?.setRows(order);
     }
     for (const id of kept) if (!rows.has(id)) kept.delete(id);
-    editing?.follow?.();
     if (!views.length) {
       for (const slot of Object.values(slots)) slot.replaceChildren();
       slots.body.append(h('p', { class: 'note' }, 'This database has no views.'));
@@ -134,61 +134,112 @@ function createDatabaseView(block, el, initial) {
 
   // ---- Chrome ----
 
-  function selectView(id) {
-    if (id === viewId) return;
-    closePopover(root);
+  // enter draws another view. If the focus was in the one that goes away, it
+  // comes to the tab, also when a person has scrolled the tabs out of sight.
+  function enter(id) {
+    const inside = root.contains(document.activeElement);
+    closePopover(root); // a form of the view that goes away
+    if (inside) arrival = { role: { kind: 'tab' }, from: document.activeElement };
     viewId = id;
     kept = new Set();
     focus = { row: null, col: 0 };
     laidOut = null;
     kanbanLimits.clear();
-    update();
   }
 
+  // The buttons around the rows, each with the role that it has: the open tab,
+  // a button of the view bar or the foot, the part of the chip of a condition
+  // and its place, the property of a sort key, or the button that adds one.
+  // They are drawn again after a change, often later than the change, and
+  // arrival is the role that then gets the focus.
+  const roleOf = new Map();
+  let arrival = null;
+  const button = (role, attrs, ...kids) => {
+    const el = h('button', { type: 'button', ...attrs }, kids);
+    roleOf.set(el, role);
+    return el;
+  };
+
+  const buttonOf = (role) => [...roleOf].find(([, r]) => Object.keys(role).every((k) => r[k] === role[k]))?.[0];
+
+  // focusRole focuses the button that has a role now. A chip that is gone gives
+  // the focus to the condition at its place, else to the button that adds one.
+  function focusRole({ kind, cond, at, part = 'edit', property }, how) {
+    if (kind === 'column') { heading(property)?.focus(how); return; }
+    const find = (want) => buttonOf({ kind, ...want });
+    const el = kind === 'sort' ? find({ property })
+      : kind !== 'filter' ? find({})
+        : find({ part, at: cond ? placeOf(view().def.filter, cond, at) : at }) ?? find({ part: 'edit', at });
+    (el ?? find({ part: 'add' }))?.focus(how);
+  }
+
+  // popup opens the popover of a button in the view bar. content is
+  // {el, update} (dbviews.js) or an element. at stands for a button that is not
+  // drawn yet.
+  const popup = (role, label, content, at) => {
+    const { el = content, update } = content;
+    return openPopover(root, at?.isConnected ? at : buttonOf(role), label, el, { back: () => focusRole(role), update });
+  };
+  const [TAB, SETTINGS, NEW_VIEW] = ['tab', 'settings', 'newView'].map((kind) => ({ kind }));
+  const ADD_FILTER = { kind: 'filter', part: 'add' };
+
   function viewBar() {
-    const v = view();
-    const tabs = h('div', { class: 'views', role: 'tablist', 'aria-label': 'Views' },
-      views.map((x) => h('button', {
-        type: 'button', class: 'vtab', role: 'tab', 'aria-selected': String(x === v), tabindex: x === v ? '0' : '-1',
-        onclick: () => selectView(x.id),
-        onkeydown: (e) => {
-          const i = views.indexOf(x);
-          const n = e.key === 'ArrowRight' ? views[i + 1] : e.key === 'ArrowLeft' ? views[i - 1] : null;
-          if (n) { e.preventDefault(); selectView(n.id); root.querySelector('[role=tab][aria-selected=true]')?.focus(); }
-        },
-      }, x.def.name)));
+    const tabs = tabBar(form, {
+      readOnly: readOnly(),
+      select: (id, how) => ctx.openView(id, how),
+      menu: tabMenu,
+      order: orderViews,
+    });
+    roleOf.set(tabs.querySelector('[aria-selected=true]'), TAB);
     const tools = readOnly() ? null : h('div', { class: 'db-tools' },
-      h('button', { type: 'button', class: 'vtab', 'aria-haspopup': 'dialog', onclick: (e) => openPopover(root, e.currentTarget, 'View settings', viewMenu(ctx, schema, views, v, { write: (change) => writeView(v, change), close: () => closePopover(root, true) })) }, 'View settings'),
-      h('button', { type: 'button', class: 'vtab', 'aria-label': 'Add view', 'aria-haspopup': 'menu', onclick: (e) => openPopover(root, e.currentTarget, 'New view', addViewMenu(ctx, schema, views, (id) => { closePopover(root); viewId = id; kept = new Set(); })) }, '+'));
+      button(SETTINGS, { class: 'vtab', 'aria-haspopup': 'dialog', onclick: () => popup(SETTINGS, 'View settings', viewMenu(form, { remove: removeView })) }, 'View settings'),
+      button(NEW_VIEW, { class: 'vtab', 'aria-label': 'Add view', 'aria-haspopup': 'menu', onclick: () => { if (canAddView(form)) popup(NEW_VIEW, 'New view', addViewMenu(form)); } }, '+'));
     return h('div', { class: 'db-head' }, h('span', { class: 'db-title' }, ctx.schema.title ?? ''), tabs, tools);
   }
 
-  // The buttons in the bar of chips, each with the role that it has: the part
-  // of the chip of a condition and its place, the property of a sort key, or
-  // the button that adds one. The bar is drawn again after a change, often
-  // later than the change, and arrival is the role that then gets the focus.
-  let chipOf = new Map();
-  let arrival = null;
-
-  const ADD_FILTER = { kind: 'filter', part: 'add' };
-
-  // focusChip focuses the button that has a role now: the chip of the same
-  // condition or sort key, else of the condition at its place, else the button
-  // that adds one.
-  function focusChip({ kind, cond, at, part = 'edit', property }, how) {
-    const find = (want) => chipFor({ kind, ...want });
-    const chip = kind === 'sort' ? find({ property })
-      : find({ part, at: cond ? placeOf(view().def.filter, cond, at) : at }) ?? find({ part: 'edit', at });
-    (chip ?? find({ part: 'add' }))?.focus(how);
+  // tabMenu holds what a person can do with the open view, whose tab is at tab.
+  function tabMenu(tab) {
+    const { id } = view();
+    const edits = !readOnly();
+    const move = (label, step) => (moved(viewIds(), id, step) ? [label, () => orderViews(moved(viewIds(), id, step), id)] : null);
+    const items = [
+      ...(edits ? [['Rename', rename], ['Duplicate', () => duplicateView(form)]] : []),
+      ['Copy link', () => ctx.copyView(id)],
+      ...(edits ? [move('Move left', -1), move('Move right', 1), views.length > 1 ? ['Delete view', removeView, true] : null] : []),
+    ].filter(Boolean).map(([label, act, danger]) => [label, () => { form.close(); act(); }, danger]);
+    popup(TAB, 'View menu', menu('View', items), tab);
   }
 
-  const chipFor = (want) => [...chipOf].find(([, r]) => Object.keys(want).every((k) => r[k] === want[k]))?.[0];
+  const viewIds = () => views.map((v) => v.id);
 
-  // What the forms need of the open view (dbforms.js).
+  function rename() {
+    popup(TAB, 'View settings', viewMenu(form, { remove: removeView })).querySelector('input').select();
+  }
+
+  function removeView() {
+    const v = view();
+    form.close();
+    if (views.length > 1) submit([ops.deleteView(v)], `View “${v.def.name}” deleted.`);
+  }
+
+  // orderViews writes the order ids after the view id has moved.
+  function orderViews(ids, id) {
+    if (!ids) return;
+    submit([ops.setViewOrder(schema, ids.map((x) => views.find((v) => v.id === x)))]);
+    announce(`${views.find((v) => v.id === id).def.name} is now view ${ids.indexOf(id) + 1} of ${ids.length}.`);
+  }
+
+  // What the forms need of the open view (dbforms.js, dbviews.js).
   const form = {
-    now: () => ({ schema, def: view().def }),
+    // order lists the shown properties as the view shows them.
+    now: () => ({ schema, views, view: view(), def: view().def, order: shownIds(schema, view().def) }),
     close: () => closePopover(root, true),
     write: (def) => submit([ops.setView(schema, view(), def)]),
+    onOps: submit,
+    announce,
+    tell: (text) => ctx.tell(text),
+    openView: (id, how) => ctx.openView(id, how),
+    get places() { return ctx.places; },
     save(def, role, undoable) {
       closePopover(root, true);
       arrival = { role, from: document.activeElement };
@@ -201,14 +252,8 @@ function createDatabaseView(block, el, initial) {
   function chips() {
     const { sort, filter } = view().def;
     const bar = h('div', { class: 'chips' });
-    chipOf = new Map();
-    const button = (role, attrs, ...kids) => {
-      const el = h('button', { type: 'button', ...attrs }, kids);
-      chipOf.set(el, role);
-      return el;
-    };
     const opens = (role, label, content) => ({
-      'aria-haspopup': 'dialog', onclick: (e) => openPopover(root, e.currentTarget, label, content(), { back: () => focusChip(role) }),
+      'aria-haspopup': 'dialog', onclick: (e) => openPopover(root, e.currentTarget, label, content(), { back: () => focusRole(role) }),
     });
     for (const s of sort) {
       const p = propertyOf(schema, s.property);
@@ -241,9 +286,9 @@ function createDatabaseView(block, el, initial) {
   // would drop focus from a cell or an open editor.
   const slots = {
     head: h('div', {}), notice: h('div', {}), chips: h('div', {}), loading: h('div', {}),
-    body: h('div', { class: 'db-body' }), foot: h('div', {}),
+    body: h('div', { class: 'db-body' }), foot: h('div', {}), count: h('p', { class: 'note db-count' }),
   };
-  root.append(slots.head, slots.notice, slots.chips, slots.loading, slots.body, slots.foot, live);
+  root.append(...Object.values(slots), live);
 
   // The view bar, chips and footer are rebuilt only when what they show
   // changed, so a focused tab, chip or button survives a row change.
@@ -251,8 +296,7 @@ function createDatabaseView(block, el, initial) {
 
   // A click needs the same element under the press and the release, so what
   // changes meanwhile is drawn after the release. A context menu can swallow the
-  // release, and a move without a button tells of one that never came. An open
-  // form is not drawn again, so a press in it holds nothing.
+  // release, and a move without a button tells of one that never came.
   const RELEASE = ['pointerup', 'pointercancel', 'contextmenu', 'pointermove'];
   let held = null;
   const letGo = (e) => {
@@ -260,14 +304,14 @@ function createDatabaseView(block, el, initial) {
     for (const type of RELEASE) document.removeEventListener(type, letGo, true);
     setTimeout(() => { const now = held; held = null; if (now?.late) paint(now.changed); }); // the click comes first
   };
-  root.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('.db-pop')) return;
+  root.addEventListener('pointerdown', () => {
     held ??= { late: false, changed: new Set() };
     for (const type of RELEASE) document.addEventListener(type, letGo, true);
   });
 
   // The focus stays with what stands for the drawn-over element, unless a form
-  // that was saved sends it to a chip and the person has not gone on elsewhere.
+  // that was saved, or another view, sends it to a button and the person has not
+  // gone on elsewhere.
   function paint(changed = null) {
     if (held) {
       held.late = true;
@@ -276,11 +320,12 @@ function createDatabaseView(block, el, initial) {
     }
     if (!views.length) return;
     const at = document.activeElement;
-    const role = at === arrival?.from ? arrival.role : chipOf.get(at);
+    const role = at === arrival?.from ? arrival.role : roleOf.get(at);
     const how = role && scrollFor(at);
     arrival = null;
     draw(changed);
-    if (role) focusChip(role, how);
+    if (role) focusRole(role, how);
+    updatePopover(root);
   }
 
   function draw(changed) {
@@ -288,7 +333,13 @@ function createDatabaseView(block, el, initial) {
     const sig = JSON.stringify([v.id, v.inc, views.map((x) => [x.id, x.def.name]), v.def, readOnly(), ctx.schema.title ?? '', schema.properties, schema.options]);
     const rebuild = sig !== chrome;
     chrome = sig;
-    if (rebuild) slots.head.replaceChildren(viewBar());
+    if (rebuild) {
+      roleOf.clear();
+      const bar = slots.head.querySelector('.views');
+      const [left, spot] = [bar?.scrollLeft ?? 0, openSpot(bar)];
+      slots.head.replaceChildren(viewBar());
+      placeTabs(left, spot);
+    }
     const notice = ctx.notices?.get?.(v.id);
     slots.notice.replaceChildren(...(notice ? [h('div', { class: 'banner info', role: 'status' }, notice)] : []));
     if (rebuild) slots.chips.replaceChildren(chips());
@@ -300,6 +351,7 @@ function createDatabaseView(block, el, initial) {
       if (v.def.sort.length) foot.push(h('p', { class: 'note db-sorted' }, v.def.layout === 'kanban' ? SORTED_KANBAN_NOTE : SORTED_TABLE_NOTE));
       else foot.push(h('p', { class: 'note' }, `All views share one row order. ${v.def.layout === 'kanban' ? 'Drag a card, or press Alt and an arrow key, to reorder.' : 'Drag a row by its handle, or press Alt and an arrow key, to reorder.'}`));
     }
+    slots.count.textContent = isBoard(v) || ctx.loading ? '' : countText(v.def);
     if (isBoard(v)) {
       if (rebuild) slots.foot.replaceChildren(...foot);
       virtual = null;
@@ -315,7 +367,7 @@ function createDatabaseView(block, el, initial) {
       if (before && focus.row) slots.body.querySelector(`.card[data-row=${focus.row}]`)?.focus(before);
       return;
     }
-    if (!readOnly()) foot.push(h('button', { type: 'button', class: 'addrow', onclick: () => createRow({}) }, 'New row'));
+    if (rebuild && !readOnly()) foot.push(button({ kind: 'newRow' }, { class: 'addrow', onclick: () => createRow({}) }, 'New row'));
     if (rebuild) slots.foot.replaceChildren(...foot);
     const at = document.activeElement;
     const before = focusInside();
@@ -327,8 +379,33 @@ function createDatabaseView(block, el, initial) {
     }
     virtual.setRows(order, changed, editing != null);
     if (!before || slots.body.contains(document.activeElement)) return;
-    const heading = at.closest('th')?.dataset.prop;
-    if (heading) focusHeading(heading, cols, { part: at.className, how: before }); else restoreFocus(before);
+    const column = at.closest('th')?.dataset.prop;
+    if (column && cols) focusHeading(column, cols, { part: at.className, how: before }); else restoreFocus(before);
+  }
+
+  // openSpot tells which view is open and at which place its tab stands.
+  function openSpot(bar) {
+    const tabs = [...(bar?.children ?? [])];
+    const at = tabs.findIndex((b) => b.getAttribute('aria-selected') === 'true');
+    return `${at} ${tabs[at]?.dataset.view}`;
+  }
+
+  // placeTabs scrolls the tabs to where they stood before, and a tab that was
+  // opened or has moved into sight. Nothing else moves.
+  function placeTabs(left, spot) {
+    const bar = slots.head.querySelector('.views');
+    const tab = bar.querySelector('[aria-selected=true]');
+    const start = tab.offsetLeft - bar.offsetLeft;
+    bar.scrollLeft = openSpot(bar) === spot ? left : Math.min(start, Math.max(left, start + tab.offsetWidth - bar.clientWidth));
+  }
+
+  // countText tells how many rows there are and how many of them match. A row
+  // that only stays in sight does not count.
+  function countText(def) {
+    const all = rows.size;
+    const what = all === 1 ? 'row' : 'rows';
+    if (!def.filter.length) return `${all} ${what}`;
+    return `${order.filter((id) => !kept.has(id) || matchesView(schema, def, rows.get(id))).length} of ${all} ${what}`;
   }
 
   // scrollFor tells how to focus what takes the place of el: without a scroll
@@ -374,7 +451,8 @@ function createDatabaseView(block, el, initial) {
     const headRow = h('tr', { 'aria-rowindex': '1' },
       h('th', { scope: 'col', class: 'handle-col' }, h('span', { class: 'sr-only' }, 'Row actions')),
       cols.map((p, ci) => headerCell(v, p, ci)),
-      readOnly() ? null : h('th', { scope: 'col', class: 'add-col' }, h('button', { type: 'button', 'aria-label': 'Add property', onclick: () => addProperty(ctx, schema, view()) }, '+')));
+      readOnly() ? null : h('th', { scope: 'col', class: 'add-col' }, h('button', { type: 'button', 'aria-label': 'Add property', 'aria-haspopup': 'dialog', onclick: (e) => newProperty(e.currentTarget) }, '+')));
+    sortable(headRow, 'th[data-prop]', 'prop', (id, target, side) => orderColumns(dropped(form.now().order, id, target, side), id));
     tableBody = h('tbody');
     const table = h('table', { class: 'dbt', 'aria-label': `${ctx.schema.title || 'Database'}, ${v.def.name}`, 'aria-rowcount': String(order.length + 1), 'aria-colcount': String(cols.length + 1) },
       h('colgroup', {}, h('col', { class: 'handle-col' }), cols.map((p) => {
@@ -401,8 +479,34 @@ function createDatabaseView(block, el, initial) {
     return h('th', { scope: 'col', 'data-prop': p.id, 'aria-colindex': String(ci + 2) },
       readOnly()
         ? h('span', {}, p.name)
-        : h('button', { type: 'button', class: 'th-name', 'aria-haspopup': 'dialog', 'aria-label': `${p.name}, ${TYPE_NAMES[p.type]}. Sort, filter and settings`, onclick: (e) => columnMenu(p, e.currentTarget) }, p.name),
+        : h('button', {
+          type: 'button', class: 'th-name', draggable: 'true', 'aria-haspopup': 'dialog', 'aria-label': `${p.name}, ${TYPE_NAMES[p.type]}. Sort, filter and settings`,
+          onclick: (e) => columnMenu(p, e.currentTarget),
+          onkeydown: (e) => {
+            const step = e.altKey && { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+            if (step) { e.preventDefault(); orderColumns(moved(form.now().order, p.id, step), p.id); } // never a page of the browser
+          },
+        }, p.name),
       readOnly() ? null : resizeHandle(v, p, width));
+  }
+
+  // orderColumns writes the order ids after the column id has moved.
+  function orderColumns(ids, id) {
+    if (!ids) return;
+    form.write({ ...view().def, visible: ids });
+    announce(`${propertyOf(schema, id).name} is now column ${ids.indexOf(id) + 1} of ${ids.length}.`);
+  }
+
+  // newProperty asks for a property, and gives the focus to its column once
+  // that is drawn.
+  function newProperty(button) {
+    if (!canAddProperty(form)) return;
+    const content = propertyForm(form, (id, list) => {
+      form.close();
+      arrival = { role: { kind: 'column', property: id }, from: document.activeElement };
+      submit(list);
+    });
+    openPopover(root, button, 'New property', content, { back: () => laidOut?.wrap.querySelector('.add-col button')?.focus() }).querySelector('input').select();
   }
 
   // columnMenu holds what the open view does with a property, above the
@@ -416,15 +520,14 @@ function createDatabaseView(block, el, initial) {
       ['Sort descending', () => sortBy(p.id, 'desc')],
       ['Filter by this property', () => {
         const at = heading(p.id);
-        openPopover(root, at ?? chipFor(ADD_FILTER), 'Add filter', filterForm(form, { property: p.id }), at ? back : { back: () => focusChip(ADD_FILTER) });
+        openPopover(root, at ?? buttonOf(ADD_FILTER), 'Add filter', filterForm(form, { property: p.id }), at ? back : { back: () => focusRole(ADD_FILTER) });
       }],
-      p.type === 'title' ? null : ['Hide in this view', () => {
-        const { def } = form.now();
-        form.close();
-        form.write({ ...def, visible: def.visible.filter((id) => id !== p.id) });
-      }],
+      ...[['Move left', -1], ['Move right', 1]].map(([label, step]) => (moved(form.now().order, p.id, step)
+        ? [label, () => { form.close(); orderColumns(moved(form.now().order, p.id, step), p.id); }] : null)),
+      p.type === 'title' ? null : ['Hide in this view', () => { form.close(); hideProperties(form, [p.id]); }],
     ].filter(Boolean).map(([label, act]) => [label, () => (propertyOf(schema, p.id) ? act() : form.close())]);
-    openPopover(root, button, `${p.name} settings`, propertyMenu({ ...ctx, preview: ctx.preview || defaultPreview, losing }, schema, p, { items, close: form.close }), back);
+    const { el, update } = propertyMenu({ now: form.now, onOps: submit, announce, preview: ctx.preview || defaultPreview, losing }, p, { items, close: form.close });
+    openPopover(root, button, `${p.name} settings`, el, { ...back, update });
   }
 
   // sortBy makes a property the first sort key and keeps the others behind it.
@@ -641,10 +744,10 @@ function createDatabaseView(block, el, initial) {
       now,
     });
     // The names of the row and the property tell others what is edited.
-    const pop = openPopover(root, td, p.name, h('div', { 'data-row': r.id, 'data-prop': p.id }, entry.nodes), { back: restoreFocus, closed: () => finish(true) || finish(false) });
+    const pop = openPopover(root, td, p.name, h('div', { 'data-row': r.id, 'data-prop': p.id }, entry.nodes), { back: restoreFocus, closed: () => finish(true) || finish(false), update: follow });
     // A press on the frame leaves the focus where it is, so it is no leaving.
     pop.addEventListener('mousedown', (e) => { if (e.target === pop) e.preventDefault(); });
-    editing = { row: r.id, prop: p.id, follow };
+    editing = { row: r.id, prop: p.id };
     leaveCell = () => closePopover(root, true);
   }
 
@@ -726,7 +829,6 @@ function createDatabaseView(block, el, initial) {
     get order() { return order; },
     get kept() { return new Set(kept); },
     get editing() { return editing; },
-    selectView,
     createRow,
     // shown lists the rows in the order of the view, card by card for a board.
     get shown() { return isBoard(view()) ? cardOrder(schema, view().def, rows, order) : order; },
@@ -736,7 +838,7 @@ function createDatabaseView(block, el, initial) {
     focusRow(id) {
       const list = this.shown;
       const at = list.includes(id) ? id : list[0];
-      if (!at) root.querySelector('[role=tab][aria-selected=true]')?.focus();
+      if (!at) focusRole(TAB);
       else if (isBoard(view())) focusCard(at);
       else {
         focus = { row: at, col: Math.max(0, columns().indexOf(titleProperty(schema))) };

@@ -88,10 +88,12 @@ export function setup({ view = V.table, count = 6, clientHeight = 360, ...extra 
     rows: () => data.rows,
     onOps: (ops) => sent.push(ops),
     presence: [],
+    open: view,
+    openView: (id) => { ctx.open = id; db.update(ctx); },
+    places: new Map(),
     ...extra,
   };
   const db = renderDatabase({ id: id('b_', 1) }, el, ctx);
-  if (view !== V.table) db.selectView(view);
   el.sizeScrollers();
   db.update(ctx);
   return { el, ctx, db, sent, data };

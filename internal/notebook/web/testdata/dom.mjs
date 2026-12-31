@@ -136,7 +136,7 @@ class Element extends Node {
   }
   blur() { if (doc.activeElement === this) { doc.activeElement = doc.body; fireOwn(this, 'blur'); fire(this, 'focusout'); } }
   click() { fire(this, 'click'); }
-  select() {}
+  select() { [this.selectionStart, this.selectionEnd] = [0, this.value.length]; }
   isEqualNode(o) { return equalNodes(this, o); }
   closest(sel) { for (let n = this; n && n.nodeType === 1; n = n.parentNode) if (matches(n, sel)) return n; return null; }
   matches(sel) { return matches(this, sel); }

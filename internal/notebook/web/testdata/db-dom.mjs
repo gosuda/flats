@@ -88,6 +88,7 @@ class El {
   }
   click() { this.dispatch('click'); }
   getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
+  select() { [this.selectionStart, this.selectionEnd] = [0, this.value.length]; }
   focus() {
     if (!this.isConnected) return;
     const prev = doc.activeElement;

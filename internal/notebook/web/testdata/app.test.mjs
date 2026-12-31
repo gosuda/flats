@@ -532,7 +532,7 @@ test('a Public reader sees the database without editing controls', async () => {
 test('the stylesheet styles every class the database views and the row panel use', () => {
   const css = readFileSync(new URL('../app.css', import.meta.url), 'utf8');
   const used = new Set();
-  for (const f of ['table.js', 'kanban.js', 'dbschema.js', 'rowpanel.js']) {
+  for (const f of ['table.js', 'kanban.js', 'dbschema.js', 'dbforms.js', 'dbviews.js', 'rowpanel.js']) {
     const src = readFileSync(new URL('../' + f, import.meta.url), 'utf8');
     for (const m of src.matchAll(/class: '([^']+)'/g)) for (const c of m[1].split(/\s+/)) if (c) used.add(c);
     for (const m of src.matchAll(/'(hidden-by-filter|opt)\b/g)) used.add(m[1]);

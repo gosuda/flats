@@ -114,12 +114,14 @@ test('a click counts when the database changes between the press and the release
       done(a);
     }
   });
-  await t.test('a press in an open form holds nothing, and neither does a press that has ended unseen', async (t) => {
+  await t.test('a press in an open form too, but not one that has ended unseen', async (t) => {
     const a = await open(t);
     const shows = (text) => a.db().textContent.includes(text);
     a.button('Add filter', a.db()).click();
     fire(a.db().querySelector('.db-pop select'), 'pointerdown');
     changed('three')(a);
+    assert.ok(!shows('three changed'));
+    released(t);
     assert.ok(shows('three changed'));
     fire(a.cell('one'), 'pointerdown');
     changed('two')(a);
@@ -465,14 +467,15 @@ test('a toggle that is closed again hides the view from the open row', async (t)
     await settled();
     a.focused(a.fold('outer'));
   });
-  await t.test('a Public visitor gets the properties of the first saved view', async (t) => {
+  await t.test('a Public visitor keeps the properties of the open view', async (t) => {
     const a = await open(t, { access: 'public', inToggle: true });
     a.fold().click();
     a.tab('Board').click();
     a.app.openRow(R.one);
     assert.ok(!a.fields().flat().includes('Due'));
     a.fold().click();
-    assert.ok(a.fields().flat().includes('Due'));
+    assert.ok(!a.fields().flat().includes('Due'));
+    assert.ok(a.fields().flat().includes('Site'));
   });
 });
 

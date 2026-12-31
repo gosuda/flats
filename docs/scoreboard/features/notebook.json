@@ -117,6 +117,20 @@
                 "go": "./internal/notebook",
                 "test": "TestWebClient"
               }
+            },
+            {
+              "node": "internal/notebook/web/testdata/view-address.test.mjs",
+              "tests": [
+                "a view that is opened beside an open row stays when the row closes",
+                "every other step opens what its entry names",
+                "a reload keeps the numbers of the entries, and an earlier release has none",
+                "links in the open page leave the views and another page starts with the first ones",
+                "a step to another block or row goes there"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ]
         },
@@ -695,6 +709,50 @@
                 "go": "./internal/notebook",
                 "test": "TestWebClient"
               }
+            },
+            {
+              "node": "internal/notebook/web/testdata/view-menu.test.mjs",
+              "tests": [
+                "the menu of the open tab opens with a click, a key and the right button",
+                "the menu of a tab closes when nothing in it works any more",
+                "Rename selects the name in the view settings, and the focus comes back to the tab",
+                "Duplicate copies the whole view in one write and opens the copy",
+                "the name of a copy counts up",
+                "a copy is a view like every other before the host has confirmed it",
+                "what was drawn for a new view before the host confirmed it still writes to it",
+                "a view beside an open row is added without another step back",
+                "a view that the host refuses goes away and says why",
+                "at a limit nothing is sent and the tab says so",
+                "a tab moves with its menu and by dragging",
+                "a move keeps what others did meanwhile",
+                "a column moves with the keyboard, its menu and by dragging",
+                "a hidden property returns to its place with its width",
+                "an option moves with its buttons and with Alt and an arrow key",
+                "an open list follows the changes of others and keeps what is typed",
+                "the lines of an open form wait for the release of a press",
+                "a new property gets its name and type first, and its column shows at once",
+                "deleting a view gives the focus to the one that opens",
+                "the buttons of the view bar and New row keep the focus when they are drawn again",
+                "the settings of a property follow the changes of others",
+                "the settings of a property follow a change of its type",
+                "a view that came back is another one for a handle that was pressed before"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/state.test.mjs",
+              "tests": [
+                "a new view and a new property are there before the host has confirmed them",
+                "an order holds what the writer did not know and leaves out what is gone",
+                "a new name, color or format shows at once, and another type after the host has converted the cells"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ]
         }
@@ -738,9 +796,10 @@
         "internal/notebook/query.go",
         "internal/notebook/reader_query.go",
         "internal/notebook/schema.go",
+        "internal/notebook/web/kanban.js",
+        "internal/notebook/web/openviews.js",
         "internal/notebook/web/query-worker.js",
         "internal/notebook/web/table.js",
-        "internal/notebook/web/kanban.js",
         "internal/notebook/web/virtual.js"
       ],
       "requirements": [
@@ -819,9 +878,59 @@
                 "go": "./internal/notebook",
                 "test": "TestWebClient"
               }
+            },
+            {
+              "node": "internal/notebook/web/testdata/view-menu.test.mjs",
+              "tests": [
+                "Shown properties lists the shown ones in their order and moves them",
+                "the foot of a table counts the rows that match"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ],
           "missing": "No check asserts that cards and columns follow the visible-property order and the show-empty-columns setting, or that a view change reaches another person and history."
+        },
+        {
+          "id": "address-names-open-views",
+          "page": "docs/spec/notebook.md",
+          "under": "Viewing",
+          "rule": "13",
+          "starts": "Routing. The address of a page",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/view-address.test.mjs",
+              "tests": [
+                "a link and a reload open the view that the address names",
+                "every database with a choice is named, in the order of the page",
+                "a view is only looked for in its own database",
+                "a view that comes later opens, but not over a later choice",
+                "a tab click and a step back change only the view",
+                "a click on a tab adds an entry and the arrow keys do not",
+                "other people do not change which view is open",
+                "the panel of a Public visitor lists what the named view shows, also when nothing shows the view",
+                "an address holds a page, one part of it and views, and nothing else",
+                "the address is only written when it changes, and not while a step is on its way"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/view-menu.test.mjs",
+              "tests": [
+                "Copy link names the page and this view only",
+                "Back after a second view opens the first one"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ]
         },
         {
           "id": "views-follow-schema-changes",
@@ -845,6 +954,16 @@
               "tests": [
                 "a view repair notice names what the schema change removed",
                 "a persisted view repair arriving after database hydration is displayed"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/view-menu.test.mjs",
+              "tests": [
+                "a kanban without its grouping property is a table with a title"
               ],
               "via": {
                 "go": "./internal/notebook",

@@ -265,8 +265,12 @@ A typical flow:
       reorder is unavailable, and the view says why; dragging a card to
       another column still sets the grouping cell, and the card lands at its
       sorted place.
+    - **Row count.** Below a table is the number of its rows, or with a filter
+      how many of them match, as in "23 of 357 rows". A row that stays in sight
+      only by rule 11 does not count. While rows load there is no number.
     - View settings are content: changing them changes them for everyone and
-      is part of history. N1 has no personal, unsaved view settings.
+      is part of history. N1 has no personal, unsaved view settings. Which view
+      is open is personal (rule 13).
 
 10a. **Views stay valid when the schema changes.** Every saved view refers
     only to properties and options that exist, with settings valid for the
@@ -316,6 +320,15 @@ A typical flow:
       ignored.
     - Opening a row adds one step to the browser's history, so Back closes
       the panel. Previous, next and another row add none.
+    - `?view=<view id>,…` at the end names the open view of each database on
+      the page that has more than one. A reload and a copied address open these
+      views. A database that is not named shows its first view.
+    - A click on a tab adds one step to the browser's history. The arrow keys
+      on the tabs, and another view beside an open row, add none.
+    - A link to a row or a block names no view and leaves the open ones of that
+      page as they are. An id of no view on the page leaves the address.
+    - An open view stays open when people reorder, add or delete others. If it
+      is deleted, the first one opens.
     - Until the row is there the panel says "Loading…". If the open row is
       deleted it says "This row was deleted." For any other row that is not
       on the page it says "This page has no such row. It may have been
@@ -348,6 +361,12 @@ A typical flow:
       focus goes back to the chip or the heading that it belongs to, also if
       that was drawn again. If it is gone, the focus goes to the one beside it,
       or to **Add filter** or **Add sort**.
+    - The arrow keys open the tab beside the open one. Enter, Space or Down on
+      the open tab opens its menu, and after a choice there the focus is on the
+      tab of the view that is open then.
+    - Alt with an arrow key moves the column of a focused heading and the option
+      of a focused name. A screen reader hears the new place of a view, a column,
+      a shown property or an option.
     - A screen reader reads the page tree as a tree, headings as headings,
       lists as lists, to-dos as checkboxes and table views as tables.
     - Color is never the only way to convey meaning: option colors always
@@ -402,9 +421,22 @@ Editing is available on Private routes only.
       remove it, and **Clear all** removes all conditions in one step.
       A condition that someone else changed or removed meanwhile, or whose new
       property or option is gone, is not written, and the form says so.
-    - The menu of a column heading sorts by the property, filters by it and
-      hides it. Sort keys move up and down. As in every form of a view, the
-      change is for everyone.
+    - The menu of a column heading sorts by the property, filters by it, moves
+      it and hides it. Sort keys move up and down. As in every form of a view,
+      the change is for everyone.
+    - The menu of the open tab renames, duplicates, moves and deletes the view,
+      and copies a link to it. A copy has every setting of the view, takes the
+      next free name and opens. A reader who cannot write has only the link.
+    - Tabs and columns also move by dragging. The view settings list the shown
+      properties in their order, then the hidden ones, and the property settings
+      list the options. Both have buttons that move a line.
+    - A property that this person hid returns to its place with its width. In
+      every other case it goes where the order of the database puts it.
+    - A new property gets its name and type first. A new view, a new property
+      and a new order show at once. If the host refuses one, it goes away, and
+      the notebook says why.
+    - An open form of a view shows what others change in it, and keeps a text
+      that is typed and not saved.
     - A date can be typed or picked, with or without a time, in a filter, a
       cell and the row panel. One visit to a date is one step for undo. An
       open cell or panel shows a date that another person changes, until

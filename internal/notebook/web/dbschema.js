@@ -7,6 +7,7 @@
 import { needsValue, parseDecimal, isEmpty, fold } from './query-worker.js';
 import { SAFE_URL } from './richtext.js';
 import { undoKey } from './undo.js';
+import { reconcile } from './virtual.js';
 
 export const TYPES = ['text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'url'];
 export const TYPE_NAMES = {
@@ -40,6 +41,15 @@ export function h(tag, attrs = {}, ...kids) {
     el.append(kid);
   }
   return el;
+}
+
+// moved gives list with id moved by step places, or null if it cannot move.
+export function moved(list, id, step) {
+  const at = list.indexOf(id);
+  if (at < 0 || !(at + step in list)) return null;
+  const out = list.filter((x) => x !== id);
+  out.splice(at + step, 0, id);
+  return out;
 }
 
 // ---- Identity ----
@@ -464,12 +474,14 @@ export const ops = {
   },
   setOption: (o, name, color) => ({ op: 'set_option', option: ref(o), name, color }),
   deleteOption: (o) => ({ op: 'delete_option', option: ref(o) }),
+  setOptionOrder: (prop, options) => ({ op: 'set_option_order', property: ref(prop), options: options.map(ref) }),
   createView(schema, definition) {
     const id = newId('v_');
     return { op: { op: 'create_view', ref: id, proposed_id: id, database: ref(schema.database), definition }, id };
   },
   setView: (schema, view, def) => ({ op: 'set_view', view: ref(view), definition: viewToWire(schema, def) }),
   deleteView: (view) => ({ op: 'delete_view', view: ref(view) }),
+  setViewOrder: (schema, views) => ({ op: 'set_view_order', database: ref(schema.database), views: views.map(ref) }),
 };
 
 export function definitionOf(prop, changes = {}) {
@@ -497,9 +509,10 @@ export function filterDefaults(schema, view) {
 
 // openPopover shows content below anchor inside host; Escape and a press
 // outside close it, Escape returning focus to the anchor. back gives the focus
-// to what stands for an anchor that can be drawn again meanwhile, and closed
-// runs when the popover goes away, for whatever reason.
-export function openPopover(host, anchor, label, content, { back, closed } = {}) {
+// to what stands for an anchor that can be drawn again meanwhile, closed runs
+// when the popover goes away, for whatever reason, and update when what it shows
+// may have changed.
+export function openPopover(host, anchor, label, content, { back, closed, update } = {}) {
   closePopover(host);
   const pop = h('div', { class: 'db-pop', role: 'dialog', 'aria-label': label }, content);
   const close = () => closePopover(host, true);
@@ -508,7 +521,7 @@ export function openPopover(host, anchor, label, content, { back, closed } = {})
   placePopover(pop, host, anchor);
   const outside = (e) => { if (!pop.contains(e.target) && !anchor.contains?.(e.target)) closePopover(host); };
   document.addEventListener('pointerdown', outside, true);
-  host._dbPop = { pop, anchor, outside, back, closed };
+  host._dbPop = { pop, anchor, outside, back, closed, update };
   const first = pop.querySelector('input, select, button');
   if (first) first.focus();
   return pop;
@@ -524,6 +537,8 @@ export function closePopover(host, refocus = false) {
   if (!refocus) return;
   if (cur.back) cur.back(); else if (cur.anchor?.isConnected) cur.anchor.focus();
 }
+
+export const updatePopover = (host) => host._dbPop?.update?.();
 
 // popoverAnchor is the element whose popover is open in host, if any.
 export const popoverAnchor = (host) => host._dbPop?.anchor ?? null;
@@ -549,7 +564,7 @@ export function fieldError(field, message) {
 // Conversion asks the server what a type change would empty, shows that,
 // and asks again on confirmation. If the answer changed, the person must
 // confirm the new numbers; nothing is written in between (TECH 6).
-export async function changeType(ctx, schema, prop, definition, ui) {
+export async function changeType(ctx, prop, definition, ui) {
   let shown = await ctx.preview(ref(prop), definition);
   for (;;) {
     ui.show(conversionText(prop, definition, shown));
@@ -641,49 +656,140 @@ function questions(status) {
   return { box, ask };
 }
 
+// nameFault tells what is wrong with a name, or null.
+export function nameFault(name) {
+  if (name.trim() === '') return 'A name cannot be empty.';
+  return codePoints(name) > MAX_NAME ? `Use at most ${MAX_NAME} characters.` : null;
+}
+
+// nameInput is a field that saves a changed name. commit writes it or tells why
+// not. show takes the name of now and leaves a text that is not saved.
 export function nameInput(label, value, commit) {
   const input = h('input', { type: 'text', 'aria-label': label, value });
   const error = h('p', { class: 'db-error', role: 'alert' });
   const save = () => {
     const v = input.value;
     if (v === value) return;
-    if (v.trim() === '') { fieldError(input, 'A name cannot be empty.'); error.textContent = 'A name cannot be empty.'; return; }
-    if (codePoints(v) > MAX_NAME) { error.textContent = `Use at most ${MAX_NAME} characters.`; fieldError(input, error.textContent); return; }
-    const refused = commit(v);
-    if (refused) { error.textContent = refused; fieldError(input, refused); return; }
+    const fault = nameFault(v) ?? commit(v);
+    if (fault) { fieldError(input, fault); return; }
     value = v;
     input.removeAttribute('aria-invalid');
     error.textContent = '';
   };
   input.addEventListener('change', save);
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } });
-  return h('div', { class: 'db-field' }, input, error);
+  return {
+    el: h('div', { class: 'db-field' }, input, error),
+    input,
+    show(now) {
+      if (input.value === value) input.value = now;
+      value = now;
+    },
+  };
 }
 
-function optionsEditor(ctx, schema, prop, remove) {
-  const list = schema.options[prop.id] || [];
-  const names = list.map((o) => o.name);
-  return h('div', { class: 'db-options', role: 'group', 'aria-label': `${prop.name} options` },
-    list.map((o) => h('div', { class: 'db-option' },
-      h('span', { class: 'opt ' + o.color }, o.name),
-      nameInput(`Rename option ${o.name}`, o.name, (v) => (names.includes(v) ? 'Another option already has this name.' : (ctx.onOps([ops.setOption(o, v, o.color)]), null))),
-      h('select', { 'aria-label': `Color of ${o.name}`, onchange: (e) => ctx.onOps([ops.setOption(o, o.name, e.target.value)]) },
-        COLORS.map((c) => h('option', { value: c, selected: c === o.color }, c))),
-      h('button', { type: 'button', class: 'btn', 'aria-label': `Delete option ${o.name}`, onclick: (e) => remove(o, e.currentTarget) }, 'Delete'))),
+// ---- Lists that a person can reorder ----
+
+// lineList shows items as lines in host, each with a button up and a button
+// down. make(id) gives {el, show(item)} for a new line, and move(id, step) moves
+// one. The returned function brings the lines in line with the items {id, name}
+// of now, of which only the first count can move. A line keeps its elements, so
+// what is typed there and the focus stay.
+export function lineList(host, make, move) {
+  const lines = new Map();
+  let shown = [];
+  const lineOf = (id) => {
+    if (!lines.has(id)) {
+      const line = make(id);
+      const button = (step, sign) => h('button', { type: 'button', class: 'btn db-move', onclick: () => move(id, step) }, sign);
+      Object.assign(line, { up: button(-1, '↑'), down: button(1, '↓') });
+      line.el.append(line.up, line.down);
+      lines.set(id, line);
+    }
+    return lines.get(id);
+  };
+  return (items, count = items.length) => {
+    const active = document.activeElement;
+    const at = shown.findIndex((id) => lines.get(id).el.contains(active));
+    const before = shown;
+    shown = items.map((item) => item.id);
+    items.forEach((item, i) => {
+      const { show, up, down } = lineOf(item.id);
+      show(item);
+      for (const [el, text, off] of [[up, 'up', i === 0], [down, 'down', i === count - 1]]) {
+        el.setAttribute('aria-label', `Move ${item.name} ${text}`);
+        el.hidden = i >= count;
+        el.disabled = off;
+      }
+    });
+    reconcile(host, shown.map((id) => lines.get(id).el));
+    for (const id of before) if (!shown.includes(id)) lines.delete(id);
+    if (at < 0) return;
+    // The focus stays in its line, else it goes to the next one or the one before.
+    const id = [...before.slice(at), ...before.slice(0, at).reverse()].find((x) => lines.has(x));
+    if (id === before[at] && !active.disabled && !active.hidden) return;
+    const { el, up, down } = lines.get(id) ?? { el: host.parentNode };
+    const other = id === before[at] && [up, down].find((x) => !x.disabled && !x.hidden);
+    (other || el.querySelector('input, button'))?.focus();
+  };
+}
+
+// optionsEditor gives the editor of the options and what brings it in line with
+// the options of now.
+function optionsEditor(ctx, prop, remove) {
+  const options = () => ctx.now().schema.options[prop.id] || [];
+  const list = h('div', { class: 'db-lines' });
+  const el = h('div', { class: 'db-options', role: 'group', 'aria-label': `${prop.name} options` }, list,
     h('button', {
       type: 'button', class: 'btn',
-      onclick: () => {
-        const name = uniqueName(names, 'Option');
-        ctx.onOps([ops.createOption(prop, name, COLORS[list.length % COLORS.length]).op]);
-      },
+      onclick: () => ctx.onOps([ops.createOption(prop, uniqueName(options().map((o) => o.name), 'Option'), COLORS[options().length % COLORS.length]).op]),
     }, 'Add option'));
+  const move = (id, step) => {
+    const now = options();
+    const next = moved(now.map((o) => o.id), id, step);
+    if (!next) return;
+    ctx.onOps([ops.setOptionOrder(prop, next.map((x) => now.find((o) => o.id === x)))]);
+    ctx.announce(`${now.find((o) => o.id === id).name} is now option ${next.indexOf(id) + 1} of ${next.length}.`);
+  };
+  const line = (id) => {
+    let o = null; // the option of now
+    const chip = h('span', {});
+    // A new name goes with the color of now, and a new color with the name of now.
+    const name = nameInput('', '', (v) => {
+      if (options().some((x) => x.name === v)) return 'Another option already has this name.';
+      ctx.onOps([ops.setOption(o, v, o.color)]);
+      return null;
+    });
+    name.input.addEventListener('keydown', (e) => {
+      const step = e.altKey && { ArrowUp: -1, ArrowDown: 1 }[e.key];
+      if (step) { e.preventDefault(); move(id, step); }
+    });
+    const color = h('select', { onchange: () => ctx.onOps([ops.setOption(o, o.name, color.value)]) }, COLORS.map((c) => h('option', { value: c }, c)));
+    const del = h('button', { type: 'button', class: 'btn', onclick: () => remove(o, del) }, 'Delete');
+    return {
+      el: h('div', { class: 'db-option' }, chip, name.el, color, del),
+      show(now) {
+        o = now;
+        chip.textContent = o.name;
+        chip.className = 'opt ' + o.color;
+        name.show(o.name);
+        color.value = o.color;
+        for (const [x, label] of [[name.input, 'Rename option'], [color, 'Color of'], [del, 'Delete option']]) x.setAttribute('aria-label', `${label} ${o.name}`);
+      },
+    };
+  };
+  const show = lineList(list, line, move);
+  return { el, update: () => show(options()) };
 }
 
 // propertyMenu holds what a view does with the property, as ui.items of
-// [label, action], and rename, type and format, options and deletion.
-export function propertyMenu(ctx, schema, prop, ui) {
+// [label, action], and rename, type and format, options and deletion. It gives
+// the menu and what brings it in line with the property of now.
+export function propertyMenu(ctx, prop, ui) {
   const isTitle = prop.type === 'title';
-  const names = schema.properties.filter((p) => p !== prop).map((p) => p.name);
+  // The property can have changed, or have been confirmed, since the menu opened.
+  const now = () => propertyOf(ctx.now().schema, prop.id);
+  const set = (changes) => { const p = now(); if (p) ctx.onOps([ops.setProperty(p, definitionOf(p, changes))]); };
   const status = h('p', { class: 'db-status', role: 'status' });
   const question = questions(status);
   // The type can have changed since the menu opened, so only the value counts.
@@ -699,41 +805,66 @@ export function propertyMenu(ctx, schema, prop, ui) {
     ctx.onOps([ops.deleteOption(o)], `Option “${o.name}” deleted.`);
     ui?.close?.();
   };
-  const typeSel = isTitle ? null : h('select', { 'aria-label': 'Type' }, TYPES.map((t) => h('option', { value: t, selected: t === prop.type }, TYPE_NAMES[t])));
-  if (typeSel) typeSel.value = prop.type;
+  const typeSel = isTitle ? null : h('select', { 'aria-label': 'Type' }, TYPES.map((t) => h('option', { value: t }, TYPE_NAMES[t])));
+  let { type } = prop; // the type of now
   if (typeSel) {
+    typeSel.value = type;
     // A type that was picked later owns the field, so an earlier one that
     // ends without a change leaves it alone.
     let picks = 0;
     typeSel.addEventListener('change', () => {
       const pick = ++picks;
-      const def = definitionOf(prop, { type: typeSel.value });
       const asked = question.ask('Change type', typeSel);
-      changeType(ctx, schema, prop, def, asked).then((done) => {
+      const p = now();
+      if (!p || p.inc === '0') { // the host counts what a change would empty
+        typeSel.value = type;
+        asked.say('The property is not saved yet.');
+        return;
+      }
+      changeType(ctx, p, definitionOf(p, { type: typeSel.value }), asked).then((done) => {
         // The change was confirmed, but a newer question keeps the menu.
         if (done) { if (asked.newest()) ui?.close?.(); }
-        else if (pick === picks) typeSel.value = prop.type;
+        else if (pick === picks) typeSel.value = type;
       }).catch(() => {
         if (pick !== picks) return;
-        typeSel.value = prop.type;
+        typeSel.value = type;
         asked.say('The change could not be previewed. Try again.');
       });
     });
   }
-  const formatSel = prop.type === 'number'
-    ? h('select', { 'aria-label': 'Number format', onchange: (e) => ctx.onOps([ops.setProperty(prop, definitionOf(prop, { format: e.target.value }))]) },
-      Object.entries(FORMATS).map(([k, v]) => h('option', { value: k, selected: k === (prop.format || 'plain') }, v)))
-    : null;
-  return h('div', { class: 'db-menu' },
-    h('p', { class: 'db-form-head' }, prop.name),
+  const formatSel = h('select', { 'aria-label': 'Number format', onchange: (e) => set({ format: e.target.value }) },
+    Object.entries(FORMATS).map(([k, v]) => h('option', { value: k }, v)));
+  const head = h('p', { class: 'db-form-head' });
+  const name = nameInput('Property name', prop.name, (v) => {
+    if (ctx.now().schema.properties.some((p) => p.name === v)) return 'Another property already has this name.';
+    set({ name: v });
+    return null;
+  });
+  const options = optionsEditor(ctx, prop, removeOption);
+  const update = () => {
+    const p = now();
+    if (!p) return;
+    head.textContent = p.name;
+    name.show(p.name);
+    // A type that the person has picked and not confirmed stays in the field.
+    if (typeSel?.value === type) typeSel.value = p.type;
+    type = p.type;
+    formatSel.hidden = type !== 'number';
+    formatSel.value = p.format || 'plain';
+    options.el.hidden = type !== 'select' && type !== 'multi_select';
+    options.update();
+  };
+  update();
+  const el = h('div', { class: 'db-menu' },
+    head,
     ui?.items ? [
       h('div', { class: 'db-actions' }, ui.items.map(([label, action]) => h('button', { type: 'button', class: 'mi', onclick: action }, label))),
       h('p', { class: 'note' }, 'Everyone sees this view’s sort and filter.'),
     ] : null,
-    nameInput('Property name', prop.name, (v) => (names.includes(v) ? 'Another property already has this name.' : (ctx.onOps([ops.setProperty(prop, definitionOf(prop, { name: v }))]), null))),
-    isTitle ? h('p', { class: 'note' }, 'The title property is always first. Its type cannot change and it cannot be deleted.') : typeSel,
-    question.box, formatSel,
-    prop.type === 'select' || prop.type === 'multi_select' ? optionsEditor(ctx, schema, prop, removeOption) : null,
+    name.el,
+    isTitle ? h('p', { class: 'note' }, 'The type of the title property cannot change and it cannot be deleted.') : typeSel,
+    question.box, formatSel, options.el,
     isTitle ? null : h('button', { type: 'button', class: 'btn danger', onclick: remove }, 'Delete property'),
     status);
+  return { el, update };
 }
