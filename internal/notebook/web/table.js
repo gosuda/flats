@@ -67,9 +67,11 @@ function createDatabaseView(block, el, initial) {
   // Rows this tab created or edited in the open view stay visible even when
   // they stop matching (rule 11). Leaving the view forgets them.
   let kept = new Set();
-  // The groups of a table that has them, what the table lists (the rows, and
-  // the line of each group), and the rows that show in a folded group.
+  // The groups of a table that has them and the property that made them, what
+  // the table lists (the rows, and the line of each group), and the rows that
+  // show in a folded group.
   let groups = null;
+  let groupedBy = null;
   let lines = [];
   let loose = [];
   // row is a row, or the line of a group. There add tells the button that adds
@@ -113,16 +115,17 @@ function createDatabaseView(block, el, initial) {
     const p = layout === 'table' ? propertyOf(schema, groupBy) : null;
     return p?.type === 'select' ? p : null;
   };
-  // groupsBy tells whether the property by still groups the rows. While a button
-  // is pressed, someone else can choose another one. inGroup is the cell of a
-  // new row in a group of that property.
-  const groupsBy = (by) => !!by && by === grouping()?.id;
-  const inGroup = (by, id) => (groupsBy(by) ? { [by]: id } : {});
+  // regrouped tells whether the rows have another grouping, or none, since the
+  // groups were made. This is so until the next drawing, which waits while a
+  // button is pressed. What a person does in the old groups gives no value then.
+  const regrouped = () => groupedBy !== (grouping()?.id ?? null);
+  // inGroup is the cell of a new row in a group.
+  const inGroup = (id) => (groups && !regrouped() ? { [groupedBy]: id } : {});
   // groupOf is the group of a row. The value tells it for a row that is in no
   // list, because a filter took it while its menu was open.
   const groupOf = (r) => {
     const at = groups.find((g) => g.rows.some((x) => x.id === r.id));
-    return (at ? at.id : rows.get(r.id)?.cells[grouping()?.id]) ?? null;
+    return (at ? at.id : rows.get(r.id)?.cells[groupedBy]) ?? null;
   };
   const folded = () => {
     if (!ctx.folds.has(viewId)) ctx.folds.set(viewId, new Set());
@@ -424,6 +427,7 @@ function createDatabaseView(block, el, initial) {
     slots.loading.replaceChildren(...(ctx.loading ? [h('p', { class: 'note db-loading', role: 'status' }, 'Loading rows. The order may change until every row has arrived.')] : []));
     const by = grouping();
     groups = by && groupsOf(schema, v.def, rows, order, kept);
+    groupedBy = by?.id ?? null;
     const shape = isBoard(v) ? 'board' : tableShape(v);
     if (editing && laidOut?.shape !== shape) leaveCell?.();
     const foot = [];
@@ -719,7 +723,7 @@ function createDatabaseView(block, el, initial) {
         if (fixed) { announce(SORTED_TABLE_NOTE); return; }
         const moved = rows.get(e.dataTransfer?.getData(HELD));
         if (!moved || moved.id === r.id) return;
-        if (by) dropIn(moved, by.id, { to: groupOf(r), before: r }); else moveRow(moved, r);
+        if (groups) dropIn(moved, { to: groupOf(r), before: r }); else moveRow(moved, r);
       });
     }
     cols.forEach((p, ci) => { tr.append(cellElement(v, r, p, ci, hidden)); });
@@ -747,7 +751,6 @@ function createDatabaseView(block, el, initial) {
   }
 
   function lineElement(g, cols) {
-    const by = grouping().id;
     const open = !folded().has(g.id);
     const who = editorsIn(g);
     const part = (add, attrs, ...kids) => {
@@ -765,7 +768,7 @@ function createDatabaseView(block, el, initial) {
           paint(new Set());
         },
       }, icon('chev'), h('span', { class: `opt ${g.color}` }, g.name), ctx.loading ? null : h('span', { class: 'count' }, String(g.count))),
-      readOnly() ? null : part(true, { class: 'group-add', 'aria-label': `New row in ${g.name}`, onclick: () => createRow(inGroup(by, g.id), null, true) }, '+'),
+      readOnly() ? null : part(true, { class: 'group-add', 'aria-label': `New row in ${g.name}`, onclick: () => createRow(inGroup(g.id), null, true) }, '+'),
       who.length ? h('span', { class: 'presence' }, `${who.join(', ')} editing`) : null);
     const tr = h('tr', { class: 'group', 'data-group': g.id ?? '' }, h('td', { colspan: String(cols + (readOnly() ? 1 : 2)), 'aria-colindex': '1' }, line));
     if (readOnly()) return tr;
@@ -773,7 +776,7 @@ function createDatabaseView(block, el, initial) {
     tr.addEventListener('drop', (e) => {
       e.preventDefault();
       const moved = rows.get(e.dataTransfer?.getData(HELD));
-      if (moved) dropIn(moved, by, { to: g.id, before: groups.find((x) => x.id === g.id).rows[0] });
+      if (moved) dropIn(moved, { to: g.id, before: groups.find((x) => x.id === g.id).rows[0] });
     });
     return tr;
   }
@@ -813,7 +816,7 @@ function createDatabaseView(block, el, initial) {
   function rowMenu(r) {
     return h('div', { class: 'db-menu', role: 'menu' },
       ctx.openRow ? h('button', { type: 'button', role: 'menuitem', class: 'mi', onclick: () => { closePopover(root); ctx.openRow(r.id); } }, 'Open') : null,
-      h('button', { type: 'button', role: 'menuitem', class: 'mi', onclick: () => { closePopover(root); createRow(groups ? inGroup(grouping()?.id, groupOf(r)) : {}, r, true); } }, 'Insert row above'),
+      h('button', { type: 'button', role: 'menuitem', class: 'mi', onclick: () => { closePopover(root); createRow(inGroup(groups && groupOf(r)), r, true); } }, 'Insert row above'),
       h('button', { type: 'button', role: 'menuitem', class: 'mi danger', onclick: () => { closePopover(root, true); deleteRow(r); } }, 'Delete row'));
   }
 
@@ -1011,10 +1014,8 @@ function createDatabaseView(block, el, initial) {
 
   const manual = () => [...rows.values()].sort(compareManual);
 
-  // dropIn moves a row that was dropped on a line or a row of a group, if the
-  // property by still makes the groups.
-  function dropIn(r, by, { to, before }) {
-    if (!groupsBy(by)) return;
+  // dropIn moves a row that was dropped on a line or a row of a group.
+  function dropIn(r, { to, before }) {
     const sorted = view().def.sort.length > 0;
     if (sorted && groupOf(r) === to) announce(SORTED_TABLE_NOTE); else regroup(r, { to, before: sorted ? undefined : before });
   }
@@ -1022,6 +1023,7 @@ function createDatabaseView(block, el, initial) {
   // regroup makes a move (groups.js) as one step, and the focus goes with the
   // row, also into a folded group.
   function regroup(r, { to, before }) {
+    if (regrouped()) return;
     const { def } = view();
     const from = groupOf(r);
     const move = cardMoveOps(schema, def, rows.get(r.id), to, before, keepsPlace(manual(), r, before));
