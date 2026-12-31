@@ -3,6 +3,7 @@
 'use strict';
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { view, keyOf, O, P } from './rows.mjs';
 import { fire } from './dom.mjs';
 
@@ -13,6 +14,17 @@ export const all = (...conds) => ({ all: conds });
 export const TODO = on('select', 'is', O.todo), HIGH = on('number', '>', '2'), DUE = on('date', 'after', '2026-01-02');
 export const filtered = (...filter) => ({ items: [view('table', { filter })] });
 export const sorted = (...sort) => ({ items: [view('table', { sort: sort.map(([k, direction]) => ({ property: P[k], direction })) })] });
+
+// repairs are the cases of filter_repairs.json: what is left of a filter when a
+// property or an option is gone.
+const names = { Name: P.title, Score: P.number, Status: P.select, Tags: P.multi, A: O.todo, B: O.doing, X: O.red, Y: O.blue };
+const named = (f) => {
+  if (f.any || f.all) return Object.fromEntries(Object.entries(f).map(([kind, list]) => [kind, list.map(named)]));
+  const optional = ['Status', 'Tags'].includes(f.property) && 'value' in f;
+  return { ...f, property: names[f.property], ...(optional ? { value: Array.isArray(f.value) ? f.value.map((o) => names[o]) : names[f.value] } : {}) };
+};
+export const repairs = JSON.parse(readFileSync(new URL('../../testdata/filter_repairs.json', import.meta.url)))
+  .map(({ name, filter, gone, want }) => ({ name, filter: filter.map(named), gone: names[gone], want: want.map(named) }));
 
 export const writes = (a) => a.ops().filter((o) => o.op === 'set_view').map((o) => o.definition);
 export const plain = (value) => (Array.isArray(value) ? value.map(plain) : value?.id ?? value);

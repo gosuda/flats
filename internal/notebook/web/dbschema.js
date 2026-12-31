@@ -918,7 +918,7 @@ export function propertyMenu(ctx, prop, ui) {
     head,
     ui?.items ? [
       h('div', { class: 'db-actions' }, ui.items.map(([label, action]) => h('button', { type: 'button', class: 'mi', onclick: action }, label))),
-      h('p', { class: 'note' }, 'Everyone sees this view’s sort and filter.'),
+      h('p', { class: 'note' }, 'Only you see a new sort or filter until you save it for everyone.'),
     ] : null,
     name.el,
     isTitle ? h('p', { class: 'note' }, 'The type of the title property cannot change and it cannot be deleted.') : typeSel,

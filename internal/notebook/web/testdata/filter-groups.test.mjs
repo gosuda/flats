@@ -4,12 +4,11 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { open, view, property, row, keyOf, O, P, R, V } from './rows.mjs';
 import { fire, task } from './dom.mjs';
 import { bid } from './page.mjs';
 import {
-  each, on, any, all, TODO, HIGH, filtered, writes, plain, filterOf, unwritten, share, written, saved, chips, chip,
+  each, on, any, all, TODO, HIGH, repairs, filtered, writes, plain, filterOf, unwritten, share, written, saved, chips, chip,
   cross, inBar, pop, field, choose, mark, bound, apply, press, said, wrong, offers, theirs, menu,
 } from './filters.mjs';
 import { dayOf } from '../query-worker.js';
@@ -233,19 +232,12 @@ test('a filter that the host could keep only in part says so', async (t) => {
 });
 
 test('a view that this page writes before the host repaired it loses the same conditions', async (t) => {
-  const cases = JSON.parse(readFileSync(new URL('../../testdata/filter_repairs.json', import.meta.url)));
-  const names = { Name: P.title, Score: P.number, Status: P.select, Tags: P.multi, A: O.todo, B: O.doing, X: O.red, Y: O.blue };
-  const named = (f) => {
-    if (f.any || f.all) return Object.fromEntries(Object.entries(f).map(([kind, list]) => [kind, list.map(named)]));
-    const optional = ['Status', 'Tags'].includes(f.property) && 'value' in f;
-    return { ...f, property: names[f.property], ...(optional ? { value: Array.isArray(f.value) ? f.value.map((o) => names[o]) : names[f.value] } : {}) };
-  };
-  assert.ok(cases.length > 15);
-  await each(t, cases.map((c) => [c.name, c]), async (t, { filter, gone, want }) => {
-    const a = await open(t, filtered(...filter.map(named)));
-    a.gone(names[gone]);
+  assert.ok(repairs.length > 15);
+  await each(t, repairs.map((c) => [c.name, c]), async (t, { filter, gone, want }) => {
+    const a = await open(t, filtered(...filter));
+    a.gone(gone);
     menu(a, 'url', 'Hide in this view');
-    assert.deepEqual(written(a), want.map(named));
+    assert.deepEqual(written(a), want);
   });
 });
 

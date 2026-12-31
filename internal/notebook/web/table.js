@@ -410,7 +410,7 @@ function createDatabaseView(block, el, initial) {
   const both = (parts) => parts.join(' and ');
 
   // ownLine tells about the personal filter and sort, and has the buttons that
-  // end them.
+  // end them. A save would leave out what the page has not loaded yet.
   function ownLine() {
     const { own, changed, lost } = seen;
     const said = [
@@ -420,7 +420,7 @@ function createDatabaseView(block, el, initial) {
     ].filter(Boolean).join(' ');
     slots.said.textContent = said;
     slots.own.replaceChildren(...(said ? [
-      own.length && !readOnly() ? button({ kind: 'own', part: 'save' }, { class: 'btn', onclick: saveOwn }, 'Save for everyone') : '',
+      own.length && !readOnly() ? button({ kind: 'own', part: 'save' }, { class: 'btn', disabled: !!ctx.loading, onclick: saveOwn }, 'Save for everyone') : '',
       button({ kind: 'own', part: 'reset' }, { class: 'btn', onclick: resetOwn }, 'Reset'),
     ] : []));
   }
@@ -557,7 +557,7 @@ function createDatabaseView(block, el, initial) {
   function draw(changed) {
     const v = seen;
     drawnId = v.id;
-    const sig = JSON.stringify([v, views.map((x) => [x.id, x.def.name]), readOnly(), !!ctx.isPublic, ctx.schema.title ?? '', schema.properties, schema.options]);
+    const sig = JSON.stringify([v, views.map((x) => [x.id, x.def.name]), readOnly(), !!ctx.isPublic, !!ctx.loading, ctx.schema.title ?? '', schema.properties, schema.options]);
     const rebuild = sig !== chrome;
     chrome = sig;
     if (rebuild) {
@@ -828,9 +828,10 @@ function createDatabaseView(block, el, initial) {
     openPopover(root, button, 'New property', content, { back: () => laidOut?.wrap.querySelector('.add-col button')?.focus() }).querySelector('input').select();
   }
 
-  // columnMenu holds what the open view does with a property, above the
-  // settings of the property. A reader has only what changes nothing for others. At the press of an item the property can be gone,
-  // and the heading can be another element, or none if the view hides the column.
+  // columnMenu holds what the open view does with a property, above the settings
+  // of the property. A reader has only what changes nothing for others. At the
+  // press of an item the property can be gone, and the heading can be another
+  // element, or none if the view hides the column.
   function columnMenu(p, button) {
     if (!there()) return;
     const { cols } = laidOut;

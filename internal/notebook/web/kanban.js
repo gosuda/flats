@@ -50,8 +50,8 @@ export function cardOrder(schema, def, rows, order) {
 }
 
 // renderKanban fills host. m: {schema, view, rows (Map), order, counts(row) and
-// notesOf(row) (table.js), whose (whose sort it is), readOnly, onOps, announce, touched(rowId), limits (Map), focus, setFocus,
-// openRow(rowId)}.
+// notesOf(row) (table.js), whose (whose sort it is), readOnly, onOps, announce,
+// touched(rowId), limits (Map), focus, setFocus, openRow(rowId)}.
 export function renderKanban(host, m) {
   const { schema, view } = m;
   const def = view.def;

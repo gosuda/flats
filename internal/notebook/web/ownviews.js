@@ -30,7 +30,7 @@ function mend(schema, part, { now, types }, loading) {
     if (loading || operand === 'none' || !['select', 'multi_select'].includes(p.type)) return f;
     if (operand === 'one') return there(p)(f.value) ? f : null;
     const value = f.value.filter(there(p));
-    return value.length ? { ...f, value } : null;
+    return value.length === f.value.length ? f : value.length ? { ...f, value } : null; // an empty list stays
   };
   return part === 'sort' ? now.filter(stays) : rebuild(now, stays);
 }
@@ -122,17 +122,18 @@ export class OwnViews {
   // sort tell which these are, own which of them differ from the shared ones,
   // changed which took the place of something that is not shared any more, and
   // lost which miss something that was deleted or has another type. shared is
-  // the definition that the host has.
+  // the definition that the host has. That of view has also a save on its way.
   look(schema, view, { loading = false, shared = view.def } = {}) {
     const out = { ...view, def: { ...view.def }, filter: false, sort: false, own: [], changed: [], lost: [] };
     const parts = this.views.get(view.id) ?? {};
     const saves = [...this.saving.get(view.id) ?? []];
+    const everyone = saves.length ? view.def : shared;
     for (const part of PARTS) {
       const mine = parts[part];
       if (!mine || saves.some((sent) => sent[part] === mine)) continue; // the page shows the save
       const now = out.def[part] = mend(schema, part, mine, loading);
       out[part] = true;
-      if (!same(part, now, shared[part])) out.own.push(part);
+      if (!same(part, now, everyone[part])) out.own.push(part);
       if (!saves.length && !same(part, mine.from, shared[part])) out.changed.push(part);
       if (!loading && !same(part, mine.now, now)) out.lost.push(part);
     }
