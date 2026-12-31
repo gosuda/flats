@@ -2472,6 +2472,12 @@
               "tests": [
                 "TestNotebookCommandRoundTrip"
               ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestNotebookFilterAdapters"
+              ]
             }
           ],
           "missing": "No check asserts that the Markdown text itself keeps the block ids."
