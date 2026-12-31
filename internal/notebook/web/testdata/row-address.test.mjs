@@ -63,13 +63,83 @@ test('a click counts when the database changes between the press and the release
     t.mock.timers.tick(1);
     assert.deepEqual([one, two, three].map((c) => c.isConnected), [true, false, false]);
   });
+  const released = (t) => { fire(document.body, 'pointerup'); t.mock.timers.tick(1); };
+  const cellsOf = (a) => a.db().querySelectorAll('tr[data-row]').map((tr) => tr.dataset.row);
+  await t.test('a row that someone deletes keeps its place until the release', async (t) => {
+    for (const name of ['one', 'two']) { // a row above, and the pressed row
+      const a = await open(t);
+      const rows = cellsOf(a);
+      const button = a.button('Open Two', a.cell('two'));
+      fire(button, 'pointerdown');
+      a.gone(R[name]);
+      fire(a.db().querySelector('.tablewrap'), 'scroll');
+      assert.deepEqual(cellsOf(a), rows);
+      assert.ok(button.isConnected);
+      fire(document.body, 'pointerup');
+      button.click();
+      if (name === 'one') a.isOpen('two'); else assert.match(a.note(), /may have been deleted/);
+      t.mock.timers.tick(1);
+      assert.deepEqual(cellsOf(a), rows.filter((id) => id !== R[name]));
+    }
+  });
+  await t.test('a deleted row is not drawn when its place is drawn again during the press', async (t) => {
+    const many = Array.from({ length: 80 }, (_, i) => row('r_' + 'abcdefghijklmnopqrstuvwxyz234567'[i >> 5] + 'abcdefghijklmnopqrstuvwxyz234567'[i & 31] + 'q'.repeat(23) + 'a', { title: `Row ${i}` }));
+    const a = await open(t, { rows: many });
+    const wrap = a.db().querySelector('.tablewrap');
+    assert.ok(cellsOf(a).length < 80, 'only a part of the rows is drawn');
+    fire(a.db().querySelector('.row-open'), 'pointerdown');
+    a.gone(many[70].ref.id);
+    wrap.scrollTop = 70 * 36;
+    fire(wrap, 'scroll');
+    assert.equal(a.db().querySelector(`tr[data-row="${many[70].ref.id}"]`).textContent, '');
+    released(t);
+    assert.equal(a.db().querySelector(`tr[data-row="${many[70].ref.id}"]`), null);
+    assert.ok(a.db().textContent.includes('Row 71'));
+  });
+  await t.test('the tabs, the chips and New row wait for the release too', async (t) => {
+    for (const [get, done] of [
+      [(a) => a.tab('Board'), (a) => assert.ok(a.card('one'))],
+      [(a) => a.button('Add filter', a.db()), (a) => assert.ok(a.db().querySelector('.db-pop form'))],
+      [(a) => a.button('New row', a.db()), (a) => assert.equal(a.ops().at(-1).op, 'create_row')],
+    ]) {
+      const a = await open(t);
+      const el = get(a);
+      fire(el, 'pointerdown');
+      a.delta([property('text', { name: 'Remarks' })]);
+      assert.ok(el.isConnected, el.textContent);
+      fire(document.body, 'pointerup');
+      el.click();
+      t.mock.timers.tick(1);
+      assert.ok(!el.isConnected);
+      done(a);
+    }
+  });
+  await t.test('a press in an open form holds nothing, and neither does a press that has ended unseen', async (t) => {
+    const a = await open(t);
+    const shows = (text) => a.db().textContent.includes(text);
+    a.button('Add filter', a.db()).click();
+    fire(a.db().querySelector('.db-pop select'), 'pointerdown');
+    changed('three')(a);
+    assert.ok(shows('three changed'));
+    fire(a.cell('one'), 'pointerdown');
+    changed('two')(a);
+    fire(document.body, 'pointermove', { buttons: 1 });
+    t.mock.timers.tick(1);
+    assert.ok(!shows('two changed'), 'the button is still down');
+    fire(document.body, 'pointermove', { buttons: 0 });
+    t.mock.timers.tick(1);
+    assert.ok(shows('two changed'));
+  });
   await t.test('and nothing is drawn in a view that went away', async (t) => {
     const a = await open(t);
+    const db = a.db();
     fire(a.cell('one'), 'pointerdown');
     changed('three')(a);
     location.hash = '#/' + pid('b');
-    t.mock.timers.tick(1);
+    released(t);
     assert.equal(a.app.page, pid('b'));
+    assert.match(db.textContent, /Three/);
+    assert.doesNotMatch(db.textContent, /three changed/);
   });
 });
 

@@ -101,7 +101,7 @@ function createDatabaseView(block, el, initial) {
     const remaining = order.filter((id) => rows.has(id));
     if (remaining.length !== order.length) {
       order = remaining;
-      virtual?.setRows(order);
+      if (!held) virtual?.setRows(order);
     }
     for (const id of kept) if (!rows.has(id)) kept.delete(id);
     if (!views.length) {
@@ -203,14 +203,18 @@ function createDatabaseView(block, el, initial) {
   let chrome = '';
 
   // A click needs the same element under the press and the release, so what
-  // changes meanwhile is drawn after the release. A context menu can swallow it.
-  const RELEASE = ['pointerup', 'pointercancel', 'contextmenu'];
+  // changes meanwhile is drawn after the release. A context menu can swallow the
+  // release, and a move without a button tells of one that never came. An open
+  // form is not drawn again, so a press in it holds nothing.
+  const RELEASE = ['pointerup', 'pointercancel', 'contextmenu', 'pointermove'];
   let held = null;
-  const letGo = () => {
+  const letGo = (e) => {
+    if (e.type === 'pointermove' && e.buttons !== 0) return;
     for (const type of RELEASE) document.removeEventListener(type, letGo, true);
     setTimeout(() => { const now = held; held = null; if (now?.late) paint(now.changed); }); // the click comes first
   };
-  slots.body.addEventListener('pointerdown', () => {
+  root.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('.db-pop')) return;
     held ??= { late: false, changed: new Set() };
     for (const type of RELEASE) document.addEventListener(type, letGo, true);
   });
@@ -305,7 +309,8 @@ function createDatabaseView(block, el, initial) {
     virtual = createVirtualRows({
       scroller: wrap,
       body: tableBody,
-      renderRow: (id) => rowElement(v, cols, rows.get(id), sorted),
+      // A row that was deleted during a press leaves after the release.
+      renderRow: (id) => (rows.has(id) ? rowElement(v, cols, rows.get(id), sorted) : h('tr')),
       spacer: () => h('tr', { class: 'spacer' }, h('td', { colspan: String(cols.length + 2) })),
       onCount: (n) => table.setAttribute('aria-rowcount', String(n + 1)),
     });
@@ -570,7 +575,7 @@ function createDatabaseView(block, el, initial) {
 
   return {
     update,
-    stop() { leaveCell?.(); query.stop(); closePopover(root); },
+    stop() { held = null; leaveCell?.(); query.stop(); closePopover(root); },
     get view() { return view(); },
     get order() { return order; },
     get kept() { return new Set(kept); },
