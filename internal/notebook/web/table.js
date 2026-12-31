@@ -193,13 +193,14 @@ function createDatabaseView(block, el, initial) {
     });
     roleOf.set(tabs.querySelector('[aria-selected=true]'), TAB);
     const tools = readOnly() ? null : h('div', { class: 'db-tools' },
-      button(SETTINGS, { class: 'vtab', 'aria-haspopup': 'dialog', onclick: () => popup(SETTINGS, 'View settings', viewMenu(form, { remove: removeView })) }, 'View settings'),
+      button(SETTINGS, { class: 'vtab', 'aria-haspopup': 'dialog', onclick: () => { if (there()) popup(SETTINGS, 'View settings', viewMenu(form, { remove: removeView })); } }, 'View settings'),
       button(NEW_VIEW, { class: 'vtab', 'aria-label': 'Add view', 'aria-haspopup': 'menu', onclick: () => { if (canAddView(form)) popup(NEW_VIEW, 'New view', addViewMenu(form)); } }, '+'));
     return h('div', { class: 'db-head' }, h('span', { class: 'db-title' }, ctx.schema.title ?? ''), tabs, tools);
   }
 
   // tabMenu holds what a person can do with the open view, whose tab is at tab.
   function tabMenu(tab) {
+    if (!there()) return;
     const { id } = view();
     const edits = !readOnly();
     const move = (label, step) => (moved(viewIds(), id, step) ? [label, () => orderViews(moved(viewIds(), id, step), id)] : null);
@@ -230,10 +231,12 @@ function createDatabaseView(block, el, initial) {
     announce(`${views.find((v) => v.id === id).def.name} is now view ${ids.indexOf(id) + 1} of ${ids.length}.`);
   }
 
-  // stands tells whether the drawn view is still the open one. Someone else can
-  // delete it while a person types in its form or presses one of its buttons.
-  // Then another view is open, and what follows does not change that one.
-  const stands = () => viewId === drawnId && views.some((v) => v.id === viewId);
+  // Someone else can delete the drawn view while a person types in its form or
+  // presses one of its buttons. Then another view is open, and what follows
+  // opens no menu or form of that one and does not change it. there tells
+  // whether the drawn view still exists, and stands whether it is also open.
+  const there = () => views.some((v) => v.id === drawnId);
+  const stands = () => viewId === drawnId && there();
 
   // What the forms need of the open view (dbforms.js, dbviews.js).
   const form = {
@@ -261,7 +264,7 @@ function createDatabaseView(block, el, initial) {
     const { sort, filter } = view().def;
     const bar = h('div', { class: 'chips' });
     const opens = (role, label, content) => ({
-      'aria-haspopup': 'dialog', onclick: (e) => openPopover(root, e.currentTarget, label, content(), { back: () => focusRole(role) }),
+      'aria-haspopup': 'dialog', onclick: (e) => { if (there()) openPopover(root, e.currentTarget, label, content(), { back: () => focusRole(role) }); },
     });
     for (const s of sort) {
       const p = propertyOf(schema, s.property);
@@ -522,6 +525,7 @@ function createDatabaseView(block, el, initial) {
   // settings of the property. At the press of an item the property can be gone,
   // and the heading can be another element, or none if the view hides the column.
   function columnMenu(p, button) {
+    if (!there()) return;
     const { cols } = laidOut;
     const back = { back: () => focusHeading(p.id, cols) };
     const items = [
