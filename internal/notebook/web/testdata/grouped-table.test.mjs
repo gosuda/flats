@@ -456,11 +456,15 @@ test('a picker gives the focus to its row if that is back, or comes back with th
   back(b);
   b.focused(b.at('e', 'select'), 'and someone else brings the row back');
   const c = await start(t);
+  const redraw = () => c.change(rowOf('c', ++version, 'doing', { ver: String(version) }));
   c.at('c', 'select').click();
   c.button('Doing', c.db().querySelector('.db-pop')).click();
+  c.at('c', 'select').click();
+  redraw();
+  c.press(c.active(), 'Escape');
   c.focused(c.at('c', 'select'));
   document.scrolledTo = null; // the person scrolls away
-  c.change(rowOf('c', 7, 'doing', { ver: String(++version) }));
+  redraw();
   c.focused(c.at('c', 'select'));
   assert.equal(document.scrolledTo, null, 'the table stays where the person has scrolled to');
 });
