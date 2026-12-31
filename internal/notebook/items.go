@@ -390,7 +390,8 @@ func (d StoredDisplay) MarshalJSON() ([]byte, error) {
 			widths = []StoredWidth{}
 		}
 		v["widths"] = widths
-	} else {
+	}
+	if d.GroupBy != nil {
 		v["group_by"] = d.GroupBy
 		v["show_empty"] = d.ShowEmpty
 	}
@@ -411,7 +412,7 @@ func (d *StoredDisplay) UnmarshalJSON(data []byte) error {
 	}
 	switch v.Layout {
 	case "table":
-		if err := onlyFields(fields, "layout", "visible", "widths"); err != nil {
+		if err := onlyFields(fields, "layout", "visible", "widths", "group_by", "show_empty"); err != nil {
 			return err
 		}
 		if err := requiredFields(data, "widths"); err != nil {
@@ -421,11 +422,13 @@ func (d *StoredDisplay) UnmarshalJSON(data []byte) error {
 		if err := onlyFields(fields, "layout", "visible", "group_by", "show_empty"); err != nil {
 			return err
 		}
+	default:
+		return fmt.Errorf("unknown stored layout %q", v.Layout)
+	}
+	if grouped(v.Layout, fields) {
 		if err := requiredFields(data, "group_by", "show_empty"); err != nil {
 			return err
 		}
-	default:
-		return fmt.Errorf("unknown stored layout %q", v.Layout)
 	}
 	if err := (StoredView{Display: StoredDisplay(v), Sort: []StoredSort{}, Filter: []StoredFilter{}}).Validate(); err != nil {
 		return err
@@ -512,9 +515,6 @@ func (s StoredView) Wire(resolve func(ID) (Ref, error)) (ViewDef, error) {
 	}
 	if s.Display.Layout == "table" {
 		v.Display.Widths = []Width{}
-		if s.Display.GroupBy != nil || s.Display.ShowEmpty {
-			return v, fmt.Errorf("kanban fields on stored table")
-		}
 	} else if s.Display.Widths != nil {
 		return v, fmt.Errorf("widths on stored kanban")
 	}

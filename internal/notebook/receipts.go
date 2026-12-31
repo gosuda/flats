@@ -128,7 +128,14 @@ type commandOutcome struct {
 }
 
 // SubmitAction accepts the next action or replays its original bounded ack.
-func (in *Instance) SubmitAction(ctx context.Context, session string, n uint64, a Action) (ack Ack, err error) {
+// SubmitAction applies an action of a page that knows every form of content.
+func (in *Instance) SubmitAction(ctx context.Context, session string, n uint64, a Action) (Ack, error) {
+	return in.submitPageAction(ctx, schemaVersion, session, n, a)
+}
+
+// submitPageAction applies an action of a page that knows the forms of content
+// up to the number page (outdatedPage).
+func (in *Instance) submitPageAction(ctx context.Context, page int, session string, n uint64, a Action) (ack Ack, err error) {
 	defer func() {
 		if err == nil && ack.Summary.Applied == 0 && ack.Summary.Refused > 0 {
 			notebookRejected.Add(1)
@@ -148,7 +155,7 @@ func (in *Instance) SubmitAction(ctx context.Context, session string, n uint64, 
 	if err != nil {
 		return Ack{}, err
 	}
-	r := &actionRequest{session: contentHash([]byte(session)), n: n, action: a, hash: contentHash(raw)}
+	r := &actionRequest{page: page, session: contentHash([]byte(session)), n: n, action: a, hash: contentHash(raw)}
 	if carriesMarkdown(a.Ops) {
 		if err := in.takeMarkdownTurn(ctx); err != nil {
 			return Ack{}, err
@@ -186,6 +193,10 @@ func (in *Instance) applyAction(ctx context.Context, tx *sql.Tx, r *actionReques
 	}
 	if r.n != s.max+1 || r.n == 0 {
 		return Ack{}, &WriteError{Code: "invalid", Reason: "action_gap"}
+	}
+	// The number can have gone up while this action waited for the writer.
+	if err := outdatedPage(ctx, tx, r.page); err != nil {
+		return Ack{}, err
 	}
 	other, valid := in.measure.get()
 	if !valid {

@@ -263,23 +263,22 @@ func notebookSchemaFilter() map[string]any {
 
 func notebookSchemaView() map[string]any {
 	property := notebookSchemaRef("PropertyTarget")
+	display := func(layout string, fields map[string]any) map[string]any {
+		fields["layout"] = notebookSchemaEnum(layout)
+		fields["visible"] = notebookSchemaArray(property)
+		return notebookSchemaObject(fields)
+	}
+	widths := notebookSchemaArray(notebookSchemaObject(map[string]any{
+		"property": property,
+		"px":       map[string]any{"type": "integer", "minimum": 80, "maximum": 1200},
+	}))
+	showEmpty := map[string]any{"type": "boolean"}
 	return notebookSchemaObject(map[string]any{
 		"name": notebookSchemaString(),
 		"display": notebookSchemaUnion(
-			notebookSchemaObject(map[string]any{
-				"layout":  notebookSchemaEnum("table"),
-				"visible": notebookSchemaArray(property),
-				"widths": notebookSchemaArray(notebookSchemaObject(map[string]any{
-					"property": property,
-					"px":       map[string]any{"type": "integer", "minimum": 80, "maximum": 1200},
-				})),
-			}),
-			notebookSchemaObject(map[string]any{
-				"layout":     notebookSchemaEnum("kanban"),
-				"group_by":   property,
-				"visible":    notebookSchemaArray(property),
-				"show_empty": map[string]any{"type": "boolean"},
-			}),
+			display("table", map[string]any{"widths": widths}),
+			display("table", map[string]any{"widths": widths, "group_by": property, "show_empty": showEmpty}),
+			display("kanban", map[string]any{"group_by": property, "show_empty": showEmpty}),
 		),
 		"sort":   notebookSchemaRef("Sort"),
 		"filter": notebookSchemaRef("Filter"),
