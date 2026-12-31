@@ -634,6 +634,48 @@ test('a type preview that arrives late does not replace a newer question', async
   assert.equal(sent.length, 0);
 });
 
+test('a confirmed type change leaves a newer question open', async () => {
+  const waiting = [];
+  const { el, sent } = setup({ preview: () => new Promise((resolve) => waiting.push(() => resolve({ preview: 'p', emptied: 2, options_created: 0 }))) });
+  const arrive = async () => { waiting.shift()(); await tick(); };
+  el.querySelector(`th[data-prop=${P.score}] .th-name`).click();
+  const type = labelled(el.querySelector('.db-pop'), 'select', 'Type');
+  type.value = 'checkbox';
+  type.dispatch('change');
+  await arrive();
+  button(el, 'Change type').click();
+  await tick();
+  ask(el, P.score);
+  await arrive();
+  assert.deepEqual(sent.map(([o]) => o.op), ['set_property'], 'the person said yes to the change');
+  assert.equal(question(el), 'Delete “Score”? 6 rows lose a value.');
+  await agree(el);
+  assert.deepEqual(sent.map(([o]) => o.op), ['set_property', 'delete_property']);
+  assert.equal(el.querySelector('.db-pop'), null);
+});
+
+test('a deletion counts the values that are there now, whatever their type is', async (t) => {
+  for (const [type, values, text] of [
+    ['select', [O.todo, null, O.done], '2 rows lose a value'],
+    ['number', ['0', null, null], '1 row loses a value'],
+    ['text', ['', 'x', 'y'], '2 rows lose a value'],
+    ['checkbox', [true, false, false], '1 row loses a value'],
+  ]) await t.test(type, () => {
+    const { el, data, db, ctx } = setup({ count: 3 });
+    const fill = (type, list) => {
+      ctx.schema.properties[1].definition.type = type;
+      data.rows = data.rows.map((r, i) => ({ ...r, cells: { ...r.cells, [P.status]: { type, value: list[i] } } }));
+      db.update(ctx);
+    };
+    fill('multi_select', [[O.todo], [], []]);
+    ask(el, P.status);
+    assert.equal(question(el), 'Delete “Status”? 1 row loses a value.');
+    fill(type, values);
+    button(el.querySelector('.db-pop'), 'Delete property').click();
+    assert.equal(question(el), `Delete “Status”? ${text}.`, 'someone changed the type while the menu was open');
+  });
+});
+
 test('a type that is picked while another type is asked about replaces that question', async (t) => {
   for (const [when, early] of [['after the first question', true], ['before the first preview arrives', false]]) await t.test(when, async () => {
     const waiting = [];
