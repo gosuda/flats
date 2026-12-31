@@ -423,6 +423,45 @@ touched, nonmatching row ids until leaving that view. Other tabs and Public
 viewers apply the filter at once. This state is not stored in cells or
 revisions ([rule 11](notebook.md#databases)).
 
+### 6.2 Own filter and sort, and the quick search
+
+Both live only in the browser ([rule 10](notebook.md#databases)). No operation,
+route or stored form knows them.
+
+`ownviews.js` keeps the own parts, by view and by part (`filter`, `sort`), as
+`{now, from, types}`: the content, the shared content that it took the place of,
+and the type that each of its properties had. They stand in the `sessionStorage`
+of the tab under `flats-notebook-own-views-1`. If the browser refuses the
+storage, they last until a reload. An entry of another form is ignored.
+
+- At each drawing the page repairs a copy of a part by section 6 steps 1 to 3,
+  and changes the stored part only when the person does. While the database
+  loads, nothing counts as deleted, and **Save for everyone** is off.
+- The line under the chips compares a part with the shared one, and `from` with
+  the shared one that the host has confirmed. A part that is the same as the
+  confirmed one ends, but only while no `set_view` of this tab on that view waits
+  for the host.
+- **Save for everyone** is one `set_view` from the shared definition with the own
+  parts. While it is on its way, the page shows it as any pending edit. If the
+  host applies it, the parts that were sent end, and `from` of a part that the
+  person changed meanwhile becomes what the host stored. If the host refuses it
+  or the tab stops, the parts are in force again.
+- Every other write of a view starts from the shared definition. A `create_row`
+  with an own filter names no view, because the host would fill the row from the
+  shared filter. The browser then sends the values of section 6.1, also the title.
+- The undo keys first go through the changes of the own parts since the last
+  edit of this tab, over all views, and pass over deleted views. An edit, an undo
+  or a redo by the host clears that list.
+
+The search runs in the query worker after the filter. The worker returns the row
+order, the hidden properties in which it found a row, and which rows stay only
+because the person edited them since the text changed. Text folds as in section
+6.1. A number is compared as the table shows it, so `formatNumber` stands in the
+worker. On a Public route the request names only the properties that the view
+shows or groups by, and the title. During a composition a single letter from the
+Hangul Compatibility Jamo at the end of the text does not count, because it is on
+the way to a syllable. Nothing is written into the field while a person types.
+
 ## 7. Operations and apply results
 
 Browser and agent operations use one typed decoder and semantic executor.
@@ -755,14 +794,16 @@ The browser sends `undo` and `redo` from one key listener on the document. It
 leaves the keys alone during a composition and in a field with an undo of its
 own: a text input, a textarea, and the page title. The pickers of a date have
 none, so an undo key there first drops what was typed or picked. A database
-deletion or filter removal carries its notice text when it is queued. The
+deletion carries its notice text when it is queued. The
 notice shows when the acknowledgement reports the action applied or adjusted.
-An edited filter carries a function instead, which gives a text only if the
-action was adjusted and the view no longer has the filter as it was sent, also
-when the person has left the page by then. The text tells whether a part of it
-stayed. The server undoes only the newest entry of the session, so the browser
-drops the notice on the next action, on typing, when it sends a page recovery,
-on a reset, in a new session, and when the tab can no longer write. Until the
+**Save for everyone** carries a function instead. It says that the filter and
+the sort are saved, or if the action was adjusted and the view does not have them
+as they were sent, what is missing. It does so also when the person has left the
+page by then. The server undoes only the newest entry of the session, so the
+browser drops the notice on the next action, on typing, when it sends a page
+recovery, on a reset, in a new session, and when the tab can no longer write. The
+notice of a change that only this person sees (section 6.2) goes with the next
+such change, edit, undo or redo, and stays in the other cases. Until the
 host answers a page recovery, a deletion gets no notice, because the recovery
 can be the newer entry. A deletion without a notice is announced to screen
 readers instead. Without a connection it is announced at once, and its notice
@@ -1616,6 +1657,7 @@ external runtime dependency.
 |---|---|
 | `boot.js`, `app.js`, `theme.js` | Shell lifecycle, version mismatch, theme, phone layout, and the address and focus of the open row |
 | `openviews.js` | The open view of each database on the page, and the views that the address names before they are there |
+| `ownviews.js`, `dbsearch.js` | Filters and sorts that only this person sees, and the field of the quick search |
 | `state.js`, `net.js` | Sparse captured bases plus live-delta overlays, separate pending local overlay, spill resume, exact replay, capture barriers, and reset |
 | `editor.js`, `richtext.js` | Per-block contenteditable, `beforeinput`, safe run rendering, code-point and UTF-16 offset mapping, composition |
 | `selection.js` | Model anchor and focus, cross-block selection, caret preservation, clipboard selection |
@@ -1729,7 +1771,7 @@ leaving, because Safari gives none to a checkbox on a click.
 An open form of a view reads the view and the schema again on each press. It
 finds its condition by content, and by place among equal ones, and writes
 nothing if that is gone or the new one no longer fits. The chips are drawn again
-after a write, later than the write when the query runs in the worker. So the
+after a change, later than the change when the query runs in the worker. So the
 view keeps the role of the chip that gets the focus next, and drops it when the
 person has gone on elsewhere.
 
@@ -1743,7 +1785,7 @@ count and row index to assistive technology. Keyboard controls can navigate
 to and materialize off-screen rows. Kanban uses option order plus a no-value
 column. Sorted views disable reorder but permit grouping-cell changes.
 Column resize writes one whole view definition on commit, not every pointer
-move. Filter-retained own rows remain visibly marked.
+move. Own rows that a filter or a search would hide remain visibly marked.
 
 The list of a grouped table holds the line of each group among the rows, under
 an id of its own, so the renderer measures, windows and counts both in the same

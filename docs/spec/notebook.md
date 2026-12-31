@@ -306,11 +306,32 @@ A typical flow:
       place in the stored order. The place and the cell are one step for undo.
       With a sort only the group changes, and a drop in the own group does
       nothing and says why.
-    - **Row count.** Below a table is the number of its rows, or with a filter
-      how many of them match, as in "23 of 357 rows". A row that stays in sight
-      only by rule 11 does not count. While rows load there is no number.
+    - **Own filter and sort.** A change of the filter or the sort applies to this
+      person only and writes nothing, until the person presses **Save for
+      everyone**. That writes both into the view, as one step for undo. The
+      filter and the sort are two parts: the part that the person did not change
+      still follows the view. **Reset** drops the own parts, and one that is the
+      same as the shared one ends by itself. A line below the chips says which
+      parts only this person sees, that the shared ones have changed since, and
+      that something in an own part was deleted or changed (rule 10a). The own
+      parts stay in this tab, also after another view, another page or a reload.
+      The host, the address and a copied link never have them.
+    - **Quick search.** Each database has a search field, also for readers. The
+      view then shows only rows in which the title, a text, a URL, a number, a
+      date or the name of an option contains the text, after the filter and in
+      the order of the view. Letter case and spaces at both ends do not count. A
+      number matches as it is shown, and without its commas. A checkbox never
+      matches. A row that matches only in properties that the view hides names
+      them, as in "Found in Notes". The text counts while a person types. During
+      a composition a single Korean letter at its end does not count yet. Beside
+      the field stands how many rows match, as in "12 of 357". Other views of the
+      database keep the text. Another page or a reload forgets it, and it is never
+      stored or sent.
+    - **Row count.** Below a table is the number of its rows, or with a filter or
+      a search how many of them match, as in "23 of 357 rows". A row that stays in
+      sight only by rule 11 does not count. While rows load there is no number.
     - View settings are content: changing them changes them for everyone and
-      is part of history. N1 has no personal, unsaved view settings. Which view
+      is part of history, except for an own filter and sort. Which view
       is open is personal (rule 13). So is which groups of a table are folded: a
       tab keeps that for each view until a reload. A folded group keeps its line
       and its number. It still shows a row that this person is in, with the focus,
@@ -339,9 +360,14 @@ A typical flow:
       not fit the current type, is applied without those parts and reported
       as adjusted. An agent's call with such a view write is refused whole
       (rule 36).
+    - An own filter or sort (rule 10) shows without the parts that would go, and
+      shows them again if they come back. After a change of a type a condition
+      with a value goes, and one without a value stays if the new type has its
+      operator.
 11. **Rows that stop matching.** A row added in a filtered view gets the
-    values that make it match the view's `is` and `is checked` conditions, so
-    it does not disappear at once. A person's row also gets the day of today
+    values that make it match the `is` and `is checked` conditions of the filter
+    that the person sees, so it does not disappear at once. A person's row also
+    gets the day of today
     for a condition relative to today, if it then matches every condition on
     that property. A condition in a group gives no value. If a row the person
     added or edited in this view, including a card they moved to another
@@ -350,7 +376,9 @@ A typical flow:
     hidden by the filter. Other people's views follow the filter at once. A
     row that is added on the line of a group, or above a row of a grouped
     table, gets the value of that group, whatever the filter says, and its
-    group opens.
+    group opens. A row that the person adds or edits during a search stays, with a
+    note, until the text of the search changes. The search gives a new row no
+    value.
 
 ## Viewing
 
@@ -508,19 +536,22 @@ Editing is available on Private routes only.
     - A filter chip opens its condition or its group. Only its × and **Remove
       filter** remove it, and **Clear all** removes the whole filter in one step.
       In the form, **Or…** adds a part and **And…** adds a condition to a part.
-      Each condition then has a × of its own, and nothing is written before
+      Each condition then has a × of its own, and nothing changes before
       **Apply**. A second option turns "is" into "is any of", "is not" into "is
       none of", "contains" into "contains any of" and "does not contain" into
       "contains none of". A list of one option is saved with the operator for
       one.
     - A condition or a group that someone else changed or removed meanwhile, or
-      whose new property or option is gone, is not written, and the form says so.
+      whose new property or option is gone, is not saved, and the form says so.
     - The menu of a column heading sorts by the property, filters by it, moves
-      it and hides it. Sort keys move up and down. As in every form of a view,
-      the change is for everyone.
+      it and hides it. Sort keys move up and down. The filter and the sort change
+      for this person first (rule 10), and everything else for everyone. A reader
+      who cannot write has the filter, the sort and the search too, and only
+      these.
     - The menu of the open tab renames, duplicates, moves and deletes the view,
-      and copies a link to it. A copy has every setting of the view, takes the
-      next free name and opens. A reader who cannot write has only the link.
+      and copies a link to it. A copy has every setting that the view has for
+      everyone, takes the next free name and opens. A reader who cannot write has
+      only the link.
     - Tabs and columns also move by dragging, within their database. The view
       settings list the shown properties in their order, then the hidden ones,
       and the property settings list the options. Both have buttons that move a
@@ -533,7 +564,7 @@ Editing is available on Private routes only.
       one, it goes away, and the notebook says why.
     - The open settings of a view or a property show what others change in them,
       and keep a text that is typed and not saved. The form of a sort key or a
-      filter keeps what the person has chosen in it, and writes only that one.
+      filter keeps what the person has chosen in it, and changes only that one.
     - A date can be typed or picked, with or without a time, in a filter, a
       cell and the row panel. One visit to a date is one step for undo. An
       open cell or panel shows a date that another person changes, until
@@ -553,11 +584,16 @@ Editing is available on Private routes only.
       such as a cell editor or the page title, keeps the browser's own undo. In
       the pickers of a date, undo first takes back what was typed or picked in
       that date and is not saved yet. Redo does not bring it back.
-    - After a row, property, option or view is deleted, or a filter
-      condition is removed, a notice names it and offers **Undo**. It stays
-      for 10 seconds, or until Undo would no longer reverse that deletion.
-      The same notice tells of a filter that was not saved, or not saved in
-      part, because someone deleted the property or option at that moment.
+    - The keys also take back changes of the own filter and sort (rule 10), the
+      newest first, in every view and page. An edit is newer than these, and
+      from then on the keys reverse edits only. If the changed view is not open,
+      the page names it. Readers have the keys for this too.
+    - After a row, property, option or view is deleted, or a filter condition or
+      a sort is removed or reset, a notice names it and offers **Undo**. It stays
+      for 10 seconds, or until Undo would reverse something else. The same notice
+      follows **Save for everyone**. It says if the filter or the sort was not
+      saved, or only in part, because someone deleted the property or option at
+      that moment.
     - Each tab has its own history. A reload or a whole-notebook rollback
       clears it.
 
@@ -787,14 +823,18 @@ unchanged.
     It accepts browser write requests only from the same origin.
 57. **Public boundary.** A Public route receives only the current notebook
     content.
-    - Viewers navigate pages, open toggles, follow links and switch between
-      a database's saved views. None of this is saved.
-    - There is no editing, undo, presence or History. The revision list,
+    - Viewers navigate pages, open toggles, follow links, switch between
+      a database's saved views, and search, filter and sort for themselves (rule
+      10). None of this is saved or sent.
+    - There is no editing, undo of edits, presence or History. The revision list,
       earlier revisions and assets that exist only in earlier revisions are
       not reachable.
     - The row panel lists only the properties that the open view shows, and
-      the one that groups its cards. This is layout and not protection: the
-      route sends the values of hidden properties too.
+      the one that groups its rows or cards. The search covers only these and the
+      title, and a new filter or sort names no other one. This is layout and not
+      protection: the route sends the values of hidden properties too, and the
+      rows that a filter hides. A viewer can remove the filter of a view and then
+      sees these rows.
     - When the notebook returns to Private, its route stops, or it is renamed
       or deleted, open Public connections close at once.
 58. **Disk quota.** A notebook follows the existing
