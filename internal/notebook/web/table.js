@@ -25,7 +25,7 @@
 
 
 import {
-  h, ops, moved, optionsOf, propertyOf, titleProperty, cellDisplay, valueEntry, optionPicker, propertyMenu,
+  h, ops, moved, propertyOf, titleProperty, cellDisplay, valueEntry, optionPicker, propertyMenu,
   openPopover, closePopover, updatePopover, defaultPreview, filterDefaults, defaultWidth, clampWidth,
   newUnit, MIN_WIDTH, MAX_WIDTH, TYPE_NAMES, TYPED,
 } from './dbschema.js';
@@ -119,10 +119,7 @@ function createDatabaseView(block, el, initial) {
   // list, because a filter took it while its menu was open.
   const groupOf = (r) => {
     const at = groups.find((g) => g.rows.some((x) => x.id === r.id));
-    const by = grouping();
-    if (at || !by) return at?.id ?? null;
-    const value = rows.get(r.id)?.cells[by.id];
-    return optionsOf(schema, by).some((o) => o.id === value) ? value : null;
+    return (at ? at.id : rows.get(r.id)?.cells[grouping()?.id]) ?? null;
   };
   const folded = () => {
     if (!ctx.folds.has(viewId)) ctx.folds.set(viewId, new Set());
