@@ -513,11 +513,10 @@ export function definitionOf(prop, changes = {}) {
 // the day, which then matches a condition relative to it.
 export function filterDefaults(schema, view, today) {
   const cells = {};
-  const list = view.filter.filter((f) => !partsOf(f));
+  const list = view.filter.filter((f) => propertyOf(schema, f.property)); // a group has none
   const fits = (id, value, filter) => matcher(indexSchema(schema), { filter }, today)({ cells: { [id]: value } });
   for (const { op, property: id, value } of list) {
-    const type = propertyOf(schema, id)?.type;
-    if (!type || type === 'title' || type === 'multi_select' || (op !== 'is' && op !== 'is checked')) continue;
+    if (propertyOf(schema, id).type === 'title' || (op !== 'is' && op !== 'is checked')) continue;
     const cell = op === 'is' ? value : true;
     if (fits(id, cell, list.filter((f) => f.property === id && f.op !== 'is relative to today'))) cells[id] = cell;
   }
