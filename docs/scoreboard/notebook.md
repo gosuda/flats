@@ -14,7 +14,7 @@ not replace the criterion of a spec that names other conditions.
 | [Page tree, sidebar and routing](#page-tree-sidebar-and-routing) | 25% (1 of 4) | not measured | | [Block editor](#block-editor), [Theme, phone layout and accessibility](#theme-phone-layout-and-accessibility), [Live editing by several people and agents](#live-editing-by-several-people-and-agents) |
 | [Block editor](#block-editor) | 0% (0 of 7) | not measured | | [Inline databases](#inline-databases), [Live editing by several people and agents](#live-editing-by-several-people-and-agents), [Markdown conversion and paste](#markdown-conversion-and-paste), [Page tree, sidebar and routing](#page-tree-sidebar-and-routing), [Personal undo and redo](#personal-undo-and-redo) |
 | [Inline databases](#inline-databases) | 25% (1 of 4) | not measured | | [Block editor](#block-editor), [Theme, phone layout and accessibility](#theme-phone-layout-and-accessibility), [Live editing by several people and agents](#live-editing-by-several-people-and-agents), [Markdown conversion and paste](#markdown-conversion-and-paste), [Table and kanban views](#table-and-kanban-views) |
-| [Table and kanban views](#table-and-kanban-views) | 20% (1 of 5) | not measured | | [Inline databases](#inline-databases), [Opening and reading large notebooks](#opening-and-reading-large-notebooks) |
+| [Table and kanban views](#table-and-kanban-views) | 16% (1 of 6) | not measured | | [Inline databases](#inline-databases), [Opening and reading large notebooks](#opening-and-reading-large-notebooks) |
 | [Live editing by several people and agents](#live-editing-by-several-people-and-agents) | 20% (2 of 10) | not measured | | [Atomic writes by agents](#atomic-writes-by-agents), [Block editor](#block-editor), [Inline databases](#inline-databases), [Limits and disk quota](#limits-and-disk-quota), [Page tree, sidebar and routing](#page-tree-sidebar-and-routing), [Saved state, resend and reconnection](#saved-state-resend-and-reconnection), [Personal undo and redo](#personal-undo-and-redo), [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) |
 | [Saved state, resend and reconnection](#saved-state-resend-and-reconnection) | 60% (3 of 5) | not measured | | [Live editing by several people and agents](#live-editing-by-several-people-and-agents), [Opening and reading large notebooks](#opening-and-reading-large-notebooks), [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews), [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) |
 | [Personal undo and redo](#personal-undo-and-redo) | 0% (0 of 1) | not measured | | [Block editor](#block-editor), [History, recovery and rollback](#history-recovery-and-rollback), [Limits and disk quota](#limits-and-disk-quota), [Live editing by several people and agents](#live-editing-by-several-people-and-agents) |
@@ -30,7 +30,7 @@ not replace the criterion of a spec that names other conditions.
 | [Create, run and administer a notebook](#create-run-and-administer-a-notebook) | 50% (3 of 6) | not measured | | [Store guards and backup](#store-guards-and-backup), [Operator console](shared-platform.md#operator-console), [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews), [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions), [Host metrics and flat usage](shared-platform.md#host-metrics-and-flat-usage), [Host database and data directory](shared-platform.md#host-database-and-data-directory) |
 | [Opening and reading large notebooks](#opening-and-reading-large-notebooks) | 0% (0 of 1) | not measured | | [Structured reads by agents](#structured-reads-by-agents), [History, recovery and rollback](#history-recovery-and-rollback), [Read-only Public notebook](#read-only-public-notebook), [Saved state, resend and reconnection](#saved-state-resend-and-reconnection), [Table and kanban views](#table-and-kanban-views), [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews), [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) |
 | [Theme, phone layout and accessibility](#theme-phone-layout-and-accessibility) | 0% (0 of 4) | no speed score | | [Inline databases](#inline-databases), [Page tree, sidebar and routing](#page-tree-sidebar-and-routing) |
-| [Store guards and backup](#store-guards-and-backup) | no requirements listed | no speed score | | [Create, run and administer a notebook](#create-run-and-administer-a-notebook), [Host backup and verify](shared-platform.md#host-backup-and-verify), [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention), [Host database and data directory](shared-platform.md#host-database-and-data-directory) |
+| [Store guards and backup](#store-guards-and-backup) | 33% (1 of 3) | no speed score | | [Create, run and administer a notebook](#create-run-and-administer-a-notebook), [Host backup and verify](shared-platform.md#host-backup-and-verify), [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention), [Host database and data directory](shared-platform.md#host-database-and-data-directory) |
 
 ## Page tree, sidebar and routing
 
@@ -87,11 +87,12 @@ Not proven:
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
 | frame time while scrolling, 5,000 rows | p95 of 16.7 ms | not measured: The scenarios of this area are not written yet. | |
-| sort or filter change to updated table, 5,000 rows | p95 of 200 ms | not measured: The scenarios of this area are not written yet. | |
+| sort, filter, grouping or fold to updated table, 5,000 rows | p95 of 200 ms | not measured: The scenarios of this area are not written yet. | |
 
 Not proven:
 
 - [docs/spec/notebook.md](../spec/notebook.md), rule 10 under "Databases", "Views. Each database has at least": No check asserts that cards and columns follow the visible-property order and the show-empty-columns setting, or that a view change reaches another person and history.
+- [docs/spec/notebook.md](../spec/notebook.md), rule 10 under "Databases", "Views. Each database has at least": No check in the repository runs a browser, so real drags, touch and the place of a row on the screen are only checked by hand.
 - [docs/spec/notebook.md](../spec/notebook.md), rule 10a under "Databases", "Views stay valid when the schema": No check shows that a repair notice stays out of revision history.
 - [docs/spec/notebook.md](../spec/notebook.md), rule 11 under "Databases", "Rows that stop matching. A row": No check asserts the default for an is-checked condition, or that the row leaves once the person leaves the view and for other people at once.
 - [docs/spec/notebook.md](../spec/notebook.md), criterion "Database", "On the 5,000-row database, changing a": No check measures sort or filter update time or scroll frame time on the 5,000-row database.
@@ -303,3 +304,8 @@ Not proven:
 `notebook.store-safety`: The host refuses to run a notebook whose own database is missing, older than its recorded revisions or from a newer version, and 'flats backup' copies and verifies notebooks.
 
 No speed score: Safety only: it works or it does not.
+
+Not proven:
+
+- [docs/configuration.md](../configuration.md), the statement "An older release that accepts flats.db" under "Versions \> notebook.db": No check runs a program of an older release on a notebook with a grouped table.
+- [docs/configuration.md](../configuration.md), the statement "To run an older release after that" under "Versions \> notebook.db": No check restores a backup from before the first grouping and serves it with an older release.

@@ -354,7 +354,7 @@ Every schema edit repairs saved views in the same transaction
 1. Remove sort keys and filter conditions that no longer fit the property type.
 2. Remove deleted visible properties and their widths.
 3. Remove filter conditions naming a deleted option, including a whole condition with a deleted member in its option set.
-4. Convert a kanban whose grouping property is gone or no longer select to a table with the same name and still-valid visibility, sort, and filter.
+4. Convert a kanban whose grouping property is gone or no longer select to a table with the same name and still-valid visibility, sort, and filter. Take the grouping away from a table in the same case, and keep its widths.
 5. Advance each changed view's definition version and append a runtime adjustment notice.
 
 A property type change does not remove a still-existing visible property
@@ -366,10 +366,11 @@ and one table named `Table` showing all properties.
 
 A browser view write is sanitized against the apply-time schema and returns
 `adjusted` with the removed parts. If a new kanban has no usable grouping
-property, it becomes a table. An invalid agent view write aborts the whole
-call. Runtime notices name each removal. A tab shows notices newer than its
-view-open watermark. Reload can show them again. Notices never enter revisions,
-and rollback never manufactures notices attributed to historical editors.
+property, it becomes a table. A new grouped table without one has no groups. An
+invalid agent view write aborts the whole call. Runtime notices name each
+removal. A tab shows notices newer than its view-open watermark. Reload can show
+them again. Notices never enter revisions, and rollback never manufactures
+notices attributed to historical editors.
 
 ### 6.1 Query semantics
 
@@ -810,10 +811,24 @@ files outside this root, as specified in section 16.1.
 They are not content files, backups, revisions, or flat-quota usage.
 
 The notebook schema starts at `user_version=1`, independent of the host
-metadata schema. Opening a newer schema fails without writes. Before an
-upgrade, the notebook uses a coherent SQLite backup. Each migration and its
-version change commit together. Connections enable WAL, `synchronous=FULL`,
-foreign keys, and incremental auto-vacuum. One connection owns writes.
+metadata schema. Opening a newer schema fails without writes. The number tells
+what a reader of the content must know:
+
+| `user_version` | A reader must know |
+|---|---|
+| 1 | the first form of every item |
+| 2 | a table that groups its rows |
+
+It goes up in the transaction that first stores the new form, by whatever way
+that comes: a person, an agent, undo, a rollback or a recovered page. Opening a
+notebook does not raise it. So an older release that accepts `flats.db` still
+opens a notebook in which nobody used the form, and refuses the others before it
+writes. The number never goes down, because revisions keep the form.
+
+Before an upgrade that rewrites stored content, the notebook uses a coherent
+SQLite backup. Each migration and its version change commit together.
+Connections enable WAL, `synchronous=FULL`, foreign keys, and incremental
+auto-vacuum. One connection owns writes.
 
 | Table | Key and required data |
 |---|---|
@@ -990,6 +1005,14 @@ leases. Public reads require a current live reference.
 The version-1 JSON protocol uses `wsconn` at `/_notebook/ws`.
 Admission, origin, identities, and projections remain notebook responsibilities.
 Appendix A defines message fields.
+
+`hello.version` is the number of [section 12.1](#121-notebook-database) that the
+page knows. An older page can stay open over an upgrade of the host. If the
+notebook needs a greater number, the host ends the connection with `fatal
+{code: outdated_page}`: after `hello`, or before the first delta that comes after
+the number went up. It checks an action in the transaction that applies it, so
+an older page cannot write over a form that it does not know. In every other
+notebook an older page goes on as before. Only this case has this code.
 
 Each connection receives a consecutive sequence stream, including empty
 projected deltas. Sidebar page headers remain live for every connection.
@@ -1555,7 +1578,7 @@ external runtime dependency.
 | `selection.js` | Model anchor and focus, cross-block selection, caret preservation, clipboard selection |
 | `sidebar.js`, `blocks.js` | Accessible tree, breadcrumbs, hash routing, semantic headings, lists, toggles, images, and missing-page links |
 | `actions.js`, `menu.js` | Slash filtering, handles, convert, duplicate, move, delete, pointer and keyboard equivalents |
-| `table.js`, `kanban.js` | Typed cells, schema and view controls, conversion confirmation, row and card movement |
+| `table.js`, `groups.js`, `kanban.js` | Typed cells, schema and view controls, conversion confirmation, groups of a table, row and card movement |
 | `dbschema.js`, `dbforms.js`, `dbviews.js` | Typed value parsing and editors, property, view, filter and sort forms, tabs, lists that can be reordered, and the operations they send |
 | `rowpanel.js` | The fields of one open row, saving and offering back on leaving, and folded empty properties |
 | `query-worker.js`, `virtual.js` | Database evaluation away from the main thread, measured windows, focus pinning, scroll anchoring |
@@ -1676,6 +1699,17 @@ to and materialize off-screen rows. Kanban uses option order plus a no-value
 column. Sorted views disable reorder but permit grouping-cell changes.
 Column resize writes one whole view definition on commit, not every pointer
 move. Filter-retained own rows remain visibly marked.
+
+The list of a grouped table holds the line of each group among the rows, under
+an id of its own, so the renderer measures, windows and counts both in the same
+way. A line is drawn again only when its name, color, number, state or editors
+change. The app keeps the folded groups for each view, and a rollback clears
+them. The rows of a folded group that a person is in stay in the list. They go
+when the focus has left them, which the view looks at after the focus has its new
+place. If the item with the focus leaves the list, the list of before tells which
+one takes its place. The scroll position follows the focused row, else the first
+visible one. Rows that were not measured yet can move it, so the list corrects the
+position by where the row really stands.
 
 At 400 px the sidebar is a menu, rich text wraps, and the page has no
 horizontal scroll. Code and tables own their overflow. Kanban uses a column
@@ -2210,7 +2244,8 @@ CellInput    = {property: Target<property>, value: typed-value}
 OptionInput  = Target<option> | null
 MultiInput   = Target<option>[]
 Table        = {layout: table, visible: Target<property>[],
-               widths: [{property: Target<property>, px: integer}]}
+               widths: [{property: Target<property>, px: integer}],
+               group_by?: Target<property>, show_empty?: bool}
 Kanban       = {layout: kanban, group_by: Target<property>,
                visible: Target<property>[], show_empty: bool}
 Sort         = {property: Target<property>, direction: asc | desc}[]
@@ -2219,7 +2254,8 @@ Filter       = {property: Target<property>, op: applicable-operator,
 ViewDef      = {name: string, display: Table | Kanban, sort: Sort, filter: Filter}
 ```
 
-Irrelevant kind-specific fields are invalid, not silently retained. A cell's
+Irrelevant kind-specific fields are invalid, not silently retained. A `Table` has
+`group_by` and `show_empty` together or neither. A cell's
 property type determines its input union. Select input uses `OptionInput`
 and multi-select uses `MultiInput`, so existing options carry incarnations.
 Content page-link targets remain ids without incarnations by design.
@@ -2363,7 +2399,7 @@ flat quota. Stored write-result mappings are persistent quota-counted SQL
 rows, not snapshot spills, and do not use this idle lifetime.
 
 ```text
-C -> S hello {version: 1, session?: token, watermark?: decimal,
+C -> S hello {version: 1 | 2, session?: token, watermark?: decimal,
               pending: {count: integer, first_n?: decimal}, name?: string,
               page?: page-id, pending_scopes?: Scope[],
               spill?: opaque-string, next_window?: integer}

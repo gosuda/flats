@@ -234,7 +234,13 @@ A typical flow:
 10. **Views.** Each database has at least one view. A view has an id, a name,
     a layout and its settings:
     - **Table.** Rows as lines and properties as columns. Settings: visible
-      properties and their order, and column widths.
+      properties and their order, column widths, and, if the table groups its
+      rows, a select property and whether empty groups are shown.
+    - **Groups of a table.** Each option of the grouping property has a line
+      above its rows, in option order, and "No value" is the last one. The line
+      has the number of its rows. It counts as the row count below does, so a
+      line above only rows that stay in sight says 0. Inside a group the rows
+      are in the order of the view.
     - **Kanban.** One column per option of a chosen select property, plus a
       "No value" column, in option order. Each card shows the title and the
       visible properties with their names. Moving a card to another column sets that
@@ -265,12 +271,24 @@ A typical flow:
       reorder is unavailable, and the view says why; dragging a card to
       another column still sets the grouping cell, and the card lands at its
       sorted place.
+    - **Moves in a grouped table.** A row that is dropped on another row goes
+      into its group, just before it. A row that is dropped on the line of a
+      group goes just before the first row of that group. Alt with the up or down
+      arrow moves a row past the one beside it, and at an end of its group into
+      the next group that has a line, as its last or its first row. Rows that the
+      view hides stay where they are, and in an empty group the row keeps its
+      place in the stored order. The place and the cell are one step for undo.
+      With a sort only the group changes, and a drop in the own group does
+      nothing and says why.
     - **Row count.** Below a table is the number of its rows, or with a filter
       how many of them match, as in "23 of 357 rows". A row that stays in sight
       only by rule 11 does not count. While rows load there is no number.
     - View settings are content: changing them changes them for everyone and
       is part of history. N1 has no personal, unsaved view settings. Which view
-      is open is personal (rule 13).
+      is open is personal (rule 13). So is which groups of a table are folded: a
+      tab keeps that for each view until a reload. A folded group keeps its line
+      and its number. It still shows a row that this person is in, with the focus,
+      an open cell or an open menu, until the person leaves that row.
 
 10a. **Views stay valid when the schema changes.** Every saved view refers
     only to properties and options that exist, with settings valid for the
@@ -278,7 +296,8 @@ A typical flow:
     - When a property is deleted, or its type changes, the same edit removes
       the sort keys, filter conditions and visible-property entries that no
       longer fit it. A kanban whose grouping property is deleted or stops
-      being a select becomes a table view with the same name and settings.
+      being a select becomes a table view with the same name and settings. A
+      table loses such a grouping and keeps the rest.
     - When an option is deleted, filter conditions that name it are removed.
     - Each view changed this way shows a notice the next time someone opens
       it, naming what was removed. The notice is not content and is not
@@ -292,10 +311,12 @@ A typical flow:
 11. **Rows that stop matching.** A row added in a filtered view gets the
     values that make it match the view's `is` and `is checked` conditions,
     so it does not disappear at once. If a row the person added or edited in
-    this view, including a card they moved to another column, no longer
-    matches, the view keeps it visible to that person until they leave the
-    view, marked as hidden by the filter. Other people's views follow the
-    filter at once.
+    this view, including a card they moved to another column or a row they
+    moved to another group, no longer matches, the view keeps it visible to
+    that person until they leave the view, marked as hidden by the filter.
+    Other people's views follow the filter at once. A row that is added on the
+    line of a group, or above a row of a grouped table, gets the value of that
+    group, whatever the filter says, and its group opens.
 
 ## Viewing
 
@@ -319,7 +340,8 @@ A typical flow:
       `/#/<page id>/<block id>` goes to a block. Any other second part is
       ignored.
     - Opening a row adds one step to the browser's history, so Back closes
-      the panel. Previous, next and another row add none.
+      the panel. Previous, next and another row add none. Previous and next
+      follow the groups of a table, also the folded ones.
     - `?view=<view id>,…` at the end names the open view of each database on
       the page that has more than one. A reload and a copied address open these
       views. A database that is not named keeps its open view if the page was
@@ -353,7 +375,8 @@ A typical flow:
       rows, and use every database control.
     - Ctrl or Cmd+Enter opens the focused row, and Enter opens a card. The
       focus goes into the panel. Esc closes the panel, and the focus goes back
-      to the row, or to the closed toggle that hides it. On a board without
+      to the row, to the line of its folded group, or to the closed toggle that
+      hides it. On a board without
       editing the arrow keys move between cards.
     - While a person presses on a database, the changes of others to it wait
       for the release, so the click counts. They also do not scroll back to a
@@ -362,6 +385,14 @@ A typical flow:
       focus goes back to the chip or the heading that it belongs to, also if
       that was drawn again. If it is gone, the focus goes to the one beside it,
       or to **Add filter** or **Add sort**.
+    - The arrow keys of a table also stop at the lines of its groups and keep the
+      column. On a line, Left goes to the button that folds and Right to the one
+      that adds a row. A row that goes to another group keeps the focus and its
+      height on the screen, as far as the table can scroll. A screen reader hears
+      the new group.
+    - If a row or a line with the focus goes away, the focus goes to the next one
+      below, else to the one above, else to **New row** or the open tab. After a
+      line it goes to another line, if there is one.
     - The arrow keys open the tab beside the open one. Enter, Space or Down on
       the open tab opens its menu. After a choice there the focus is on the tab
       of the view that is open then, and for **Rename** in the field of its name.
@@ -410,8 +441,9 @@ Editing is available on Private routes only.
     in its title, drag pages in the sidebar to reorder or nest them, and
     delete a page from its menu.
 24. **Databases.** People edit cells in place, add and delete rows,
-    properties, options and views, change a view's sort and filter, drag
-    rows (table, without sort) and cards (kanban), and resize columns.
+    properties, options and views, change a view's sort, filter and grouping,
+    drag rows (table, without sort or into another group) and cards (kanban),
+    and resize columns.
     - Leaving a cell without a change writes nothing.
     - Title and text cells keep their line breaks, and a table shows them.
       Enter saves the cell and Shift+Enter adds a line.
@@ -472,7 +504,8 @@ Editing is available on Private routes only.
 
 26. **Presence.** Private editors see who else has the notebook open, which
     page each person is on, and the block or cell each person is editing,
-    marked with their name. This mark is not a lock.
+    marked with their name. The line of a folded group names who edits in it.
+    This mark is not a lock.
 27. **Identity.** On Tailscale routes the notebook shows the trusted
     Tailscale identity as verified. On Local and NetBird routes it uses the
     name entered on first opening and shows it as unverified. A value the
