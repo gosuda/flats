@@ -12,13 +12,27 @@ import (
 )
 
 type dbQueryVector struct {
-	Name        string      `json:"name"`
-	Schema      Schema      `json:"schema"`
-	View        ViewDef     `json:"view"`
-	Rows        []RowValues `json:"rows"`
-	Want        []ID        `json:"want"`
-	FoldVersion string      `json:"fold_version"`
-	FoldPairs   string      `json:"fold_pairs"`
+	Name        string       `json:"name"`
+	Schema      Schema       `json:"schema"`
+	Today       CalendarDate `json:"today,omitempty"`
+	View        ViewDef      `json:"view"`
+	Rows        []RowValues  `json:"rows"`
+	Want        []ID         `json:"want"`
+	FoldVersion string       `json:"fold_version"`
+	FoldPairs   string       `json:"fold_pairs"`
+}
+
+// order returns the rows on the day of the vector.
+func (v dbQueryVector) order(t *testing.T, rows []RowValues) []ID {
+	t.Helper()
+	view := v.View
+	if v.Today != "" {
+		var err error
+		if view, err = view.On(v.Today); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return OrderRows(v.Schema, view, rows)
 }
 
 func dbQueryVectors(t *testing.T) []dbQueryVector {
@@ -53,7 +67,10 @@ func TestDBQueryVectors(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := OrderRows(vector.Schema, vector.View, vector.Rows); !slices.Equal(got, vector.Want) {
+			if vector.View.relative() && vector.Today == "" {
+				t.Fatal("a relative condition needs a day")
+			}
+			if got := vector.order(t, vector.Rows); !slices.Equal(got, vector.Want) {
 				t.Fatalf("OrderRows = %v, want %v", got, vector.Want)
 			}
 			after, err := json.Marshal(vector)
@@ -109,7 +126,7 @@ func TestDBQueryOperatorCoverage(t *testing.T) {
 		for i, p := range vector.Schema.Properties {
 			properties[vector.Schema.PropertyIDs[i]] = p.Definition.Type
 		}
-		for _, f := range vector.View.Filter {
+		for f := range conditions(vector.View.Filter) {
 			typ := properties[f.Property.Ref.ID]
 			if seen[typ] == nil {
 				seen[typ] = map[Operator]bool{}
@@ -117,11 +134,8 @@ func TestDBQueryOperatorCoverage(t *testing.T) {
 			seen[typ][f.Op] = true
 		}
 	}
-	operators := []Operator{Contains, DoesNotContain, Is, IsNot, IsEmpty, IsNotEmpty,
-		Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual, IsAnyOf,
-		Before, After, OnOrBefore, OnOrAfter, IsChecked, IsNotChecked}
 	for _, typ := range []PropertyType{TitleType, TextType, NumberType, SelectType, MultiSelectType, DateType, CheckboxType, URLType} {
-		for _, op := range operators {
+		for op := range operators {
 			if ValidateOperator(typ, op) == nil && !seen[typ][op] {
 				t.Errorf("missing shared vector for %s %s", typ, op)
 			}
@@ -132,7 +146,7 @@ func TestDBQueryOperatorCoverage(t *testing.T) {
 func TestDBQueryFilterApplicability(t *testing.T) {
 	t.Parallel()
 	for _, vector := range dbQueryVectors(t) {
-		for _, f := range vector.View.Filter {
+		for f := range conditions(vector.View.Filter) {
 			for _, typ := range []PropertyType{TitleType, TextType, NumberType, SelectType, MultiSelectType, DateType, CheckboxType, URLType} {
 				if got, want := validDBFilter(typ, f), f.ValidateFor(typ) == nil; got != want {
 					t.Errorf("%s %s applicability = %v, want %v", typ, f.Op, got, want)
@@ -153,6 +167,10 @@ func TestDBQueryFilterApplicability(t *testing.T) {
 		{"empty option reference", SelectType, Is, `{}`},
 		{"option string", SelectType, Is, `"not an option reference"`},
 		{"null option set", SelectType, IsAnyOf, `null`},
+		{"no option", SelectType, IsNoneOf, `[]`},
+		{"numbers between for days", DateType, IsBetween, `["1","2"]`},
+		{"days between for numbers", NumberType, IsBetween, `["2024-02-01","2024-02-02"]`},
+		{"a relative number", NumberType, IsRelative, `"today"`},
 		{"checkbox value", CheckboxType, IsChecked, `true`},
 		{"checkbox empty operator", CheckboxType, IsEmpty, ``},
 	} {
@@ -173,7 +191,7 @@ func TestDBQueryPermutations(t *testing.T) {
 			rows := slices.Clone(vector.Rows)
 			for range 8 {
 				rng.Shuffle(len(rows), func(i, j int) { rows[i], rows[j] = rows[j], rows[i] })
-				if got := OrderRows(vector.Schema, vector.View, rows); !slices.Equal(got, vector.Want) {
+				if got := vector.order(t, rows); !slices.Equal(got, vector.Want) {
 					t.Fatalf("input order affected result: got %v, want %v", got, vector.Want)
 				}
 			}

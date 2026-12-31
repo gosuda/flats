@@ -48,7 +48,7 @@ func notebookReadQuery(in map[string]json.RawMessage) (string, int, []byte, erro
 			continue
 		}
 		switch key {
-		case "cursor", "op_id", "format", "retry_hint":
+		case "cursor", "op_id", "format", "today", "time_zone", "retry_hint":
 			var text string
 			if err := json.Unmarshal(raw, &text); err != nil {
 				return "", 0, nil, fmt.Errorf("%s must be a string", key)
@@ -194,7 +194,7 @@ func notebookToolErr(err error, slug string) error {
 }
 
 func notebookRevisionQuery(in RevisionIn) (map[string]json.RawMessage, bool, error) {
-	selected := in.Page != nil || in.Database != nil || in.Format != "" || in.Cursor != "" || in.View != nil || in.Sort != nil || in.Filter != nil || in.Limit != 0
+	selected := in.Page != nil || in.Database != nil || in.Format != "" || in.Cursor != "" || in.View != nil || in.Sort != nil || in.Filter != nil || in.Today != "" || in.TimeZone != "" || in.Limit != 0
 	if !selected {
 		return nil, false, nil
 	}
@@ -214,7 +214,7 @@ func notebookRevisionQuery(in RevisionIn) (map[string]json.RawMessage, bool, err
 		present bool
 	}{
 		{"page", in.Page, in.Page != nil}, {"database", in.Database, in.Database != nil}, {"view", in.View, in.View != nil},
-		{"sort", in.Sort, in.Sort != nil}, {"filter", in.Filter, in.Filter != nil}, {"format", in.Format, in.Format != ""}, {"cursor", in.Cursor, in.Cursor != ""}, {"limit", in.Limit, in.Limit != 0},
+		{"sort", in.Sort, in.Sort != nil}, {"filter", in.Filter, in.Filter != nil}, {"today", in.Today, in.Today != ""}, {"time_zone", in.TimeZone, in.TimeZone != ""}, {"format", in.Format, in.Format != ""}, {"cursor", in.Cursor, in.Cursor != ""}, {"limit", in.Limit, in.Limit != 0},
 	} {
 		if item.present {
 			fields[item.name] = item.value

@@ -1,0 +1,135 @@
+[
+  {
+    "name": "a list keeps its other options",
+    "filter": [{"property": "Status", "op": "is any of", "value": ["A", "B"]}],
+    "gone": "A",
+    "want": [{"property": "Status", "op": "is any of", "value": ["B"]}],
+    "told": ["filter-value:Status"]
+  },
+  {
+    "name": "a list of one option goes",
+    "filter": [{"property": "Status", "op": "is none of", "value": ["A"]}],
+    "gone": "A",
+    "want": [],
+    "told": ["filter-option:Status"]
+  },
+  {
+    "name": "one option goes",
+    "filter": [{"property": "Status", "op": "is", "value": "A"}, {"property": "Score", "op": "is empty"}],
+    "gone": "A",
+    "want": [{"property": "Score", "op": "is empty"}],
+    "told": ["filter-option:Status"]
+  },
+  {
+    "name": "another option stays",
+    "filter": [{"property": "Status", "op": "is", "value": "B"}],
+    "gone": "A",
+    "want": [{"property": "Status", "op": "is", "value": "B"}],
+    "told": []
+  },
+  {
+    "name": "an empty list stays",
+    "filter": [{"property": "Status", "op": "is any of", "value": []}],
+    "gone": "A",
+    "want": [{"property": "Status", "op": "is any of", "value": []}],
+    "told": []
+  },
+  {
+    "name": "each list of a multi-select",
+    "filter": [{"property": "Tags", "op": "contains any of", "value": ["X", "Y"]}, {"property": "Tags", "op": "contains all of", "value": ["X", "Y"]}, {"property": "Tags", "op": "contains none of", "value": ["Y", "X"]}],
+    "gone": "X",
+    "want": [{"property": "Tags", "op": "contains any of", "value": ["Y"]}, {"property": "Tags", "op": "contains all of", "value": ["Y"]}, {"property": "Tags", "op": "contains none of", "value": ["Y"]}],
+    "told": ["filter-value:Tags", "filter-value:Tags", "filter-value:Tags"]
+  },
+  {
+    "name": "an any becomes its other part",
+    "filter": [{"any": [{"property": "Status", "op": "is", "value": "A"}, {"property": "Score", "op": "is empty"}]}],
+    "gone": "A",
+    "want": [{"property": "Score", "op": "is empty"}],
+    "told": ["filter-part:Status"]
+  },
+  {
+    "name": "an any of three stays an any",
+    "filter": [{"any": [{"property": "Status", "op": "is", "value": "A"}, {"property": "Score", "op": "is empty"}, {"property": "Name", "op": "contains", "value": "x"}]}],
+    "gone": "A",
+    "want": [{"any": [{"property": "Score", "op": "is empty"}, {"property": "Name", "op": "contains", "value": "x"}]}],
+    "told": ["filter-part:Status"]
+  },
+  {
+    "name": "an all becomes its other condition",
+    "filter": [{"any": [{"all": [{"property": "Status", "op": "is", "value": "A"}, {"property": "Score", "op": "is empty"}]}, {"property": "Name", "op": "contains", "value": "x"}]}],
+    "gone": "A",
+    "want": [{"any": [{"property": "Score", "op": "is empty"}, {"property": "Name", "op": "contains", "value": "x"}]}],
+    "told": ["filter-part:Status"]
+  },
+  {
+    "name": "an all of three stays an all",
+    "filter": [{"any": [{"all": [{"property": "Status", "op": "is", "value": "A"}, {"property": "Score", "op": "is empty"}, {"property": "Score", "op": "is between", "value": ["1", "2"]}]}, {"property": "Name", "op": "contains", "value": "x"}]}],
+    "gone": "A",
+    "want": [{"any": [{"all": [{"property": "Score", "op": "is empty"}, {"property": "Score", "op": "is between", "value": ["1", "2"]}]}, {"property": "Name", "op": "contains", "value": "x"}]}],
+    "told": ["filter-part:Status"]
+  },
+  {
+    "name": "an any becomes its all, whose conditions stand in the list",
+    "filter": [{"property": "Name", "op": "contains", "value": "x"}, {"any": [{"all": [{"property": "Score", "op": "is empty"}, {"property": "Score", "op": "is between", "value": ["1", "2"]}]}, {"property": "Status", "op": "is", "value": "A"}]}],
+    "gone": "A",
+    "want": [{"property": "Name", "op": "contains", "value": "x"}, {"property": "Score", "op": "is empty"}, {"property": "Score", "op": "is between", "value": ["1", "2"]}],
+    "told": ["filter-part:Status"]
+  },
+  {
+    "name": "an empty all leaves its any",
+    "filter": [{"any": [{"all": [{"property": "Status", "op": "is", "value": "A"}, {"property": "Status", "op": "is not", "value": "A"}]}, {"property": "Score", "op": "is empty"}, {"property": "Name", "op": "contains", "value": "x"}]}],
+    "gone": "A",
+    "want": [{"any": [{"property": "Score", "op": "is empty"}, {"property": "Name", "op": "contains", "value": "x"}]}],
+    "told": ["filter-part:Status"]
+  },
+  {
+    "name": "a group goes with its last condition",
+    "filter": [{"any": [{"property": "Status", "op": "is", "value": "A"}, {"all": [{"property": "Status", "op": "is", "value": "A"}, {"property": "Status", "op": "is none of", "value": ["A"]}]}]}, {"property": "Name", "op": "contains", "value": "x"}],
+    "gone": "A",
+    "want": [{"property": "Name", "op": "contains", "value": "x"}],
+    "told": ["filter-option:Status"]
+  },
+  {
+    "name": "a list in a group keeps its other options",
+    "filter": [{"any": [{"property": "Status", "op": "is any of", "value": ["A", "B"]}, {"property": "Score", "op": "is empty"}]}],
+    "gone": "A",
+    "want": [{"any": [{"property": "Status", "op": "is any of", "value": ["B"]}, {"property": "Score", "op": "is empty"}]}],
+    "told": ["filter-value:Status"]
+  },
+  {
+    "name": "two conditions of one property in a group",
+    "filter": [{"any": [{"property": "Status", "op": "is", "value": "A"}, {"property": "Status", "op": "is any of", "value": ["A", "B"]}]}],
+    "gone": "A",
+    "want": [{"property": "Status", "op": "is any of", "value": ["B"]}],
+    "told": ["filter-value:Status", "filter-part:Status"]
+  },
+  {
+    "name": "a property goes",
+    "filter": [{"property": "Status", "op": "is", "value": "A"}, {"property": "Score", "op": "is empty"}, {"property": "Status", "op": "is any of", "value": ["A", "B"]}],
+    "gone": "Status",
+    "want": [{"property": "Score", "op": "is empty"}],
+    "told": ["filter:Status", "filter:Status"]
+  },
+  {
+    "name": "a property goes from a group",
+    "filter": [{"any": [{"property": "Status", "op": "is", "value": "A"}, {"property": "Score", "op": "is empty"}]}, {"property": "Status", "op": "is any of", "value": ["A", "B"]}],
+    "gone": "Status",
+    "want": [{"property": "Score", "op": "is empty"}],
+    "told": ["filter-part:Status", "filter:Status"]
+  },
+  {
+    "name": "a property goes with its group",
+    "filter": [{"any": [{"property": "Status", "op": "is", "value": "A"}, {"all": [{"property": "Status", "op": "is any of", "value": ["A", "B"]}, {"property": "Status", "op": "is not empty"}]}]}],
+    "gone": "Status",
+    "want": [],
+    "told": ["filter:Status"]
+  },
+  {
+    "name": "a property goes from an all",
+    "filter": [{"any": [{"all": [{"property": "Score", "op": "is between", "value": ["1", "2"]}, {"property": "Status", "op": "is", "value": "A"}]}, {"all": [{"property": "Name", "op": "contains", "value": "x"}, {"property": "Status", "op": "is any of", "value": ["A", "B"]}]}]}],
+    "gone": "Status",
+    "want": [{"any": [{"property": "Score", "op": "is between", "value": ["1", "2"]}, {"property": "Name", "op": "contains", "value": "x"}]}],
+    "told": ["filter-part:Status"]
+  }
+]

@@ -35,7 +35,7 @@ import {
   propertyForm, canAddProperty,
 } from './dbviews.js';
 import { filterForm, sortForm, filterLabel, placeOf, removeFilter, clearFilters } from './dbforms.js';
-import { compareManual, createQuery, indexSchema, matchesView, normalizeRows, normalizeSchema, normalizeView } from './query-worker.js';
+import { compareManual, createQuery, dayOf, indexSchema, isRelative, matcher, normalizeRows, normalizeSchema, normalizeView } from './query-worker.js';
 import { createVirtualRows } from './virtual.js';
 import { renderKanban, cardMoveOps, cardOrder } from './kanban.js';
 import { icon, plural } from './dom.js';
@@ -70,6 +70,11 @@ function createDatabaseView(block, el, initial) {
   // Rows this tab created or edited in the open view stay visible even when
   // they stop matching (rule 11). Leaving the view forgets them.
   let kept = new Set();
+  // The day that the rows were asked for, and what tells whether a row matches
+  // the view on it. A row that only stays in sight is hidden.
+  let today = null;
+  let matches = null;
+  const hidden = (r) => kept.has(r.id) && !matches(r);
   // The groups of a table that has them and the property that made them, what
   // the table lists (the rows, and the line of each group), and the rows that
   // show in a folded group.
@@ -180,10 +185,14 @@ function createDatabaseView(block, el, initial) {
     }
     for (const id of kept) if (!rows.has(id)) kept.delete(id);
     if (!views.length) {
+      watchDay(false);
       for (const slot of Object.values(slots)) slot.replaceChildren();
       slots.body.append(h('p', { class: 'note' }, 'This database has no views.'));
       return;
     }
+    today = dayOf();
+    matches = matcher(schema, view().def, today);
+    watchDay();
     const changed = new Set(kept);
     const nextSignatures = new Map();
     for (const r of fresh) {
@@ -195,11 +204,22 @@ function createDatabaseView(block, el, initial) {
     const nextShared = JSON.stringify([ctx.presence || [], view().def, schema.options, !!ctx.readOnly]);
     outdate(nextShared === shared ? changed : null);
     shared = nextShared;
-    query.run(schema, view().def, fresh, [...kept], (ids) => {
+    query.run(schema, view().def, fresh, [...kept], today, (ids) => {
       order = ids.filter((id) => rows.has(id));
       paint(new Set());
       ctx.onShown?.();
     });
+  }
+
+  // On another day a condition relative to today selects other rows. A timer to
+  // midnight would be late after the computer slept, so a view with such a
+  // condition looks at the clock.
+  let clock = null;
+  const look = () => { if (isRelative(view().def) && today !== dayOf()) update(); };
+  function watchDay(on = isRelative(view().def)) {
+    if (on === !!clock) return;
+    if (on) clock = setInterval(look, 60_000); else { clearInterval(clock); clock = null; }
+    document[on ? 'addEventListener' : 'removeEventListener']('visibilitychange', look);
   }
 
   // ---- Chrome ----
@@ -234,7 +254,7 @@ function createDatabaseView(block, el, initial) {
 
   // focusRole focuses the button that has a role now. A chip that is gone gives
   // the focus to the condition at its place, else to the button that adds one.
-  function focusRole({ kind, cond, at, part = 'edit', property, row, col }, how) {
+  function focusRole({ kind, entry, at, part = 'edit', property, row, col }, how) {
     if (kind === 'column') { heading(property)?.focus(how); return; }
     if (kind === 'row') {
       focus = { row, col, add: false };
@@ -245,7 +265,7 @@ function createDatabaseView(block, el, initial) {
     const find = (want) => buttonOf({ kind, ...want });
     const el = kind === 'sort' ? find({ property })
       : kind !== 'filter' ? find({})
-        : find({ part, at: cond ? placeOf(view().def.filter, cond, at) : at }) ?? find({ part: 'edit', at });
+        : find({ part, at: entry ? placeOf(view().def.filter, entry, at) : at }) ?? find({ part: 'edit', at });
     (el ?? find({ part: 'add' }))?.focus(how);
   }
 
@@ -370,9 +390,9 @@ function createDatabaseView(block, el, initial) {
     filter.forEach((f, at) => {
       const label = filterLabel(schema, f);
       if (readOnly()) { bar.append(h('span', { class: 'chip on' }, label)); return; }
-      const role = { kind: 'filter', cond: f, at, part: 'edit' };
+      const role = { kind: 'filter', entry: f, at, part: 'edit' };
       bar.append(h('span', { class: 'chip on pair' },
-        button(role, { class: 'chip-edit', title: label, 'aria-label': `Filter ${label}. Edit`, ...opens(role, 'Edit filter', () => filterForm(form, { cond: f, at })) }, label),
+        button(role, { class: 'chip-edit', title: label, 'aria-label': `Filter ${label}. Edit`, ...opens(role, 'Edit filter', () => filterForm(form, { entry: f, at })) }, label),
         button({ ...role, part: 'remove' }, { class: 'chip-x', 'aria-label': `Remove filter ${label}`, onclick: () => removeFilter(form, f, at) }, '×')));
     });
     if (readOnly()) return bar;
@@ -462,7 +482,7 @@ function createDatabaseView(block, el, initial) {
     if (rebuild) slots.chips.replaceChildren(chips());
     slots.loading.replaceChildren(...(ctx.loading ? [h('p', { class: 'note db-loading', role: 'status' }, 'Loading rows. The order may change until every row has arrived.')] : []));
     const by = grouping();
-    groups = by && groupsOf(schema, v.def, rows, order, kept);
+    groups = by && groupsOf(schema, v.def, rows, order, (r) => !hidden(r));
     groupedBy = by?.id ?? null;
     const shape = isBoard(v) ? 'board' : tableShape(v);
     if (editing && laidOut?.shape !== shape) leaveCell?.();
@@ -480,7 +500,7 @@ function createDatabaseView(block, el, initial) {
       const before = focusInside();
       if (isLine(focus.row)) focus.row = lines.slice(lines.indexOf(focus.row)).find((id) => rows.has(id)) ?? null;
       renderKanban(slots.body, {
-        schema, view: v, rows, order, kept, readOnly: readOnly(), onOps: submit, announce, touched,
+        schema, view: v, rows, order, hidden, readOnly: readOnly(), onOps: submit, announce, touched,
         limits: kanbanLimits, focus: focus.row, setFocus: (id) => { focus.row = id; },
         focusCard,
         repaint: () => paint(), createRow, openRow: ctx.openRow,
@@ -563,7 +583,7 @@ function createDatabaseView(block, el, initial) {
   function countText(def) {
     const all = rowsText(rows.size);
     if (!def.filter.length) return all;
-    return `${order.filter((id) => !kept.has(id) || matchesView(schema, def, rows.get(id))).length} of ${all}`;
+    return `${order.filter((id) => !hidden(rows.get(id))).length} of ${all}`;
   }
 
   // scrollFor tells how to focus what takes the place of el: without a scroll
@@ -798,8 +818,8 @@ function createDatabaseView(block, el, initial) {
     const sorted = v.def.sort.length > 0;
     const fixed = sorted && !by;
     const drag = [sorted ? '' : ' to reorder', by ? ` to change ${by.name}` : ''].filter(Boolean).join(' or');
-    const hidden = kept.has(r.id) && !matchesView(schema, v.def, r);
-    const tr = h('tr', { 'data-row': r.id, class: hidden ? 'hidden-by-filter' : null });
+    const out = hidden(r);
+    const tr = h('tr', { 'data-row': r.id, class: out ? 'hidden-by-filter' : null });
     const handle = h('button', {
       type: 'button', class: 'row-handle', tabindex: '-1', 'aria-haspopup': 'menu',
       'aria-label': `Row ${r.cells[titleProperty(schema).id] || 'Untitled'} actions${drag && `. Drag${drag}`}`,
@@ -822,7 +842,7 @@ function createDatabaseView(block, el, initial) {
         if (groups) dropIn(moved, { to: groupOf(r), before: r }); else moveRow(moved, r);
       });
     }
-    cols.forEach((p, ci) => { tr.append(cellElement(v, r, p, ci, hidden)); });
+    cols.forEach((p, ci) => { tr.append(cellElement(v, r, p, ci, out)); });
     return tr;
   }
 
@@ -1156,7 +1176,7 @@ function createDatabaseView(block, el, initial) {
   function createRow(cells, before = null, enter = false) {
     if (readOnly()) return null;
     const v = view();
-    const values = { ...filterDefaults(schema, v.def), ...cells };
+    const values = { ...filterDefaults(schema, v.def, dayOf()), ...cells };
     const { op, id } = ops.createRow(schema, v, values, before);
     kept.add(id);
     if (groups) folded().delete(values[v.def.groupBy] ?? null);
@@ -1173,7 +1193,7 @@ function createDatabaseView(block, el, initial) {
     update,
     // resized draws the rows that fit now that the box can have another size.
     resized() { virtual?.paint(); relimit?.(); },
-    stop() { held = null; leaveCell?.(); query.stop(); closePopover(root); },
+    stop() { held = null; leaveCell?.(); watchDay(false); query.stop(); closePopover(root); },
     get view() { return view(); },
     get order() { return order; },
     get kept() { return new Set(kept); },

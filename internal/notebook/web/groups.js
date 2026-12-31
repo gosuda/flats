@@ -3,7 +3,6 @@
 'use strict';
 
 import { propertyOf } from './dbschema.js';
-import { matchesView } from './query-worker.js';
 import { byColumn, columnsOf } from './kanban.js';
 
 // The list of a table holds the lines among the rows, under their own ids.
@@ -12,14 +11,14 @@ export const lineOf = (group) => LINE + (group ?? '');
 export const isLine = (id) => id?.startsWith(LINE);
 
 // groupsOf puts the rows of order into the groups that show: those with a row,
-// or all if the view shows empty ones. A row that only stays in sight does not
-// count.
-export function groupsOf(schema, def, rows, order, kept) {
+// or all if the view shows empty ones. A row that counts tells false for only
+// stays in sight.
+export function groupsOf(schema, def, rows, order, counts) {
   const options = columnsOf(schema, def);
   const lists = byColumn(options, propertyOf(schema, def.groupBy), rows, order);
   return options.map(({ id, name, color }) => {
     const list = lists.get(id);
-    return { id, name, color, line: lineOf(id), rows: list, count: list.filter((r) => !kept.has(r.id) || matchesView(schema, def, r)).length };
+    return { id, name, color, line: lineOf(id), rows: list, count: list.filter(counts).length };
   }).filter((g) => g.rows.length || def.showEmpty);
 }
 

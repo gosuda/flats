@@ -159,16 +159,65 @@ export const OPERATORS = {
   title: ['contains', 'does not contain', 'is', 'is not', 'is empty', 'is not empty'],
   text: ['contains', 'does not contain', 'is', 'is not', 'is empty', 'is not empty'],
   url: ['contains', 'does not contain', 'is', 'is not', 'is empty', 'is not empty'],
-  number: ['=', '≠', '<', '≤', '>', '≥', 'is empty', 'is not empty'],
-  select: ['is', 'is not', 'is any of', 'is empty', 'is not empty'],
-  multi_select: ['contains', 'does not contain', 'is empty', 'is not empty'],
-  date: ['is', 'before', 'after', 'on or before', 'on or after', 'is empty', 'is not empty'],
+  number: ['=', '≠', '<', '≤', '>', '≥', 'is between', 'is empty', 'is not empty'],
+  select: ['is', 'is not', 'is any of', 'is none of', 'is empty', 'is not empty'],
+  multi_select: ['contains', 'does not contain', 'contains any of', 'contains all of', 'contains none of', 'is empty', 'is not empty'],
+  date: ['is', 'before', 'after', 'on or before', 'on or after', 'is between', 'is relative to today', 'is empty', 'is not empty'],
   checkbox: ['is checked', 'is not checked'],
 };
 
-export function needsValue(op) {
-  return !['is empty', 'is not empty', 'is checked', 'is not checked'].includes(op);
+// What the value of an operator is. The operator tells it, and not the form of
+// the value: a list can hold options, numbers or days, and an object an option
+// or a period. An operator that is not here takes one value: a text, a number,
+// a day or an option.
+const OPERANDS = {
+  none: ['is empty', 'is not empty', 'is checked', 'is not checked'],
+  options: ['is any of', 'is none of', 'contains any of', 'contains all of', 'contains none of'],
+  pair: ['is between'],
+  period: ['is relative to today'],
+};
+const operands = new Map(Object.entries(OPERANDS).flatMap(([kind, ops]) => ops.map((op) => [op, kind])));
+export const operandOf = (op) => operands.get(op) ?? 'one';
+export const needsValue = (op) => operandOf(op) !== 'none';
+
+// ---- Days ----
+
+// PERIODS are the names of the periods around today, in menu order.
+export const PERIODS = ['today', 'yesterday', 'tomorrow', 'this week', 'last week', 'next week', 'this month', 'last month', 'next month'];
+export const MAX_PERIOD_DAYS = 3650;
+
+// dayOf is the day of the clock of this device.
+export function dayOf(at = new Date()) {
+  const two = (n) => String(n).padStart(2, '0');
+  return `${String(at.getFullYear()).padStart(4, '0')}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
 }
+
+// periodDays gives the first and the last day of a period if today is today.
+// Both count.
+export function periodDays(period, today) {
+  const [year, month, date] = today.split('-').map(Number);
+  const day = (y, m, d) => new Date(Date.UTC(y, m - 1, d)).toISOString().slice(0, 10);
+  const from = (n) => day(year, month, date + n);
+  if (period.past_days) return [from(1 - period.past_days), today];
+  if (period.next_days) return [today, from(period.next_days - 1)];
+  const [which, unit] = period.split(' ');
+  if (!unit) { const at = from({ yesterday: -1, today: 0, tomorrow: 1 }[which]); return [at, at]; }
+  const n = { last: -1, this: 0, next: 1 }[which];
+  if (unit === 'month') return [day(year, month + n, 1), day(year, month + n + 1, 0)];
+  // A week starts on Monday for everyone.
+  const monday = 7 * n - (new Date(Date.UTC(year, month - 1, date)).getUTCDay() + 6) % 7;
+  return [from(monday), from(monday + 6)];
+}
+
+// isRelative tells whether the rows of a view depend on the day.
+export const isRelative = (view) => conditionsOf(view.filter).some((f) => f.op === 'is relative to today');
+
+// ---- Conditions ----
+
+// An entry of a filter is a condition {property, op, value}, or {any: parts},
+// of which one part must hold. A part is a condition or {all: conditions}.
+export const partsOf = (f) => f.any ?? f.all ?? null;
+export const conditionsOf = (filter) => filter.flatMap((f) => (partsOf(f) ? conditionsOf(partsOf(f)) : [f]));
 
 export function matchesCondition(type, v, f) {
   if (f.op === 'is empty') return isEmpty(type, v);
@@ -190,6 +239,7 @@ export function matchesCondition(type, v, f) {
     case 'number': {
       if (f.op === '≠') return v == null || compareDecimal(v, want) !== 0;
       if (v == null) return false;
+      if (f.op === 'is between') return compareDecimal(v, want[0]) >= 0 && compareDecimal(v, want[1]) <= 0;
       const c = compareDecimal(v, want);
       return { '=': c === 0, '<': c < 0, '≤': c <= 0, '>': c > 0, '≥': c >= 0 }[f.op] ?? unknown(f.op);
     }
@@ -197,15 +247,20 @@ export function matchesCondition(type, v, f) {
       if (f.op === 'is') return v === want;
       if (f.op === 'is not') return v !== want;
       if (f.op === 'is any of') return v != null && want.includes(v);
+      if (f.op === 'is none of') return v == null || !want.includes(v);
       break;
     case 'multi_select': {
-      const has = Array.isArray(v) && v.includes(want);
-      if (f.op === 'contains') return has;
-      if (f.op === 'does not contain') return !has;
+      const has = (id) => Array.isArray(v) && v.includes(id);
+      if (f.op === 'contains') return has(want);
+      if (f.op === 'does not contain') return !has(want);
+      if (f.op === 'contains any of') return want.some(has);
+      if (f.op === 'contains all of') return want.every(has);
+      if (f.op === 'contains none of') return !want.some(has);
       break;
     }
     case 'date': {
       if (v == null) return false;
+      if (f.op === 'is between') return compareDate(want[0], v) <= 0 && notAfter(v, want[1]);
       const c = compareDate(v, want);
       return { is: c === 0, before: c < 0, after: c > 0, 'on or before': c <= 0, 'on or after': c >= 0 }[f.op] ?? unknown(f.op);
     }
@@ -215,11 +270,25 @@ export function matchesCondition(type, v, f) {
 
 function unknown(op) { throw new Error(`unknown filter operator ${op}`); }
 
-export function matchesView(schema, view, row) {
-  return view.filter.every((f) => {
+// notAfter tells whether a day is not after last. A last bound without a time
+// stands for its whole day.
+export const notAfter = (day, last) => compareDate(day, last) <= 0 || (last.length === 10 && day.startsWith(last));
+
+// matcher gives the function that tells whether a row matches the view if today
+// is today. A condition on a property that is gone does not count.
+export function matcher(schema, view, today) {
+  const test = (f) => {
+    if (partsOf(f)) {
+      const parts = partsOf(f).map(test).filter(Boolean);
+      if (!parts.length) return null;
+      return f.any ? (row) => parts.some((holds) => holds(row)) : (row) => parts.every((holds) => holds(row));
+    }
     const p = schema.byId.get(f.property);
-    return p ? matchesCondition(p.type, row.cells[f.property], f) : true;
-  });
+    if (!p) return null;
+    const cond = f.op === 'is relative to today' ? { op: 'is between', value: periodDays(f.value, today) } : f;
+    return (row) => matchesCondition(p.type, row.cells[p.id], cond);
+  };
+  return test({ all: view.filter }) ?? (() => true);
 }
 
 function sortKey(schema, prop, v) {
@@ -260,13 +329,15 @@ export function compareManual(a, b) {
 }
 
 // orderRows applies the view's filter then sort and returns row ids. Rows
-// named in keep stay even when the filter excludes them (rule 11).
-export function orderRows(schema, view, rows, keep = []) {
+// named in keep stay even when the filter excludes them (rule 11). today is the
+// day of the viewer, for conditions relative to it.
+export function orderRows(schema, view, rows, keep = [], today = dayOf()) {
   const s = indexSchema(schema);
+  const matches = matcher(s, view, today);
   const kept = new Set(keep);
   const sorts = view.sort.map((k) => ({ prop: s.byId.get(k.property), desc: k.direction === 'desc' })).filter((k) => k.prop);
   const items = rows
-    .filter((r) => kept.has(r.id) || matchesView(s, view, r))
+    .filter((r) => kept.has(r.id) || matches(r))
     .map((r) => ({ row: r, keys: sorts.map((k) => sortKey(s, k.prop, r.cells[k.prop.id])) }));
   items.sort((x, y) => {
     for (let i = 0; i < sorts.length; i++) {
@@ -322,10 +393,15 @@ export function normalizeSchema(raw) {
   return { database: db == null ? null : { id: idOf(db), inc: incOf(db) }, title: raw.title ?? '', properties, options };
 }
 
-function normalizeFilterValue(v) {
-  if (Array.isArray(v)) return v.map(idOf);
-  if (v && typeof v === 'object') return idOf(v);
-  return v;
+// normalizeFilter gives the conditions ids instead of references.
+function normalizeFilter(f) {
+  for (const group of ['any', 'all']) if (f[group]) return { [group]: f[group].map(normalizeFilter) };
+  const out = { property: idOf(pick(f, 'property', 'Property')), op: pick(f, 'op', 'Op') };
+  const value = pick(f, 'value', 'Value');
+  if (value === undefined || value === null) return out;
+  const kind = operandOf(out.op);
+  out.value = kind === 'options' ? value.map(idOf) : kind === 'one' && typeof value === 'object' ? idOf(value) : value;
+  return out;
 }
 
 export function normalizeView(raw) {
@@ -344,12 +420,7 @@ export function normalizeView(raw) {
     showEmpty: !!pick(d, 'show_empty', 'ShowEmpty'),
     wrap: pick(d, 'wrap', 'Wrap') !== false,
     sort: (pick(def, 'sort', 'Sort') ?? []).map((s) => ({ property: idOf(pick(s, 'property', 'Property')), direction: pick(s, 'direction', 'Direction') })),
-    filter: (pick(def, 'filter', 'Filter') ?? []).map((f) => {
-      const out = { property: idOf(pick(f, 'property', 'Property')), op: pick(f, 'op', 'Op') };
-      const value = pick(f, 'value', 'Value');
-      if (value !== undefined && value !== null) out.value = normalizeFilterValue(value);
-      return out;
-    }),
+    filter: (pick(def, 'filter', 'Filter') ?? []).map(normalizeFilter),
   };
   return raw && (raw.ref || raw.id) && raw !== def ? { id: idOf(raw.ref ?? raw), inc: incOf(raw), def: view } : view;
 }
@@ -371,9 +442,9 @@ export function normalizeRows(raw) {
 
 if (typeof WorkerGlobalScope !== 'undefined' && globalThis instanceof WorkerGlobalScope) {
   globalThis.onmessage = (e) => {
-    const { id, schema, view, rows, keep } = e.data;
+    const { id, schema, view, rows, keep, today } = e.data;
     try {
-      globalThis.postMessage({ id, order: orderRows(schema, view, rows, keep) });
+      globalThis.postMessage({ id, order: orderRows(schema, view, rows, keep, today) });
     } catch (err) {
       globalThis.postMessage({ id, error: String(err?.message ?? err) });
     }
@@ -399,12 +470,12 @@ export function createQuery() {
     }
   }
   return {
-    run(schema, view, rows, keep, cb) {
+    run(schema, view, rows, keep, today, cb) {
       const id = ++latest;
-      if (!worker) { cb(orderRows(schema, view, rows, keep)); return; }
+      if (!worker) { cb(orderRows(schema, view, rows, keep, today)); return; }
       waiting.set(id, cb);
       const plain = { database: schema.database, properties: schema.properties, options: schema.options };
-      worker.postMessage({ id, schema: plain, view, rows, keep });
+      worker.postMessage({ id, schema: plain, view, rows, keep, today });
     },
     stop() { worker?.terminate(); worker = null; waiting.clear(); },
   };

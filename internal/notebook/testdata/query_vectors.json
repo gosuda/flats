@@ -1707,5 +1707,424 @@
       {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "a0","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "z"}}}
     ],
     "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaae","r_aaaaaaaaaaaaaaaaaaaaaaaaai","r_aaaaaaaaaaaaaaaaaaaaaaaaam","r_aaaaaaaaaaaaaaaaaaaaaaaaaq"]
+  },
+  {
+    "name": "select is none of",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaaq"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "select","type": "select"},"option_order": ["o_aaaaaaaaaaaaaaaaaaaaaaaaai","o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaae"]}],"options": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": [{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaaq","name": "Zulu","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaaq","name": "Middle","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaaq","name": "Alpha","color": "gray"}]}},
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaaq","inc": "1"}],"widths": []},"sort": [],"filter": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaaq","inc": "1"},"op": "is none of","value": [{"id": "o_aaaaaaaaaaaaaaaaaaaaaaaaai","inc": "1"},{"id": "o_aaaaaaaaaaaaaaaaaaaaaaaaam","inc": "1"}]}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "aF","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaai"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "aE","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaam"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "aD","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "aC","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaai"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "aB","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "select","value": null}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "aA","cells": {}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaae","r_aaaaaaaaaaaaaaaaaaaaaaaaai","r_aaaaaaaaaaaaaaaaaaaaaaaaaq"]
+  },
+  {
+    "name": "select is none of one",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaaq"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "select","type": "select"},"option_order": ["o_aaaaaaaaaaaaaaaaaaaaaaaaai","o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaae"]}],"options": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": [{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaaq","name": "Zulu","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaaq","name": "Middle","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaaq","name": "Alpha","color": "gray"}]}},
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaaq","inc": "1"}],"widths": []},"sort": [],"filter": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaaq","inc": "1"},"op": "is none of","value": [{"id": "o_aaaaaaaaaaaaaaaaaaaaaaaaam","inc": "1"}]}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "aF","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaai"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "aE","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaam"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "aD","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "aC","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaai"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "aB","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "select","value": null}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "aA","cells": {}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaae","r_aaaaaaaaaaaaaaaaaaaaaaaaai","r_aaaaaaaaaaaaaaaaaaaaaaaaam","r_aaaaaaaaaaaaaaaaaaaaaaaaaq","r_aaaaaaaaaaaaaaaaaaaaaaaaay"]
+  },
+  {
+    "name": "multi_select contains any of",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaau"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "multi_select","type": "multi_select"},"option_order": ["o_aaaaaaaaaaaaaaaaaaaaaaaaai","o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaae"]}],"options": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": [{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","name": "Zulu","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","name": "Middle","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","name": "Alpha","color": "gray"}]}},
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"}],"widths": []},"sort": [],"filter": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"},"op": "contains any of","value": [{"id": "o_aaaaaaaaaaaaaaaaaaaaaaaaam","inc": "1"},{"id": "o_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"}]}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaba","position": "aH","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaai","o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaae"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "aG","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaae"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "aF","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "aE","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaae","o_aaaaaaaaaaaaaaaaaaaaaaaaai"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "aD","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaai"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "aC","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaai"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "aB","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": []}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "aA","cells": {}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaaq","r_aaaaaaaaaaaaaaaaaaaaaaaaau","r_aaaaaaaaaaaaaaaaaaaaaaaaay","r_aaaaaaaaaaaaaaaaaaaaaaaaa4","r_aaaaaaaaaaaaaaaaaaaaaaaaba"]
+  },
+  {
+    "name": "multi_select contains all of",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaau"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "multi_select","type": "multi_select"},"option_order": ["o_aaaaaaaaaaaaaaaaaaaaaaaaai","o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaae"]}],"options": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": [{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","name": "Zulu","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","name": "Middle","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","name": "Alpha","color": "gray"}]}},
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"}],"widths": []},"sort": [],"filter": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"},"op": "contains all of","value": [{"id": "o_aaaaaaaaaaaaaaaaaaaaaaaaai","inc": "1"},{"id": "o_aaaaaaaaaaaaaaaaaaaaaaaaam","inc": "1"}]}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaba","position": "aH","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaai","o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaae"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "aG","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaae"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "aF","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "aE","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaae","o_aaaaaaaaaaaaaaaaaaaaaaaaai"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "aD","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaai"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "aC","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaai"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "aB","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": []}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "aA","cells": {}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaaq","r_aaaaaaaaaaaaaaaaaaaaaaaaba"]
+  },
+  {
+    "name": "multi_select contains all of one",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaau"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "multi_select","type": "multi_select"},"option_order": ["o_aaaaaaaaaaaaaaaaaaaaaaaaai","o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaae"]}],"options": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": [{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","name": "Zulu","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","name": "Middle","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","name": "Alpha","color": "gray"}]}},
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"}],"widths": []},"sort": [],"filter": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"},"op": "contains all of","value": [{"id": "o_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"}]}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaba","position": "aH","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaai","o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaae"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "aG","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaae"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "aF","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "aE","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaae","o_aaaaaaaaaaaaaaaaaaaaaaaaai"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "aD","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaai"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "aC","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaai"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "aB","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": []}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "aA","cells": {}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaau","r_aaaaaaaaaaaaaaaaaaaaaaaaa4","r_aaaaaaaaaaaaaaaaaaaaaaaaba"]
+  },
+  {
+    "name": "multi_select contains none of",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaau"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "multi_select","type": "multi_select"},"option_order": ["o_aaaaaaaaaaaaaaaaaaaaaaaaai","o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaae"]}],"options": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": [{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","name": "Zulu","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","name": "Middle","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","name": "Alpha","color": "gray"}]}},
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"}],"widths": []},"sort": [],"filter": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"},"op": "contains none of","value": [{"id": "o_aaaaaaaaaaaaaaaaaaaaaaaaai","inc": "1"},{"id": "o_aaaaaaaaaaaaaaaaaaaaaaaaam","inc": "1"}]}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaba","position": "aH","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaai","o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaae"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "aG","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaae"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "aF","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "aE","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaae","o_aaaaaaaaaaaaaaaaaaaaaaaaai"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "aD","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaai"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "aC","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaai"]}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "aB","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "multi_select","value": []}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "aA","cells": {}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaae","r_aaaaaaaaaaaaaaaaaaaaaaaaai","r_aaaaaaaaaaaaaaaaaaaaaaaaa4"]
+  },
+  {
+    "name": "number is between",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaam"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "number","type": "number"},"option_order": []}],"options": {}},
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","inc": "1"}],"widths": []},"sort": [],"filter": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","inc": "1"},"op": "is between","value": ["-100000000000000000000","9007199254740992"]}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaabu","position": "aM","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": "9007199254740993"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaabq","position": "aL","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": "9007199254740992"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaabm","position": "aK","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": "2.0000000000000000001"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaabi","position": "aJ","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": "2"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaabe","position": "aI","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": "0.0000000000000000001"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaba","position": "aH","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": "0"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "aG","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": "-0.0000000000000000001"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "aF","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": "-2"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "aE","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": "-2.001"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "aD","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": "-100000000000000000000"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "aC","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": "-100000000000000000001"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "aB","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": null}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "aA","cells": {}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaaq","r_aaaaaaaaaaaaaaaaaaaaaaaaau","r_aaaaaaaaaaaaaaaaaaaaaaaaay","r_aaaaaaaaaaaaaaaaaaaaaaaaa4","r_aaaaaaaaaaaaaaaaaaaaaaaaba","r_aaaaaaaaaaaaaaaaaaaaaaaabe","r_aaaaaaaaaaaaaaaaaaaaaaaabi","r_aaaaaaaaaaaaaaaaaaaaaaaabm","r_aaaaaaaaaaaaaaaaaaaaaaaabq"]
+  },
+  {
+    "name": "number is between equal bounds",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaam"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "number","type": "number"},"option_order": []}],"options": {}},
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","inc": "1"}],"widths": []},"sort": [],"filter": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","inc": "1"},"op": "is between","value": ["-100000000000000000000","-100000000000000000000"]}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaabu","position": "aM","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": "9007199254740993"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaabq","position": "aL","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": "9007199254740992"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaabm","position": "aK","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": "2.0000000000000000001"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaabi","position": "aJ","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": "2"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaabe","position": "aI","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": "0.0000000000000000001"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaba","position": "aH","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": "0"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "aG","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": "-0.0000000000000000001"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "aF","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": "-2"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "aE","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": "-2.001"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "aD","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": "-100000000000000000000"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "aC","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": "-100000000000000000001"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "aB","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "number","value": null}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "aA","cells": {}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaaq"]
+  },
+  {
+    "name": "date is between, the last day counts with every time",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaau"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "date","type": "date"},"option_order": []}],"options": {}},
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"}],"widths": []},"sort": [],"filter": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"},"op": "is between","value": ["2024-02-28","2024-02-29"]}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "a00","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-27T23:59:59"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "a01","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-28"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "a02","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-28T00:00:00"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "a03","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "a04","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29T23:59:59"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "a05","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-03-01"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "a06","cells": {}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaai","r_aaaaaaaaaaaaaaaaaaaaaaaaam","r_aaaaaaaaaaaaaaaaaaaaaaaaaq","r_aaaaaaaaaaaaaaaaaaaaaaaaau"]
+  },
+  {
+    "name": "date is between, a last bound with a time",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaau"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "date","type": "date"},"option_order": []}],"options": {}},
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"}],"widths": []},"sort": [],"filter": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"},"op": "is between","value": ["2024-02-28T09:00:00","2024-02-29T17:00:00"]}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "a00","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-28"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "a01","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-28T08:59:59"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "a02","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-28T09:00:00"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "a03","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "a04","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29T17:00:00"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "a05","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29T17:00:01"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "a06","cells": {}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaam","r_aaaaaaaaaaaaaaaaaaaaaaaaaq","r_aaaaaaaaaaaaaaaaaaaaaaaaau"]
+  },
+  {
+    "name": "date is between, from a time to the end of the same day",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaau"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "date","type": "date"},"option_order": []}],"options": {}},
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"}],"widths": []},"sort": [],"filter": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"},"op": "is between","value": ["2024-02-29T09:00:00","2024-02-29"]}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "a00","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "a01","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29T08:59:59"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "a02","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29T09:00:00"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "a03","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29T23:59:59"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "a04","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-03-01"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "a05","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-28T10:00:00"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "a06","cells": {}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaam","r_aaaaaaaaaaaaaaaaaaaaaaaaaq"]
+  },
+  {
+    "name": "date is relative to today: this week on a Sunday",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaau"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "date","type": "date"},"option_order": []}],"options": {}},
+    "today": "2023-12-31",
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"}],"widths": []},"sort": [],"filter": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"},"op": "is relative to today","value": "this week"}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "a00","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2023-12-24T23:59:59"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "a01","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2023-12-25"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "a02","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2023-12-25T00:00:00"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "a03","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2023-12-31"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "a04","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2023-12-31T23:59:59"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "a05","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-01-01"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "a06","cells": {}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaai","r_aaaaaaaaaaaaaaaaaaaaaaaaam","r_aaaaaaaaaaaaaaaaaaaaaaaaaq","r_aaaaaaaaaaaaaaaaaaaaaaaaau"]
+  },
+  {
+    "name": "date is relative to today: this week on a Monday",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaau"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "date","type": "date"},"option_order": []}],"options": {}},
+    "today": "2024-01-01",
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"}],"widths": []},"sort": [],"filter": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"},"op": "is relative to today","value": "this week"}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "a00","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2023-12-31T23:59:59"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "a01","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-01-01"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "a02","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-01-01T00:00:00"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "a03","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-01-07"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "a04","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-01-07T23:59:59"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "a05","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-01-08"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "a06","cells": {}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaai","r_aaaaaaaaaaaaaaaaaaaaaaaaam","r_aaaaaaaaaaaaaaaaaaaaaaaaaq","r_aaaaaaaaaaaaaaaaaaaaaaaaau"]
+  },
+  {
+    "name": "date is relative to today: next month from the end of January in a leap year",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaau"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "date","type": "date"},"option_order": []}],"options": {}},
+    "today": "2024-01-31",
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"}],"widths": []},"sort": [],"filter": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"},"op": "is relative to today","value": "next month"}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "a00","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-01-31T23:59:59"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "a01","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-01"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "a02","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-01T00:00:00"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "a03","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "a04","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29T23:59:59"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "a05","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-03-01"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "a06","cells": {}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaai","r_aaaaaaaaaaaaaaaaaaaaaaaaam","r_aaaaaaaaaaaaaaaaaaaaaaaaaq","r_aaaaaaaaaaaaaaaaaaaaaaaaau"]
+  },
+  {
+    "name": "date is relative to today: last month over a year end",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaau"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "date","type": "date"},"option_order": []}],"options": {}},
+    "today": "2024-01-01",
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"}],"widths": []},"sort": [],"filter": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"},"op": "is relative to today","value": "last month"}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "a00","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2023-11-30T23:59:59"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "a01","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2023-12-01"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "a02","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2023-12-01T00:00:00"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "a03","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2023-12-31"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "a04","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2023-12-31T23:59:59"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "a05","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-01-01"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "a06","cells": {}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaai","r_aaaaaaaaaaaaaaaaaaaaaaaaam","r_aaaaaaaaaaaaaaaaaaaaaaaaaq","r_aaaaaaaaaaaaaaaaaaaaaaaaau"]
+  },
+  {
+    "name": "date is relative to today: today",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaau"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "date","type": "date"},"option_order": []}],"options": {}},
+    "today": "2024-02-29",
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"}],"widths": []},"sort": [],"filter": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"},"op": "is relative to today","value": "today"}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "a00","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-28T23:59:59"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "a01","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "a02","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29T00:00:00"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "a03","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "a04","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29T23:59:59"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "a05","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-03-01"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "a06","cells": {}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaai","r_aaaaaaaaaaaaaaaaaaaaaaaaam","r_aaaaaaaaaaaaaaaaaaaaaaaaaq","r_aaaaaaaaaaaaaaaaaaaaaaaaau"]
+  },
+  {
+    "name": "date is relative to today: the past 7 days",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaau"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "date","type": "date"},"option_order": []}],"options": {}},
+    "today": "2024-03-02",
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"}],"widths": []},"sort": [],"filter": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"},"op": "is relative to today","value": {"past_days": 7}}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "a00","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-24T23:59:59"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "a01","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-25"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "a02","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-25T00:00:00"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "a03","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-03-02"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "a04","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-03-02T23:59:59"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "a05","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-03-03"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "a06","cells": {}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaai","r_aaaaaaaaaaaaaaaaaaaaaaaaam","r_aaaaaaaaaaaaaaaaaaaaaaaaaq","r_aaaaaaaaaaaaaaaaaaaaaaaaau"]
+  },
+  {
+    "name": "date is relative to today: the next 30 days",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaau"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "date","type": "date"},"option_order": []}],"options": {}},
+    "today": "2024-02-29",
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"}],"widths": []},"sort": [],"filter": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"},"op": "is relative to today","value": {"next_days": 30}}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "a00","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-28T23:59:59"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "a01","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "a02","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29T00:00:00"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "a03","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-03-29"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "a04","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-03-29T23:59:59"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "a05","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-03-30"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "a06","cells": {}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaai","r_aaaaaaaaaaaaaaaaaaaaaaaaam","r_aaaaaaaaaaaaaaaaaaaaaaaaaq","r_aaaaaaaaaaaaaaaaaaaaaaaaau"]
+  },
+  {
+    "name": "filter group: any of two conditions",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaai","pr_aaaaaaaaaaaaaaaaaaaaaaaaam","pr_aaaaaaaaaaaaaaaaaaaaaaaaaq","pr_aaaaaaaaaaaaaaaaaaaaaaaaau","pr_aaaaaaaaaaaaaaaaaaaaaaaaay"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "status","type": "select"},"option_order": ["o_aaaaaaaaaaaaaaaaaaaaaaaaae","o_aaaaaaaaaaaaaaaaaaaaaaaaai"]},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "tags","type": "multi_select"},"option_order": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "score","type": "number"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "due","type": "date"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "done","type": "checkbox"},"option_order": []}],"options": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": [{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","name": "Todo","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","name": "Done","color": "gray"}],"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": [{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","name": "Home","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","name": "Work","color": "gray"}]}},
+    "today": "2024-02-29",
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","inc": "1"}],"widths": []},"sort": [],"filter": [{"any": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","inc": "1"},"op": "is","value": {"id": "o_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"}},{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaaq","inc": "1"},"op": ">","value": "7"}]}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "a0","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Paint"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "1.5"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-03-01"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": false}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "a1","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Plan"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaai"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "20"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-26T10:00:00"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": true}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "a2","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Pack"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "-3"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-04-01"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "a3","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Empty"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "a4","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Print"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaai"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": []},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "7"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29T12:00:00"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": true}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "a5","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Post"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "7.25"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": false}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "a6","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Pay"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-25"}}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaae","r_aaaaaaaaaaaaaaaaaaaaaaaaai","r_aaaaaaaaaaaaaaaaaaaaaaaaam","r_aaaaaaaaaaaaaaaaaaaaaaaaay","r_aaaaaaaaaaaaaaaaaaaaaaaaa4"]
+  },
+  {
+    "name": "filter group: any of two values of one property",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaai","pr_aaaaaaaaaaaaaaaaaaaaaaaaam","pr_aaaaaaaaaaaaaaaaaaaaaaaaaq","pr_aaaaaaaaaaaaaaaaaaaaaaaaau","pr_aaaaaaaaaaaaaaaaaaaaaaaaay"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "status","type": "select"},"option_order": ["o_aaaaaaaaaaaaaaaaaaaaaaaaae","o_aaaaaaaaaaaaaaaaaaaaaaaaai"]},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "tags","type": "multi_select"},"option_order": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "score","type": "number"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "due","type": "date"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "done","type": "checkbox"},"option_order": []}],"options": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": [{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","name": "Todo","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","name": "Done","color": "gray"}],"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": [{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","name": "Home","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","name": "Work","color": "gray"}]}},
+    "today": "2024-02-29",
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","inc": "1"}],"widths": []},"sort": [],"filter": [{"any": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaaq","inc": "1"},"op": "=","value": "7"},{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaaq","inc": "1"},"op": "is empty"}]}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "a0","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Paint"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "1.5"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-03-01"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": false}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "a1","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Plan"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaai"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "20"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-26T10:00:00"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": true}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "a2","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Pack"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "-3"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-04-01"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "a3","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Empty"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "a4","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Print"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaai"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": []},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "7"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29T12:00:00"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": true}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "a5","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Post"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "7.25"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": false}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "a6","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Pay"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-25"}}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaaq","r_aaaaaaaaaaaaaaaaaaaaaaaaau","r_aaaaaaaaaaaaaaaaaaaaaaaaa4"]
+  },
+  {
+    "name": "filter group: any with an all",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaai","pr_aaaaaaaaaaaaaaaaaaaaaaaaam","pr_aaaaaaaaaaaaaaaaaaaaaaaaaq","pr_aaaaaaaaaaaaaaaaaaaaaaaaau","pr_aaaaaaaaaaaaaaaaaaaaaaaaay"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "status","type": "select"},"option_order": ["o_aaaaaaaaaaaaaaaaaaaaaaaaae","o_aaaaaaaaaaaaaaaaaaaaaaaaai"]},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "tags","type": "multi_select"},"option_order": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "score","type": "number"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "due","type": "date"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "done","type": "checkbox"},"option_order": []}],"options": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": [{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","name": "Todo","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","name": "Done","color": "gray"}],"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": [{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","name": "Home","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","name": "Work","color": "gray"}]}},
+    "today": "2024-02-29",
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","inc": "1"}],"widths": []},"sort": [],"filter": [{"any": [{"all": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","inc": "1"},"op": "is","value": {"id": "o_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"}},{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"},"op": "is relative to today","value": "this week"}]},{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","inc": "1"},"op": "contains","value": {"id": "o_aaaaaaaaaaaaaaaaaaaaaaaaaq","inc": "1"}}]}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "a0","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Paint"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "1.5"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-03-01"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": false}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "a1","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Plan"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaai"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "20"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-26T10:00:00"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": true}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "a2","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Pack"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "-3"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-04-01"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "a3","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Empty"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "a4","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Print"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaai"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": []},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "7"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29T12:00:00"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": true}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "a5","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Post"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "7.25"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": false}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "a6","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Pay"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-25"}}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaae","r_aaaaaaaaaaaaaaaaaaaaaaaaai","r_aaaaaaaaaaaaaaaaaaaaaaaaam","r_aaaaaaaaaaaaaaaaaaaaaaaaay"]
+  },
+  {
+    "name": "filter group: any of two alls",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaai","pr_aaaaaaaaaaaaaaaaaaaaaaaaam","pr_aaaaaaaaaaaaaaaaaaaaaaaaaq","pr_aaaaaaaaaaaaaaaaaaaaaaaaau","pr_aaaaaaaaaaaaaaaaaaaaaaaaay"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "status","type": "select"},"option_order": ["o_aaaaaaaaaaaaaaaaaaaaaaaaae","o_aaaaaaaaaaaaaaaaaaaaaaaaai"]},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "tags","type": "multi_select"},"option_order": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "score","type": "number"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "due","type": "date"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "done","type": "checkbox"},"option_order": []}],"options": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": [{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","name": "Todo","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","name": "Done","color": "gray"}],"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": [{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","name": "Home","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","name": "Work","color": "gray"}]}},
+    "today": "2024-02-29",
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","inc": "1"}],"widths": []},"sort": [],"filter": [{"any": [{"all": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","inc": "1"},"op": "is","value": {"id": "o_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"}},{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"},"op": "before","value": "2024-03-02"}]},{"all": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","inc": "1"},"op": "is","value": {"id": "o_aaaaaaaaaaaaaaaaaaaaaaaaai","inc": "1"}},{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","inc": "1"},"op": "contains all of","value": [{"id": "o_aaaaaaaaaaaaaaaaaaaaaaaaam","inc": "1"},{"id": "o_aaaaaaaaaaaaaaaaaaaaaaaaaq","inc": "1"}]}]}]}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "a0","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Paint"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "1.5"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-03-01"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": false}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "a1","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Plan"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaai"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "20"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-26T10:00:00"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": true}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "a2","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Pack"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "-3"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-04-01"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "a3","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Empty"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "a4","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Print"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaai"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": []},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "7"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29T12:00:00"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": true}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "a5","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Post"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "7.25"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": false}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "a6","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Pay"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-25"}}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaae","r_aaaaaaaaaaaaaaaaaaaaaaaaai","r_aaaaaaaaaaaaaaaaaaaaaaaaa4"]
+  },
+  {
+    "name": "filter group: an all without a true condition does not hold",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaai","pr_aaaaaaaaaaaaaaaaaaaaaaaaam","pr_aaaaaaaaaaaaaaaaaaaaaaaaaq","pr_aaaaaaaaaaaaaaaaaaaaaaaaau","pr_aaaaaaaaaaaaaaaaaaaaaaaaay"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "status","type": "select"},"option_order": ["o_aaaaaaaaaaaaaaaaaaaaaaaaae","o_aaaaaaaaaaaaaaaaaaaaaaaaai"]},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "tags","type": "multi_select"},"option_order": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "score","type": "number"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "due","type": "date"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "done","type": "checkbox"},"option_order": []}],"options": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": [{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","name": "Todo","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","name": "Done","color": "gray"}],"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": [{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","name": "Home","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","name": "Work","color": "gray"}]}},
+    "today": "2024-02-29",
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","inc": "1"}],"widths": []},"sort": [],"filter": [{"any": [{"all": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","inc": "1"},"op": "is","value": {"id": "o_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"}},{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaay","inc": "1"},"op": "is checked"}]},{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaaq","inc": "1"},"op": "is between","value": ["7","8"]}]}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "a0","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Paint"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "1.5"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-03-01"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": false}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "a1","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Plan"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaai"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "20"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-26T10:00:00"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": true}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "a2","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Pack"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "-3"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-04-01"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "a3","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Empty"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "a4","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Print"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaai"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": []},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "7"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29T12:00:00"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": true}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "a5","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Post"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "7.25"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": false}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "a6","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Pay"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-25"}}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaau","r_aaaaaaaaaaaaaaaaaaaaaaaaay"]
+  },
+  {
+    "name": "filter group: a condition and an any",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaai","pr_aaaaaaaaaaaaaaaaaaaaaaaaam","pr_aaaaaaaaaaaaaaaaaaaaaaaaaq","pr_aaaaaaaaaaaaaaaaaaaaaaaaau","pr_aaaaaaaaaaaaaaaaaaaaaaaaay"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "status","type": "select"},"option_order": ["o_aaaaaaaaaaaaaaaaaaaaaaaaae","o_aaaaaaaaaaaaaaaaaaaaaaaaai"]},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "tags","type": "multi_select"},"option_order": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "score","type": "number"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "due","type": "date"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "done","type": "checkbox"},"option_order": []}],"options": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": [{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","name": "Todo","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","name": "Done","color": "gray"}],"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": [{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","name": "Home","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","name": "Work","color": "gray"}]}},
+    "today": "2024-02-29",
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","inc": "1"}],"widths": []},"sort": [],"filter": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","inc": "1"},"op": "is none of","value": [{"id": "o_aaaaaaaaaaaaaaaaaaaaaaaaai","inc": "1"}]},{"any": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"},"op": "is relative to today","value": "this week"},{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaau","inc": "1"},"op": "is empty"},{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaaq","inc": "1"},"op": "<","value": "0"}]}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "a0","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Paint"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "1.5"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-03-01"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": false}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "a1","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Plan"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaai"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "20"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-26T10:00:00"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": true}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "a2","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Pack"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "-3"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-04-01"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "a3","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Empty"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "a4","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Print"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaai"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": []},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "7"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29T12:00:00"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": true}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "a5","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Post"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "7.25"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": false}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "a6","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Pay"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-25"}}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaae","r_aaaaaaaaaaaaaaaaaaaaaaaaam","r_aaaaaaaaaaaaaaaaaaaaaaaaaq","r_aaaaaaaaaaaaaaaaaaaaaaaaay"]
+  },
+  {
+    "name": "filter group: two anys",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaai","pr_aaaaaaaaaaaaaaaaaaaaaaaaam","pr_aaaaaaaaaaaaaaaaaaaaaaaaaq","pr_aaaaaaaaaaaaaaaaaaaaaaaaau","pr_aaaaaaaaaaaaaaaaaaaaaaaaay"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "status","type": "select"},"option_order": ["o_aaaaaaaaaaaaaaaaaaaaaaaaae","o_aaaaaaaaaaaaaaaaaaaaaaaaai"]},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "tags","type": "multi_select"},"option_order": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "score","type": "number"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "due","type": "date"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "done","type": "checkbox"},"option_order": []}],"options": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": [{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","name": "Todo","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","name": "Done","color": "gray"}],"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": [{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","name": "Home","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","name": "Work","color": "gray"}]}},
+    "today": "2024-02-29",
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","inc": "1"}],"widths": []},"sort": [],"filter": [{"any": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaay","inc": "1"},"op": "is checked"},{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaay","inc": "1"},"op": "is not checked"}]},{"any": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},"op": "contains","value": "pa"},{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","inc": "1"},"op": "contains none of","value": [{"id": "o_aaaaaaaaaaaaaaaaaaaaaaaaaq","inc": "1"}]}]}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "a0","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Paint"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "1.5"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-03-01"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": false}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "a1","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Plan"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaai"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "20"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-26T10:00:00"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": true}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "a2","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Pack"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "-3"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-04-01"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "a3","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Empty"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "a4","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Print"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaai"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": []},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "7"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29T12:00:00"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": true}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "a5","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Post"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "7.25"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": false}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "a6","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Pay"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-25"}}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaae","r_aaaaaaaaaaaaaaaaaaaaaaaaam","r_aaaaaaaaaaaaaaaaaaaaaaaaaq","r_aaaaaaaaaaaaaaaaaaaaaaaaau","r_aaaaaaaaaaaaaaaaaaaaaaaaa4"]
+  },
+  {
+    "name": "filter group: an any of empty cells",
+    "schema": {"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","property_ids": ["pr_aaaaaaaaaaaaaaaaaaaaaaaaae","pr_aaaaaaaaaaaaaaaaaaaaaaaaai","pr_aaaaaaaaaaaaaaaaaaaaaaaaam","pr_aaaaaaaaaaaaaaaaaaaaaaaaaq","pr_aaaaaaaaaaaaaaaaaaaaaaaaau","pr_aaaaaaaaaaaaaaaaaaaaaaaaay"],"properties": [{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "title","type": "title"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "status","type": "select"},"option_order": ["o_aaaaaaaaaaaaaaaaaaaaaaaaae","o_aaaaaaaaaaaaaaaaaaaaaaaaai"]},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "tags","type": "multi_select"},"option_order": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "score","type": "number"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "due","type": "date"},"option_order": []},{"database": "d_aaaaaaaaaaaaaaaaaaaaaaaaae","definition": {"name": "done","type": "checkbox"},"option_order": []}],"options": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": [{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","name": "Todo","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","name": "Done","color": "gray"}],"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": [{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","name": "Home","color": "gray"},{"property": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","name": "Work","color": "gray"}]}},
+    "today": "2024-02-29",
+    "view": {"name": "Query","display": {"layout": "table","visible": [{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaae","inc": "1"},{"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","inc": "1"}],"widths": []},"sort": [],"filter": [{"any": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaai","inc": "1"},"op": "is empty"},{"all": [{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaam","inc": "1"},"op": "is empty"},{"property": {"id": "pr_aaaaaaaaaaaaaaaaaaaaaaaaay","inc": "1"},"op": "is checked"}]}]}]},
+    "rows": [
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaae","position": "a0","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Paint"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "1.5"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-03-01"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": false}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaai","position": "a1","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Plan"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaai"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaam","o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "20"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-26T10:00:00"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": true}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaam","position": "a2","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Pack"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "-3"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-04-01"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaaq","position": "a3","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Empty"}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaau","position": "a4","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Print"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaai"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": []},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "7"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-29T12:00:00"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": true}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaay","position": "a5","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Post"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaam": {"type": "multi_select","value": ["o_aaaaaaaaaaaaaaaaaaaaaaaaaq"]},"pr_aaaaaaaaaaaaaaaaaaaaaaaaaq": {"type": "number","value": "7.25"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaay": {"type": "checkbox","value": false}}},
+      {"row": "r_aaaaaaaaaaaaaaaaaaaaaaaaa4","position": "a6","cells": {"pr_aaaaaaaaaaaaaaaaaaaaaaaaae": {"type": "title","value": "Pay"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaai": {"type": "select","value": "o_aaaaaaaaaaaaaaaaaaaaaaaaae"},"pr_aaaaaaaaaaaaaaaaaaaaaaaaau": {"type": "date","value": "2024-02-25"}}}
+    ],
+    "want": ["r_aaaaaaaaaaaaaaaaaaaaaaaaaq","r_aaaaaaaaaaaaaaaaaaaaaaaaau","r_aaaaaaaaaaaaaaaaaaaaaaaaay"]
   }
 ]

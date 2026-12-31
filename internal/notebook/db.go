@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,7 +34,8 @@ const (
 	baseSchema         = 1 // a new notebook.db
 	groupedTableSchema = 2 // a table can group its rows
 	layoutSchema       = 3 // a page can be narrow, and a table can show one line
-	schemaVersion      = layoutSchema
+	filterSchema       = 4 // a filter can have groups and the operators from IsNoneOf on
+	schemaVersion      = filterSchema
 )
 
 // schemaOf returns the lowest number whose readers know the content of item.
@@ -46,6 +48,9 @@ func schemaOf(item Item) int {
 			return layoutSchema
 		}
 	case View:
+		if slices.ContainsFunc(d.Definition.Filter, StoredFilter.isNew) {
+			return filterSchema
+		}
 		display := d.Definition.Display
 		if display.Wrap != nil {
 			return layoutSchema

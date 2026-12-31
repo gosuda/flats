@@ -496,6 +496,9 @@ func (v ViewDef) Validate() error {
 		seen[key] = true
 	}
 	for _, f := range v.Filter {
+		if f.All != nil {
+			return fmt.Errorf("the conditions of a filter must all hold without an all")
+		}
 		if err := f.Validate(); err != nil {
 			return err
 		}
@@ -549,7 +552,7 @@ func (v ViewDef) ValidateSchema(properties map[ID]PropertyDef) error {
 			return err
 		}
 	}
-	for _, f := range v.Filter {
+	for f := range conditions(v.Filter) {
 		p, err := lookup(f.Property)
 		if err != nil {
 			return err

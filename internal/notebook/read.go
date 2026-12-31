@@ -32,6 +32,8 @@ type readQuery struct {
 	Format    string          `json:"format,omitempty"`
 	Sort      []Sort          `json:"sort,omitempty"`
 	Filter    []Filter        `json:"filter,omitempty"`
+	Today     *string         `json:"today,omitempty"`
+	TimeZone  *string         `json:"time_zone,omitempty"`
 	Limit     int             `json:"limit,omitempty"`
 	Cursor    string          `json:"cursor,omitempty"`
 	OpID      string          `json:"op_id,omitempty"`
@@ -51,6 +53,8 @@ type readMetadata struct {
 	Pending  bool   `json:"pending"`
 	Outbox   int64  `json:"outbox"`
 	Dirty    bool   `json:"dirty"`
+	// Today is the day that counted, if the rows depend on one.
+	Today CalendarDate `json:"today,omitempty"`
 }
 
 // ReadRevisionBackend resolves an exact captured outbox boundary, not the
@@ -87,6 +91,7 @@ type readResult struct {
 	Page         *readPageData      `json:"page,omitempty"`
 	Schema       *[]json.RawMessage `json:"schema,omitempty"`
 	Rows         *[]json.RawMessage `json:"rows,omitempty"`
+	Today        CalendarDate       `json:"today,omitempty"`
 	Continuation *readContinuation  `json:"continuation,omitempty"`
 	Next         *string            `json:"next"`
 	Complete     bool               `json:"complete"`
@@ -184,6 +189,13 @@ func (in *Instance) Read(ctx context.Context, req []byte, public bool) ([]byte, 
 	if len(q.View) != 0 || q.Sort != nil || q.Filter != nil {
 		scope.View = &ViewDef{}
 	}
+	if scope.Database == "" && (q.Today != nil || q.TimeZone != nil) {
+		return nil, invalidRead("database_query")
+	}
+	today, err := readDay(q.Today, q.TimeZone, in.now())
+	if err != nil {
+		return nil, err
+	}
 	key, err := randomNotebookToken()
 	if err != nil {
 		return nil, err
@@ -230,7 +242,13 @@ func (in *Instance) Read(ctx context.Context, req []byte, public bool) ([]byte, 
 				if e != nil {
 					return e
 				}
-				*scope.View = v
+				meta.Today = ""
+				if v.relative() {
+					meta.Today = today
+				}
+				if *scope.View, e = v.On(today); e != nil {
+					return e
+				}
 			}
 			return fn(tx, seq)
 		})
@@ -418,7 +436,7 @@ func readQueryView(ctx context.Context, tx *sql.Tx, database, view ID, ref *Ref,
 			return v, err
 		}
 	}
-	for _, f := range filters {
+	for f := range conditions(filters) {
 		p, err := property(f.Property)
 		if err != nil {
 			return v, err
@@ -712,7 +730,7 @@ func (in *Instance) deliverRead(ctx context.Context, s *Spill, meta readMetadata
 	case s.scope.Page != "":
 		result.Page = &readPageData{Items: items}
 	default:
-		result.Schema, result.Rows = &schema, &rows
+		result.Schema, result.Rows, result.Today = &schema, &rows, meta.Today
 	}
 	used := 0
 	for n := 0; n < meta.Limit && p.Record < total; n++ {
@@ -1383,6 +1401,12 @@ func (r *readConvertedAt) view(out *readConvertedOutput, path string, start, end
 		*keep = end
 		return out.emit(0, int64(len(encoded)), encoded)
 	}
+	// A condition can stand in a group, so its path has any depth.
+	filter, inFilter := strings.CutPrefix(path, "definition.filter.*.")
+	if inFilter && (filter == "property" || strings.HasSuffix(filter, ".property")) {
+		path = "definition.filter.*.property"
+	}
+	value := inFilter && (strings.HasSuffix("."+filter, ".value") || strings.HasSuffix("."+filter, ".value.*"))
 	switch path {
 	case "definition.display.visible.*", "definition.display.group_by", "definition.display.widths.*.property", "definition.sort.*.property", "definition.filter.*.property":
 		var id *ID
@@ -1398,12 +1422,15 @@ func (r *readConvertedAt) view(out *readConvertedOutput, path string, start, end
 	if _, err := r.data.ReadAt(b[:], start); err != nil {
 		return err
 	}
-	if (path == "definition.filter.*.value" || path == "definition.filter.*.value.*") && b[0] == '{' {
+	if value && b[0] == '{' {
 		var option struct {
 			ID ID `json:"option"`
 		}
 		if err := readSmallRange(r.data, start, end, &option); err != nil {
 			return err
+		}
+		if option.ID == "" {
+			return nil // a period
 		}
 		return replace(option.ID)
 	}

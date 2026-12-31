@@ -775,61 +775,70 @@ func (e *edit) schemaView(database ID, input ViewDef, adjust, stored bool) (Stor
 		}
 		out.Sort = append(out.Sort, Sort{Property: Target{Ref: &p.Item.Ref}, Direction: key.Direction})
 	}
-	for _, filter := range input.Filter {
-		p, ok, err := property(filter.Property)
-		if err != nil {
-			return StoredView{}, nil, err
-		}
-		if !ok || !validDBFilter(p.Item.Data.(Property).Definition.Type, filter) {
+	for _, entry := range input.Filter {
+		lost := []string{}
+		lose := func(kind string, filter Filter) (Filter, bool, error) {
 			if !adjust {
-				return StoredView{}, nil, schemaFailure("view")
+				return filter, false, schemaFailure("view")
 			}
-			removed = append(removed, "filter:"+targetKey(filter.Property))
-			continue
+			lost = append(lost, kind+targetKey(filter.Property))
+			return filter, false, nil
 		}
-		filter.Property = Target{Ref: &p.Item.Ref}
-		typ := p.Item.Data.(Property).Definition.Type
-		if filter.Op.NeedsValue() && (typ == SelectType || typ == MultiSelectType) {
+		kept, err := entry.rebuild(func(filter Filter) (Filter, bool, error) {
+			p, ok, err := property(filter.Property)
+			if err != nil {
+				return filter, false, err
+			}
+			if !ok || !validDBFilter(p.Item.Data.(Property).Definition.Type, filter) {
+				return lose("filter:", filter)
+			}
 			targets, err := filter.options()
 			if err != nil {
-				return StoredView{}, nil, err
+				return filter, false, err
 			}
-			valid := true
-			for i, target := range targets {
+			options := make([]Target, 0, len(targets))
+			for _, target := range targets {
 				option, err := resolve(target, OptionKind)
 				if err != nil {
 					var failure *editFailure
 					if !adjust || !errors.As(err, &failure) || failure.Reason != "gone" {
-						return StoredView{}, nil, err
+						return filter, false, err
 					}
-					valid = false
 					continue
 				}
 				if option.Item.Data.(Option).Property != p.Item.ID() {
 					if !adjust {
-						return StoredView{}, nil, invalidStructure()
+						return filter, false, invalidStructure()
 					}
-					valid = false
 					continue
 				}
-				targets[i] = Target{Ref: &option.Item.Ref}
+				options = append(options, Target{Ref: &option.Item.Ref})
 			}
-			if !valid {
-				removed = append(removed, "filter-option:"+targetKey(filter.Property))
-				continue
+			if len(options) == 0 && len(targets) > 0 {
+				return lose("filter-option:", filter)
 			}
-			var raw []byte
-			if filter.Op == IsAnyOf {
-				raw, err = json.Marshal(targets)
-			} else {
-				raw, err = json.Marshal(targets[0])
+			if len(options) < len(targets) {
+				removed = append(removed, "filter-value:"+targetKey(filter.Property))
 			}
-			if err != nil {
-				return StoredView{}, nil, err
+			filter.Property = Target{Ref: &p.Item.Ref}
+			if len(options) > 0 {
+				filter, err = filter.withOptions(options)
 			}
-			filter.Value = raw
+			return filter, true, err
+		})
+		if err != nil {
+			return StoredView{}, nil, err
 		}
-		out.Filter = append(out.Filter, filter)
+		out.Filter = append(out.Filter, kept...)
+		for i, what := range lost {
+			// A filter is told as gone only if nothing of its entry is left.
+			if len(kept) > 0 {
+				_, key, _ := strings.Cut(what, ":")
+				lost[i] = "filter-part:" + key
+			}
+		}
+		slices.Sort(lost)
+		removed = append(removed, slices.Compact(lost)...)
 	}
 	if out.Display.Layout == "table" {
 		properties, err := e.dbMembers(database, PropertyKind)

@@ -521,15 +521,11 @@ func (s StoredView) Wire(resolve func(ID) (Ref, error)) (ViewDef, error) {
 		v.Sort = append(v.Sort, Sort{Property: t, Direction: sort.Direction})
 	}
 	for _, f := range s.Filter {
-		t, err := target(f.Property)
+		wire, err := f.wire(target)
 		if err != nil {
 			return v, err
 		}
-		value, err := storedFilterToWire(f.Value, target)
-		if err != nil {
-			return v, err
-		}
-		v.Filter = append(v.Filter, Filter{Property: t, Op: f.Op, Value: value})
+		v.Filter = append(v.Filter, wire)
 	}
 	return v, v.Validate()
 }
@@ -576,15 +572,11 @@ func StoreView(v ViewDef) (StoredView, error) {
 		s.Sort = append(s.Sort, StoredSort{Property: p, Direction: sort.Direction})
 	}
 	for _, f := range v.Filter {
-		p, err := id(f.Property)
+		stored, err := f.stored(id)
 		if err != nil {
 			return s, err
 		}
-		value, err := wireFilterToStored(f.Value, id)
-		if err != nil {
-			return s, err
-		}
-		s.Filter = append(s.Filter, StoredFilter{Property: p, Op: f.Op, Value: value})
+		s.Filter = append(s.Filter, stored)
 	}
 	return s, s.Validate()
 }

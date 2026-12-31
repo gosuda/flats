@@ -226,6 +226,8 @@ type RevisionIn struct {
 	Format   string            `json:"format,omitempty"`
 	Sort     []notebook.Sort   `json:"sort,omitempty"`
 	Filter   []notebook.Filter `json:"filter,omitempty"`
+	Today    string            `json:"today,omitempty"`
+	TimeZone string            `json:"time_zone,omitempty"`
 	Cursor   string            `json:"cursor,omitempty"`
 	Limit    int               `json:"limit,omitempty"`
 	Tab      string            `json:"tab,omitempty"`

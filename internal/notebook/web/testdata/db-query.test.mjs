@@ -5,17 +5,18 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   orderRows, normalizeSchema, normalizeView, normalizeRows, fold, compareDecimal, compareDate,
-  parseDecimal, createQuery, OPERATORS,
+  parseDecimal, createQuery, conditionsOf, periodDays, dayOf, OPERATORS,
 } from '../query-worker.js';
 
-const vectors = JSON.parse(readFileSync(new URL('../../testdata/query_vectors.json', import.meta.url), 'utf8'));
+const shared = (name) => JSON.parse(readFileSync(new URL(`../../testdata/${name}`, import.meta.url), 'utf8'));
+const vectors = shared('query_vectors.json');
 
 test('shared query vectors cover every applicable operator', () => {
   assert.ok(vectors.length > 0);
   const seen = new Map(Object.keys(OPERATORS).map((type) => [type, new Set()]));
   for (const c of vectors) {
     const schema = normalizeSchema(c.schema);
-    for (const f of normalizeView(c.view).filter) {
+    for (const f of conditionsOf(normalizeView(c.view).filter)) {
       const type = schema.properties.find((p) => p.id === f.property).type;
       seen.get(type).add(f.op);
     }
@@ -29,11 +30,22 @@ for (const c of vectors) {
     const view = normalizeView(c.view);
     const rows = normalizeRows(c.rows);
     const before = structuredClone({ schema, view, rows });
-    assert.deepEqual(orderRows(schema, view, rows), c.want);
+    assert.deepEqual(orderRows(schema, view, rows, [], c.today), c.want);
     assert.deepEqual({ schema, view, rows }, before, 'query must not mutate inputs');
-    assert.deepEqual(orderRows(schema, view, [...rows].reverse()), c.want, 'input order must not break ties');
+    assert.deepEqual(orderRows(schema, view, [...rows].reverse(), [], c.today), c.want, 'input order must not break ties');
   });
 }
+
+test('the first and the last day of each period', () => {
+  const periods = shared('periods.json');
+  assert.ok(periods.length > 100);
+  for (const { today, value, first, last } of periods) assert.deepEqual(periodDays(value, today), [first, last], `${JSON.stringify(value)} on ${today}`);
+});
+
+test('the day of this device, not of UTC', () => {
+  assert.equal(dayOf(new Date(2024, 1, 29, 0, 0, 0)), '2024-02-29');
+  assert.equal(dayOf(new Date(2024, 11, 31, 23, 59, 59)), '2024-12-31');
+});
 
 test('explicit option identities still follow the stored option order', () => {
   const c = vectors.find((x) => x.name === 'select sort asc');
@@ -95,11 +107,26 @@ test('a date-only value sorts before timed values on the same day', () => {
 
 test('the operator table is closed and matches rule 10', () => {
   assert.deepEqual(Object.keys(OPERATORS).sort(), ['checkbox', 'date', 'multi_select', 'number', 'select', 'text', 'title', 'url']);
-  assert.deepEqual(OPERATORS.select, ['is', 'is not', 'is any of', 'is empty', 'is not empty']);
+  assert.deepEqual(OPERATORS.select, ['is', 'is not', 'is any of', 'is none of', 'is empty', 'is not empty']);
   assert.deepEqual(OPERATORS.checkbox, ['is checked', 'is not checked']);
   const c = vectors[0];
   const s = normalizeSchema(c.schema);
   assert.throws(() => orderRows(s, { sort: [], filter: [{ property: s.properties[0].id, op: 'starts with', value: 'x' }] }, normalizeRows(c.rows)), /unknown filter operator/);
+});
+
+test('a condition on a property that is gone does not count, also in a group', () => {
+  const c = vectors.find((x) => x.name === 'filter group: any with an all');
+  const schema = normalizeSchema(c.schema);
+  const rows = normalizeRows(c.rows);
+  const gone = { property: 'pr_gone', op: 'is checked' };
+  const run = (filter) => orderRows(schema, { sort: [], filter }, rows, [], c.today);
+  const [entry] = normalizeView(c.view).filter;
+  const [, tags] = entry.any;
+  assert.deepEqual(run([gone]), rows.map((r) => r.id));
+  assert.deepEqual(run([{ any: [gone, tags] }]), run([tags]));
+  assert.deepEqual(run([{ any: [{ all: [gone, gone] }, tags] }]), run([tags]), 'an empty all is not true');
+  assert.deepEqual(run([{ any: [{ all: [gone, tags] }, gone] }]), run([tags]));
+  assert.deepEqual(run([{ any: [gone, gone] }, tags]), run([tags]), 'an empty any is not false');
 });
 
 test('rows kept by this tab stay even when the filter excludes them', () => {
@@ -117,7 +144,7 @@ test('without a Worker the query runs on the calling thread', () => {
   const q = createQuery();
   const c = vectors[0];
   let got = null;
-  q.run(normalizeSchema(c.schema), normalizeView(c.view), normalizeRows(c.rows), [], (ids) => { got = ids; });
+  q.run(normalizeSchema(c.schema), normalizeView(c.view), normalizeRows(c.rows), [], undefined, (ids) => { got = ids; });
   assert.deepEqual(got, c.want);
   q.stop();
 });

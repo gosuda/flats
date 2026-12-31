@@ -11,47 +11,73 @@
 'use strict';
 
 
-import { OPERATORS, needsValue } from './query-worker.js';
+import {
+  OPERATORS, PERIODS, MAX_PERIOD_DAYS, operandOf, partsOf, conditionsOf, compareDecimal, notAfter,
+} from './query-worker.js';
 import { h, propertyOf, optionsOf, parseInput, valueEntry, optionFinder, optionChip } from './dbschema.js';
+import { plural } from './dom.js';
 
 const GONE = 'Someone changed or removed this filter. Nothing was saved.';
 const CHANGED = 'This property or option was changed. Nothing was saved.';
 const UNSAVED = 'The filter was not saved, because its property or option was deleted.';
+const PART_UNSAVED = 'A part of the filter was not saved, because its property or option was deleted.';
 const HINTS = { number: 'Number', date: 'YYYY-MM-DD' };
+const BOUNDS = {
+  number: { names: ['From', 'To'], ordered: (a, b) => compareDecimal(a, b) <= 0, turned: 'This number is below the first one.' },
+  date: { names: ['First day', 'Last day'], ordered: notAfter, turned: 'This day is before the first one.' },
+};
+// The operators for one option and the ones for several of the same meaning.
+const SEVERAL = { is: 'is any of', 'is not': 'is none of', contains: 'contains any of', 'does not contain': 'contains none of' };
+const ONE = { ...Object.fromEntries(Object.entries(SEVERAL).map(([one, several]) => [several, one])), 'contains all of': 'contains' };
 
 const hasOptions = (p) => p.type === 'select' || p.type === 'multi_select';
 const listOf = (value) => (Array.isArray(value) ? value : value == null ? [] : [value]);
 
-// ---- Conditions ----
+// ---- Filters ----
 
-// sameCondition compares two conditions by content. The order of the options
-// of `is any of` has no meaning.
-export function sameCondition(a, b) {
-  const content = (c) => JSON.stringify([c.property, c.op, Array.isArray(c.value) ? [...c.value].sort() : c.value ?? null]);
-  return content(a) === content(b);
+// An entry of the filter of a view is a condition or a group (query-worker.js).
+
+// sameFilter compares two entries by content. The order of the options of a
+// condition has no meaning.
+export function sameFilter(a, b) {
+  const content = (f) => (partsOf(f) ? { [f.any ? 'any' : 'all']: partsOf(f).map(content) }
+    : [f.property, f.op, operandOf(f.op) === 'options' ? [...f.value].sort() : f.value ?? null]);
+  return JSON.stringify(content(a)) === JSON.stringify(content(b));
 }
 
-// placeOf finds a condition that stood at place at, or -1. The place decides
-// between conditions with the same content.
-export function placeOf(filter, cond, at) {
-  return filter[at] && sameCondition(filter[at], cond) ? at : filter.findIndex((f) => sameCondition(f, cond));
+// placeOf finds an entry that stood at place at, or -1. The place decides
+// between entries with the same content.
+export function placeOf(filter, entry, at) {
+  return filter[at] && sameFilter(filter[at], entry) ? at : filter.findIndex((f) => sameFilter(f, entry));
+}
+
+function periodLabel(period) {
+  if (period.past_days) return `in the past ${plural(period.past_days, 'day')}`;
+  if (period.next_days) return `in the next ${plural(period.next_days, 'day')}`;
+  return period;
 }
 
 export function filterLabel(schema, f) {
+  if (f.any) return f.any.map((part) => filterLabel(schema, part)).join(' or ');
+  if (f.all) return `(${f.all.map((part) => filterLabel(schema, part)).join(' and ')})`;
   const p = propertyOf(schema, f.property);
   if (!p) return f.op;
   const name = (id) => optionsOf(schema, p).find((o) => o.id === id)?.name ?? 'deleted option';
-  const value = needsValue(f.op) ? ' ' + (hasOptions(p) ? listOf(f.value).map(name).join(', ') : f.value) : '';
-  return `${p.name} ${f.op}${value}`;
+  switch (operandOf(f.op)) {
+    case 'none': return `${p.name} ${f.op}`;
+    case 'pair': return `${p.name} ${f.op} ${f.value.join(' and ')}`;
+    case 'period': return `${p.name} is ${periodLabel(f.value)}`;
+  }
+  return `${p.name} ${f.op} ${hasOptions(p) ? listOf(f.value).map(name).join(', ') : f.value}`;
 }
 
-// removeFilter takes out the condition cond of place at. It returns false when
-// the view has no such condition any more.
-export function removeFilter(ctx, cond, at) {
+// removeFilter takes out the entry of place at. It returns false when the view
+// has no such entry any more.
+export function removeFilter(ctx, entry, at) {
   const { schema, def } = ctx.now();
-  const i = placeOf(def.filter, cond, at);
+  const i = placeOf(def.filter, entry, at);
   if (i < 0) return false;
-  ctx.save({ ...def, filter: def.filter.filter((_, j) => j !== i) }, { kind: 'filter', at: i }, `Filter “${filterLabel(schema, cond)}” removed.`);
+  ctx.save({ ...def, filter: def.filter.filter((_, j) => j !== i) }, { kind: 'filter', at: i }, `Filter “${filterLabel(schema, entry)}” removed.`);
   return true;
 }
 
@@ -59,15 +85,14 @@ export function clearFilters(ctx) {
   ctx.save({ ...ctx.now().def, filter: [] }, { kind: 'filter' }, 'All filters removed.');
 }
 
-// ---- The filter form ----
+// ---- The fields of a condition ----
 
 // optionsField shows the options with their colors. chosen holds the ids and
 // changes with the marks. onChange runs after each change.
-function optionsField(options, chosen, several, onChange) {
+function optionsField(options, chosen, onChange) {
   const rows = new Map(options.map((o) => [o.id, h('label', {}, h('input', {
-    type: several ? 'checkbox' : 'radio', name: several ? null : 'filter-option', value: o.id, checked: chosen.has(o.id),
+    type: 'checkbox', value: o.id, checked: chosen.has(o.id),
     onchange: (e) => {
-      if (!several) chosen.clear();
       if (e.target.checked) chosen.add(o.id); else chosen.delete(o.id);
       onChange();
     },
@@ -75,68 +100,167 @@ function optionsField(options, chosen, several, onChange) {
   return h('fieldset', { class: 'db-value', 'aria-label': 'Value' }, optionFinder(options, rows, (id) => chosen.has(id)), [...rows.values()]);
 }
 
-// filterForm adds a condition, for a property that can be named, or edits the
-// condition cond that stands at place at.
-export function filterForm(ctx, { cond = null, at = -1, property = null } = {}) {
-  const { schema } = ctx.now();
+// periodField chooses the days around today.
+function periodField() {
+  const which = h('select', { 'aria-label': 'Period' }, [
+    ...PERIODS.map((name) => [name, name]), ['past_days', 'the past … days'], ['next_days', 'the next … days'],
+  ].map(([value, name]) => h('option', { value }, name)));
+  const input = h('input', { type: 'text', inputmode: 'numeric', class: 'db-days', 'aria-label': 'Number of days' });
+  const days = h('label', {}, input, 'days, today included');
+  const sync = () => { days.hidden = PERIODS.includes(which.value); };
+  which.addEventListener('change', sync);
+  const show = (period) => {
+    which.value = typeof period === 'string' ? period : Object.keys(period)[0];
+    input.value = String(period[which.value] ?? 7);
+    sync();
+  };
+  show('today');
+  return {
+    nodes: [which, days],
+    input,
+    show,
+    read() {
+      if (days.hidden) return { value: which.value };
+      const n = /^\d{1,9}$/.test(input.value.trim()) ? Number(input.value) : 0;
+      return n >= 1 && n <= MAX_PERIOD_DAYS ? { value: { [which.value]: n } } : { error: `Enter a number of days from 1 to ${MAX_PERIOD_DAYS}.`, at: input };
+    },
+  };
+}
+
+// conditionFields are the fields of one condition: of cond, or of a new one on
+// property. on is {save, cancel, remove}: what the keys in a value do, and the
+// button that takes the fields away.
+function conditionFields(schema, { cond = null, property = null }, on) {
+  const cross = h('button', { type: 'button', class: 'btn db-move', onclick: () => on.remove(fields) }, '×');
   const propSel = h('select', { 'aria-label': 'Property' }, schema.properties.map((p) => h('option', { value: p.id }, p.name)));
   const opSel = h('select', { 'aria-label': 'Condition' });
   const slot = h('div', { class: 'db-slot' });
   const error = h('p', { class: 'db-error', role: 'alert' });
   const prop = () => propertyOf(schema, propSel.value);
-  // What the value field holds. A next field for the same kind of value starts
+  // What the value fields hold. Next fields for the same kind of value start
   // with it, also after an operator without a value.
   let kind = null;
   let chosen = new Set();
-  let entry = null;
-  let first = null; // the text that stands for the value of cond
+  let entries = []; // a field, or two for the bounds of a range
+  let first = []; // the texts that stand for the values of cond
+  let period = null;
 
   const kindOf = (p) => (hasOptions(p) ? p.id : HINTS[p.type] ? p.type : 'text');
   const syncValue = () => {
     const p = prop();
-    const op = opSel.value;
+    const operand = operandOf(opSel.value);
     error.textContent = '';
-    if (!needsValue(op)) { slot.replaceChildren(); return; }
-    const same = kind === kindOf(p);
-    kind = kindOf(p);
+    if (operand === 'none') { slot.replaceChildren(); return; }
+    if (kind !== kindOf(p)) { kind = kindOf(p); chosen = new Set(); entries = []; first = []; }
     if (hasOptions(p)) {
-      const several = p.type === 'select' && (op === 'is' || op === 'is any of');
-      if (!same || (op !== 'is any of' && chosen.size > 1)) chosen = new Set();
-      entry = null;
-      slot.replaceChildren(optionsField(optionsOf(schema, p), chosen, several, () => { if (op === 'is' && chosen.size > 1) opSel.value = 'is any of'; }));
+      if (operand === 'one' && chosen.size > 1) chosen = new Set();
+      slot.replaceChildren(optionsField(optionsOf(schema, p), chosen, () => { if (chosen.size > 1) opSel.value = SEVERAL[opSel.value] ?? opSel.value; }));
       return;
     }
-    if (!same || !entry) {
-      entry = valueEntry({ type: kind, name: 'Value' }, null, { save: submit, cancel: ctx.close });
-      entry.input.setAttribute('placeholder', HINTS[kind] || 'Text');
-      first = null;
+    const box = (name, nodes, ...shown) => h('div', { class: 'db-value', role: 'group', 'aria-label': name }, shown, nodes);
+    if (operand === 'period') {
+      period ??= periodField();
+      slot.replaceChildren(box('Value', period.nodes));
+      return;
     }
-    slot.replaceChildren(h('div', { class: 'db-value', role: 'group', 'aria-label': 'Value' }, entry.nodes));
+    const names = operand === 'pair' ? BOUNDS[kind].names : ['Value'];
+    slot.replaceChildren(...names.map((name, i) => {
+      if (!entries[i]) {
+        entries[i] = valueEntry({ type: kind, name: 'Value' }, null, on);
+        entries[i].input.setAttribute('placeholder', HINTS[kind] || 'Text');
+      }
+      return box(name, entries[i].nodes, names.length > 1 && h('span', { class: 'db-bound', 'aria-hidden': 'true' }, name));
+    }));
   };
   const syncOps = () => {
     const p = prop();
     opSel.replaceChildren(...OPERATORS[p.type].map((o) => h('option', { value: o }, o)));
     opSel.value = p.type === 'select' ? 'is any of' : OPERATORS[p.type][0];
+    cross.setAttribute('aria-label', `Remove the condition on ${p.name}`);
     syncValue();
   };
 
-  // read is the condition in the form as {cond}, or {error}.
-  const read = () => {
+  // readEntry is the value of a field as {value}, or {error, at}.
+  const readEntry = (entry, i) => {
+    const text = entry.input.value;
+    if (text === first[i]) return { value: operandOf(cond.op) === 'pair' ? cond.value[i] : cond.value }; // a field can show a stored text in another form
+    const got = text.trim() === '' ? { error: 'Enter a value, or choose “is empty”.' } : parseInput(kind, text);
+    return got.error ? { error: got.error, at: entry } : got;
+  };
+  const readValue = () => {
     const p = prop();
-    const op = opSel.value;
-    const got = (value) => ({ cond: { property: p.id, op, ...(value === undefined ? {} : { value }) } });
-    if (!needsValue(op)) return got();
+    const operand = operandOf(opSel.value);
+    if (operand === 'none') return {};
     if (hasOptions(p)) {
       const ids = optionsOf(schema, p).map((o) => o.id).filter((id) => chosen.has(id));
-      if (!ids.length) return { error: op === 'is any of' ? 'Choose at least one option.' : 'Choose an option.' };
-      return got(op === 'is any of' ? ids : ids[0]);
+      if (!ids.length) return { error: operand === 'options' ? 'Choose at least one option.' : 'Choose an option.' };
+      return { value: operand === 'options' ? ids : ids[0] };
     }
-    const text = entry.input.value;
-    if (text === first) return got(cond.value); // a field can show a stored text in another form
-    if (text.trim() === '') return { error: 'Enter a value, or choose “is empty”.' };
-    const parsed = parseInput(kind, text);
-    return parsed.error ? parsed : got(parsed.value);
+    if (operand === 'period') return period.read();
+    if (operand !== 'pair') return readEntry(entries[0], 0);
+    const bounds = entries.map(readEntry);
+    const wrong = bounds.find((b) => b.error);
+    if (wrong) return wrong;
+    const [a, b] = bounds.map(({ value }) => value);
+    return BOUNDS[kind].ordered(a, b) ? { value: [a, b] } : { error: BOUNDS[kind].turned, at: entries[1] };
   };
+
+  propSel.addEventListener('change', syncOps);
+  opSel.addEventListener('change', syncValue);
+  propSel.value = cond?.property ?? property ?? schema.properties[0].id;
+  syncOps();
+  if (cond) {
+    opSel.value = cond.op;
+    const operand = operandOf(cond.op);
+    if (hasOptions(prop())) chosen = new Set(listOf(cond.value));
+    syncValue();
+    if (operand === 'period') period.show(cond.value);
+    else if (operand !== 'none' && entries.length) {
+      (operand === 'pair' ? cond.value : [cond.value]).forEach((value, i) => { entries[i].show(value); first[i] = entries[i].input.value; });
+    }
+  }
+  const fields = {
+    el: h('div', { class: 'db-cond', role: 'group', 'aria-label': 'Condition' }, h('div', { class: 'db-line' }, propSel, cross), opSel, slot, error),
+    property: propSel,
+    set removable(on) { cross.hidden = !on; },
+    // read is the condition in the fields as {cond}, or {error}, which it shows.
+    read() {
+      error.textContent = '';
+      for (const entry of entries) entry.fault('');
+      const got = readValue();
+      if (!got.error) return { cond: { property: propSel.value, op: opSel.value, ...got } };
+      if (got.at?.fault) got.at.fault(got.error); else error.textContent = got.error;
+      return got;
+    },
+    // focus goes to what is wrong.
+    focus({ at }) { (at?.input ?? at ?? slot.querySelector('textarea, input'))?.focus(); },
+    // fits tells whether the schema of now still has what the condition names.
+    fits(now, { property: id, value }) {
+      const p = propertyOf(now, id);
+      return p?.type === prop().type && (!hasOptions(p) || listOf(value).every((one) => optionsOf(now, p).some((o) => o.id === one)));
+    },
+  };
+  return fields;
+}
+
+// ---- The filter form ----
+
+// simpler gives a list of one option the operator for one, which selects the
+// same rows. `is` also fills a new row.
+const simpler = (cond) => (ONE[cond.op] && cond.value.length === 1 ? { ...cond, op: ONE[cond.op], value: cond.value[0] } : cond);
+
+// entriesOf gives what the parts of a form stand for in the list of a view: a
+// group, or the conditions of the only part, which must all hold as the list.
+const entriesOf = (parts) => (parts.length > 1 ? [{ any: parts.map((all) => (all.length > 1 ? { all } : all[0])) }] : parts[0]);
+
+// filterForm adds a filter, for a property that can be named, or edits the
+// entry that stands at place at. A row must match one of its parts, and all
+// conditions of this part. A form with one condition shows only that.
+export function filterForm(ctx, { entry = null, at = -1, property = null } = {}) {
+  const { schema } = ctx.now();
+  const on = { save: submit, cancel: ctx.close, remove };
+  const fieldsOf = (cond) => conditionFields(schema, { cond }, on);
+  let parts = entry ? (entry.any ?? [entry]).map((part) => (part.all ?? [part]).map(fieldsOf)) : [[conditionFields(schema, { property }, on)]];
 
   // say shows why nothing was written. The form is of no use after that.
   const say = (text) => {
@@ -147,44 +271,56 @@ export function filterForm(ctx, { cond = null, at = -1, property = null } = {}) 
 
   function submit() {
     const now = ctx.now();
-    const i = cond ? placeOf(now.def.filter, cond, at) : now.def.filter.length;
+    const i = entry ? placeOf(now.def.filter, entry, at) : now.def.filter.length;
     if (i < 0) { say(GONE); return; }
-    const got = read();
-    if (got.error) {
-      if (entry) entry.fault(got.error); else error.textContent = got.error;
-      slot.querySelector('textarea, input')?.focus();
-      return;
-    }
-    const p = propertyOf(now.schema, got.cond.property);
-    const ids = hasOptions(prop()) ? listOf(got.cond.value) : [];
-    if (p?.type !== prop().type || !ids.every((id) => optionsOf(now.schema, p).some((o) => o.id === id))) { say(CHANGED); return; }
-    // One option selects the same rows as `is`, which also fills a new row.
-    const next = got.cond.op === 'is any of' && ids.length === 1 ? { ...got.cond, op: 'is', value: ids[0] } : got.cond;
-    if (cond && [got.cond, next].some((c) => sameCondition(c, cond))) { ctx.close(); return; }
-    const filter = [...now.def.filter];
-    filter[i] = next;
-    ctx.save({ ...now.def, filter }, { kind: 'filter', cond: next, at: i }, (adjusted, saved) => (adjusted && saved && placeOf(saved.filter, next, i) < 0 ? UNSAVED : null));
+    const read = parts.map((part) => part.map((fields) => ({ fields, ...fields.read() })));
+    const wrong = read.flat().find((one) => one.error);
+    if (wrong) { wrong.fields.focus(wrong); return; }
+    if (!read.flat().every(({ fields, cond }) => fields.fits(now.schema, cond))) { say(CHANGED); return; }
+    const typed = entriesOf(read.map((part) => part.map(({ cond }) => cond)));
+    const next = entriesOf(read.map((part) => part.map(({ cond }) => simpler(cond))));
+    if (entry && [typed, next].some((list) => list.length === 1 && sameFilter(list[0], entry))) { ctx.close(); return; }
+    const others = now.def.filter.filter((_, j) => j !== i);
+    ctx.save({ ...now.def, filter: [...others.slice(0, i), ...next, ...others.slice(i)] }, { kind: 'filter', entry: next[0], at: i }, (adjusted, saved) => {
+      if (!adjusted || !saved || next.every((one) => placeOf(saved.filter, one, i) >= 0)) return null;
+      return saved.filter.some((one) => placeOf(others, one, i) < 0) ? PART_UNSAVED : UNSAVED;
+    });
   }
 
-  const form = h('form', { class: 'db-form', 'aria-label': cond ? 'Edit filter' : 'Add filter', onsubmit: (e) => { e.preventDefault(); submit(); } },
-    h('p', { class: 'db-form-head' }, 'Show rows where'), propSel, opSel, slot, error,
-    h('p', { class: 'note' }, 'All conditions must hold. Everyone sees this view’s filter.'),
-    h('div', { class: 'db-form-row' },
-      h('button', { type: 'submit', class: 'btn primary' }, cond ? 'Apply' : 'Add filter'),
-      cond ? h('button', { type: 'button', class: 'btn', onclick: () => { if (!removeFilter(ctx, cond, at)) say(GONE); } }, 'Remove filter') : null));
-  propSel.addEventListener('change', syncOps);
-  opSel.addEventListener('change', syncValue);
-  propSel.value = cond?.property ?? property ?? schema.properties[0].id;
-  syncOps();
-  if (cond) {
-    opSel.value = cond.op;
-    if (hasOptions(prop())) chosen = new Set(listOf(cond.value));
-    syncValue();
-    if (needsValue(cond.op) && entry) {
-      entry.show(cond.value);
-      first = entry.input.value;
-    }
+  // A part is added at the end, and a condition at the end of its part.
+  function add(part) {
+    const fields = fieldsOf(null);
+    if (part) part.push(fields); else parts.push([fields]);
+    draw();
+    fields.property.focus();
   }
+  function remove(fields) {
+    const all = parts.flat();
+    const next = all[all.indexOf(fields) + 1] ?? all.at(-2);
+    parts = parts.map((part) => part.filter((one) => one !== fields)).filter((part) => part.length);
+    draw();
+    next.property.focus();
+  }
+  const join = (word) => h('p', { class: 'db-join' }, word);
+  const partOf = (part, i) => h('div', { class: 'db-part', role: 'group', 'aria-label': `Part ${i + 1} of ${parts.length}` },
+    part.map((fields, j) => [j ? join('and') : null, fields.el]),
+    h('button', { type: 'button', class: 'btn', onclick: () => add(part) }, 'And…'));
+  const body = h('div', { class: 'db-parts' });
+  const note = h('p', { class: 'note' });
+  function draw() {
+    const all = parts.flat();
+    for (const fields of all) fields.removable = all.length > 1;
+    body.replaceChildren(...(all.length > 1 ? parts.flatMap((part, i) => [i ? join('or') : [], partOf(part, i)]).flat() : [all[0].el]));
+    note.textContent = `${parts.length > 1 ? 'One part must hold, and all other filters.' : 'All conditions must hold.'} Everyone sees this view’s filter.`;
+  }
+  draw();
+
+  const form = h('form', { class: 'db-form', 'aria-label': entry ? 'Edit filter' : 'Add filter', onsubmit: (e) => { e.preventDefault(); submit(); } },
+    h('p', { class: 'db-form-head' }, 'Show rows where'), body,
+    h('button', { type: 'button', class: 'btn', onclick: () => add(null) }, 'Or…'), note,
+    h('div', { class: 'db-form-row' },
+      h('button', { type: 'submit', class: 'btn primary' }, entry ? 'Apply' : 'Add filter'),
+      entry ? h('button', { type: 'button', class: 'btn', onclick: () => { if (!removeFilter(ctx, entry, at)) say(GONE); } }, 'Remove filter') : null));
   return form;
 }
 

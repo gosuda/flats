@@ -858,9 +858,12 @@ type historyQuery struct {
 	View     json.RawMessage `json:"view,omitempty"`
 	Sort     []Sort          `json:"sort,omitempty"`
 	Filter   []Filter        `json:"filter,omitempty"`
+	Today    *string         `json:"today,omitempty"`
+	TimeZone *string         `json:"time_zone,omitempty"`
 	Format   string          `json:"format,omitempty"`
 	Limit    int             `json:"limit,omitempty"`
 	Cursor   string          `json:"cursor,omitempty"`
+	day      CalendarDate    // the day that today is in this read
 }
 
 // useHistorySpillManager is called during instance setup, before admission.
@@ -1043,7 +1046,13 @@ func (runtime *historyRuntime) captureRevision(ctx context.Context, src Revision
 			c.schema.Properties = append(c.schema.Properties, p.Item.Data.(Property))
 		}
 		e := &edit{ctx: ctx, tx: tx}
-		_, _, err = e.schemaView(scope.Database, c.view, false, false)
+		if _, _, err = e.schemaView(scope.Database, c.view, false, false); err != nil {
+			return err
+		}
+		if c.view.relative() {
+			s.today = q.day
+		}
+		c.view, err = c.view.On(q.day)
 		return err
 	}
 	var sourceBytes int64
@@ -1273,6 +1282,12 @@ func (in *Instance) ReadRevision(ctx context.Context, src RevisionSource, req []
 	}
 	if page != "" && database != "" || q.Format == "markdown" && page == "" || database == "" && (len(q.View) > 0 || q.Sort != nil || q.Filter != nil) || len(q.View) > 0 && (q.Sort != nil || q.Filter != nil) {
 		return nil, &WriteError{Code: "invalid", Reason: "selector"}
+	}
+	if database == "" && (q.Today != nil || q.TimeZone != nil) {
+		return nil, &WriteError{Code: "invalid", Reason: "selector"}
+	}
+	if q.day, err = readDay(q.Today, q.TimeZone, in.now()); err != nil {
+		return nil, err
 	}
 	scope := Scope{Tree: page == "" && database == "", Page: page, Database: database}
 	if database != "" {
@@ -1805,6 +1820,9 @@ func (in *Instance) historyPage(ctx context.Context, runtime *historyRuntime, re
 		} else {
 			result["schema"] = schema
 			result["rows"] = rows
+			if s.today != "" {
+				result["today"] = s.today
+			}
 		}
 	}
 	complete := nextRecord >= total && markdownComplete

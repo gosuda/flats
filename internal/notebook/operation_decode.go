@@ -588,23 +588,22 @@ func walkOperationRefs(value reflect.Value, kind Kind, browser bool, visit func(
 	}
 	if value.Type() == reflect.TypeOf(Filter{}) {
 		filter := value.Interface().(Filter)
-		if err := walkOperationRefs(reflect.ValueOf(filter.Property), PropertyKind, browser, visit); err != nil {
+		if err := filter.Validate(); err != nil {
 			return err
 		}
-		switch filter.Op {
-		case Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual:
-			return filter.ValidateFor(NumberType)
-		case Before, After, OnOrBefore, OnOrAfter:
-			return filter.ValidateFor(DateType)
+		for condition := range conditions([]Filter{filter}) {
+			if err := walkOperationRefs(reflect.ValueOf(condition.Property), PropertyKind, browser, visit); err != nil {
+				return err
+			}
+			options, err := condition.options()
+			if err != nil {
+				return err
+			}
+			if err := walkOperationRefs(reflect.ValueOf(options), OptionKind, browser, visit); err != nil {
+				return err
+			}
 		}
-		if len(filter.Value) == 0 {
-			return nil
-		}
-		var operand CellInputValue
-		if err := operand.UnmarshalJSON(filter.Value); err != nil {
-			return err
-		}
-		return walkOperationRefs(reflect.ValueOf(operand), "", browser, visit)
+		return nil
 	}
 	switch value.Kind() {
 	case reflect.Struct:
