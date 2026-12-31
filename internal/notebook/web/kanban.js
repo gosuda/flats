@@ -30,8 +30,8 @@ export function columnsOf(schema, view) {
   return [...optionsOf(schema, prop).map((o) => ({ id: o.id, name: o.name, color: o.color })), { id: null, name: 'No value', color: 'gray' }];
 }
 
-// byColumn sorts the rows into the board's columns, in the order of the view.
-function byColumn(cols, prop, rows, order) {
+// byColumn sorts the rows into the columns, in the order of the view.
+export function byColumn(cols, prop, rows, order) {
   const byCol = new Map(cols.map((c) => [c.id, []]));
   for (const id of order) {
     const r = rows.get(id);
@@ -42,7 +42,7 @@ function byColumn(cols, prop, rows, order) {
   return byCol;
 }
 
-// cardOrder lists the row ids of the board column by column.
+// cardOrder lists the row ids of a view with groups, column by column.
 export function cardOrder(schema, def, rows, order) {
   const cols = columnsOf(schema, def);
   const byCol = byColumn(cols, propertyOf(schema, def.groupBy), rows, order);

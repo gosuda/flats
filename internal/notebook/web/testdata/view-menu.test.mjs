@@ -720,7 +720,7 @@ test('the settings of a view follow the changes of others', async (t) => {
   assert.equal(only(a, 'set_view').definition.display.group_by.id, P.select);
   a.ack();
   a.delta([view('board', { display: { layout: 'table', visible: [P.title, P.number], widths: [] } }, { ver: String(++ver) })]);
-  assert.ok(group.closest('[hidden]'), 'the property that grouped it is gone, so it is a table now');
+  assert.deepEqual([group.value, group.children.map((o) => o.textContent)], ['', ['None', 'Stage', 'Status']], 'the property that grouped it is gone, so it is a table now');
 
   const b = await open(t, { order: [V.table] });
   settings(b);

@@ -430,6 +430,7 @@ export function viewToWire(schema, view) {
       visible: visible.map(ref),
       widths: visible.filter((p) => view.widths?.[p.id] != null)
         .map((p) => ({ property: ref(p), px: clampWidth(view.widths[p.id]) })),
+      ...(prop(view.groupBy) ? { group_by: ref(prop(view.groupBy)), show_empty: !!view.showEmpty } : {}),
     };
   if (display.layout === 'table' && !visible.some((p) => p.type === 'title')) display.visible.unshift(ref(titleProperty(schema)));
   return {

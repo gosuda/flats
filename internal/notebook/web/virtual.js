@@ -53,8 +53,8 @@ export function reconcile(body, kids) {
 }
 
 // createVirtualRows renders rows into body (a tbody or list element) inside
-// the scrolling element scroller. renderRow(id, index) returns a fresh row
-// element; the list sets its aria-rowindex (header rows come first).
+// the scrolling element scroller. renderRow(id) returns a fresh row element;
+// the list sets its aria-rowindex (header rows come first).
 export function createVirtualRows({ scroller, body, renderRow, spacer, headerRows = 1, estimate = ROW_ESTIMATE, overscan = OVERSCAN, onCount }) {
   let ids = [];
   let index = new Map();
@@ -95,8 +95,7 @@ export function createVirtualRows({ scroller, body, renderRow, spacer, headerRow
       const id = ids[i];
       let el = rendered.get(id);
       if (!el) {
-        el = renderRow(id, i);
-        el.dataset.row = id;
+        el = renderRow(id);
         rendered.set(id, el);
       }
       el.setAttribute('aria-rowindex', String(i + 1 + headerRows));
@@ -139,6 +138,7 @@ export function createVirtualRows({ scroller, body, renderRow, spacer, headerRow
     let anchor = focusedId != null && rendered.has(focusedId) ? focusedId : null;
     if (anchor == null && ids.length) anchor = ids[windowFor(offsets, scrollTop, 1, 0).start];
     const delta = anchor != null && index.has(anchor) ? offsets[index.get(anchor)] - scrollTop : 0;
+    const stood = heightAt(anchor);
     // Removing a focused row can blur its editor and synchronously repaint.
     ids = [...next];
     index = new Map(ids.map((id, i) => [id, i]));
@@ -152,6 +152,19 @@ export function createVirtualRows({ scroller, body, renderRow, spacer, headerRow
     if (anchor != null && index.has(anchor)) scroller.scrollTop = Math.max(0, offsets[index.get(anchor)] - delta);
     onCount?.(ids.length);
     paint();
+    // Rows that were not measured before can have another height.
+    for (let i = 0; i < 3; i++) {
+      const now = heightAt(anchor);
+      if (stood == null || now == null || Math.abs(now - stood) <= 0.5) break;
+      scroller.scrollTop += now - stood;
+      paint();
+    }
+  }
+
+  // heightAt is where a row stands in the box.
+  function heightAt(id) {
+    const el = rendered.get(id);
+    return el ? el.getBoundingClientRect().top - scroller.getBoundingClientRect().top : null;
   }
 
   // reveal materializes row i and scrolls just enough to show it.

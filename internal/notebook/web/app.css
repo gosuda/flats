@@ -193,6 +193,15 @@ table.dbt { border-collapse: collapse; table-layout: fixed; width: max-content; 
 .dbt td.has-presence { box-shadow: inset 3px 0 0 var(--presence); }
 .dbt tr.hidden-by-filter td { background: var(--warn-soft); }
 .dbt tr.spacer td { padding: 0; border: 0; }
+/* The line of a group keeps its content in sight while the columns scroll. */
+.dbt tr.group td { padding: 0; background: var(--panel); overflow: visible; }
+.group-line { position: sticky; left: 0; display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px; }
+.fold, .group-add { border: 0; background: none; color: var(--muted); border-radius: 4px; cursor: pointer; font: inherit; line-height: 24px; }
+.fold { display: inline-flex; align-items: center; gap: 8px; padding: 0 6px; }
+.fold:hover, .group-add:hover { background: var(--line); color: var(--fg); }
+.fold[aria-expanded="false"] .fold-mark { transform: rotate(-90deg); }
+.fold .count { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.group-add { width: 28px; padding: 0; font-size: 16px; }
 .dbt .handle-col { width: 32px; padding: 0; text-align: center; }
 .dbt .add-col { width: 44px; text-align: center; }
 .dbt .add-col button { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 16px; width: 100%; }
