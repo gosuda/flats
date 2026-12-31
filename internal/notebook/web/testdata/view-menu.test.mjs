@@ -46,6 +46,35 @@ const confirm = (a) => {
   a.ack();
 };
 
+test('a name that is typed when its view goes away changes no other view', async (t) => {
+  const type = (a, text) => { const el = labelled(settings(a, 'By score'), 'View name'); el.value = text; fire(el, 'input'); };
+  await each(t, [
+    ['someone deletes the view', (a) => a.gone(V.sorted), []],
+    ['the person opens another one', (a) => { location.hash = `${address()}?view=${V.board}`; }, [[V.sorted, 'Mine']]],
+  ], async (t, act, saved) => {
+    const a = await open(t);
+    type(a, 'Mine');
+    act(a);
+    assert.equal(pop(a), null);
+    assert.notEqual(openTab(a).textContent, 'By score');
+    assert.deepEqual(ops(a, 'set_view').map((o) => [o.view.id, o.definition.name]), saved);
+  });
+});
+
+test('a button that is pressed when its view goes away changes no other view', async (t) => {
+  const filter = [{ property: P.select, op: 'is', value: O.todo }];
+  const a = await open(t, { items: [view('table', { filter })] });
+  a.tab('Open').click();
+  const remove = a.button('Remove filter Status is Todo', a.db());
+  fire(remove, 'pointerdown');
+  a.gone(V.open);
+  fire(document.body, 'pointerup');
+  remove.click();
+  t.mock.timers.tick(1);
+  assert.equal(openTab(a).textContent, 'All');
+  assert.deepEqual(a.ops(), []);
+});
+
 test('the menu of the open tab opens with a click, a key and the right button', async (t) => {
   const ALL = ['Rename', 'Duplicate', 'Copy link', 'Move right', 'Delete view'];
   await each(t, [

@@ -85,6 +85,7 @@ function createDatabaseView(block, el, initial) {
   let virtual = null;
   let tableBody = null;
   let laidOut = null;
+  let drawnId = null;
   const kanbanLimits = new Map();
   const query = createQuery();
   const live = h('p', { class: 'sr-only', role: 'status', 'aria-live': 'polite' });
@@ -289,12 +290,17 @@ function createDatabaseView(block, el, initial) {
     announce(`${views.find((v) => v.id === id).def.name} is now view ${ids.indexOf(id) + 1} of ${ids.length}.`);
   }
 
+  // stands tells whether the drawn view is still the open one. Someone else can
+  // delete it while a person types in its form or presses one of its buttons.
+  // Then another view is open, and what follows does not change that one.
+  const stands = () => viewId === drawnId && views.some((v) => v.id === viewId);
+
   // What the forms need of the open view (dbforms.js, dbviews.js).
   const form = {
     // order lists the shown properties as the view shows them.
     now: () => ({ schema, views, view: view(), def: view().def, order: shownIds(schema, view().def) }),
     close: () => closePopover(root, true),
-    write: (def) => submit([ops.setView(schema, view(), def)]),
+    write: (def) => { if (stands()) submit([ops.setView(schema, view(), def)]); },
     onOps: submit,
     own: newUnit(),
     announce,
@@ -303,6 +309,7 @@ function createDatabaseView(block, el, initial) {
     get places() { return ctx.places; },
     save(def, role, undoable) {
       closePopover(root, true);
+      if (!stands()) return;
       arrival = { role, from: document.activeElement };
       const { id } = view(); // the answer of the host can come after the person opened another view or page
       const late = (adjusted) => undoable(adjusted, ctx.definitionOf(id));
@@ -400,6 +407,7 @@ function createDatabaseView(block, el, initial) {
 
   function draw(changed) {
     const v = view();
+    drawnId = v.id;
     const sig = JSON.stringify([v.id, v.inc, views.map((x) => [x.id, x.def.name]), v.def, readOnly(), ctx.schema.title ?? '', schema.properties, schema.options]);
     const rebuild = sig !== chrome;
     chrome = sig;
