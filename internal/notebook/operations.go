@@ -61,6 +61,14 @@ type SetPageTitleOp struct {
 
 func (SetPageTitleOp) OperationName() string { return "set_page_title" }
 
+type SetPageLayoutOp struct {
+	OperationMeta
+	Page      Target `json:"page" kind:"page"`
+	FullWidth bool   `json:"full_width"`
+}
+
+func (SetPageLayoutOp) OperationName() string { return "set_page_layout" }
+
 type MovePageOp struct {
 	OperationMeta
 	Page   Target  `json:"page" kind:"page"`

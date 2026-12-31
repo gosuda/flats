@@ -11,9 +11,10 @@ type ItemData interface {
 	Validate() error
 }
 type Page struct {
-	Title    string `json:"title"`
-	Parent   *ID    `json:"parent"`
-	Position string `json:"position"`
+	Title     string `json:"title"`
+	Parent    *ID    `json:"parent"`
+	Position  string `json:"position"`
+	FullWidth bool   `json:"full_width,omitempty"`
 }
 type Block struct {
 	Page     ID      `json:"page"`
@@ -362,6 +363,7 @@ type StoredDisplay struct {
 	Widths    []StoredWidth `json:"widths,omitempty"`
 	GroupBy   *ID           `json:"group_by,omitempty"`
 	ShowEmpty bool          `json:"show_empty,omitempty"`
+	Wrap      *bool         `json:"wrap,omitempty"` // nil or false, see Display
 }
 type StoredSort struct {
 	Property  ID     `json:"property"`
@@ -391,6 +393,9 @@ func (d StoredDisplay) MarshalJSON() ([]byte, error) {
 		}
 		v["widths"] = widths
 	}
+	if d.Wrap != nil {
+		v["wrap"] = d.Wrap
+	}
 	if d.GroupBy != nil {
 		v["group_by"] = d.GroupBy
 		v["show_empty"] = d.ShowEmpty
@@ -412,12 +417,17 @@ func (d *StoredDisplay) UnmarshalJSON(data []byte) error {
 	}
 	switch v.Layout {
 	case "table":
-		if err := onlyFields(fields, "layout", "visible", "widths", "group_by", "show_empty"); err != nil {
+		if err := onlyFields(fields, "layout", "visible", "widths", "wrap", "group_by", "show_empty"); err != nil {
 			return err
 		}
 		if err := requiredFields(data, "widths"); err != nil {
 			return err
 		}
+		wrap, err := wrapOf(data, fields)
+		if err != nil {
+			return err
+		}
+		v.Wrap = wrap
 	case "kanban":
 		if err := onlyFields(fields, "layout", "visible", "group_by", "show_empty"); err != nil {
 			return err
@@ -533,6 +543,7 @@ func (s StoredView) Wire(resolve func(ID) (Ref, error)) (ViewDef, error) {
 		v.Display.GroupBy = &t
 	}
 	v.Display.ShowEmpty = s.Display.ShowEmpty
+	v.Display.Wrap = s.Display.Wrap
 	for _, sort := range s.Sort {
 		t, err := target(sort.Property)
 		if err != nil {
@@ -563,7 +574,7 @@ func StoreView(v ViewDef) (StoredView, error) {
 		}
 		return t.Ref.ID, nil
 	}
-	s := StoredView{Name: v.Name, Display: StoredDisplay{Layout: v.Display.Layout, Visible: []ID{}, ShowEmpty: v.Display.ShowEmpty}, Sort: []StoredSort{}, Filter: []StoredFilter{}}
+	s := StoredView{Name: v.Name, Display: StoredDisplay{Layout: v.Display.Layout, Visible: []ID{}, ShowEmpty: v.Display.ShowEmpty, Wrap: v.Display.Wrap}, Sort: []StoredSort{}, Filter: []StoredFilter{}}
 	if v.Display.Layout == "table" {
 		s.Display.Widths = []StoredWidth{}
 	}
