@@ -520,7 +520,7 @@ export function filterDefaults(schema, view, today) {
     if (f.op === 'is' && p.type !== 'multi_select') cells[p.id] = f.value;
   }
   for (const { op, property: id } of view.filter) {
-    if (op !== 'is relative to today' || id in cells) continue;
+    if (op !== 'is relative to today') continue;
     const own = view.filter.filter((f) => f.property === id);
     if (matcher(indexSchema(schema), { filter: own }, today)({ cells: { [id]: today } })) cells[id] = today;
   }

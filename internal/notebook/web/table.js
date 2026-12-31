@@ -185,7 +185,6 @@ function createDatabaseView(block, el, initial) {
     }
     for (const id of kept) if (!rows.has(id)) kept.delete(id);
     if (!views.length) {
-      watchDay(false);
       for (const slot of Object.values(slots)) slot.replaceChildren();
       slots.body.append(h('p', { class: 'note' }, 'This database has no views.'));
       return;
@@ -215,7 +214,7 @@ function createDatabaseView(block, el, initial) {
   // midnight would be late after the computer slept, so a view with such a
   // condition looks at the clock.
   let clock = null;
-  const look = () => { if (isRelative(view().def) && today !== dayOf()) update(); };
+  const look = () => { if (today !== dayOf()) update(); };
   function watchDay(on = isRelative(view().def)) {
     if (on === !!clock) return;
     if (on) clock = setInterval(look, 60_000); else { clearInterval(clock); clock = null; }

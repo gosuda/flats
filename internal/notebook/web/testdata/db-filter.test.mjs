@@ -50,6 +50,7 @@ test('a filter of every type and operator opens as it is, and Apply without a ch
         else if (k === 'select' || k === 'multi') assert.deepEqual(marks(a).sort(), [cond.value].flat().map((o) => keyOf(O, o)).sort());
         else if (operandOf(op) === 'period') assert.deepEqual([field(a, 'Period').value, pop(a).querySelector('.db-days').value], ['past_days', '14']);
         else assert.deepEqual(pop(a).querySelectorAll('.cell-input').map((i) => i.value), [cond.value].flat());
+        if (operandOf(op) === 'pair') assert.deepEqual(pop(a).querySelectorAll('.db-value').map((box) => [box.getAttribute('aria-label'), box.querySelector('.db-bound').textContent]), (k === 'date' ? ['First day', 'Last day'] : ['From', 'To']).map((x) => [x, x]));
         apply(a);
         assert.equal(pop(a), null, wrong.toString());
         unwritten(a);
@@ -128,6 +129,7 @@ test('the value stays when the property or the condition changes and it still fi
     ['one option of all', on('multi', 'contains all of', [O.red, O.blue]), (a) => mark(a, 'Blue', false), on('multi', 'contains', O.red)],
     ['one option that none may contain', on('multi', 'contains none of', [O.red, O.blue]), (a) => mark(a, 'Blue', false), on('multi', 'does not contain', O.red)],
     ['a number to a range', HIGH, (a) => { choose(a, 'Condition', 'is between'); a.type('number', '4.0', bound(a, 1)); }, on('number', 'is between', ['2', '4'])],
+    ['a range of one number', HIGH, (a) => { choose(a, 'Condition', 'is between'); a.type('number', '2.0', bound(a, 1)); }, on('number', 'is between', ['2', '2'])],
     ['a range to a number', on('number', 'is between', ['1.50', '4']), (a) => choose(a, 'Condition', '≥'), on('number', '≥', '1.50')],
     ['a day to a range that ends with it', on('date', 'is', '2026-01-02T10:00:00'), (a) => { choose(a, 'Condition', 'is between'); a.type('date', '2026-01-02', bound(a, 1)); }, on('date', 'is between', ['2026-01-02T10:00:00', '2026-01-02'])],
     ['a day to today', DUE, (a) => choose(a, 'Condition', 'is relative to today'), on('date', 'is relative to today', 'today')],

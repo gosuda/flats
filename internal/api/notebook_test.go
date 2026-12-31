@@ -91,6 +91,7 @@ func TestNotebookReadAdmission(t *testing.T) {
 		{"today without database", "today=2026-07-05"}, {"time zone without database", "page=" + notebookPageID + "&time_zone=UTC"},
 		{"today and time zone", "database=" + notebookDatabaseID + "&today=2026-07-05&time_zone=UTC"},
 		{"filter group of one", "database=" + notebookDatabaseID + "&filter=" + url.QueryEscape(`[{"any":[`+notebookDue+`]}]`)},
+		{"filter group temporary", "database=" + notebookDatabaseID + "&filter=" + url.QueryEscape(`[{"any":[`+notebookDue+`,{"property":{"tmp":"p"},"op":"is empty"}]}]`)},
 		{"sort null", "database=" + notebookDatabaseID + "&sort=null"},
 		{"sort temporary", "database=" + notebookDatabaseID + "&sort=" + url.QueryEscape(`[{"property":{"tmp":"p"},"direction":"asc"}]`)},
 		{"filter unknown", "database=" + notebookDatabaseID + "&filter=" + url.QueryEscape(`[{"property":{"id":"`+notebookPropertyID+`","inc":"1"},"op":"empty","unknown":1}]`)},

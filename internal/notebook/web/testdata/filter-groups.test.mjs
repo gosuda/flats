@@ -99,7 +99,7 @@ test('a condition of a group goes with its ×, and what is left is written in it
     assert.equal(a.active().getAttribute('aria-label'), 'Property');
     assert.equal(a.active().value, next);
     assert.deepEqual(parts(a), left);
-    if (!left.length) assert.equal(conds(a)[0].querySelector('.db-move').hidden, true);
+    assert.ok(conds(a).every((c) => c.querySelector('.db-move').hidden === !left.length), 'only the last condition has no ×');
     unwritten(a);
     apply(a);
     assert.deepEqual(saved(a), [on('text', 'is empty'), ...expected, LOW], 'at its place');
@@ -129,6 +129,8 @@ test('a value that is wrong in any part stops Apply and gets the focus', async (
   assert.equal(wrong(a).length, 2, 'each wrong value says so');
   a.focused(bound(a, 0), 'the first one');
   a.type('number', '2', bound(a, 0));
+  apply(a);
+  assert.deepEqual(wrong(a), ['This number is below the first one.'], 'what is right now says nothing');
   a.type('number', '5', bound(a, 2));
   apply(a);
   assert.equal(pop(a), null);
@@ -157,6 +159,7 @@ test('a group that someone changed or removed meanwhile is not written', async (
     ['removed', [HIGH]],
     ['one part changed', [any(TODO, all(DOING, LOW)), HIGH]],
     ['one part gone', [TODO, HIGH]],
+    ['its parts in another order', [any(all(DOING, HIGH), TODO), HIGH]],
     ['an any made an all', [any(all(TODO, DOING), HIGH), HIGH]],
   ], async (t, filter) => {
     for (const act of [apply, (a) => press(a, 'Remove filter')]) {
@@ -203,6 +206,7 @@ test('a filter that the host could keep only in part says so', async (t) => {
     ['nothing is left', [HIGH, LOW], UNSAVED],
     ['the host changed something else', [any(TODO, all(DONE, DAY)), LOW], undefined],
     ['the whole filter went and another one too', [LOW], UNSAVED],
+    ['a part is left and another filter went', [TODO, LOW], PART],
   ], async (t, filter, text) => {
     const a = await open(t, filtered(HIGH, TODO, LOW));
     chip(a, 'Status is Todo').click();
@@ -216,6 +220,15 @@ test('a filter that the host could keep only in part says so', async (t) => {
     a.delta([view('table', { filter }, { ver: '21' })]);
     a.ack('adjusted');
     assert.deepEqual(offers(), text ? [text] : []);
+  });
+  await t.test('one of two conditions that stand in the list is gone', async (t) => {
+    const a = await edit(t, any(TODO, all(DONE, HIGH)));
+    take(a, 0);
+    apply(a);
+    assert.deepEqual(saved(a), [DONE, HIGH]);
+    a.delta([view('table', { filter: [HIGH] }, { ver: '21' })]);
+    a.ack('adjusted');
+    assert.deepEqual(offers(), [PART]);
   });
 });
 
@@ -250,6 +263,19 @@ test('the notice says what went from a filter and what stayed', async (t) => {
   });
 });
 
+test('a row that the next answer takes away is not marked until then', async (t) => {
+  const display = { layout: 'table', visible: [P.title, P.number], widths: [], group_by: P.select, show_empty: true };
+  const a = await open(t, { items: [view('table', { display })] });
+  a.queries.slow = true;
+  theirs(a, { display, filter: [HIGH] });
+  const fold = () => a.db().querySelector('tr.group .fold').click(); // draws the table
+  fold();
+  fold();
+  assert.deepEqual(shown(a), ['one', 'three', 'two', 'four']);
+  a.queries.answer();
+  assert.deepEqual(shown(a), ['one', 'three', 'two']);
+});
+
 // ---- Days ----
 
 test('a filter relative to today', async (t) => {
@@ -268,6 +294,22 @@ test('a filter relative to today', async (t) => {
     a.queries.slow = true;
     wait(600_000);
     assert.deepEqual(a.queries.asked, [], 'the same day asks for nothing');
+    for (const ref of Object.values(V)) a.gone(ref);
+    wait(24 * 3600_000 * 7);
+    assert.match(a.db().textContent, /This database has no views/);
+  });
+
+  await t.test('gives the rows of the day on which they were asked for', async () => {
+    const a = await start(t);
+    a.queries.slow = true;
+    theirs(a, { filter: [WEEK] });
+    wait(40_000);
+    assert.equal(dayOf(), '2026-07-06');
+    a.queries.answer();
+    assert.deepEqual(shown(a), ['one', 'three']);
+    wait(20_000);
+    a.queries.answer();
+    assert.deepEqual(shown(a), ['two']);
   });
 
   await t.test('looks when the person comes back to the page', async () => {

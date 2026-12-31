@@ -120,6 +120,30 @@ func TestFilterForms(t *testing.T) {
 	}
 }
 
+// JSON with the fields of two forms is refused before this check sees it.
+func TestFilterIsOneForm(t *testing.T) {
+	t.Parallel()
+	var condition Filter
+	if err := json.Unmarshal([]byte(filterCondition("is", `"a"`)), &condition); err != nil {
+		t.Fatal(err)
+	}
+	two := []Filter{condition, condition}
+	if err := (Filter{Any: two}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, f := range map[string]Filter{
+		"any and all":          {Any: two, All: two},
+		"any with a property":  {Any: two, Property: condition.Property},
+		"any with an operator": {Any: two, Op: condition.Op},
+		"any with a value":     {Any: two, Value: condition.Value},
+		"all with a value":     {All: two, Value: condition.Value},
+	} {
+		if raw, err := json.Marshal(f); err == nil {
+			t.Errorf("%s: wrote %s", name, raw)
+		}
+	}
+}
+
 func TestFilterAllIsNoEntry(t *testing.T) {
 	t.Parallel()
 	all := `{"all":[` + filterCondition("is empty", "") + `,` + filterCondition("is not empty", "") + `]}`

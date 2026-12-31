@@ -1044,6 +1044,7 @@
                 "TestDBQueryVectors",
                 "TestDBQueryOperatorCoverage",
                 "TestFilterForms",
+                "TestFilterIsOneForm",
                 "TestFilterAllIsNoEntry",
                 "TestPeriodDays",
                 "TestViewOnADay",
@@ -1259,6 +1260,7 @@
                 "TestGroupedTableRepair",
                 "TestFilterRepair",
                 "TestFilterRepairAfterATypeChange",
+                "TestFilterRepairOfTwoProperties",
                 "TestFilterRepairInOneCall"
               ]
             },
@@ -1365,7 +1367,8 @@
             {
               "node": "internal/notebook/web/testdata/filter-groups.test.mjs",
               "tests": [
-                "the values that a filter gives a new row"
+                "the values that a filter gives a new row",
+                "a row that the next answer takes away is not marked until then"
               ],
               "via": {
                 "go": "./internal/notebook",

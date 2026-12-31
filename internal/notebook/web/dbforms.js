@@ -40,8 +40,7 @@ const listOf = (value) => (Array.isArray(value) ? value : value == null ? [] : [
 // sameFilter compares two entries by content. The order of the options of a
 // condition has no meaning.
 export function sameFilter(a, b) {
-  const content = (f) => (partsOf(f) ? { [f.any ? 'any' : 'all']: partsOf(f).map(content) }
-    : [f.property, f.op, operandOf(f.op) === 'options' ? [...f.value].sort() : f.value ?? null]);
+  const content = (f) => partsOf(f)?.map(content) ?? [f.property, f.op, operandOf(f.op) === 'options' ? [...f.value].sort() : f.value ?? null];
   return JSON.stringify(content(a)) === JSON.stringify(content(b));
 }
 

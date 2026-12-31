@@ -181,6 +181,25 @@ func TestFilterRepairAfterATypeChange(t *testing.T) {
 	}
 }
 
+// A group tells each property that it lost once.
+func TestFilterRepairOfTwoProperties(t *testing.T) {
+	t.Parallel()
+	f := newFilterRepairStore(t)
+	const score = `{"property":"Score","op":"is empty"}`
+	parts := []string{`{"property":"Status","op":"is empty"}`, `{"property":"Tags","op":"is empty"}`, `{"property":"Status","op":"is not empty"}`, score}
+	filter := f.filters([]json.RawMessage{json.RawMessage(`{"any":[` + strings.Join(parts, ",") + `]}`)})
+	f.must(&DeletePropertyOp{Property: editTarget(f.refs["Status"])})
+	f.must(&DeletePropertyOp{Property: editTarget(f.refs["Tags"])})
+	if _, err := f.apply(true, f.set(filter)); err != nil {
+		t.Fatal(err)
+	}
+	told := []string{"filter-part:Status", "filter-part:Tags"}
+	if f.refs["Tags"].ID < f.refs["Status"].ID {
+		slices.Reverse(told)
+	}
+	f.is(f.filters([]json.RawMessage{json.RawMessage(score)}), told)
+}
+
 // Two deletions of one call can take a list apart in two steps.
 func TestFilterRepairInOneCall(t *testing.T) {
 	t.Parallel()

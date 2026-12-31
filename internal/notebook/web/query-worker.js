@@ -272,7 +272,7 @@ function unknown(op) { throw new Error(`unknown filter operator ${op}`); }
 
 // notAfter tells whether a day is not after last. A last bound without a time
 // stands for its whole day.
-export const notAfter = (day, last) => compareDate(day, last) <= 0 || (last.length === 10 && day.startsWith(last));
+export const notAfter = (day, last) => compareDate(day, last) <= 0 || day.startsWith(last);
 
 // matcher gives the function that tells whether a row matches the view if today
 // is today. A condition on a property that is gone does not count.

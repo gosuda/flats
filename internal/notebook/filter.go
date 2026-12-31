@@ -645,5 +645,5 @@ func parsePair(raw []byte) (pair, error) {
 // notAfter tells whether a day is not after last. A last bound without a time
 // stands for its whole day.
 func notAfter(day, last string) bool {
-	return day <= last || len(last) == len("2006-01-02") && strings.HasPrefix(day, last)
+	return day <= last || strings.HasPrefix(day, last)
 }
