@@ -17,10 +17,10 @@
 
 
 import {
-  h, ops, propertyOf, titleProperty, cellDisplay, textEntry, optionPicker, filterForm, sortForm,
-  filterLabel, propertyMenu, viewMenu, addViewMenu, addProperty, openPopover, closePopover, defaultPreview,
+  h, ops, propertyOf, titleProperty, cellDisplay, textEntry, optionPicker, propertyMenu, viewMenu, addViewMenu, addProperty, openPopover, closePopover, defaultPreview,
   filterDefaults, defaultWidth, clampWidth, MIN_WIDTH, MAX_WIDTH, TYPE_NAMES, TYPED,
 } from './dbschema.js';
+import { filterForm, sortForm, filterLabel } from './dbforms.js';
 import { createQuery, indexSchema, matchesView, normalizeRows, normalizeSchema, normalizeView } from './query-worker.js';
 import { createVirtualRows } from './virtual.js';
 import { renderKanban, cardOrder } from './kanban.js';

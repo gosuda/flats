@@ -465,6 +465,7 @@
         "internal/notebook/values.go",
         "internal/notebook/db.go",
         "internal/notebook/copy.go",
+        "internal/notebook/web/dbforms.js",
         "internal/notebook/web/dbschema.js",
         "internal/notebook/web/rowpanel.js",
         "internal/notebook/web/table.js",
