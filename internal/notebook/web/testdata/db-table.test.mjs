@@ -867,6 +867,22 @@ test('the first row takes the tab stop again after a scroll away and back', () =
   assert.deepEqual(stops(), [cellOf(el, row(0), P.title)]);
 });
 
+test('a box that grows with its rows shows as many as fit', () => {
+  installDOM();
+  const box = mount();
+  const body = document.createElement('tbody');
+  box.append(body);
+  const element = (id) => { const el = document.createElement('tr'); el.className = id ? '' : 'spacer'; if (id) el.dataset.row = id; return el; };
+  const drawn = () => body.children.filter((c) => c.dataset.row).length;
+  // The box is as tall as its content, but at most 400 px.
+  Object.defineProperty(box, 'clientHeight', { get: () => Math.min(400, 30 + body.children.reduce((sum, c) => sum + (c.offsetHeight || parseFloat(c.style.height) || 0), 0)) });
+  const list = createVirtualRows({ scroller: box, body, renderRow: element, spacer: () => element() });
+  list.setRows(Array.from({ length: 14 }, (_, i) => `r${i}`));
+  assert.equal(drawn(), 14);
+  list.setRows(Array.from({ length: 200 }, (_, i) => `r${i}`));
+  assert.ok(drawn() < 30, 'and no more');
+});
+
 test('rows of different heights stay where they are when the order changes', () => {
   // In this list every third row is tall. The box and the rows get real places.
   const ids = Array.from({ length: 120 }, (_, i) => `r${i}`);

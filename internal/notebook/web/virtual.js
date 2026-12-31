@@ -110,6 +110,7 @@ export function createVirtualRows({ scroller, body, renderRow, spacer, headerRow
     kids.push(bottom);
     reconcile(body, kids);
     measure();
+    if (scroller.clientHeight > viewport) paint(); // the rows made the box taller
   }
 
   function gap(px) {
