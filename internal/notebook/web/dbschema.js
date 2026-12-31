@@ -534,9 +534,10 @@ export function openPopover(host, anchor, label, content, { back, closed, update
 export function closePopover(host, refocus = false) {
   const cur = host._dbPop;
   if (!cur) return;
+  // In Chrome a field that is taken out saves what was typed, and that can close it.
+  host._dbPop = null;
   cur.pop.remove();
   document.removeEventListener('pointerdown', cur.outside, true);
-  host._dbPop = null;
   cur.closed?.();
   if (!refocus) return;
   if (cur.back) cur.back(); else if (cur.anchor?.isConnected) cur.anchor.focus();

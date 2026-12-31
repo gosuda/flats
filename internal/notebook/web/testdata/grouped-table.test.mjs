@@ -4,7 +4,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { open, view, option, property, row, settled, place, address, DB, O, P, R, V } from './rows.mjs';
+import { open, view, option, property, database, row, settled, place, address, DB, O, P, R, V } from './rows.mjs';
 import { fire, removals } from './dom.mjs';
 import { pid } from './page.mjs';
 import { HIDDEN_NOTE, SORTED_TABLE_NOTE } from '../table.js';
@@ -333,21 +333,42 @@ test('a new row waits for its place', async (t) => {
 });
 
 test('a grouping that goes away under a press', async (t) => {
-  await each(t, [
+  const other = id('pr_', 'other');
+  const STAGE = [{ ...property('select', { name: 'Stage' }), ref: { id: other, inc: '5' }, option_order: [] }, database({ property_order: [...Object.values(P), other], view_order: [G, V.table, V.sorted, V.board] }, { ver: '30' })];
+  const changes = [
+    ['no grouping', () => [grouped({ ...PLAIN, ver: '30' })]],
+    ['another grouping', () => [...STAGE, grouped({ by: other, ver: '30' })]],
+  ];
+  const acts = [
     ['the button of a line', (a) => a.plus('doing'), (el) => el.click(), 'create_row'],
+    ['Insert row above', (a) => { a.handle('b').click(); return a.button('Insert row above', a.db().querySelector('.db-pop')); }, (el) => el.click(), 'create_row'],
+    ['Alt and an arrow', (a) => a.at('b'), (el, a) => a.press(el, 'ArrowUp', { altKey: true })],
     ['a drop on a line', (a) => a.line('doing'), (el) => fire(el, 'drop', { dataTransfer: { getData: () => rid('a') } })],
-  ], async (t, find, act, op) => {
+    ['a drop on a row', (a) => a.at('b').closest('tr'), (el) => fire(el, 'drop', { dataTransfer: { getData: () => rid('a') } })],
+  ];
+  await each(t, changes.flatMap(([change, next]) => acts.map(([name, ...rest]) => [`${name}, ${change}`, next, ...rest])), async (t, next, find, act, op) => {
     const a = await start(t);
     const el = find(a);
     fire(el, 'pointerdown');
-    a.change(grouped({ ...PLAIN, ver: '30' }));
-    fire(document.body, 'pointerup');
-    act(el);
+    a.change(...next());
+    if (op) fire(document.body, 'pointerup');
+    act(el, a);
+    if (!op) fire(document.body, 'pointerup');
     t.mock.timers.tick(1);
     assert.deepEqual(names(a), op ? [op] : []);
-    for (const { cells } of a.ops()) assert.ok(!cells.some((c) => c.property.id === P.select), 'the row gets no value for it');
+    for (const { cells } of a.ops()) assert.ok(!cells.some((c) => [P.select, other].includes(c.property.id)), 'the row gets no value for it');
     assert.ok(!a.line('doing'));
   });
+});
+
+test('a long table shows what is left when someone deletes rows and takes the grouping away at once', async (t) => {
+  const many = Array.from({ length: 60 }, (_, i) => row(`r_${String(i).padStart(2, '0')}${'q'.repeat(22)}a`, { title: `Row ${i}`, select: i ? O.todo : O.doing }, { position: `V${String(i).padStart(3, '0')}` }));
+  const a = await open(t, { order: [G, V.table, V.sorted, V.board], items: [grouped()], rows: many });
+  const titles = () => a.db().querySelectorAll('tr[data-row] td.title').map((td) => td.textContent.replace('Open', ''));
+  a.delta([grouped({ ...PLAIN, ver: '30' }), ...many.slice(1, 56).map((r) => ({ deleted: { id: r.ref.id, inc: '5' } }))]);
+  assert.deepEqual(titles(), ['Row 0', 'Row 56', 'Row 57', 'Row 58', 'Row 59']);
+  assert.equal(a.db().querySelector('.db-count').textContent, '5 rows');
+  assert.equal(a.db().querySelector('tr.group'), null);
 });
 
 test('a row that a person is in stays in sight in a folded group', async (t) => {
