@@ -4,7 +4,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { open, view, option, property, row, settled, place, address, DB, O, P, R, V } from './rows.mjs';
+import { open, view, option, property, database, row, settled, place, address, DB, O, P, R, V } from './rows.mjs';
 import { fire, removals } from './dom.mjs';
 import { pid } from './page.mjs';
 import { HIDDEN_NOTE, SORTED_TABLE_NOTE } from '../table.js';
@@ -333,19 +333,27 @@ test('a new row waits for its place', async (t) => {
 });
 
 test('a grouping that goes away under a press', async (t) => {
-  await each(t, [
+  const other = id('pr_', 'other');
+  const STAGE = [{ ...property('select', { name: 'Stage' }), ref: { id: other, inc: '5' }, option_order: [] }, database({ property_order: [...Object.values(P), other], view_order: [G, V.table, V.sorted, V.board] }, { ver: '30' })];
+  const changes = [
+    ['no grouping', () => [grouped({ ...PLAIN, ver: '30' })]],
+    ['another grouping', () => [...STAGE, grouped({ by: other, ver: '30' })]],
+  ];
+  const acts = [
     ['the button of a line', (a) => a.plus('doing'), (el) => el.click(), 'create_row'],
     ['a drop on a line', (a) => a.line('doing'), (el) => fire(el, 'drop', { dataTransfer: { getData: () => rid('a') } })],
-  ], async (t, find, act, op) => {
+    ['a drop on a row', (a) => a.at('b').closest('tr'), (el) => fire(el, 'drop', { dataTransfer: { getData: () => rid('a') } })],
+  ];
+  await each(t, changes.flatMap(([change, next]) => acts.map(([name, ...rest]) => [`${name}, ${change}`, next, ...rest])), async (t, next, find, act, op) => {
     const a = await start(t);
     const el = find(a);
     fire(el, 'pointerdown');
-    a.change(grouped({ ...PLAIN, ver: '30' }));
+    a.change(...next());
     fire(document.body, 'pointerup');
     act(el);
     t.mock.timers.tick(1);
     assert.deepEqual(names(a), op ? [op] : []);
-    for (const { cells } of a.ops()) assert.ok(!cells.some((c) => c.property.id === P.select), 'the row gets no value for it');
+    for (const { cells } of a.ops()) assert.ok(!cells.some((c) => [P.select, other].includes(c.property.id)), 'the row gets no value for it');
     assert.ok(!a.line('doing'));
   });
 });
