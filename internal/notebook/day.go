@@ -144,9 +144,10 @@ func readDay(today, zone *string, now time.Time) (CalendarDate, error) {
 		}
 		return CalendarDate(*today), nil
 	case zone != nil:
-		// LoadLocation reads "" as UTC and Local as the zone of the host.
+		// LoadLocation reads "" as UTC, and Local as the zone of the host. Some
+		// systems keep that one as localtime beside the names.
 		at, err := time.LoadLocation(*zone)
-		if err != nil || *zone == "" || *zone == "Local" {
+		if err != nil || *zone == "" || *zone == "Local" || *zone == "localtime" {
 			return "", invalidRead("time_zone")
 		}
 		now = now.In(at)
