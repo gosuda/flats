@@ -8,13 +8,16 @@
 import { h, icon } from './dom.js';
 
 // parseRoute reads a location hash: '#/<page id>', optionally followed by
-// '/<block id>' for a link to one block.
+// '/<block id>' or '/<row id>' for a link to one block or database row. A
+// second part that is no such id is ignored.
 export function parseRoute(hash) {
-  const m = /^#\/(p_[a-z2-7]{26})(?:\/(b_[a-z2-7]{26}))?$/.exec(hash || '');
-  return m ? { page: m[1], block: m[2] || null } : null;
+  const m = /^#\/(p_[a-z2-7]{26})(?:\/(.*))?$/.exec(hash || '');
+  if (!m) return null;
+  const second = /^[br]_[a-z2-7]{26}$/.test(m[2]) ? m[2] : '';
+  return { page: m[1], block: second.startsWith('b') ? second : null, row: second.startsWith('r') ? second : null };
 }
 
-export const routeOf = (pageId) => '#/' + pageId;
+export const routeOf = (pageId, item = null) => '#/' + pageId + (item ? '/' + item : '');
 
 // resolveRoute decides what the main area shows for a hash: a page, the
 // first page when there is no id, or missing for an unknown id.
@@ -24,7 +27,7 @@ export function resolveRoute(view, hash) {
     const first = view.firstPage();
     return first ? { page: first.ref.id, redirect: true } : { none: true };
   }
-  return view.get(r.page) ? { page: r.page, block: r.block } : { missing: r.page };
+  return view.get(r.page) ? r : { ...r, page: null, missing: r.page };
 }
 
 export class Sidebar {

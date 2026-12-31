@@ -20,6 +20,8 @@ import { History } from './history.js';
 import * as act from './actions.js';
 import { deleteRange, textLength, plainText } from './richtext.js';
 import { renderDatabase } from './table.js';
+import { RowPanel } from './rowpanel.js';
+import { indexSchema, normalizeRows, normalizeSchema, normalizeView } from './query-worker.js';
 
 export const FLUSH_MS = 200;   // typing reaches the server within 200 ms
 export const RUN_IDLE_MS = 750; // a typing run closes after 750 ms idle
@@ -51,6 +53,12 @@ export class App {
     this.open = new Map();    // toggle id -> personal open state
     this.page = null;         // shown page id, or null
     this.missing = null;      // unknown page id from the address
+    this.row = null;          // row id of the address: the row that the panel shows
+    this.rowBlock = null;     // database block of that row, once the row was seen
+    this.trail = null;        // {order, at}: the last place of that row in the view
+    this.arrival = null;      // {row or block, from}: gets the focus once it is loaded
+    this.following = false;   // the address changes because of a link in the app
+    this.leaving = null;      // address changes that wait for the step back of closeRow
     this.run = null;          // {key, action_id, idle}
     this.flushTimer = null;
     this.focusAfter = null;
@@ -104,6 +112,18 @@ export class App {
       onRecovered: ({ root }) => { if (root) this.go(root.id); this.render(); },
       onClose: () => { this.historyBtn.setAttribute('aria-expanded', 'false'); this.render(); },
     });
+    this.panel = new RowPanel(this.panelEl, {
+      close: () => this.closeRow(),
+      step: (id) => this.openRow(id, { focus: false }),
+      copyLink: () => this.#copyLink(this.row),
+      remove: () => this.#deleteRow(),
+      submit: (ops) => {
+        this.databases.get(this.rowBlock)?.handle.touched(this.row); // rule 11
+        this.queue(ops);
+      },
+      offer: (property, text) => this.#lostValue(text, property, { deleted: this.panel.model.state === 'deleted' }),
+      announce,
+    });
     this.sidebar = new Sidebar({
       view: () => this.view(),
       current: () => this.page,
@@ -150,9 +170,11 @@ export class App {
     this.pageEl = h('div', { class: 'blocks', tabindex: '-1', 'aria-label': 'Page content' });
     this.article = h('article', { class: 'page' }, this.banners, this.titleEl, this.subpages, this.pageEl);
     this.scroll = h('div', { class: 'scroll' }, this.article);
+    this.panelEl = h('section', { class: 'rowpanel', tabindex: '-1' });
+    this.panelEl.hidden = true;
     this.main = h('main', { class: 'main' },
       h('div', { class: 'top' }, this.toggleSide, this.crumbs, this.statusEl, this.peopleEl, this.historyBtn),
-      this.scroll);
+      h('div', { class: 'view' }, this.scroll, this.panelEl));
     this.historyEl = h('aside', { id: 'history', class: 'side hist', 'aria-label': 'History' });
     this.historyEl.hidden = true;
     replace(root, this.side, this.main, this.historyEl);
@@ -161,12 +183,18 @@ export class App {
   #layoutClass() {
     const root = $('#app');
     if (root) root.classList.toggle('phone', this.theme ? this.theme.phone : false);
+    if (this.panel) this.#renderRow();
   }
 
   #events() {
-    addEventListener('hashchange', () => this.#route());
+    addEventListener('hashchange', () => {
+      const waiting = this.leaving;
+      this.leaving = null;
+      this.#route({ closed: !!waiting });
+      for (const change of waiting || []) change();
+    });
     addEventListener('beforeunload', (e) => {
-      if (!this.store.pending.size) return;
+      if (!this.store.pending.size && !this.panel.typed) return;
       e.preventDefault();
       e.returnValue = '';
     });
@@ -184,7 +212,7 @@ export class App {
     });
     document.addEventListener('mouseup', () => this.#pointerSelection());
     this.toggleSide.addEventListener('click', () => this.#side(!this.side.classList.contains('open')));
-    this.historyBtn.addEventListener('click', () => { this.history.toggle(); this.historyBtn.setAttribute('aria-expanded', String(this.history.open)); });
+    this.historyBtn.addEventListener('click', () => { this.closeRow(); this.#toggleHistory(!this.history.open); });
     this.newPageBtn.addEventListener('click', () => this.newPage(null));
     this.pageEl.addEventListener('keydown', (e) => this.#selectionKey(e));
     this.titleEl.addEventListener('input', (e) => { if (!e.isComposing) this.#titleInput(); });
@@ -205,27 +233,182 @@ export class App {
     if (open) this.side.querySelector('[role="treeitem"][tabindex="0"]')?.focus();
   }
 
-  // ---- routing ----
-
-  #route() {
-    const r = resolveRoute(this.view(), location.hash);
-    this.missing = null;
-    if (r.page) {
-      if (r.redirect && history.replaceState) history.replaceState(null, '', routeOf(r.page));
-      this.#show(r.page);
-      if (r.block) this.focusAfter = { block: r.block, offset: 0 };
-    } else if (r.missing) {
-      // The page may simply not be loaded yet; the tree decides once it is.
-      this.missing = this.store.canonical.hasScope({ kind: 'tree' }) ? r.missing : null;
-      this.#show(this.missing ? null : r.missing);
-    }
-    this.render();
+  #toggleHistory(open) {
+    this.history.toggle(open);
+    this.historyBtn.setAttribute('aria-expanded', String(open));
   }
 
-  go(id) {
+  // ---- routing ----
+
+  // #route shows what the address names. closed tells that the address changed
+  // because the row panel closed, and focus is false when an opened row leaves
+  // the focus where it is.
+  #route({ closed = false, focus = true } = {}) {
+    const r = resolveRoute(this.view(), location.hash);
+    // The page may simply not be loaded yet; the tree decides once it is.
+    const missing = r.missing && this.store.canonical.hasScope({ kind: 'tree' }) ? r.missing : null;
+    const page = r.page || (missing ? null : r.missing) || null;
+    const row = page && !this.leaving ? r.row || null : null;
+    const was = { row: this.row, block: this.rowBlock };
+    const from = document.activeElement;
+    const followed = this.following;
+    this.following = false;
+    closed ||= !!was.row && !row && page === this.page;
+    if (was.row && row !== was.row) this.panel.leave();
+    if (row !== was.row) { this.row = row; this.rowBlock = null; this.trail = null; }
+    this.missing = missing;
+    if (r.redirect && history.replaceState) history.replaceState(null, '', routeOf(page));
+    if (page || missing) this.#show(page);
+    if (row && this.history.open) this.#toggleHistory(false);
+    // Closing the panel to the address of a block returns to the row instead.
+    if (!row) this.arrival = r.block && (followed || !closed) ? { block: r.block, from } : null;
+    else if (row !== was.row) this.arrival = focus ? { row, from } : null;
+    this.render();
+    if (closed && was.row && !this.arrival) this.#returnFocus(was.row, was.block);
+  }
+
+  // go follows a link in the app: a page id, or a page id with '/' and the id
+  // of a block or a row.
+  go(to) {
     this.#side(false);
-    if (location.hash !== routeOf(id)) location.hash = routeOf(id);
-    else this.#route();
+    this.#navigate(() => {
+      this.following = true;
+      if (location.hash !== routeOf(to)) location.hash = routeOf(to);
+      else this.#route();
+    });
+  }
+
+  // #navigate changes the address now, or after the step back that closes the
+  // row panel. The browser takes that step later and would undo the change.
+  #navigate(change) { if (this.leaving) this.leaving.push(change); else change(); }
+
+  // ---- the open row ----
+
+  // openRow opens a row of this page in the panel. The first one adds an
+  // address, with a mark that says that one step back closes the panel.
+  openRow(id, { focus = true } = {}) {
+    this.#navigate(() => {
+      const to = routeOf(this.page, id);
+      if (this.row) history.replaceState(history.state, '', to);
+      else history.pushState({ row: true }, '', to);
+      this.#route({ focus });
+    });
+  }
+
+  // closeRow closes the panel at once and then takes the row out of the
+  // address. next is the row that gets the focus in place of the closed one.
+  closeRow(next = null) {
+    if (!this.row) return;
+    const { row, rowBlock } = this;
+    this.panel.leave();
+    this.row = null;
+    this.rowBlock = null;
+    this.arrival = null;
+    if (history.state?.row) { this.leaving = []; history.back(); }
+    else history.replaceState(null, '', routeOf(this.page));
+    this.render();
+    this.#returnFocus(next || row, rowBlock);
+  }
+
+  #deleteRow() {
+    const { next, prev } = this.panel.model;
+    this.panel.leave(); // so that Undo brings back the newest text
+    this.queue([{ op: 'delete_rows', rows: [ref(this.view().get(this.row))] }], { undoable: 'Row deleted.' });
+    this.closeRow(next || prev);
+  }
+
+  // #returnFocus moves the focus from the closed panel to its row in the
+  // view, or to the toggle that hides the database. A person who works
+  // elsewhere keeps the focus there.
+  #returnFocus(row, block) {
+    const el = document.activeElement;
+    if (el && el !== document.body && !this.panelEl.contains(el)) return;
+    const mounted = this.databases.get(block);
+    if (mounted) { mounted.handle.focusRow(row); return; }
+    for (let b = this.view().get(block); b; b = this.view().get(b.parent)) {
+      const e = this.pageView.entryOf(b.ref.id);
+      if (e?.kind === 'toggle' && e.el.isConnected) { e.mark.focus(); return; }
+    }
+    this.titleEl.focus();
+  }
+
+  // #arrive gives the focus to what the address names once it is there,
+  // unless the person went on elsewhere meanwhile.
+  #arrive() {
+    const { row, block, from } = this.arrival;
+    const there = row ? this.panel.model.state === 'row' : this.view().get(block)?.page === this.page;
+    if (!there) {
+      if (block && this.store.canonical.hasScope({ kind: 'page', id: this.page })) this.arrival = null;
+      return;
+    }
+    this.arrival = null;
+    const el = document.activeElement;
+    if (el && el !== document.body && el !== from) return;
+    if (row) this.panel.focus(); else this.focusBlock(block, 0);
+  }
+
+  // #renderRow shows the open row. The banners stand in the open panel, where
+  // they stay in sight, and a page that it covers takes no focus.
+  #renderRow() {
+    const open = !!this.row;
+    if (this.panelEl.hidden === open) {
+      this.panelEl.hidden = !open;
+      (open ? this.panel.notices : this.article).prepend(this.banners);
+    }
+    const covers = open && this.theme.covers;
+    const behind = covers && this.scroll.contains(document.activeElement);
+    this.scroll.inert = covers;
+    if (!open) { this.panel.close(); return; }
+    this.panel.update(this.#rowModel());
+    if (behind) this.panel.focus();
+  }
+
+  #rowModel() {
+    const view = this.view();
+    const item = view.get(this.row);
+    const db = item?.kind === 'row' ? view.get(item.database) : null;
+    const block = db && view.get(db.block);
+    const here = block?.page === this.page;
+    if (here) this.rowBlock = block.ref.id;
+    const handle = this.databases.get(this.rowBlock)?.handle;
+    const shared = { id: this.row, readOnly: !this.writable(), ...this.#beside(handle?.shown) };
+    if (!here) {
+      const scopes = [{ kind: 'page', id: this.page }, ...this.#databases().map((id) => ({ kind: 'database', id }))];
+      const state = !scopes.every((s) => this.store.canonical.hasScope(s)) ? 'loading'
+        : view.get(this.rowBlock)?.page === this.page ? 'deleted' : 'none';
+      return { ...shared, state, row: null };
+    }
+    return {
+      ...shared,
+      state: 'row',
+      row: normalizeRows([item])[0],
+      schema: indexSchema(normalizeSchema(this.#schemaOf(db).schema)),
+      visible: this.net.access === 'public' ? this.#shownProperties(db, handle) : null,
+      presence: this.presence.editors.filter((e) => e.edit?.row?.id === this.row),
+    };
+  }
+
+  // #shownProperties are the ones that the view of a Public visitor shows.
+  // The owner may have hidden the others because they are private.
+  #shownProperties(db, handle) {
+    const first = (db.view_order || []).map((id) => this.view().get(id)).find(Boolean);
+    const def = (handle?.view ?? (first && normalizeView(first)))?.def;
+    return new Set(def ? [...def.visible, def.groupBy] : []);
+  }
+
+  // #beside finds the rows before and after the open one in the view, if it
+  // had a place there. A row that left the view keeps its last place.
+  #beside(shown) {
+    const at = shown ? shown.indexOf(this.row) : -1;
+    if (at >= 0) this.trail = { order: shown, at };
+    if (!shown || !this.trail) return { prev: null, next: null };
+    const { order, at: place } = this.trail;
+    const live = order === shown ? null : new Set(shown);
+    const find = (step) => {
+      for (let i = place + step; i >= 0 && i < order.length; i += step) if (!live || live.has(order[i])) return order[i];
+      return null;
+    };
+    return { prev: find(-1), next: find(1) };
   }
 
   #show(id) {
@@ -459,6 +642,7 @@ export class App {
         if (op.op === 'set_block') this.#retain(a.n, op);
         return;
       }
+      if (op.op === 'set_cell') this.#lostCell(op);
       if (op.op === 'set_block' || op.op === 'create_block') lost.push({ op, s });
     });
     this.#showOffer(a, a.ops.map((_, i) => status.get(i)?.status));
@@ -482,6 +666,7 @@ export class App {
   #reject(a, m) {
     this.#showOffer(a, ['refused']);
     for (const op of a.ops) {
+      if (op.op === 'set_cell') this.#lostCell(op);
       if ((op.op === 'set_block' || op.op === 'create_block') && op.content && (isText(op.content.kind) || op.content.kind === 'code')) {
         this.notice(`Your edit was refused (${m.code}).`, op.content, op.block ? op.block.id : null);
       }
@@ -518,10 +703,30 @@ export class App {
     announce(message);
   }
 
+  // #lostCell offers back what a person typed into a cell when the host did
+  // not apply it. A choice or a checkbox has no text to keep.
+  #lostCell(op) {
+    if (typeof op.cell.value !== 'string' || !op.cell.value.trim()) return;
+    const view = this.view();
+    const { id } = op.cell.property;
+    this.#lostValue(op.cell.value, { id, name: view.get(id)?.definition.name }, { row: op.row.id, deleted: !view.get(op.row.id) });
+  }
+
+  #lostValue(text, property, { row = this.row, deleted = false } = {}) {
+    const view = this.view();
+    const message = deleted ? 'The row you were editing was deleted.'
+      : view.get(row) && !view.get(property.id) ? 'The property you were editing was deleted.'
+        : `Your edit of ${property.name} was not saved.`;
+    const db = view.get((view.get(property.id) || view.get(row))?.database);
+    this.notice(message, { kind: 'paragraph', text: [{ text, marks: [] }] }, db ? db.block : this.rowBlock);
+    this.#banners();
+  }
+
   #keep(n) {
     const plan = act.keepMyText(this.view(), n.original, n.content, n.page);
     this.notices = this.notices.filter((x) => x !== n);
-    if (plan) this.queue(plan.ops, { focus: { block: plan.id, offset: 0 } });
+    // An open panel keeps the focus, and the page stays where it is.
+    if (plan) this.queue(plan.ops, this.row ? {} : { focus: { block: plan.id, offset: 0 } });
     toast('Your text was added as a new block. Nothing else changed.');
   }
 
@@ -554,6 +759,7 @@ export class App {
         this.titleEl.textContent = 'Loading…';
       }
       this.#sweepDatabases();
+      this.#renderRow();
       this.#status();
       return;
     }
@@ -563,7 +769,7 @@ export class App {
     }
     if (this.writable()) this.titleEl.setAttribute('contenteditable', 'true'); else this.titleEl.removeAttribute('contenteditable');
     this.#subpages(view, page);
-    if (!this.store.composing && !this.store.canonical.hasScope({ kind: 'page', id: page.ref.id }) && !view.order(page.ref.id).length) {
+    if (!this.store.composing && this.store.canonical.loading({ kind: 'page', id: page.ref.id }) && !view.order(page.ref.id).length) {
       this.pageEl.replaceChildren(h('p', { class: 'note loading' }, 'Loading…'));
       this.pageView.page = null;
     } else {
@@ -582,6 +788,8 @@ export class App {
       if (view.get(f.block)) this.focusBlock(f.block, f.offset ?? Infinity, f.field);
     }
     this.#sweepDatabases();
+    this.#renderRow();
+    if (!this.store.composing && this.arrival) this.#arrive();
     this.#status();
   }
 
@@ -636,7 +844,9 @@ export class App {
     // its nodes, and with them the focus and a selection in the unsaved text.
     const shown = this.banners.children;
     if (out.length === shown.length && out.every((b, i) => b.isEqualNode(shown[i]))) return;
+    const held = this.panelEl.contains(document.activeElement);
     replace(this.banners, out);
+    if (held && !this.panelEl.contains(document.activeElement)) this.panel.focus();
   }
 
   // #unsent offers the unconfirmed text for copying and the edits as a file.
@@ -792,7 +1002,7 @@ export class App {
     if (blk && block && block.content.kind === 'database') { at(this.#cellOf(e.target)); return; }
     if (blk && !e.target.closest('[data-field]')) return;
     if (this.selection.active && e.target !== this.pageEl) { this.selection.clear(); this.render(); }
-    at(block ? { block: ref(block) } : null);
+    at(block ? { block: ref(block) } : this.#cellOf(e.target));
   }
 
   // ---- block handle, menus, drag ----
@@ -871,7 +1081,7 @@ export class App {
       ['Move up', () => { const ops = act.moveBy(view, blocks, -1); if (ops) this.queue(ops); }, { disabled: !act.moveBy(view, blocks, -1) }],
       ['Move down', () => { const ops = act.moveBy(view, blocks, 1); if (ops) this.queue(ops); }, { disabled: !act.moveBy(view, blocks, 1) }],
       ['Move to page…', () => this.#pagePicker(anchor, 'Move to page', (p) => { this.queue(act.moveToPage(view, blocks, p)); toast(`Moved ${plural(blocks.length, 'block')} to ${p.title || 'Untitled'}.`); }, this.page)],
-      ['Copy link', () => this.#copyLink(blocks[0])],
+      ['Copy link', () => this.#copyLink(blocks[0].ref.id)],
       ['Delete', () => { this.selection.clear(); this.queue(act.remove(blocks)); announce(`Deleted ${plural(blocks.length, 'block')}.`); }]);
     this.#popup(actionMenu('Block actions', entries), anchor);
   }
@@ -889,8 +1099,8 @@ export class App {
     this.#popup(actionMenu(label, entries), anchor);
   }
 
-  async #copyLink(block) {
-    const url = location.origin + location.pathname + routeOf(this.page) + '/' + block.ref.id;
+  async #copyLink(id) {
+    const url = location.origin + location.pathname + routeOf(this.page, id);
     try { await navigator.clipboard.writeText(url); toast('Link copied.'); } catch { toast('Copying was blocked.'); }
   }
 
@@ -902,12 +1112,13 @@ export class App {
       ['Duplicate page', () => this.queue([{ op: 'duplicate_page', page: ref(page) }])],
       ['Move page…', () => this.#pagePicker(anchor, 'Move under', (p) => this.queue([{ op: 'move_page', page: ref(page), parent: ref(p), before: null }]), page.ref.id)],
       ['Move to top level', () => this.queue([{ op: 'move_page', page: ref(page), parent: null, before: null }]), { disabled: !page.parent }],
-      ['Delete page', () => { this.confirmDelete = true; this.render(); }, { disabled: !page.parent && this.view().pages(null).length <= 1, hint: !page.parent && this.view().pages(null).length <= 1 ? 'A notebook keeps at least one page.' : null }],
+      ['Delete page', () => { this.closeRow(); this.confirmDelete = true; this.render(); }, { disabled: !page.parent && this.view().pages(null).length <= 1, hint: !page.parent && this.view().pages(null).length <= 1 ? 'A notebook keeps at least one page.' : null }],
     ]), anchor);
   }
 
   newPage(parent) {
     const plan = act.createPage(this.view(), parent);
+    this.closeRow(); // the open panel can cover the title, which gets the focus
     this.queue(plan.ops);
     if (parent) this.sidebar.expanded.add(parent.ref.id);
     this.go(plan.id);
@@ -1071,21 +1282,16 @@ export class App {
     const db = view.get(block.content.database);
     if (!db) return null;
     const id = db.ref.id;
-    const props = (db.property_order || []).map((p) => view.get(p)).filter(Boolean);
-    const options = props.map((p) => (p.option_order || []).map((o) => view.get(o)).filter(Boolean));
+    const { schema, items } = this.#schemaOf(db);
     const views = (db.view_order || []).map((v) => view.get(v)).filter(Boolean);
     const rows = [];
     for (const it of view.map.values()) if (it.kind === 'row' && it.database === id) rows.push(it);
     const loading = this.store.canonical.loading({ kind: 'database', id });
     const readOnly = !this.writable();
     const presence = this.presence.editors.filter((e) => e.edit && e.edit.database && e.edit.database.id === id);
-    const deps = [db, ...props, ...options.flat(), ...views, ...rows, loading, readOnly, JSON.stringify(presence), this.noticeVersion];
+    const deps = [...items, ...views, ...rows, loading, readOnly, JSON.stringify(presence), this.noticeVersion];
     const ctx = {
-      schema: {
-        database: db,
-        title: db.title,
-        properties: props.map((p, i) => ({ ref: p.ref, definition: p.definition, options: options[i] })),
-      },
+      schema,
       views,
       rows: () => rows,
       loading,
@@ -1093,9 +1299,25 @@ export class App {
       presence,
       notices: this.viewNotices,
       preview: (property, definition) => this.#conversionPreview(property, definition),
-      onOps: (ops, undoable) => this.queue(ops, { undoable }),
+      onOps: (ops, undoable) => {
+        // Who deletes the open row in the table leaves it, as in the panel.
+        if (ops.some((o) => o.op === 'delete_rows' && o.rows.some((r) => r.id === this.row))) this.panel.leave();
+        this.queue(ops, { undoable });
+      },
+      openRow: (row) => this.openRow(row),
+      onShown: () => { if (this.row) this.#renderRow(); },
     };
     return { deps, ctx };
+  }
+
+  // #schemaOf gathers the properties and options of a database, with the items
+  // that they came from.
+  #schemaOf(db) {
+    const get = (ids) => (ids || []).map((id) => this.view().get(id)).filter(Boolean);
+    const props = get(db.property_order);
+    const options = props.map((p) => get(p.option_order));
+    const properties = props.map((p, i) => ({ ref: p.ref, definition: p.definition, options: options[i] }));
+    return { schema: { database: db, title: db.title, properties }, items: [db, ...props, ...options.flat()] };
   }
 
   #sweepDatabases() {
@@ -1107,13 +1329,14 @@ export class App {
     }
   }
 
-  // #cellOf names the database cell an element is in, for presence.
+  // #cellOf names the value an element is in, for presence: a cell of a table
+  // or a field of the row panel.
   #cellOf(el) {
-    const td = el.closest && el.closest('td[data-prop]');
-    const tr = td && td.closest('tr[data-row]');
+    const cell = el.closest && el.closest('[data-prop]');
+    const host = cell && cell.closest('[data-row]');
     const view = this.view();
-    const row = tr && view.get(tr.dataset.row);
-    const prop = td && view.get(td.dataset.prop);
+    const row = host && view.get(host.dataset.row);
+    const prop = cell && view.get(cell.dataset.prop);
     const db = row && view.get(row.database);
     return db && prop ? { database: ref(db), row: ref(row), property: ref(prop) } : null;
   }

@@ -7,7 +7,7 @@
 
 
 import { ref, isText, PARENT_KINDS, groupVersion, withDefaults, TEXT_KINDS } from './state.js';
-import { splitRuns, concatRuns, textLength } from './richtext.js';
+import { splitRuns, concatRuns, sliceRuns, textLength } from './richtext.js';
 
 const B32 = 'abcdefghijklmnopqrstuvwxyz234567';
 const PREFIX = { page: 'p_', block: 'b_', database: 'd_', property: 'pr_', option: 'o_', row: 'r_', view: 'v_' };
@@ -32,6 +32,7 @@ export const newUnitId = () => 'u' + Date.now().toString(36) + '-' + (++unitCoun
 export const newActionId = () => 'a' + Date.now().toString(36) + '-' + (++unitCounter).toString(36) + '-' + newId('block').slice(2, 10);
 
 export const MAX_BLOCK_DEPTH = 6;
+const MAX_BLOCK_TEXT = 8000; // code points, as MaxRichTextCodePoints of the host
 export const CONTINUES = ['bullet', 'numbered', 'todo'];
 
 const pageRef = (view, id) => ref(view.get(id));
@@ -304,9 +305,22 @@ export function createPage(view, parent, title = '') {
 // keepMyText plans Keep my text: a new block with the retained content
 // right after the original, or at the end of a surviving page when the
 // original is gone. It never writes into the contested group (rule 31).
-// The text of an image is its caption, which becomes a paragraph.
+// The text of an image is its caption, which becomes a paragraph. A text that
+// is too long for one block, which only a table cell can hold, becomes several.
 export function keepMyText(view, original, content, fallbackPage) {
   const c = isText(content.kind) || content.kind === 'code' ? content : { kind: 'paragraph', text: content.caption || [] };
-  if (original && view.get(original)) return createBlock(view, view.get(original), c);
-  return createBlock(view, null, c, { page: view.get(fallbackPage) || view.firstPage() });
+  const after = original && view.get(original);
+  const plan = createBlock(view, after, c, { page: view.get(fallbackPage) || view.firstPage() });
+  if (c.kind === 'code' || textLength(c.text) <= MAX_BLOCK_TEXT) return plan;
+  const [first] = plan.ops;
+  const ops = [];
+  for (let at = 0; at < textLength(c.text); at += MAX_BLOCK_TEXT) {
+    const n = ops.length;
+    ops.push({
+      ...first,
+      ...(n ? { ref: `new${n}`, proposed_id: newId('block'), place: after ? { ...first.place, after: { tmp: ops[n - 1].ref } } : first.place } : {}),
+      content: { ...c, text: sliceRuns(c.text, at, at + MAX_BLOCK_TEXT) },
+    });
+  }
+  return { ops, id: plan.id };
 }

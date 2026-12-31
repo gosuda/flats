@@ -4,7 +4,7 @@
 'use strict';
 
 
-import { installDOM, fire } from './dom.mjs';
+import { installDOM, fire, resize } from './dom.mjs';
 
 export class FakeSocket {
   static all = [];
@@ -60,14 +60,16 @@ export const para = (text, kind = 'paragraph') => {
 
 // startApp loads the app with a fake connection. With welcome and items it
 // also plays the server's welcome and the tree and page snapshots. readOnly is
-// the reason a Private welcome gives for having no session.
-export async function startApp({ hash = '', access = 'private', readOnly = null, pages = [], blocks = [], seq = '10', fetch = async () => { throw new Error('no network in tests'); } } = {}) {
+// the reason a Private welcome gives for having no session. width is the width
+// of the window.
+export async function startApp({ hash = '', width = 1360, access = 'private', readOnly = null, pages = [], blocks = [], seq = '10', fetch = async () => { throw new Error('no network in tests'); } } = {}) {
   const doc = installDOM();
+  resize(width);
   doc.body.append(doc.createElement('div'));
   doc.body.firstChild.setAttribute('id', 'app');
   const toasts = doc.createElement('div'); toasts.className = 'toasts'; doc.body.append(toasts);
   const live = doc.createElement('div'); live.setAttribute('id', 'announce'); doc.body.append(live);
-  if (hash) location.hash = hash;
+  if (hash) history.replaceState(null, '', hash);
   globalThis.notebookTest = true;
   FakeSocket.all = [];
   const timers = new Timers();

@@ -112,10 +112,11 @@ class Element extends Node {
   }
   removeEventListener(type, fn) { const l = this.listeners.get(type); if (l) this.listeners.set(type, l.filter((x) => x.fn !== fn)); }
   // Like a browser: blur and focus reach only their target, then focusout
-  // and focusin bubble.
+  // and focusin bubble. Nothing in an inert part takes the focus.
   focus() {
     const prev = doc.activeElement;
     if (prev === this) return;
+    for (let n = this; n; n = n.parentNode) if (n.inert) return;
     doc.activeElement = this;
     if (prev && prev !== doc.body) { fireOwn(prev, 'blur', { relatedTarget: this }); fire(prev, 'focusout', { relatedTarget: this }); }
     fireOwn(this, 'focus', { relatedTarget: prev });
@@ -248,8 +249,17 @@ class Document extends Node {
   removeEventListener(type, fn) { Element.prototype.removeEventListener.call(this, type, fn); }
 }
 
-// installDOM installs a fresh document, window globals and a location whose
-// hash setter fires hashchange like a browser.
+// resize gives the window another width, which media queries look at.
+let width = 1360, queries = [];
+export function resize(px) {
+  const before = queries.map((q) => q.matches);
+  width = px;
+  queries.forEach((q, i) => { if (q.matches !== before[i]) for (const fn of q.listeners) fn({ matches: q.matches }); });
+}
+
+// installDOM installs a fresh document, window globals, a location whose hash
+// setter fires hashchange like a browser, and a session history. A step in the
+// history takes effect later, also like in a browser.
 export function installDOM() {
   doc = new Document();
   htmlWrites.length = 0;
@@ -263,16 +273,38 @@ export function installDOM() {
   g.removeEventListener = win.removeEventListener;
   const sel = new Selection();
   g.getSelection = () => sel;
-  let hash = '';
+  let entries = [{ hash: '', state: null }], at = 0;
+  const visit = (i) => {
+    const old = entries[at].hash;
+    at = i;
+    if (entries[at].hash !== old) for (const { fn } of win.listeners.get('hashchange') || []) fn({ type: 'hashchange' });
+  };
+  const add = (hash, state) => { entries = [...entries.slice(0, at + 1), { hash, state }]; };
+  const hashOf = (url) => (url.includes('#') ? url.slice(url.indexOf('#')) : '');
   g.location = {
     protocol: 'https:', host: 'nb.test', origin: 'https://nb.test', pathname: '/',
-    get hash() { return hash; },
-    set hash(v) { const next = v.startsWith('#') ? v : '#' + v; if (next === hash) return; hash = next; for (const { fn } of win.listeners.get('hashchange') || []) fn({ type: 'hashchange' }); },
+    get hash() { return entries[at].hash; },
+    set hash(v) { const next = v.startsWith('#') ? v : '#' + v; if (next === this.hash) return; add(next, null); visit(at + 1); },
     reload() {},
   };
-  g.history = { replaceState: (_s, _t, url) => { hash = url.slice(url.indexOf('#')); } };
+  g.history = {
+    get state() { return entries[at].state; },
+    get length() { return entries.length; },
+    pushState(state, _t, url) { add(hashOf(url), state); at++; },
+    replaceState(state, _t, url) { entries[at] = { hash: hashOf(url), state }; },
+    go(n) { setImmediate(() => { if (entries[at + n]) visit(at + n); }); },
+    back() { this.go(-1); },
+    forward() { this.go(1); },
+  };
   g.requestAnimationFrame = (fn) => { fn(); return 0; };
-  g.matchMedia = (q) => ({ matches: /max-width/.test(q) ? !!g.__phone : false, addEventListener() {} });
+  width = 1360;
+  queries = [];
+  g.matchMedia = (text) => {
+    const max = /max-width: (\d+)px/.exec(text);
+    const q = { listeners: [], get matches() { return !!max && width <= Number(max[1]); }, addEventListener(_, fn) { this.listeners.push(fn); } };
+    queries.push(q);
+    return q;
+  };
   g.HTMLScriptElement = class {};
   g.HTMLLinkElement = class {};
   Object.defineProperty(g, 'navigator', { value: { clipboard: { writeText: async (t) => { g.__clipboard = t; } } }, configurable: true });

@@ -237,7 +237,7 @@ A typical flow:
       properties and their order, and column widths.
     - **Kanban.** One column per option of a chosen select property, plus a
       "No value" column, in option order. Each card shows the title and the
-      visible properties. Moving a card to another column sets that
+      visible properties with their names. Moving a card to another column sets that
       property's cell of the row. Settings: the grouping property, visible
       properties, and whether empty columns are shown.
     - **Sort.** An ordered list of properties, each ascending or descending.
@@ -299,10 +299,26 @@ A typical flow:
     its subpages, and the expanded state is personal and not saved. The main
     area shows the selected page: its breadcrumb (ancestors), title and
     blocks.
+    - A database row opens in a panel that shows its title and every property
+      with its name. The panel stands beside the page, and over it when the
+      window is at most 1,100 px wide. The top bar stays in reach.
+    - Properties that are empty when the row opens fold into one line.
+      Previous and next go through the rows in the order of the open view.
+    - The panel and History take turns: opening one closes the other.
 13. **Routing.** The address of a page is `/#/<page id>`. Opening a notebook
     without a page id shows its first top-level page. An id that does not
     exist shows "This page does not exist" with a link to the first page, and
     for writers a link to History to look for it.
+    - `/#/<page id>/<row id>` also opens a row of that page, and
+      `/#/<page id>/<block id>` goes to a block. Any other second part is
+      ignored.
+    - Opening a row adds one step to the browser's history, so Back closes
+      the panel. Previous, next and another row add none.
+    - Until the row is there the panel says "Loading…". If the open row is
+      deleted it says "This row was deleted." For any other row that is not
+      on the page it says "This page has no such row. It may have been
+      deleted, or moved to another page with its database." A row that comes
+      later, or comes back, shows in the panel.
 14. **Live.** An open notebook shows every change without a reload, whoever
     made it, including changes to the page tree and to pages other than the
     open one.
@@ -313,11 +329,16 @@ A typical flow:
     option colors and code stay readable in both.
 17. **Phone width.** At about 400 px the sidebar becomes a menu and the page
     never scrolls sideways; only code blocks and table views scroll inside
-    their own box.
+    their own box. The row panel covers the page, and what it covers takes no
+    focus.
 18. **Accessibility.**
     - With the keyboard alone, people move through the sidebar, open a page,
       move between blocks, edit text, change block kinds, reorder blocks and
       rows, and use every database control.
+    - Ctrl or Cmd+Enter opens the focused row, and Enter opens a card. The
+      focus goes into the panel. Esc closes the panel, and the focus goes back
+      to the row. On a board without editing the arrow keys move between
+      cards.
     - A screen reader reads the page tree as a tree, headings as headings,
       lists as lists, to-dos as checkboxes and table views as tables.
     - Color is never the only way to convey meaning: option colors always
@@ -365,6 +386,9 @@ Editing is available on Private routes only.
     - Leaving a cell without a change writes nothing.
     - Title and text cells keep their line breaks, and a table shows them.
       Enter saves the cell and Shift+Enter adds a line.
+    - The row panel edits every property of the row with the checks of a
+      cell, also a property that the view hides. Leaving the row saves a value
+      that fits its type and offers back one that does not (rule 32).
 25. **Personal undo and redo.** As on a board: undo reverses only the
     person's own edits, never other people's or agents'.
     - The unit is one typing run in one block (closed by a pause, a caret
@@ -441,7 +465,10 @@ are overwritten together.
     the person's text from it is offered back. An edit to a block inside a
     deleted page is an edit to a deleted block. Because options are their
     own items, renaming a property never restores an option someone deleted,
-    and setting a cell to a deleted option is ignored.
+    and setting a cell to a deleted option is ignored. Text that a person
+    typed into a cell or the row panel is offered back with the reason when it
+    is not saved: the row or property was deleted, the property got another
+    type, the host did not apply the edit, or the tab stopped taking edits.
 33. **Restored items.** When a page, block or row reappears through undo,
     page recovery or a rollback, edits prepared before that do not apply to
     it.
@@ -607,6 +634,9 @@ unchanged.
     - There is no editing, undo, presence or History. The revision list,
       earlier revisions and assets that exist only in earlier revisions are
       not reachable.
+    - The row panel lists only the properties that the open view shows, and
+      the one that groups its cards. This is layout and not protection: the
+      route sends the values of hidden properties too.
     - When the notebook returns to Private, its route stops, or it is renamed
       or deleted, open Public connections close at once.
 58. **Disk quota.** A notebook follows the existing

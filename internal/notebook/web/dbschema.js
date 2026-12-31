@@ -12,6 +12,8 @@ export const TYPE_NAMES = {
   title: 'Title', text: 'Text', number: 'Number', select: 'Select', multi_select: 'Multi-select',
   date: 'Date', checkbox: 'Checkbox', url: 'URL',
 };
+// TYPED are the types whose value a person types.
+export const TYPED = new Set(['title', 'text', 'number', 'date', 'url']);
 export const COLORS = ['gray', 'brown', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'red'];
 export const FORMATS = { plain: 'Plain', comma: 'Comma-grouped', percent: 'Percent' };
 export const MIN_WIDTH = 80;
@@ -159,6 +161,70 @@ export function cellDisplay(schema, prop, value) {
     case 'url': return SAFE_URL.test(value) ? h('a', { href: value, target: '_blank', rel: 'noopener noreferrer' }, value) : String(value);
     default: return String(value);
   }
+}
+
+// textEntry is the field of a value that a person types: a title, a text, a
+// number, a date or a URL. A table cell and the row panel use it. save and
+// cancel answer Enter and Escape. A field can show a value other than the
+// stored one, so typed compares with what the field showed, not with the value.
+export function textEntry(prop, value, { save, cancel }) {
+  // A one-line input would drop the line breaks of a title or a text.
+  const lines = prop.type === 'title' || prop.type === 'text';
+  const input = lines
+    ? h('textarea', { class: 'cell-input', rows: '1', 'aria-label': prop.name })
+    : h('input', { type: 'text', class: 'cell-input', 'aria-label': prop.name, inputmode: prop.type === 'number' ? 'decimal' : null });
+  const box = lines ? h('div', { class: 'cell-grow' }, input) : input;
+  const error = h('span', { class: 'db-error', role: 'alert' });
+  let stored = null;
+  let shown = '';
+  // The style sheet draws a hidden copy of the text behind a textarea in the
+  // same grid cell, so the textarea is as tall as its text.
+  const grow = () => { if (lines) box.setAttribute('data-text', input.value); };
+  const fault = (text) => {
+    if (text) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+    error.textContent = text;
+  };
+  const show = (next) => {
+    stored = next ?? null;
+    const text = stored == null ? '' : String(stored);
+    if (input.value !== text) input.value = text; // the same text keeps its caret
+    shown = input.value;
+    grow();
+    fault('');
+  };
+  input.addEventListener('input', grow);
+  let shift = false;
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    shift = e.shiftKey;
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter' && !(lines && e.shiftKey)) { e.preventDefault(); save(); }
+    else if (e.key === 'Escape') { e.preventDefault(); if (!e.repeat) cancel(); }
+  });
+  // The Enter that ends a composition belongs to the input method. Some
+  // browsers send a second Enter after it and others only its line break.
+  input.addEventListener('beforeinput', (e) => {
+    if (shift || (e.inputType !== 'insertLineBreak' && e.inputType !== 'insertParagraph')) return;
+    e.preventDefault();
+    save();
+  });
+  show(value);
+  return {
+    nodes: [box, error],
+    input,
+    show,
+    get typed() { return input.value !== shown; },
+    // take reads what was typed as {error}, {same: true} or {value}. A text
+    // that it accepts counts as shown, so a second call writes nothing.
+    take() {
+      if (input.value === shown) return { same: true };
+      const got = parseInput(prop.type, input.value);
+      fault(got.error || '');
+      if (got.error) return got;
+      shown = input.value;
+      return (got.value ?? null) === (stored ?? (lines ? '' : null)) ? { same: true } : got;
+    },
+  };
 }
 
 // optionPicker edits a select or multi-select cell. A new option and the
