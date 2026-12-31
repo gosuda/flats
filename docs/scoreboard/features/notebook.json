@@ -1107,7 +1107,10 @@
                 "a new view and a copy have the shared filter and sort",
                 "another change of the view keeps the shared filter and sort",
                 "the notes say whose filter and sort it is",
-                "the line stays in sight at phone width and takes no room without a text"
+                "the line stays in sight at phone width and takes no room without a text",
+                "after a save the own filter compares with what the host stored",
+                "an own filter relative to today follows the day",
+                "a sort form that is open while its key goes changes nothing"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -1382,7 +1385,9 @@
                 "a personal filter loses what is deleted, and gets it back",
                 "a personal filter or sort names what was deleted from it",
                 "a personal condition on a property with another type",
-                "nothing is deleted while the database loads"
+                "nothing is deleted while the database loads",
+                "a personal sort stays when a property gets another type",
+                "a change while the database loads keeps what is not there yet"
               ],
               "via": {
                 "go": "./internal/notebook",

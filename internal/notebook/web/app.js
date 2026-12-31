@@ -697,7 +697,7 @@ export class App {
     if (!id) { this.queue([undoOp(redo)]); return; }
     this.#dropOffer();
     const { database, definition } = this.view().get(id);
-    if (!this.#databases().includes(database) || this.views.of(database) !== id) toast(`Your filter or sort of the view “${definition.name}” changed.`);
+    if (this.views.of(database) !== id) toast(`Your filter or sort of the view “${definition.name}” changed.`);
     this.render();
   }
 

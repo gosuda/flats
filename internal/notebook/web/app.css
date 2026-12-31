@@ -158,7 +158,8 @@ section.db { position: relative; margin: 0; }
 .db-bar > :first-child { flex: 1 1 360px; min-width: 0; }
 .db-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .db-search { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.db-search .note { margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* The number stands before the field, so the field stays where it is. */
+.db-search .note { order: -1; margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .db-find { width: 180px; min-width: 0; border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; background: var(--bg); color: var(--fg); font-size: 14px; }
 .db-find:hover { border-color: var(--faint); }
 .db-title { font-size: 18px; font-weight: 650; margin-right: 6px; min-width: 0; overflow-wrap: anywhere; }
@@ -491,6 +492,7 @@ body:not(.editing) .priv-only, body:not(.editing) .blk > .h { display: none; }
   .db-head { gap: 4px; }
   .db-title { flex-basis: 100%; }
   .db-search { flex: 1 1 100%; }
+  .db-search .note { order: 0; }
   .db-find { flex: 1; }
   .views { flex: 1 1 0; }
   .chip-fold { display: inline-flex; }

@@ -140,10 +140,7 @@ function createDatabaseView(block, el, initial) {
     const next = change(current.def);
     if (next) submit([ops.setView(schema, current, next)]);
   };
-  const touched = (id) => {
-    kept.add(id);
-    if (sought) edited.add(id);
-  };
+  const touched = (id) => { kept.add(id); edited.add(id); };
   const whose = (part) => (seen[part] ? 'your' : 'this view’s');
   const columns = () => shownIds(schema, { ...view().def, layout: 'table' }).map((id) => propertyOf(schema, id));
 
@@ -209,7 +206,7 @@ function createDatabaseView(block, el, initial) {
         if (before && !slots.body.contains(document.activeElement)) refocus(before);
       }
     }
-    for (const set of [kept, edited]) for (const id of set) if (!rows.has(id)) set.delete(id);
+    for (const id of kept) if (!rows.has(id)) kept.delete(id);
     if (!views.length) {
       for (const slot of Object.values(slots)) slot.replaceChildren();
       slots.body.append(h('p', { class: 'note' }, 'This database has no views.'));

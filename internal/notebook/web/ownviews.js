@@ -4,7 +4,8 @@
 // this tab, and the host never gets it.
 //
 // A part is {now, from, types}: its content, the shared content that it took the
-// place of, and the type that each property in it had.
+// place of, and the type that each property in it had. While the database loads
+// a type can be unknown, and is then left out.
 'use strict';
 
 import { OPERATORS, conditionsOf, operandOf } from './query-worker.js';
@@ -26,7 +27,7 @@ function mend(schema, part, { now, types }, loading) {
     if (!p) return loading ? f : null;
     if (part === 'sort') return f;
     const operand = operandOf(f.op);
-    if (p.type !== types[p.id]) return operand === 'none' && OPERATORS[p.type].includes(f.op) ? f : null;
+    if (p.type !== (types[p.id] ?? p.type)) return operand === 'none' && OPERATORS[p.type].includes(f.op) ? f : null;
     if (loading || operand === 'none' || !['select', 'multi_select'].includes(p.type)) return f;
     if (operand === 'one') return there(p)(f.value) ? f : null;
     const value = f.value.filter(there(p));
@@ -61,7 +62,7 @@ export class OwnViews {
     const before = this.views.get(id) ?? {};
     const after = { ...before };
     for (const [part, now] of Object.entries(content)) {
-      const types = Object.fromEntries(conditionsOf(now).map(({ property }) => [property, propertyOf(schema, property)?.type]));
+      const types = Object.fromEntries(conditionsOf(now).map(({ property }) => [property, propertyOf(schema, property)?.type ?? before[part]?.types[property]]));
       after[part] = { now, from: before[part]?.from ?? def[part], types };
     }
     this.#step(id, before, after);
@@ -135,7 +136,7 @@ export class OwnViews {
       out[part] = true;
       if (!same(part, now, everyone[part])) out.own.push(part);
       if (!saves.length && !same(part, mine.from, shared[part])) out.changed.push(part);
-      if (!loading && !same(part, mine.now, now)) out.lost.push(part);
+      if (!same(part, mine.now, now)) out.lost.push(part);
     }
     return out;
   }

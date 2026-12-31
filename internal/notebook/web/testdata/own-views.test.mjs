@@ -4,9 +4,9 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { open, openBoth, view, property, option, keyOf, address, settled, O, P, R, V } from './rows.mjs';
+import { open, openBoth, view, row, property, option, database, keyOf, address, settled, O, P, R, V } from './rows.mjs';
 import { Storage } from './page.mjs';
-import { fire } from './dom.mjs';
+import { fire, task } from './dom.mjs';
 import {
   each, on, TODO, HIGH, repairs, filtered, writes, plain, filterOf, sortOf, unwritten, share, written, ownLine, undoIn, chips, cross,
   inBar, pop, choose, mark, bound, apply, press, offers, theirs, menu,
@@ -103,6 +103,41 @@ test('a change before the answer stays', async (t) => {
   });
 });
 
+test('after a save the own filter compares with what the host stored', async (t) => {
+  const add = (a, text) => { inBar(a, 'Add filter').click(); choose(a, 'Property', P.title); a.press(a.type(null, text, bound(a, 0)), 'Enter'); };
+  const start = async (t) => { const a = await open(t, both([TODO, HIGH])); cut(a, 'Score > 2'); return a; };
+  const answer = (a) => { theirs(a, { filter: [TODO] }, '30'); a.ack(); };
+  await each(t, [
+    ['an edit after the change', (a) => { add(a, 'o'); change(a); answer(a); }, 'Name contains o'],
+    ['a change that the undo keys bring back', (a) => { add(a, 'o'); add(a, 'e'); answer(a); key(a); }, 'Name contains o'],
+    ['a change that the redo keys bring back', (a) => { add(a, 'o'); key(a); answer(a); says(a, ''); redo(a); }, 'Name contains o'],
+  ], async (t, act, last) => {
+    const a = await start(t);
+    share(a);
+    act(a);
+    assert.equal(chips(a)[1], last);
+    says(a, FILTER);
+  });
+  await t.test('and before the answer with nothing', async (t) => {
+    const a = await start(t);
+    theirs(a, { filter: [HIGH] });
+    says(a, `${FILTER} ${SINCE}`);
+    share(a);
+    says(a, '');
+    add(a, 'o');
+    says(a, FILTER, 'the shared one is about to change');
+  });
+  await t.test('also if something was deleted from it', async (t) => {
+    const a = await open(t, both([]));
+    menu(a, 'number', 'Sort ascending');
+    menu(a, 'title', 'Sort ascending');
+    a.gone(P.number);
+    says(a, `${SORT} Something in your sort was deleted or changed.`);
+    share(a);
+    says(a, '');
+  });
+});
+
 test('a save tells what the host left out', async (t) => {
   const PART = (what, why) => `A part of the ${what} was not saved, because its ${why} was deleted.`;
   const ALL = (what, why) => `The ${what} was not saved, because its ${why} was deleted.`;
@@ -129,6 +164,17 @@ test('a save tells what the host left out', async (t) => {
     assert.deepEqual(offers(), [text]);
     says(a, '');
   });
+  await t.test('also when a newer change has its own notice', async (t) => {
+    const a = await open(t, both([TODO, HIGH]));
+    menu(a, 'number', 'Sort ascending');
+    share(a);
+    cut(a, 'Score > 2');
+    theirs(a, { filter: [TODO, HIGH], sort: [] });
+    a.ack('adjusted');
+    assert.deepEqual(offers(), ['Filter “Score > 2” removed.', ALL('sort', 'property')]);
+    undoIn(a, 'Filter “Score > 2” removed.');
+    assert.equal(cross(a, 'Score > 2') != null, true);
+  });
 });
 
 // ---- What others change ----
@@ -149,6 +195,23 @@ test('a personal filter or sort stays when others change the view', async (t) =>
     if (line) return;
     theirs(a, { filter: [HIGH] }, '30');
     assert.deepEqual(chips(a)[0], 'Score > 2', 'and then it follows the shared one again');
+  });
+  await t.test('until the person ends it, whatever else they change', async (t) => {
+    const a = await start(t);
+    theirs(a, { filter: [HIGH] });
+    inBar(a, 'Add filter').click();
+    choose(a, 'Property', P.title);
+    a.press(a.type(null, 'o', bound(a, 0)), 'Enter');
+    says(a, `${FILTER} ${SINCE}`);
+  });
+  await t.test('one part to the same', async (t) => {
+    const a = await start(t);
+    menu(a, 'title', 'Sort descending');
+    theirs(a, { filter: [TODO] });
+    says(a, SORT);
+    theirs(a, { filter: [HIGH] }, '30');
+    assert.deepEqual(chips(a).slice(0, 2), ['Name ↓', 'Score > 2']);
+    says(a, SORT);
   });
   await t.test('and back again', async (t) => {
     const a = await start(t);
@@ -231,6 +294,61 @@ test('a personal condition on a property with another type', async (t) => {
   });
 });
 
+test('a personal sort stays when a property gets another type', async (t) => {
+  const a = await open(t, both([]));
+  for (const k of ['number', 'select']) menu(a, k, 'Sort ascending');
+  a.delta([{ ...property('number', { type: 'text' }), ver: '20' }]);
+  assert.deepEqual(chips(a).slice(0, 2), ['Status ↑', 'Score ↑']);
+  says(a, SORT);
+});
+
+test('a change while the database loads keeps what is not there yet', async (t) => {
+  const storage = new Storage();
+  const part = async (storage, shared) => {
+    const a = await open(t, { items: [shared], storage, load: false });
+    a.welcome();
+    a.tree();
+    a.page();
+    a.window(0, [database(), property('title'), property('select'), property('url'), shared], false);
+    return a;
+  };
+  const add = (a) => { inBar(a, 'Add filter').click(); choose(a, 'Property', P.title); a.press(a.type(null, 'o', bound(a, 0)), 'Enter'); };
+  const first = await open(t, { storage });
+  for (const k of ['number', 'title']) menu(first, k, 'Sort descending');
+  for (const [k, op, value] of [['select', 'is', 'Todo'], ['number', '>', '2']]) {
+    inBar(first, 'Add filter').click();
+    choose(first, 'Property', P[k]);
+    if (k === 'select') mark(first, value); else { choose(first, 'Condition', op); first.type(null, value, bound(first, 0)); }
+    apply(first);
+  }
+  const kept = storage.getItem('flats-notebook-own-views-1');
+  const a = await part(storage, view('table'));
+  assert.equal(a.button('Save for everyone', a.db()).disabled, true, 'a save would leave something out');
+  assert.doesNotMatch(ownLine(a), /Something/);
+  menu(a, 'url', 'Sort ascending');
+  add(a);
+  a.schema();
+  a.rows();
+  assert.deepEqual(chips(a).slice(0, 6), ['Site ↑', 'Name ↓', 'Score ↓', 'Status is Todo', 'Score > 2', 'Name contains o']);
+  says(a, BOTH);
+  assert.equal(a.button('Save for everyone', a.db()).disabled, false);
+
+  const b = await part(new Storage(), view('table', { filter: [TODO, HIGH] }));
+  add(b);
+  b.schema();
+  b.rows();
+  assert.deepEqual(chips(b).slice(0, 3), ['Status is Todo', 'Score > 2', 'Name contains o'], 'a condition of the shared filter too');
+  says(b, FILTER);
+
+  const again = new Storage();
+  again.setItem('flats-notebook-own-views-1', kept);
+  const c = await part(again, view('table'));
+  add(c);
+  c.window(1, [property('number', { type: 'text' }), option('select', 'Todo'), option('select', 'Doing')], true);
+  assert.deepEqual(chips(c).slice(2, 4), ['Status is Todo', 'Name contains o'], 'the type of before still counts');
+  says(c, `${BOTH} Something in your filter was deleted or changed.`);
+});
+
 test('nothing is deleted while the database loads', async (t) => {
   const storage = new Storage();
   const a = await open(t, { ...both([TODO, HIGH]), storage });
@@ -302,6 +420,12 @@ test('a change of the redo keys ends with the next personal change', async (t) =
   redo(a);
   assert.deepEqual(steps(a), ['redo']);
   assert.deepEqual(chips(a).slice(0, 3), ['Name ↑', 'Status is Todo', 'Score > 2']);
+  const b = await open(t, both([TODO, HIGH]));
+  cut(b, 'Score > 2');
+  key(b);
+  change(b);
+  redo(b);
+  assert.deepEqual([steps(b), chips(b)], [['redo'], TWO], 'and with the next edit');
 });
 
 test('what went says so and offers Undo', async (t) => {
@@ -345,6 +469,12 @@ test('a notice with Undo stands for the newest change', async (t) => {
   assert.deepEqual(offers(), ['Row deleted.']);
   cut(a, 'Score > 2');
   assert.deepEqual(offers(), ['Filter “Score > 2” removed.'], 'also that of an edit');
+  a.reconnect({ session_id: 'another' });
+  a.all();
+  assert.deepEqual(offers(), ['Filter “Score > 2” removed.'], 'a new session changes nothing of what is personal');
+  a.stop();
+  undoIn(a, 'Filter “Score > 2” removed.');
+  assert.deepEqual(chips(a), TWO);
 });
 
 test('the undo keys go over the views and the pages', async (t) => {
@@ -520,7 +650,7 @@ test('a new row takes its values from the filter that the person sees', async (t
     unwritten(a);
     a.button('New row', a.db()).click();
     const [made] = a.ops();
-    assert.deepEqual([made.op, cells(made), made.view?.id], ['create_row', want, named]);
+    assert.deepEqual([made.op, cells(made), 'view' in made, made.view?.id], ['create_row', want, !!named, named]);
   });
 });
 
@@ -562,8 +692,38 @@ test('the notes say whose filter and sort it is', async (t) => {
   assert.match(row(), /this view’s filter/);
   cut(a, 'Status is Todo');
   assert.match(row(), /your filter/);
+  cut(a, 'Score > 2');
+  assert.equal(a.db().querySelector('.hidden-by-filter'), null, 'the own one has no such condition');
   a.button('Reset', a.db()).click();
   assert.match(note(), /this view’s sort/);
+
+  a.tab('Board').click();
+  inBar(a, 'Sort').click();
+  apply(a);
+  a.press(a.card('one'), 'ArrowDown', { altKey: true });
+  assert.match(a.db().textContent, /Cards follow your sort, so reordering is off here\./);
+});
+
+test('an own filter relative to today follows the day', async (t) => {
+  const rows = [['one', '2026-07-05'], ['two', '2026-07-06']].map(([name, date]) => row(name, { title: name, date }));
+  const a = await open(t, { rows, now: '2026-07-05T23:59:30' });
+  inBar(a, 'Add filter').click();
+  choose(a, 'Property', P.date);
+  choose(a, 'Condition', 'is relative to today');
+  apply(a);
+  assert.deepEqual([chips(a)[0], shown(a)], ['Due is today', ['one']]);
+  task(() => t.mock.timers.tick(60_000));
+  assert.deepEqual(shown(a), ['two']);
+});
+
+test('a sort form that is open while its key goes changes nothing', async (t) => {
+  const a = await open(t, both([], by(['title'])));
+  inBar(a, 'Name ↑').click();
+  theirs(a, { sort: [] });
+  press(a, 'Remove sort');
+  assert.equal(pop(a), null);
+  says(a, '');
+  assert.deepEqual(offers(), []);
 });
 
 test('the line stays in sight at phone width and takes no room without a text', async (t) => {

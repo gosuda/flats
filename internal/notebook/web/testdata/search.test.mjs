@@ -5,9 +5,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { open, openBoth, view, row, property, option, keyOf, address, settled, DB, O, P, R, V, ROWS } from './rows.mjs';
+import { block, bid } from './page.mjs';
 import { fire } from './dom.mjs';
 import { answer, normalizeRows, normalizeSchema, normalizeView, searcher } from '../query-worker.js';
-import { each, on, TODO, HIGH, filtered, unwritten, chips, inBar, cross, pop, choose, mark, apply, menu, share, theirs } from './filters.mjs';
+import { each, on, any, TODO, HIGH, filtered, unwritten, chips, inBar, cross, pop, choose, mark, apply, menu, share, theirs } from './filters.mjs';
 
 const field = (a, db = a.db()) => db.querySelector('.db-find');
 const count = (a) => a.db().querySelector('.db-search .note').textContent;
@@ -206,7 +207,10 @@ test('the text stays with the database on this page', async (t) => {
   assert.deepEqual([field(a).value, cards(a)], ['three', ['three']]);
   a.reconnect();
   a.all();
-  assert.equal(field(a).value, 'three', 'after a new connection');
+  assert.deepEqual([field(a).value, cards(a)], ['three', ['three']], 'after a new connection');
+  a.delta([{ deleted: { id: bid('db'), inc: '5' } }]);
+  a.delta([block('db', 'a', { kind: 'database', database: DB }, { position: 'C', inc: '30' })]);
+  assert.deepEqual([field(a).value, cards(a), count(a)], ['three', ['three'], '1 of 4'], 'and when the database comes back');
   await visit(address(null, 'b'));
   await visit(address());
   a.all();
@@ -287,6 +291,15 @@ test('a visitor chooses only among what the view shows', async (t) => {
   inBar(a, 'Add filter').click();
   assert.deepEqual(names(a, 'Property'), ['Name', 'Score', 'Status', 'Site'], 'and what groups the cards');
   unwritten(a);
+
+  const [MORE, MIXED] = [on('text', 'is not empty'), any(TODO, on('text', 'contains', 'note'))];
+  const c = await open(t, { access: 'public', items: [view('table', { filter: [HIDDEN, MORE, MIXED], sort: [{ property: P.title, direction: 'asc' }] })] });
+  assert.equal(c.db().querySelectorAll('.chip.pair button').length, 3, 'also in a group with one that the view shows');
+  cross(c, 'Notes contains note').focus();
+  cross(c, 'Notes contains note').click();
+  c.focused(cross(c, 'Notes is not empty'));
+  inBar(c, 'Add sort').click();
+  assert.equal(pop(c).querySelector('select').value, P.number, 'the next one that the view shows');
   const b = await open(t, { items: [view('table', { filter: [HIDDEN] })] });
   assert.ok(b.button('Filter Notes contains note. Edit', b.db()), 'someone who can edit has every property');
   inBar(b, 'Add filter').click();
@@ -305,6 +318,8 @@ test('a row that this person edits stays until the text changes', async (t) => {
   a.delta([row('three', { title: 'Four and a half', number: '5', select: O.todo }, { inc: '5', ver: '15' })]);
   a.ack();
   assert.deepEqual([shown(a), notes(a, 'three')], [['three'], [MISS]]);
+  seek(a, 'three ');
+  assert.deepEqual([shown(a), notes(a, 'three')], [['three'], [MISS]], 'a space at the end is no other text');
   seek(a, 'half');
   assert.deepEqual([shown(a), notes(a, 'three'), count(a)], [['three'], [], '1 of 4']);
   seek(a, 'one');
@@ -365,6 +380,9 @@ test('groups and columns count what matches', async (t) => {
   seek(a, 'one');
   assert.deepEqual([columns(), cards(a), count(a)], [['1', '0', '0'], ['one'], '1 of 4']);
   assert.match(a.db().querySelector('.col').getAttribute('aria-label'), /1 card$/);
+  seek(a, 'todo');
+  a.press(a.card('one'), 'ArrowRight', { altKey: true });
+  assert.deepEqual([columns(), cards(a), a.card('one').querySelector('.note').textContent], [['1', '0', '0'], ['three', 'one'], MISS], 'a card that only stays does not count');
 });
 
 test('Previous and Next go through the rows that show', async (t) => {
