@@ -106,8 +106,8 @@ A typical flow:
    - Each page has an id unique within the notebook, a title (plain text,
      possibly empty), a parent page or none, a position among its siblings,
      and a list of blocks.
-   - A page has the normal width or the full width, the same for everyone. A
-     new page has the normal one.
+   - A page fills the width beside the sidebar, or is narrow. This is the same
+     for everyone. A new page is not narrow.
    - Pages without a parent are top-level pages. A new notebook has one
      top-level page.
    - The tree is at most **8 levels** deep: a top-level page is level 1. A
@@ -336,9 +336,9 @@ A typical flow:
     its subpages, and the expanded state is personal and not saved. The main
     area shows the selected page: its breadcrumb (ancestors), title and
     blocks.
-    - On a page with the full width, databases, images, code and dividers use
-      all of it. The title and the texts stay as wide as on a normal page. The
-      number of rows stands beside **New row** if both fit.
+    - The title, the texts and the databases use the whole width of the page. On
+      a narrow page they are at most 748 px wide. The number of rows of a
+      database stands beside **New row** if both fit.
     - If a table is the last block of a page, it ends at the bottom of the
       window, and only the table scrolls. If other content leaves it less than
       320 px, the page scrolls as with any other table.
@@ -556,7 +556,7 @@ are overwritten together.
     |---|---|
     | Page title | the page's title |
     | Page place | the page's parent and position among its siblings |
-    | Page width | whether the page has the full width |
+    | Page width | whether the page is narrow |
     | Block content | the block's kind and every field of that kind (rich text, checked, tone, language, asset, alt, caption, target) |
     | Block place | the block's page, parent block and position |
     | Database title | the database's title |

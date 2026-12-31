@@ -93,11 +93,11 @@ func PageChanges(entry OutboxEntry, prev []File, read func(context.Context, stri
 			return nil, fmt.Errorf("page summary integrity failure")
 		}
 		var value struct {
-			ID        ID     `json:"id"`
-			Title     string `json:"title"`
-			Parent    *ID    `json:"parent"`
-			Position  string `json:"position"`
-			FullWidth bool   `json:"full_width"`
+			ID       ID     `json:"id"`
+			Title    string `json:"title"`
+			Parent   *ID    `json:"parent"`
+			Position string `json:"position"`
+			Narrow   bool   `json:"narrow"`
 		}
 		if err := strictDecode(data, &value); err != nil {
 			return nil, err

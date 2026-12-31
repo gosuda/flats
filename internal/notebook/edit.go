@@ -291,7 +291,7 @@ func (e *edit) apply(op Operation) error {
 			return err
 		}
 		page := record.Item.Data.(Page)
-		page.FullWidth = op.FullWidth
+		page.Narrow = op.Narrow
 		record.Item.Data = page
 		return e.write(record, LayoutGroup)
 	case *MovePageOp:

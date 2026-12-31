@@ -514,7 +514,7 @@ func importRevisionItem(ctx context.Context, tx *sql.Tx, p revisionPath, kind Ki
 	switch kind {
 	case PageKind:
 		d := &Page{}
-		data, targets = d, map[string]any{"title": &d.Title, "parent": &d.Parent, "position": &d.Position, "full_width": &d.FullWidth}
+		data, targets = d, map[string]any{"title": &d.Title, "parent": &d.Parent, "position": &d.Position, "narrow": &d.Narrow}
 	case BlockKind:
 		d := &Block{}
 		data, targets = d, map[string]any{"page": &d.Page, "parent": &d.Parent, "position": &d.Position, "content": &d.Content}

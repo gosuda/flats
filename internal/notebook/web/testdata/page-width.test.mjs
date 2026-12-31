@@ -8,35 +8,36 @@ import { block, page, para, pid, bid } from './page.mjs';
 import { installDOM, resized } from './dom.mjs';
 import { fill } from '../fill.js';
 
-const full = (a) => a.app.article.classList.contains('full');
+const narrow = (a) => a.app.article.classList.contains('narrow');
 const pageButton = (a) => a.button('Page', a.app.main);
 const item = (a) => { pageButton(a).click(); return document.querySelectorAll('[role=menuitemcheckbox]').find((x) => x.textContent === 'Full width'); };
 // sets is the change of someone else that sets the width.
-const sets = (a, on, ver) => a.delta([], { tree: [page('a', { title: 'Home', position: 'A', ver, full_width: on })] });
+const sets = (a, on, ver) => a.delta([], { tree: [page('a', { title: 'Home', position: 'A', ver, narrow: on })] });
 
-test('Full width in the page menu writes the width for everyone and shows at once', async (t) => {
+test('Full width in the page menu is on until someone turns it off, for everyone, and shows at once', async (t) => {
   const a = await open(t);
-  assert.equal(full(a), false);
-  const on = item(a);
-  assert.equal(on.getAttribute('aria-checked'), 'false');
-  on.click();
-  assert.deepEqual(a.ops(), [{ op: 'set_page_layout', page: { id: pid('a'), inc: '5' }, full_width: true }]);
-  assert.equal(full(a), true, 'before the host answers');
-  sets(a, true, '20');
-  a.ack();
+  assert.equal(narrow(a), false);
   const off = item(a);
   assert.equal(off.getAttribute('aria-checked'), 'true');
   off.click();
-  assert.equal(a.ops().at(-1).full_width, false);
-  assert.equal(full(a), false);
-  assert.ok(!('full_width' in a.app.view().get(pid('a'))), 'the page has the field only if it is wide');
+  assert.deepEqual(a.ops(), [{ op: 'set_page_layout', page: { id: pid('a'), inc: '5' }, narrow: true }]);
+  assert.equal(narrow(a), true, 'before the host answers');
+  sets(a, true, '20');
+  a.ack();
+  const on = item(a);
+  assert.equal(on.getAttribute('aria-checked'), 'false');
+  on.click();
+  assert.equal(a.ops().at(-1).narrow, false);
+  assert.equal(narrow(a), false);
+  assert.ok(!('narrow' in a.app.view().get(pid('a'))), 'the page has the field only if it is narrow');
 });
 
 test('a width that the host refuses goes back, and the page says so', async (t) => {
   const a = await open(t);
   item(a).click();
+  assert.equal(narrow(a), true);
   a.ack('refused');
-  assert.equal(full(a), false);
+  assert.equal(narrow(a), false);
   assert.match(document.querySelector('.toast-text').textContent, /^The width of the page was not changed\./);
 });
 
@@ -44,10 +45,10 @@ test('everyone sees the width, and only a writer changes it', async (t) => {
   for (const more of [{}, { access: 'public' }, { readOnly: 'disk_quota' }]) {
     const a = await open(t, more);
     sets(a, true, '20');
-    assert.equal(full(a), true);
+    assert.equal(narrow(a), true);
     assert.equal(!!pageButton(a), !Object.keys(more).length);
     sets(a, false, '21');
-    assert.equal(full(a), false);
+    assert.equal(narrow(a), false);
   }
 });
 
@@ -55,7 +56,7 @@ test('another page has its own width', async (t) => {
   const a = await open(t);
   sets(a, true, '20');
   location.hash = `#/${pid('b')}`;
-  assert.equal(full(a), false);
+  assert.equal(narrow(a), false);
 });
 
 // size gives the parts of a page real places: the window is high px high, above

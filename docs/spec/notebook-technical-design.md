@@ -168,7 +168,7 @@ incarnations and zero-incarnation agent references are refused.
 
 ### 4.2 Typed content
 
-Pages store a plain title, parent, sibling position, and `full_width` only when
+Pages store a plain title, parent, sibling position, and `narrow` only when
 it is true. Blocks store a page,
 optional parent block, sibling position, and a tagged content value.
 The content tags are `paragraph`, `heading1`, `heading2`, `heading3`,
@@ -219,7 +219,7 @@ can submit an arbitrary JSON path or change part of a group.
 |---|---|---|
 | Page | `title` | Title |
 | Page | `place` | Parent and position |
-| Page | `layout` | Whether the page has the full width |
+| Page | `layout` | Whether the page is narrow |
 | Block | `content` | Kind and every field of that kind |
 | Block | `place` | Page, parent block, and position |
 | Database | `title` | Database title |
@@ -826,8 +826,8 @@ what a reader of the content must know:
 
 It goes up in the transaction that first stores the new form, by whatever way
 that comes: a person, an agent, undo, a rollback or a recovered page. Opening a
-notebook does not raise it. A width that is set to normal raises it too, because
-the page then has a version for `layout`. The host writes `full_width` only when
+notebook does not raise it. A page that is set to fill the window raises it too,
+because it then has a version for `layout`. The host writes `narrow` only when
 it is true and `wrap` only when it is false, so a notebook that uses neither
 keeps its bytes and revision hashes. So an older release that accepts `flats.db` still
 opens a notebook in which nobody used the form, and refuses the others before it
@@ -2284,7 +2284,7 @@ ViewDef      = {name: string, display: Table | Kanban, sort: Sort, filter: Filte
 
 Irrelevant kind-specific fields are invalid, not silently retained. A `Table` has
 `group_by` and `show_empty` together or neither, and wraps without `wrap`. A
-page is read with `full_width: true` or without the field. A cell's
+page is read with `narrow: true` or without the field. A cell's
 property type determines its input union. Select input uses `OptionInput`
 and multi-select uses `MultiInput`, so existing options carry incarnations.
 Content page-link targets remain ids without incarnations by design.
@@ -2299,7 +2299,7 @@ Operation =
   {op: create_page, ref: name, parent: Target<page> | null,
    before: Target<page> | null, title: string}
 | {op: set_page_title, page: Target<page>, title: string}
-| {op: set_page_layout, page: Target<page>, full_width: bool}
+| {op: set_page_layout, page: Target<page>, narrow: bool}
 | {op: move_page, page: Target<page>, parent: Target<page> | null,
    before: Target<page> | null}
 | {op: delete_page, page: Target<page>}

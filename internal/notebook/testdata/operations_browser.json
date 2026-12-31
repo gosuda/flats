@@ -21,7 +21,7 @@
       "id": "p_aaaaaaaaaaaaaaaaaaaaaaaaae",
       "inc": "42"
     },
-    "full_width": true
+    "narrow": true
   },
   {
     "op": "move_page",

@@ -140,7 +140,7 @@ func notebookSchemaOperations() map[string]any {
 			"ref": name, "parent": notebookSchemaNullable(page), "before": notebookSchemaNullable(page), "title": text,
 		}),
 		notebookSchemaOperation("set_page_title", map[string]any{"page": page, "title": text}),
-		notebookSchemaOperation("set_page_layout", map[string]any{"page": page, "full_width": map[string]any{"type": "boolean"}}),
+		notebookSchemaOperation("set_page_layout", map[string]any{"page": page, "narrow": map[string]any{"type": "boolean"}}),
 		notebookSchemaOperation("move_page", map[string]any{
 			"page": page, "parent": notebookSchemaNullable(page), "before": notebookSchemaNullable(page),
 		}),

@@ -943,7 +943,7 @@ func undoAssignGroup(current *Item, desired Item, group GroupKey) error {
 		case TitleGroup:
 			data.Title = desired.Data.(Page).Title
 		case LayoutGroup:
-			data.FullWidth = desired.Data.(Page).FullWidth
+			data.Narrow = desired.Data.(Page).Narrow
 		default:
 			return fmt.Errorf("unsupported page undo group %s", group)
 		}

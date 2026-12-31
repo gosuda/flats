@@ -164,9 +164,9 @@ recorded; the call itself applied, so do not resend it with a new `op_id`.
   `bold`, `italic`, `strike` and `code`; a link is `{"url": "https://…"}`
   (`http`, `https` or `mailto`) or `{"page": "p_…"}`. Rich text never holds
   HTML.
-- A page is as wide as a text needs. `set_page_layout {page, full_width: true}`
-  gives a page with wide tables or images the whole window, for everyone. A page
-  that has it reads with `full_width: true`.
+- A page fills the window, its texts too. `set_page_layout {page, narrow: true}`
+  keeps the lines of a page that is mostly text short, for everyone. A page that
+  has it reads with `narrow: true`.
 - Pages nest at most 8 levels; blocks nest at most 6 levels below the page,
   and only under list items, to-dos and toggles.
 - `set_block` replaces the block's whole content and can turn a text kind

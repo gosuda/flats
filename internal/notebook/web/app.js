@@ -854,7 +854,7 @@ export class App {
     const focused = this.#focusedBlock();
     this.#settleViews();
     document.body.classList.toggle('editing', this.writable());
-    this.article.classList.toggle('full', !!page?.full_width);
+    this.article.classList.toggle('narrow', !!page?.narrow);
     this.sidebar.render(view);
     replace(this.crumbs, page ? breadcrumb(view, this.page) : []);
     this.peopleEl.replaceChildren();
@@ -1229,7 +1229,7 @@ export class App {
     this.#popup(actionMenu('Page actions', [
       ['Add subpage', () => this.newPage(page)],
       ['Duplicate page', () => this.queue([{ op: 'duplicate_page', page: ref(page) }])],
-      ['Full width', () => this.queue([{ op: 'set_page_layout', page: ref(page), full_width: !page.full_width }]), { checked: !!page.full_width }],
+      ['Full width', () => this.queue([{ op: 'set_page_layout', page: ref(page), narrow: !page.narrow }]), { checked: !page.narrow }],
       ['Move page…', () => this.#pagePicker(anchor, 'Move under', (p) => this.queue([{ op: 'move_page', page: ref(page), parent: ref(p), before: null }]), page.ref.id)],
       ['Move to top level', () => this.queue([{ op: 'move_page', page: ref(page), parent: null, before: null }]), { disabled: !page.parent }],
       ['Delete page', () => { this.closeRow(); this.confirmDelete = true; this.render(); }, { disabled: !page.parent && this.view().pages(null).length <= 1, hint: !page.parent && this.view().pages(null).length <= 1 ? 'A notebook keeps at least one page.' : null }],

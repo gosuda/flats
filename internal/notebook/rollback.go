@@ -306,7 +306,7 @@ func historyGroup(item Item, g GroupKey) any {
 		case TitleGroup:
 			return d.Title
 		case LayoutGroup:
-			return PageLayout{d.FullWidth}
+			return PageLayout{d.Narrow}
 		}
 		return PagePlace{d.Parent, d.Position}
 	case Block:

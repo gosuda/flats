@@ -40,8 +40,8 @@ export class Timers {
 export const pid = (tag) => 'p_' + tag.padEnd(26, 'a');
 export const bid = (tag) => 'b_' + tag.padEnd(26, 'a');
 
-export const page = (tag, { title = 'Page ' + tag, parent = null, position = 'V', inc = '5', ver, full_width } = {}) =>
-  ({ ...(full_width && { full_width }), kind: 'page', ref: { id: pid(tag), inc }, ver: ver || inc, v: {}, title, parent: parent ? pid(parent) : null, position });
+export const page = (tag, { title = 'Page ' + tag, parent = null, position = 'V', inc = '5', ver, narrow } = {}) =>
+  ({ ...(narrow && { narrow }), kind: 'page', ref: { id: pid(tag), inc }, ver: ver || inc, v: {}, title, parent: parent ? pid(parent) : null, position });
 
 export const run = (text, ...marks) => ({ text, marks });
 

@@ -32,7 +32,7 @@ const (
 const (
 	baseSchema         = 1 // a new notebook.db
 	groupedTableSchema = 2 // a table can group its rows
-	layoutSchema       = 3 // a page has a width, and a table can show one line
+	layoutSchema       = 3 // a page can be narrow, and a table can show one line
 	schemaVersion      = layoutSchema
 )
 
@@ -40,9 +40,9 @@ const (
 func schemaOf(item Item) int {
 	switch d := item.Data.(type) {
 	case Page:
-		// An earlier build does not know the group either, also if the width is
-		// back to the normal one.
-		if _, written := item.V[LayoutGroup]; written || d.FullWidth {
+		// An earlier build does not know the group either, also if the page
+		// fills the window again.
+		if _, written := item.V[LayoutGroup]; written || d.Narrow {
 			return layoutSchema
 		}
 	case View:

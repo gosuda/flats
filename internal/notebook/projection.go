@@ -21,8 +21,8 @@ func writePublicItem(w io.Writer, item Item) error {
 		fields["title"] = data.Title
 		fields["parent"] = data.Parent
 		fields["position"] = data.Position
-		if data.FullWidth {
-			fields["full_width"] = true
+		if data.Narrow {
+			fields["narrow"] = true
 		}
 	case Block:
 		fields["page"] = data.Page
@@ -112,9 +112,9 @@ func spillContentFields(kind Kind) []string {
 }
 
 // optionalField tells whether an item of a kind can also have a field. A page
-// has its width only if it is the full one.
+// tells its width only if it is narrow.
 func optionalField(kind Kind, name string) bool {
-	return kind == PageKind && name == "full_width"
+	return kind == PageKind && name == "narrow"
 }
 
 // Only the listed content fields can cross the Public boundary. The stored

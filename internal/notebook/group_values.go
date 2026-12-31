@@ -13,7 +13,7 @@ type PagePlace struct {
 	Position string `json:"position"`
 }
 type PageLayout struct {
-	FullWidth bool `json:"full_width"`
+	Narrow bool `json:"narrow"`
 }
 type BlockPlace struct {
 	Page     ID     `json:"page"`
@@ -61,7 +61,7 @@ func DecodeGroup(kind Kind, key GroupKey, data []byte) (GroupValue, error) {
 		return TitleValue(title), nil
 	case LayoutGroup:
 		var layout PageLayout
-		if err := requiredFields(data, "full_width"); err != nil {
+		if err := requiredFields(data, "narrow"); err != nil {
 			return nil, err
 		}
 		if err := strictDecode(data, &layout); err != nil {

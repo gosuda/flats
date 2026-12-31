@@ -8,7 +8,7 @@
   --presence: #a0367a;
   --body: -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --pad: 56px; --gap: 4px; --fs: 15px; --lh: 1.6;
+  --pad: 48px; --gap: 4px; --fs: 15px; --lh: 1.6;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -80,11 +80,9 @@ svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
 
 .view { position: relative; flex: 1; min-height: 0; display: flex; }
 .scroll { flex: 1; min-width: 0; overflow: auto; overflow-x: hidden; }
-.page { position: relative; max-width: 860px; margin: 0 auto; padding: 36px var(--pad-end, var(--pad)) 120px var(--pad); }
-/* With the full width, texts stay as wide as in the normal one: 860px less the
-   padding of both sides. The handles of the blocks need 48px at the left. */
-.page.full { --pad: 48px; --pad-end: 32px; max-width: none; }
-.page.full :is(.ptitle, .t:not(.code-text), .quote, .callout, figcaption) { max-width: 748px; }
+/* The handles of the blocks need the padding at the left. */
+.page { position: relative; margin: 0 auto; padding: 36px 32px 120px var(--pad); }
+.page.narrow { max-width: 828px; }
 /* A last table that fills the window (fill.js) leaves 24px below it. */
 .page.filled { padding-bottom: 24px; }
 .ptitle { font-size: 34px; line-height: 1.2; font-weight: 700; margin: 16px 0 18px; outline: none; white-space: pre-wrap; }
@@ -255,11 +253,11 @@ table.dbt { border-collapse: separate; border-spacing: 0; table-layout: fixed; w
 .opts { display: inline-flex; flex-wrap: wrap; gap: 2px 4px; }
 .addrow { border: 0; background: none; color: var(--muted); padding: 6px 10px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; font-size: 14px; }
 .addrow:hover { color: var(--fg); }
-/* On a page with the full width the foot of a database is one line if it fits. */
-.page.full .db-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; }
-.page.full .db-foot > div { display: contents; }
-.page.full .db-foot .addrow { order: -1; }
-.page.full .db-count { margin-left: auto; }
+/* The foot of a database is one line if it fits. */
+.db-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; }
+.db-foot > div { display: contents; }
+.db-foot .addrow { order: -1; }
+.db-foot .db-count { margin-left: auto; }
 .db-count { padding: 0 10px; }
 .db-count:empty { display: none; }
 .db-sorted { color: var(--muted); }

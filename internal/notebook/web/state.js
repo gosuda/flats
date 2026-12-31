@@ -427,8 +427,8 @@ export function applyLocal(items, op, tmp) {
     case 'set_page_title': { const p = get(op.page); if (!p) return false; items.set(p.ref.id, { ...p, title: op.title }); return true; }
     case 'set_page_layout': {
       const p = get(op.page); if (!p) return false;
-      const { full_width: _, ...rest } = p; // kept only if it is true
-      items.set(p.ref.id, op.full_width ? { ...rest, full_width: true } : rest);
+      const { narrow: _, ...rest } = p; // kept only if it is true
+      items.set(p.ref.id, op.narrow ? { ...rest, narrow: true } : rest);
       return true;
     }
     case 'move_page': {

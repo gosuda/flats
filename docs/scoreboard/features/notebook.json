@@ -81,7 +81,7 @@
           "missing": "No check shows that the expanded state of the sidebar is personal and not saved."
         },
         {
-          "id": "full-width-page",
+          "id": "page-width",
           "page": "docs/spec/notebook.md",
           "under": "Viewing",
           "rule": "12",
@@ -100,7 +100,7 @@
             {
               "node": "internal/notebook/web/testdata/page-width.test.mjs",
               "tests": [
-                "Full width in the page menu writes the width for everyone and shows at once",
+                "Full width in the page menu is on until someone turns it off, for everyone, and shows at once",
                 "a width that the host refuses goes back, and the page says so",
                 "everyone sees the width, and only a writer changes it",
                 "another page has its own width"

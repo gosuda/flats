@@ -11,10 +11,10 @@ type ItemData interface {
 	Validate() error
 }
 type Page struct {
-	Title     string `json:"title"`
-	Parent    *ID    `json:"parent"`
-	Position  string `json:"position"`
-	FullWidth bool   `json:"full_width,omitempty"`
+	Title    string `json:"title"`
+	Parent   *ID    `json:"parent"`
+	Position string `json:"position"`
+	Narrow   bool   `json:"narrow,omitempty"`
 }
 type Block struct {
 	Page     ID      `json:"page"`
