@@ -123,6 +123,7 @@
               "tests": [
                 "a view that is opened beside an open row stays when the row closes",
                 "a step between two entries with the same address counts too",
+                "the open address that is asked for again keeps its place in the history",
                 "every other step opens what its entry names",
                 "a reload keeps the numbers of the entries, and an earlier release has none",
                 "links in the open page leave the views and another page starts with the first ones",

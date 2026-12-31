@@ -1623,7 +1623,9 @@ from it. That step keeps the views that were opened beside the row. Every other
 step opens what its entry names. An entry of an earlier release has the mark but
 no number, and is never the one step back. Two entries can have the same address,
 for example after the arrow keys went back to the view before. A step between
-them fires `popstate` and no `hashchange`, so the app takes the number there.
+them fires `popstate` and no `hashchange`, so the app takes the number there. A
+person who asks for the open address again gets a new entry in the place of the
+old one, and it keeps the number.
 
 A new view, a new property, an order and a new name are drawn from the overlay
 of unconfirmed actions with the rules of the host: an order leaves out what is

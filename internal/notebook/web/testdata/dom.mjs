@@ -306,6 +306,8 @@ export function installDOM() {
     protocol: 'https:', host: 'nb.test', origin: 'https://nb.test', pathname: '/',
     get hash() { return entries[at].hash; },
     set hash(v) { const next = v.startsWith('#') ? v : '#' + v; if (next === this.hash) return; add(next, null); visit(at + 1); },
+    // The address that is open already takes the place of its entry.
+    assign(v) { if (v !== this.hash) { this.hash = v; return; } entries[at] = { hash: v, state: null }; visit(at); },
     reload() {},
   };
   g.history = {

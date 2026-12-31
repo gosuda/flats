@@ -209,8 +209,13 @@ export class App {
       for (const change of waiting || []) change();
     });
     // A step to an entry with the same address shows nothing else, and only
-    // this event tells of it.
-    addEventListener('popstate', () => { if (location.hash === this.hash) this.entry = history.state?.n ?? null; });
+    // this event tells of it. It also comes when a person asks for the open
+    // address again. The browser then replaces the entry, which has no mark.
+    addEventListener('popstate', () => {
+      if (location.hash !== this.hash) return;
+      if (history.state?.seen) this.entry = history.state.n ?? null;
+      else this.#address(history.state, this.hash);
+    });
     addEventListener('beforeunload', (e) => {
       if (!this.store.pending.size && !this.panel.typed) return;
       e.preventDefault();

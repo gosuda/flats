@@ -311,6 +311,25 @@ test('a step between two entries with the same address counts too', async (t) =>
   });
 });
 
+test('the open address that is asked for again keeps its place in the history', async (t) => {
+  await each(t, [
+    ['the first entry', () => {}, 0],
+    ['the entry of a click', (a) => a.tab('Board').click(), 1],
+  ], async (t, before, number) => {
+    const a = await open(t);
+    before(a);
+    location.assign(location.hash);
+    assert.equal(depth(), number);
+    a.press(a.tab(number ? 'Board' : 'All'), 'ArrowRight');
+    a.app.openRow(R.one);
+    assert.equal(depth(), number + 1);
+    a.tab('By score').click();
+    await step(-1);
+    a.isClosed();
+    shows(a, 'By score', named(V.sorted), 'the view that was chosen beside the row');
+  });
+});
+
 test('every other step opens what its entry names', async (t) => {
   // The entries: 0 All, 1 By score, 2 By score with row one, on page b 3, and 4 row two with Open.
   const start = async (t) => {
