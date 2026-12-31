@@ -19,10 +19,11 @@
 
 
 import {
-  h, ops, propertyOf, titleProperty, cellDisplay, valueEntry, optionPicker, propertyMenu, viewMenu, addViewMenu,
-  addProperty, openPopover, closePopover, defaultPreview, filterDefaults, defaultWidth, clampWidth,
+  h, ops, propertyOf, titleProperty, cellDisplay, valueEntry, optionPicker, propertyMenu,
+  openPopover, closePopover, defaultPreview, filterDefaults, defaultWidth, clampWidth,
   MIN_WIDTH, MAX_WIDTH, TYPE_NAMES, TYPED,
 } from './dbschema.js';
+import { viewMenu, addViewMenu, addProperty } from './dbviews.js';
 import { filterForm, sortForm, filterLabel, placeOf, removeFilter, clearFilters } from './dbforms.js';
 import { createQuery, indexSchema, matchesView, normalizeRows, normalizeSchema, normalizeView } from './query-worker.js';
 import { createVirtualRows } from './virtual.js';

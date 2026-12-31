@@ -1555,7 +1555,7 @@ external runtime dependency.
 | `sidebar.js`, `blocks.js` | Accessible tree, breadcrumbs, hash routing, semantic headings, lists, toggles, images, and missing-page links |
 | `actions.js`, `menu.js` | Slash filtering, handles, convert, duplicate, move, delete, pointer and keyboard equivalents |
 | `table.js`, `kanban.js` | Typed cells, schema and view controls, conversion confirmation, row and card movement |
-| `dbschema.js`, `dbforms.js` | Typed value parsing and editors, property, view, filter and sort forms, and the operations they send |
+| `dbschema.js`, `dbforms.js`, `dbviews.js` | Typed value parsing and editors, property, view, filter and sort forms, and the operations they send |
 | `rowpanel.js` | The fields of one open row, saving and offering back on leaving, and folded empty properties |
 | `query-worker.js`, `virtual.js` | Database evaluation away from the main thread, measured windows, focus pinning, scroll anchoring |
 | `presence.js`, `undo.js`, `history.js` | Private activity, inverse results, historical reads, pins, recovery, rollback |
