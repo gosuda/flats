@@ -309,6 +309,7 @@ function createDatabaseView(block, el, initial) {
 
   // focusRole focuses the button that has a role now. A chip that is gone gives
   // the focus to the condition at its place, else to the button that adds one.
+  // Save and Reset never give it to each other: a key would do the other thing.
   function focusRole({ kind, entry, at, part = 'edit', property, row, col }, how) {
     if (kind === 'column') { heading(property)?.focus(how); return; }
     if (kind === 'row') {
@@ -316,6 +317,7 @@ function createDatabaseView(block, el, initial) {
       restoreFocus(); // in sight
       return;
     }
+    if (kind === 'own') { (buttonOf({ kind, part }) ?? buttonOf(besideLine()))?.focus(how); return; }
     if (kind === 'filter' || kind === 'sort') openChips();
     const find = (want) => buttonOf({ kind, ...want });
     const el = kind === 'sort' ? find({ property })
@@ -418,7 +420,7 @@ function createDatabaseView(block, el, initial) {
 
   // ownLine tells about the personal filter and sort, and has the buttons that
   // end them. A save writes the whole view, so it waits until the page has what
-  // others changed.
+  // others changed. It keeps the focus meanwhile.
   function ownLine() {
     const { own, changed, lost } = seen;
     const said = [
@@ -428,13 +430,14 @@ function createDatabaseView(block, el, initial) {
     ].filter(Boolean).join(' ');
     slots.said.textContent = said;
     slots.own.replaceChildren(...(said ? [
-      own.length && !readOnly() ? button({ kind: 'own', part: 'save' }, { class: 'btn', disabled: !!ctx.outdated, onclick: saveOwn }, 'Save for everyone') : '',
+      own.length && !readOnly() ? button({ kind: 'own', part: 'save' }, { class: 'btn', 'aria-disabled': ctx.outdated ? 'true' : null, onclick: saveOwn }, 'Save for everyone') : '',
       button({ kind: 'own', part: 'reset' }, { class: 'btn', onclick: resetOwn }, 'Reset'),
     ] : []));
   }
 
   // The line goes, so the focus comes to what stays in the bar.
-  const leaveLine = () => { arrival = { role: phone() ? { kind: 'chips' } : ADD_FILTER, from: document.activeElement }; };
+  const besideLine = () => (phone() ? { kind: 'chips' } : ADD_FILTER);
+  const leaveLine = () => { arrival = { role: besideLine(), from: document.activeElement }; };
 
   function saveOwn() {
     if (!stands() || readOnly() || ctx.outdated) return;

@@ -110,7 +110,8 @@ export async function open(t, { hash, state, storage, access = 'private', readOn
     stop: () => task(() => app.net.stop('session_expired')),
     welcome: (more = {}) => send({ t: 'welcome', access, ...(readOnly ? { read_only: readOnly } : { session: 'tok', session_id: 'me' }), me: { label: 'Ann', verified: true }, ...more }),
     tree: (list = pages) => snapshot({ kind: 'tree' }, list),
-    page: (list = blocks) => snapshot({ kind: 'page', id: pid('a') }, list),
+    // The host sends a page with the schema of its databases, and without rows.
+    page: (list = [...blocks, ...items]) => snapshot({ kind: 'page', id: pid('a') }, list),
     window: (window, list, final, db = DB) => snapshot({ kind: 'database', id: db }, list, { window, rows: list.filter((i) => i.kind === 'row').length, final_window: final, spill_part: window }),
     schema: () => a.window(0, items, false),
     rows: (list = rows) => a.window(1, list, true),

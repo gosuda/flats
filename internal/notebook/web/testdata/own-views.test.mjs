@@ -18,6 +18,7 @@ const shown = (a) => a.db().querySelectorAll('tr[data-row]').map((tr) => keyOf(R
 const cut = (a, label) => cross(a, label).click();
 const buttons = (a) => a.db().querySelector('.db-own').querySelectorAll('button').map((b) => b.textContent);
 const says = (a, text, message = 'the line') => assert.deepEqual([ownLine(a), buttons(a)], [text, text ? [...(/Only you/.test(text) ? ['Save for everyone'] : []), 'Reset'] : []], message);
+const saveable = (a) => a.button('Save for everyone', a.db())?.getAttribute('aria-disabled') === null;
 const steps = (a) => a.ops().filter((o) => ['undo', 'redo'].includes(o.op)).map((o) => o.op);
 const key = (a, name = 'z', props = {}, el = a.cell('one')) => a.press(el ?? a.db().querySelector('td[data-prop]'), name, { ctrlKey: true, ...props });
 const redo = (a) => key(a, 'y');
@@ -375,7 +376,7 @@ test('a change while the database loads keeps what is not there yet', async (t) 
   }
   const kept = storage.getItem('flats-notebook-own-views-1');
   const a = await part(storage, view('table'));
-  assert.equal(a.button('Save for everyone', a.db()).disabled, true, 'a save would leave something out');
+  assert.equal(saveable(a), false, 'a save would leave something out');
   assert.doesNotMatch(ownLine(a), /Something/);
   menu(a, 'url', 'Sort ascending');
   add(a);
@@ -383,7 +384,7 @@ test('a change while the database loads keeps what is not there yet', async (t) 
   a.rows();
   assert.deepEqual(chips(a).slice(0, 6), ['Site ↑', 'Name ↓', 'Score ↓', 'Status is Todo', 'Score > 2', 'Name contains o']);
   says(a, BOTH);
-  assert.equal(a.button('Save for everyone', a.db()).disabled, false);
+  assert.equal(saveable(a), true);
 
   const b = await part(new Storage(), view('table', { filter: [TODO, HIGH] }));
   add(b);
@@ -412,7 +413,7 @@ test('nothing is deleted while the database loads', async (t) => {
   b.page();
   b.window(0, [view('table', { filter: [TODO, HIGH] })], false);
   assert.doesNotMatch(b.db().textContent, /Something in your/);
-  assert.equal(b.button('Save for everyone', b.db())?.disabled ?? true, true, 'a save would leave something out');
+  assert.equal(saveable(b), false, 'a save would leave something out');
   b.schema();
   b.rows();
   says(b, BOTH);
@@ -420,7 +421,7 @@ test('nothing is deleted while the database loads', async (t) => {
 });
 
 test('a save waits until the page has what others changed', async (t) => {
-  const saves = (a, can, message) => assert.equal(a.button('Save for everyone', a.db()).disabled, !can, message);
+  const saves = (a, can, message) => assert.equal(saveable(a), can, message);
   const lose = (a) => { a.socket().drop(); saves(a, false, 'without a connection'); };
   const back = (a, more) => { a.timers.advance(60000); a.socket().open(); a.welcome(more); };
   await each(t, [
@@ -448,6 +449,43 @@ test('a save waits until the page has what others changed', async (t) => {
     saves(a, true);
     share(a);
     assert.deepEqual([written(a), sortOf(writes(a)[0])], [[TODO], ['title desc']], 'the sort of the others stays');
+  });
+});
+
+test('Save and Reset keep the focus when the line is drawn again', async (t) => {
+  await each(t, [['the save', 'Save for everyone'], ['the reset', 'Reset']], async (t, label) => {
+    const table = view('table', { filter: [TODO, HIGH] });
+    const a = await open(t, { items: [table] });
+    const stays = (message) => a.focused(a.button(label, a.db()), message);
+    cut(a, 'Score > 2');
+    a.button(label, a.db()).focus();
+    theirs(a, { filter: [TODO, HIGH], sort: by(['title', 'desc']) });
+    stays('someone else sorts');
+    a.socket().drop();
+    stays('without a connection');
+    a.timers.advance(60000);
+    a.socket().open();
+    a.welcome();
+    a.tree();
+    a.page();
+    stays('while the database loads');
+    a.schema();
+    a.rows();
+    stays('with the database');
+  });
+});
+
+test('the focus does not go from Save to Reset when the save goes', async (t) => {
+  await each(t, [
+    ['on a wide screen', 1360, (a) => inBar(a, 'Add filter')],
+    ['on a phone', 400, (a) => a.db().querySelector('.chip-fold')],
+  ], async (t, width, next) => {
+    const a = await open(t, { ...both([TODO]), width });
+    menu(a, 'number', 'Sort descending');
+    a.button('Save for everyone', a.db()).focus();
+    a.gone(P.number);
+    says(a, 'Something in your sort was deleted or changed.');
+    a.focused(next(a));
   });
 });
 

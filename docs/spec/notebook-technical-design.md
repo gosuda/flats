@@ -442,23 +442,26 @@ storage, they last until a reload. An entry of another form is ignored.
   confirmed one ends, but only while no `set_view` of this tab on that view waits
   for the host.
 - **Save for everyone** is one `set_view` from the shared definition with the
-  own parts. It replaces the whole definition, so it is off while the page can
-  miss a change of someone else: from a lost connection or a resync until the
-  database has arrived again. While it is on its way, the page shows it as any
-  pending edit. If the host applies it, the parts that were sent end, and `from`
-  of a part that the person changed meanwhile becomes what the host stored. If
-  the host refuses it or the tab stops, the parts are in force again. **Reset**
-  leaves a part alone that is on its way.
+  own parts. It replaces the whole definition, so it is off from a lost
+  connection or a resync until the database has arrived again. The page can miss
+  a change of someone else in that time. The button keeps the focus and says that
+  it is off with `aria-disabled`. While a save is on its way, the page shows it
+  as any pending edit. If the host applies it, the parts that were sent end, and
+  `from` of a part that the person changed meanwhile becomes what the host
+  stored. If the host refuses it or the tab stops, the parts are in force again.
+  **Reset** leaves a part alone that is on its way.
 - Every other write of a view starts from the shared definition. A `create_row`
   with an own filter names no view, because the host would fill the row from the
   shared filter. The browser then sends the values of section 6.1, also the title.
 - The undo keys first go through the changes of the own parts since the last
   edit of this tab, over all views, and pass over deleted views. A change names
   only the parts that it changed, so taking back a sort leaves a filter alone
-  that ended meanwhile. An edit, an undo or a redo by the host, or a rollback
-  clears that list. A tab that was not connected during the rollback keeps it.
-  A **Save for everyone** that is refused brings the list back, if the person did
-  nothing after it.
+  that ended meanwhile. An edit, an undo or a redo by the host, or a `reset`
+  clears that list. A **Save for everyone** that is refused brings the list back,
+  if the person did nothing after it.
+- Known gap: after a rollback the host does not pass the `reset` on to open tabs.
+  Such a tab keeps the list and the old content until it loads the database
+  again. A **Save for everyone** in it writes the old definition of the view back.
 - A form can stay open while a property is deleted, or hidden from a Public
   visitor. It then sets no filter and no sort by that property. For a hidden
   property it says so. A filter or a sort that is there can still be removed.

@@ -569,7 +569,7 @@ test('the stylesheet styles every class of the History panel and shows it at pho
   assert.deepEqual([...used].filter((c) => !styled.has(c)).sort(), []);
   assert.match(css, /^\.history-body \{[^}]*overflow-y: auto; scrollbar-gutter: stable;/m);
   assert.match(css, /^\.history-table \{[^}]*overflow-x: auto/m);
-  const disabled = css.indexOf('\n.btn:disabled { background: none;');
+  const disabled = css.indexOf('\n.btn:disabled, .btn[aria-disabled="true"] { background: none;');
   assert.ok(disabled > css.indexOf('\n.btn.primary {') && disabled > css.indexOf('\n.btn.danger {'), 'a disabled button of any kind looks disabled');
   // The panel is also a .side, which phone width hides.
   const start = css.indexOf('@media (max-width: 720px)');
