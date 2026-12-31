@@ -127,14 +127,14 @@ type commandOutcome struct {
 	Error  *WriteError  `json:"error,omitempty"`
 }
 
-// SubmitAction accepts the next action or replays its original bounded ack.
-// SubmitAction applies an action of a page that knows every form of content.
+// SubmitAction accepts the next action or replays its original bounded ack. It
+// is for a page that knows every form of content.
 func (in *Instance) SubmitAction(ctx context.Context, session string, n uint64, a Action) (Ack, error) {
 	return in.submitPageAction(ctx, schemaVersion, session, n, a)
 }
 
-// submitPageAction applies an action of a page that knows the forms of content
-// up to the number page (outdatedPage).
+// submitPageAction is SubmitAction for a page that knows the forms of content up
+// to the number page (outdatedPage).
 func (in *Instance) submitPageAction(ctx context.Context, page int, session string, n uint64, a Action) (ack Ack, err error) {
 	defer func() {
 		if err == nil && ack.Summary.Applied == 0 && ack.Summary.Refused > 0 {

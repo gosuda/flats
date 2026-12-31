@@ -37,6 +37,7 @@ import { filterForm, sortForm, filterLabel, placeOf, removeFilter, clearFilters 
 import { compareManual, createQuery, indexSchema, matchesView, normalizeRows, normalizeSchema, normalizeView } from './query-worker.js';
 import { createVirtualRows } from './virtual.js';
 import { renderKanban, cardMoveOps, cardOrder } from './kanban.js';
+import { icon } from './dom.js';
 import { arrowMove, groupsOf, isLine, keepsPlace, lineMove, lineOf, linesOf } from './groups.js';
 
 export const SORTED_TABLE_NOTE = 'Rows follow this view’s sort, so dragging to reorder is off. Remove the sort to reorder.';
@@ -744,7 +745,7 @@ function createDatabaseView(block, el, initial) {
           if (open) folded().add(g.id); else folded().delete(g.id);
           paint(new Set());
         },
-      }, h('span', { class: 'fold-mark', 'aria-hidden': 'true' }, '▾'), h('span', { class: `opt ${g.color}` }, g.name), ctx.loading ? null : h('span', { class: 'count' }, String(g.count))),
+      }, icon('chev'), h('span', { class: `opt ${g.color}` }, g.name), ctx.loading ? null : h('span', { class: 'count' }, String(g.count))),
       readOnly() ? null : part(true, { class: 'group-add', 'aria-label': `New row in ${g.name}`, onclick: () => createRow({ [grouping().id]: g.id }, null, true) }, '+'),
       who.length ? h('span', { class: 'presence' }, `${who.join(', ')} editing`) : null);
     const tr = h('tr', { class: 'group', 'data-group': g.id ?? '' }, h('td', { colspan: String(cols + (readOnly() ? 1 : 2)), 'aria-colindex': '1' }, line));
