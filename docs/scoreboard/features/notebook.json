@@ -470,7 +470,8 @@
                 "a type change previews what it empties and re-confirms when that changes",
                 "deleting a property or an option says first how many rows lose a value",
                 "an option of a multi-select counts every row that holds it",
-                "a count that changed while the person was deciding is asked again"
+                "a count that changed while the person was deciding is asked again",
+                "a preview that fails or changes speaks only for the question that is open"
               ],
               "via": {
                 "go": "./internal/notebook",

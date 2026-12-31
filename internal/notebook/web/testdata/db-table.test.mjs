@@ -657,6 +657,64 @@ test('a type that is picked while another type is asked about replaces that ques
   });
 });
 
+test('a preview that fails or changes speaks only for the question that is open', async (t) => {
+  // start opens the menu of Score, where the test answers each preview.
+  const start = () => {
+    const waiting = [];
+    const { el, sent } = setup({ preview: (_, def) => new Promise((resolve, reject) => waiting.push({ type: def.type, resolve, reject })) });
+    el.querySelector(`th[data-prop=${P.score}] .th-name`).click();
+    const type = labelled(el.querySelector('.db-pop'), 'select', 'Type');
+    return {
+      el, sent, type,
+      pick: async (value) => { type.value = value; type.dispatch('change'); await tick(); },
+      answer: async (name, emptied) => { const i = waiting.findIndex((w) => w.type === name); const [w] = waiting.splice(i, 1); if (emptied == null) w.reject(new Error('offline')); else w.resolve({ preview: name + emptied, emptied, options_created: 0 }); await tick(); },
+      status: () => el.querySelector('.db-status').textContent,
+    };
+  };
+  await t.test('the newest preview fails', async () => {
+    const m = start();
+    await m.pick('checkbox');
+    await m.answer('checkbox');
+    assert.equal(m.status(), 'The change could not be previewed. Try again.');
+    assert.equal(m.type.value, 'number', 'the field shows the stored type');
+    assert.equal(question(m.el), undefined);
+  });
+  await t.test('an older preview fails', async () => {
+    const m = start();
+    await m.pick('checkbox');
+    await m.pick('text');
+    await m.answer('checkbox');
+    assert.equal(m.status(), '');
+    assert.equal(m.type.value, 'text');
+    await m.answer('text', 1);
+    assert.match(question(m.el), /from Number to Text/);
+  });
+  await t.test('a preview fails after another question came', async () => {
+    const m = start();
+    await m.pick('checkbox');
+    ask(m.el, P.score);
+    await tick();
+    await m.answer('checkbox');
+    assert.equal(m.status(), '');
+    assert.equal(m.type.value, 'number');
+    assert.equal(question(m.el), 'Delete “Score”? 6 rows lose a value.');
+  });
+  await t.test('the numbers of an older question change', async () => {
+    const m = start();
+    await m.pick('checkbox');
+    await m.answer('checkbox', 2);
+    button(m.el, 'Change type').click();
+    await tick();
+    await m.pick('text');
+    await m.answer('checkbox', 3);
+    assert.equal(m.status(), '');
+    await m.answer('text', 1);
+    assert.match(question(m.el), /from Number to Text/);
+    assert.equal(m.status(), '');
+    assert.equal(m.sent.length, 0);
+  });
+});
+
 test('presence names who is editing a cell, not only a color', () => {
   const { el } = setup({ presence: [{ label: 'Joon', edit: { database: { id: 'x', inc: '1' }, row: { id: row(1), inc: '7' }, property: { id: P.score, inc: '7' } } }] });
   assert.match(cellOf(el, row(1), P.score).textContent, /Joon editing/);

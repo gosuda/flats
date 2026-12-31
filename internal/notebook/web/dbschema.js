@@ -589,7 +589,9 @@ function questions(status) {
         box.querySelector('button').focus();
       },
       confirm: () => (latest === mine ? new Promise((resolve) => { answer = resolve; }) : Promise.resolve(false)),
-      changed() { status.textContent = 'The values changed while you were deciding. Check the new numbers.'; },
+      // The status line belongs to the newest question too.
+      say(text) { if (latest === mine) status.textContent = text; },
+      changed() { this.say('The values changed while you were deciding. Check the new numbers.'); },
     };
   };
   return { box, ask };
@@ -660,13 +662,14 @@ export function propertyMenu(ctx, schema, prop, ui) {
     typeSel.addEventListener('change', () => {
       const pick = ++picks;
       const def = definitionOf(prop, { type: typeSel.value });
-      changeType(ctx, schema, prop, def, question.ask('Change type', typeSel)).then((done) => {
+      const asked = question.ask('Change type', typeSel);
+      changeType(ctx, schema, prop, def, asked).then((done) => {
         if (done) ui?.close?.();
         else if (pick === picks) typeSel.value = prop.type;
       }).catch(() => {
         if (pick !== picks) return;
         typeSel.value = prop.type;
-        status.textContent = 'The change could not be previewed. Try again.';
+        asked.say('The change could not be previewed. Try again.');
       });
     });
   }
