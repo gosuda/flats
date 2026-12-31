@@ -25,7 +25,7 @@
 
 
 import {
-  h, ops, moved, propertyOf, titleProperty, cellDisplay, valueEntry, optionPicker, propertyMenu,
+  h, ops, moved, optionsOf, propertyOf, titleProperty, cellDisplay, valueEntry, optionPicker, propertyMenu,
   openPopover, closePopover, updatePopover, defaultPreview, filterDefaults, defaultWidth, clampWidth,
   newUnit, MIN_WIDTH, MAX_WIDTH, TYPE_NAMES, TYPED,
 } from './dbschema.js';
@@ -115,7 +115,15 @@ function createDatabaseView(block, el, initial) {
   // inGroup is the cell of a new row in a group. While a button is pressed,
   // someone else can take the grouping away.
   const inGroup = (id) => { const by = grouping(); return by ? { [by.id]: id } : {}; };
-  const groupOf = (r) => groups.find((g) => g.rows.some((x) => x.id === r.id))?.id ?? null;
+  // groupOf is the group of a row. The value tells it for a row that is in no
+  // list, because a filter took it while its menu was open.
+  const groupOf = (r) => {
+    const at = groups.find((g) => g.rows.some((x) => x.id === r.id));
+    const by = grouping();
+    if (at || !by) return at?.id ?? null;
+    const value = rows.get(r.id)?.cells[by.id];
+    return optionsOf(schema, by).some((o) => o.id === value) ? value : null;
+  };
   const folded = () => {
     if (!ctx.folds.has(viewId)) ctx.folds.set(viewId, new Set());
     return ctx.folds.get(viewId);
