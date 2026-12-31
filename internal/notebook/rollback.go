@@ -20,6 +20,7 @@ func (in *Instance) Rollback(ctx context.Context, src RevisionSource, label stri
 	defer source.close()
 	var result WriteResult
 	err = in.write(ctx, func(tx *sql.Tx) error {
+		in.filesCurrent = false
 		if err := in.closeGroups(ctx, tx, true); err != nil {
 			return err
 		}

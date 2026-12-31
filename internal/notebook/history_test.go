@@ -21,7 +21,7 @@ func historySource(t *testing.T, in *Instance, n int) RevisionSource {
 	blobs := map[string][]byte{}
 	var files []File
 	if err := in.ReadTx(t.Context(), func(tx *sql.Tx, _ Sequence) error {
-		sources, err := contentSources(t.Context(), tx)
+		sources, err := contentSources(t.Context(), tx, nil)
 		if err != nil {
 			return err
 		}

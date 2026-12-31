@@ -39,17 +39,16 @@ type editResult struct {
 }
 
 type editOptions struct {
-	Browser         bool
-	Session         string
-	Seq             Sequence
-	ActionID        string
-	TypingBlock     *Ref
-	Close           bool
-	Now             time.Time
-	Guards          *Guards
-	UndoBudget      int64
-	Limits          *editLimits
-	admissionBefore editUsage
+	Browser     bool
+	Session     string
+	Seq         Sequence
+	ActionID    string
+	TypingBlock *Ref
+	Close       bool
+	Now         time.Time
+	Guards      *Guards
+	UndoBudget  int64
+	Limits      *editLimits
 }
 
 type itemChange struct {
@@ -76,6 +75,12 @@ type edit struct {
 	component      ID
 	markdown       markdownEditState
 	deferAdmission bool
+
+	first    itemStates       // written items at the start of the action
+	held     itemStates       // written items at the start of the current step
+	files    contentSet       // content files to bring up to date
+	sizes    map[string]int64 // former sizes of the files replaced in this action
+	recorded map[string]File  // files of the newest revision
 }
 
 type editFailure struct {

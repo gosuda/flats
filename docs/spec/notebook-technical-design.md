@@ -287,6 +287,18 @@ The following checks use the current tree, not a client's snapshot
 - Deleting an owning block expands its database, properties, options, rows, cells, and views.
 - At least one page, exactly one title property per database, and at least one view per database remain.
 
+They run after each operation, each undo component, and a page recovery, and
+only where the content of an item changed. Everything else was valid before and
+depends on nothing that changed:
+
+- The page tree is checked whole if a page came, went, or got another parent.
+- The blocks of a page are checked whole if one of them changed, or if the page
+  came or went.
+- The schema of a database is checked whole if its owner block, a property, an
+  option, a view, or the database itself changed. Changed rows are always
+  checked. The other rows are checked only if a property went, changed its type,
+  or lost an option.
+
 Property, option, and view order uses whole id vectors because each order is
 one value group. Duplicate ids and wrong owners are invalid. Browser writes
 remove gone members, append omitted live members in current order, pin the
@@ -593,9 +605,21 @@ For each browser action, the writer performs these steps:
 1. Check the durable session receipt before execution. A matching replay returns its original outcome.
 2. Allocate a mutation sequence, resolve references, and execute operations in order. Use one savepoint per compound `unit_id`, or per plain operation. Roll back a failed unit before continuing with independent operations.
 3. Stage canonical effects, versions, undo, edit groups, dirty files, delta-log rows, and a receipt.
-4. Compare every scoped item-limit excess against its start-of-action excess. Roll back the action if any excess increases.
+4. Synchronize the content files of the changed items. Compare each item-limit excess that can have grown with its start-of-action excess. Roll back the action if any excess increases.
 5. Check post-write disk usage, including future revision space. Replace a refused action with a bounded refusal receipt.
 6. Commit with `synchronous=FULL`. Publish canonical deltas and acknowledgements only after success.
+
+An edit costs what it changes, not what the notebook holds. Every write of an
+edit goes through `edit.put`, which keeps the item as it was at the start of the
+action and of the operation. The checks of sections 5 and 19 and the content
+files of section 12.2 look only at the items whose content differs from that. A
+raised version alone is no difference. Whole-notebook rollback does not use
+`edit.put`, because it replaces everything.
+
+So an edit relies on the rows of `files` that it does not touch. Before the first
+edit after opening, and after a whole-notebook rollback, the writer synchronizes
+all content files in a transaction of its own. If that fails, the edit fails as
+retryable, and the next one tries again.
 
 Agent calls use the same writer and persist any paged result mapping with the
 op-id outcome in the edit transaction. The quota check includes those mapping
@@ -981,7 +1005,9 @@ buckets per page and 256 row buckets per database.
 The page tree reconstructs from page headers. No redundant global tree or
 page-hash manifest duplicates it. A text edit changes one block bucket,
 not the database rows beside it. Cross-page block moves change file owners
-and relevant buckets in both pages. Unchanged files reuse hashes.
+and relevant buckets in both pages. Unchanged files reuse hashes. An edit
+encodes only the files of the items that it changed, and `files` keeps the
+sequence of the edit that made a file dirty until a revision records it.
 The full notebook may have more than 512 files. Website and design bundle
 limits and the board's fixed file-count assumptions do not apply.
 Historical readers locate one page without decoding every row in the notebook.
@@ -1046,7 +1072,10 @@ and round upward. Duplicate accounting is allowed until refresh, never
 undercounting concurrent uploads.
 
 Near the quota, a rolled-back dry-run of recording verifies the reservation
-against actual SQLite page growth. The charged future-page value is at least
+against actual SQLite page growth. Recording never takes more than the
+reservation, in the database or in the log. So the receipt reserve runs the
+dry-run only if twice the reservation does not fit, and the late check only if
+less than one more reservation is free. The charged future-page value is at least
 the larger of the formula and observed growth, including reference indexes.
 The test suite must demonstrate this bound for large file lists and buckets.
 Runtime maintenance reserves refusal-receipt headroom at admission and
@@ -1906,9 +1935,10 @@ data per 10 seconds. Over-budget delivery renews only with forward parts;
 when contended it must advance every 10 seconds and releases on completion.
 Fitting spills keep their replay-renewable idle retention. Release fixtures
 include those states.
-Counters update in the edit transaction and are checked against a streaming
-recount after reopen. Page moves and database edits check every affected
-page as well as the database. These are content limits, not read-size errors.
+The bytes are sums of the sizes in `files`, which the edit transaction has just
+synchronized. SQL counts the items of each owner that got more of them. The
+synchronization of all files after opening (section 8) is the recount. Page
+moves and database edits check every affected page as well as the database. These are content limits, not read-size errors.
 
 Each content limit is judged separately against the action-start excess.
 An already over-limit item permits unchanged or reduced excess, but never
@@ -2003,6 +2033,11 @@ nested entries, and reject browser creates with missing, duplicate, extra,
 wrong-kind, or previously allocated proposed ids. Go and JavaScript comparison
 vectors cover all property types, operators, empty values, Unicode, ties, and
 option-order changes.
+
+A second randomized test compares each edit with the full checks. After every
+action, undo, and recovery, the structure, databases, and limits of the whole
+notebook are checked, and a full synchronization must find nothing to change in
+`files`. One example of each operation, and its undo, runs the same comparison.
 
 Counterexample tests fix these receive orders and expected outcomes:
 

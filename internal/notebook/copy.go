@@ -261,5 +261,5 @@ func (e *edit) duplicateSubtrees(roots []itemRecord, page ID, parent *ID, anchor
 	}
 	// A duplicate is one inverse component, including every owned database.
 	e.joinComponents()
-	return e.validateStructure()
+	return nil
 }
