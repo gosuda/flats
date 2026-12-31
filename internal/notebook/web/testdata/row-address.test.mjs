@@ -29,6 +29,68 @@ test('a row opens from the table and from a card with the mouse and the keyboard
   });
 });
 
+test('a click counts when the database changes between the press and the release', async (t) => {
+  const changed = (n) => (a) => a.delta([row(n, { title: `${n} changed`, select: O.todo, number: '7' }, { ver: '11' })]);
+  await each(t, [
+    ['a card, another row changes', (a) => { a.tab('Board').click(); return a.card('one'); }, changed('three')],
+    ['a card, its row changes', (a) => { a.tab('Board').click(); return a.card('one'); }, changed('one')],
+    ['the Open button, a person moves', (a) => a.button('Open One', a.cell('one')), (a) => a.presence('Minji', 'two', 'number')],
+  ], async (t, target, change) => {
+    for (const release of ['pointerup', 'pointercancel', 'contextmenu']) {
+      const a = await open(t);
+      const el = target(a);
+      fire(el, 'pointerdown');
+      change(a);
+      change(a);
+      assert.ok(el.isConnected, 'the element under the pointer stays');
+      fire(document.body, release);
+      if (release === 'pointerup') { el.click(); a.isOpen('one'); }
+      t.mock.timers.tick(1);
+      assert.ok(!el.isConnected, 'the change shows after the release');
+      const card = a.card('one') ?? a.cell('one');
+      a.delta([row('one', { title: 'Later', select: O.todo }, { ver: '12' })]);
+      assert.ok(!card.isConnected, 'and the next one at once');
+    }
+  });
+  await t.test('only the rows that changed are drawn anew, whatever else is pressed', async (t) => {
+    const a = await open(t);
+    const [one, two, three] = [a.cell('one'), a.cell('two'), a.cell('three')];
+    fire(one, 'pointerdown');
+    changed('three')(a);
+    fire(one, 'pointerdown');
+    changed('two')(a);
+    fire(one, 'pointerup');
+    t.mock.timers.tick(1);
+    assert.deepEqual([one, two, three].map((c) => c.isConnected), [true, false, false]);
+  });
+  await t.test('and nothing is drawn in a view that went away', async (t) => {
+    const a = await open(t);
+    fire(a.cell('one'), 'pointerdown');
+    changed('three')(a);
+    location.hash = '#/' + pid('b');
+    t.mock.timers.tick(1);
+    assert.equal(a.app.page, pid('b'));
+  });
+});
+
+test('a change by someone else does not scroll back to the focused row', async (t) => {
+  await each(t, [
+    ['a cell', () => {}, (a) => a.cell('one')],
+    ['a card', (a) => a.tab('Board').click(), (a) => a.card('one')],
+  ], async (t, before, target) => {
+    const a = await open(t);
+    before(a);
+    target(a).focus();
+    const change = (n) => { document.scrolledTo = null; a.delta([row('one', { title: 'One', select: O.todo, number: String(n) }, { ver: String(n) })]); a.focused(target(a)); };
+    document.under = a.app.article;
+    change(11);
+    assert.equal(document.scrolledTo, null, 'the person looks at another part of the page');
+    document.under = target(a);
+    change(12);
+    a.focused(document.scrolledTo, 'a row in sight stays in sight');
+  });
+});
+
 test('the keys and gestures of cells and cards keep their meaning', async (t) => {
   const a = await open(t);
   fire(a.cell('one'), 'dblclick', {});

@@ -1611,6 +1611,8 @@ the row saves a value that fits and never waits. Any other typed text goes to th
 overwritten-text notice, and so does the text of a `set_cell` that the host did
 not apply. A view that takes an open cell editor away ends it first in the same
 way, because not every browser fires `blur` for an element that is removed.
+While a pointer is down in the rows of a view, the view draws nothing. It draws
+the rows that changed right after the release, so a click finds its card.
 **Keep my text** splits a text that is longer than one block may be.
 
 A database query worker returns ordered row ids over base windows plus the

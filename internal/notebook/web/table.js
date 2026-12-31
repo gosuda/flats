@@ -202,7 +202,25 @@ function createDatabaseView(block, el, initial) {
   // changed, so a focused tab, chip or button survives a row change.
   let chrome = '';
 
+  // A click needs the same element under the press and the release, so what
+  // changes meanwhile is drawn after the release. A context menu can swallow it.
+  const RELEASE = ['pointerup', 'pointercancel', 'contextmenu'];
+  let held = null;
+  const letGo = () => {
+    for (const type of RELEASE) document.removeEventListener(type, letGo, true);
+    setTimeout(() => { const now = held; held = null; if (now?.late) paint(now.changed); }); // the click comes first
+  };
+  slots.body.addEventListener('pointerdown', () => {
+    held ??= { late: false, changed: new Set() };
+    for (const type of RELEASE) document.addEventListener(type, letGo, true);
+  });
+
   function paint(changed = null) {
+    if (held) {
+      held.late = true;
+      held.changed = held.changed && changed && new Set([...held.changed, ...changed]);
+      return;
+    }
     if (!views.length) return;
     const v = view();
     const sig = JSON.stringify([v.id, v.inc, views.map((x) => [x.id, x.def.name]), v.def, readOnly(), ctx.schema.title ?? '', schema.properties, schema.options]);
@@ -225,22 +243,31 @@ function createDatabaseView(block, el, initial) {
       virtual = null;
       tableBody = null;
       laidOut = null;
-      const hadFocus = slots.body.contains(document.activeElement);
+      const before = focusInside();
       renderKanban(slots.body, {
         schema, view: v, rows, order, kept, readOnly: readOnly(), onOps: submit, announce, touched,
         limits: kanbanLimits, focus: focus.row, setFocus: (id) => { focus.row = id; },
         focusCard,
         repaint: () => paint(), createRow, openRow: ctx.openRow,
       });
-      if (hadFocus && focus.row) slots.body.querySelector(`.card[data-row=${focus.row}]`)?.focus();
+      if (before && focus.row) slots.body.querySelector(`.card[data-row=${focus.row}]`)?.focus(before);
       return;
     }
     if (!readOnly()) foot.push(h('button', { type: 'button', class: 'addrow', onclick: () => createRow({}) }, 'New row'));
     if (rebuild) slots.foot.replaceChildren(...foot);
-    const hadFocus = slots.body.contains(document.activeElement);
+    const before = focusInside();
     if (laidOut?.shape !== shape) slots.body.replaceChildren(tableView(v, shape));
     virtual.setRows(order, changed, editing != null);
-    if (hadFocus && !slots.body.contains(document.activeElement)) restoreFocus();
+    if (before && !slots.body.contains(document.activeElement)) restoreFocus(before);
+  }
+
+  // focusInside tells how to give the focus back after a repaint, if it is in
+  // the rows: without a scroll when the person scrolled away from it.
+  function focusInside() {
+    const el = document.activeElement;
+    if (!slots.body.contains(el)) return null;
+    const r = el.getBoundingClientRect();
+    return { preventScroll: !el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) };
   }
 
   const isBoard = (v) => v.def.layout === 'kanban' && !!propertyOf(schema, v.def.groupBy);
@@ -515,7 +542,7 @@ function createDatabaseView(block, el, initial) {
     submit([ops.moveRows([r], before)]);
   }
 
-  function restoreFocus() {
+  function restoreFocus(how) {
     if (!virtual || focus.row == null) return;
     const i = virtual.indexOf(focus.row);
     if (i < 0) return;
@@ -524,7 +551,7 @@ function createDatabaseView(block, el, initial) {
     if (!td) return;
     for (const other of tableBody.querySelectorAll('td[tabindex="0"]')) if (other !== td) other.setAttribute('tabindex', '-1');
     td.setAttribute('tabindex', '0');
-    td.focus();
+    td.focus(how);
   }
 
   // createRow adds a row with the view's matching defaults; the row stays

@@ -341,6 +341,8 @@ A typical flow:
       focus goes into the panel. Esc closes the panel, and the focus goes back
       to the row, or to the closed toggle that hides it. On a board without
       editing the arrow keys move between cards.
+    - A change by someone else does not take away a click that has begun in a
+      database, and does not scroll back to a focused row that is out of sight.
     - A screen reader reads the page tree as a tree, headings as headings,
       lists as lists, to-dos as checkboxes and table views as tables.
     - Color is never the only way to convey meaning: option colors always

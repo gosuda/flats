@@ -2741,6 +2741,8 @@
               "tests": [
                 "a row opens from the table and from a card with the mouse and the keyboard",
                 "Open on the row that is open moves the focus into the panel",
+                "a click counts when the database changes between the press and the release",
+                "a change by someone else does not scroll back to the focused row",
                 "the keys and gestures of cells and cards keep their meaning",
                 "closing the panel returns the focus to the row in the view",
                 "closing the panel does not go to the block of the address behind it",

@@ -123,11 +123,12 @@ class Element extends Node {
   removeEventListener(type, fn) { const l = this.listeners.get(type); if (l) this.listeners.set(type, l.filter((x) => x.fn !== fn)); }
   // Like a browser: blur and focus reach only their target, then focusout
   // and focusin bubble. Nothing in an inert or a hidden part takes the focus.
-  focus() {
+  focus(how) {
     const prev = doc.activeElement;
     if (prev === this) return;
     for (let n = this; n; n = n.parentNode) if (n.inert || n.hidden) return;
     doc.activeElement = this;
+    if (!how?.preventScroll) doc.scrolledTo = this;
     if (prev && prev !== doc.body) { fireOwn(prev, 'blur', { relatedTarget: this }); fire(prev, 'focusout', { relatedTarget: this }); }
     fireOwn(this, 'focus', { relatedTarget: prev });
     fire(this, 'focusin', { relatedTarget: prev });
@@ -250,6 +251,9 @@ class Document extends Node {
     this.body = this.documentElement.appendChild(new Element('body'));
     this.activeElement = this.body;
   }
+  // There is no layout: a test says in under what stands at every point, and
+  // reads in scrolledTo the last element that a focus scrolled to.
+  elementFromPoint() { return this.under ?? null; }
   createElement(tag) { return new Element(tag); }
   createElementNS(_ns, tag) { return new Element(tag); }
   createTextNode(t) { return new Text(t); }
