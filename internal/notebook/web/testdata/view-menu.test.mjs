@@ -530,6 +530,14 @@ test('a hidden property returns to its place with its width', async (t) => {
     tick(a, 'Score');
     assert.deepEqual(last(a)[0], ['url', 'title', 'number', 'select'], 'someone else hid it: behind the title, as in the database');
   });
+  await t.test('all at once, with its width', async (t) => {
+    const a = await start(t);
+    tick(a, 'Score');
+    tick(a, 'Site');
+    pick(a, 'Show all');
+    assert.deepEqual(last(a)[1], [222]);
+    assert.ok(last(a)[0].includes('number') && last(a)[0].includes('url'));
+  });
   await t.test('Show all and Hide all', async (t) => {
     const a = await start(t);
     tick(a, 'Score');

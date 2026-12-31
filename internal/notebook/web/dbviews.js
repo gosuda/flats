@@ -53,18 +53,25 @@ export function hideProperties(ctx, ids) {
   ctx.write({ ...def, visible: shown.filter((p) => !ids.includes(p)) });
 }
 
+// widthsWith gives the widths of a view when it shows ids again.
+function widthsWith(ctx, { id: view, def }, ids) {
+  const places = ctx.places.get(view);
+  const back = ids.filter((id) => places?.get(id)?.width != null).map((id) => [id, places.get(id).width]);
+  return { ...def.widths, ...Object.fromEntries(back) };
+}
+
 function showProperty(ctx, id) {
   const { schema, view } = ctx.now();
-  const { order = allIds(schema), width } = ctx.places.get(view.id)?.get(id) ?? {};
-  const widths = width == null ? view.def.widths : { ...view.def.widths, [id]: width };
-  ctx.write({ ...view.def, visible: putBack(shownIds(schema, view.def), id, order), widths });
+  const { order = allIds(schema) } = ctx.places.get(view.id)?.get(id) ?? {};
+  ctx.write({ ...view.def, visible: putBack(shownIds(schema, view.def), id, order), widths: widthsWith(ctx, view, [id]) });
 }
 
 function showAll(ctx) {
-  const { schema, view: { def } } = ctx.now();
+  const { schema, view } = ctx.now();
   const order = allIds(schema);
-  const shown = shownIds(schema, def);
-  ctx.write({ ...def, visible: order.reduce((out, id) => (out.includes(id) ? out : putBack(out, id, order)), shown) });
+  const shown = shownIds(schema, view.def);
+  const visible = order.reduce((out, id) => (out.includes(id) ? out : putBack(out, id, order)), shown);
+  ctx.write({ ...view.def, visible, widths: widthsWith(ctx, view, order.filter((id) => !shown.includes(id))) });
 }
 
 // forgetPlaces drops the places of properties that are shown again.
