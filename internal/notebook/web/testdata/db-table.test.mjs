@@ -552,6 +552,7 @@ test('deleting a property or an option says first how many rows lose a value', a
     assert.equal(sent.length, 0, 'nothing is written before the answer');
     await agree(el);
     assert.equal(sent.length, 1);
+    assert.equal(el.querySelector('.db-pop'), null, 'the menu closes');
   }
 });
 
@@ -638,24 +639,90 @@ test('a type preview that arrives late does not replace a newer question', async
   assert.equal(sent.length, 0);
 });
 
-test('a confirmed type change leaves a newer question open', async () => {
+// agreed opens the menu of Score and agrees to make it a checkbox. The host
+// has not counted again: arrive gives its answer, or its failure.
+async function agreed(t) {
   const waiting = [];
-  const { el, sent } = setup({ preview: () => new Promise((resolve) => waiting.push(() => resolve({ preview: 'p', emptied: 2, options_created: 0 }))) });
-  const arrive = async () => { waiting.shift()(); await tick(); };
-  el.querySelector(`th[data-prop=${P.score}] .th-name`).click();
-  const type = labelled(el.querySelector('.db-pop'), 'select', 'Type');
-  type.value = 'checkbox';
-  type.dispatch('change');
-  await arrive();
-  button(el, 'Change type').click();
+  const { el, sent } = setup({ preview: () => new Promise((resolve, reject) => waiting.push({ resolve, reject })) });
+  const toasts = document.createElement('div');
+  toasts.className = 'toasts';
+  document.body.append(toasts);
+  t.after(() => toasts.remove());
+  const open = (p) => { el.querySelector(`th[data-prop=${p}] .th-name`).click(); return el.querySelector('.db-pop'); };
+  const pick = (menu, value) => { const type = labelled(menu, 'select', 'Type'); type.value = value; type.dispatch('change'); return type; };
+  const arrive = async (emptied) => { const w = waiting.shift(); if (emptied == null) w.reject(new Error('offline')); else w.resolve({ preview: `p${emptied}`, emptied, options_created: 0 }); await tick(); };
+  const menu = open(P.score);
+  const type = pick(menu, 'checkbox');
+  await arrive(2);
+  button(menu, 'Change type').click();
   await tick();
-  ask(el, P.score);
-  await arrive();
-  assert.deepEqual(sent.map(([o]) => o.op), ['set_property'], 'the person said yes to the change');
-  assert.equal(question(el), 'Delete “Score”? 6 rows lose a value.');
-  await agree(el);
-  assert.deepEqual(sent.map(([o]) => o.op), ['set_property', 'delete_property']);
-  assert.equal(el.querySelector('.db-pop'), null);
+  return { el, sent, menu, type, open, pick, arrive, told: () => toasts.querySelectorAll('.toast-text').map((n) => n.textContent) };
+}
+const NOT_CHANGED = 'The type of “Score” was not changed.';
+
+test('a type change that is made closes its menu and says nothing', async (t) => {
+  const m = await agreed(t);
+  await m.arrive(2);
+  assert.deepEqual(m.sent.map(([o]) => [o.op, o.definition.type]), [['set_property', 'checkbox']]);
+  assert.equal(m.el.querySelector('.db-pop'), null);
+  assert.deepEqual(m.told(), []);
+});
+
+test('a newer question takes the place of a type change that is not made yet', async (t) => {
+  for (const [what, answer] of [['the same numbers', 2], ['other numbers', 3], ['no answer', null]]) await t.test(what, async (t) => {
+    const m = await agreed(t);
+    button(m.menu, 'Delete property').click();
+    await m.arrive(answer);
+    assert.equal(m.sent.length, 0);
+    assert.deepEqual(m.told(), [NOT_CHANGED]);
+    assert.equal(question(m.el), 'Delete “Score”? 6 rows lose a value.');
+    assert.equal(m.el.querySelector('.db-status').textContent, '');
+    button(m.el.querySelector('.db-confirm'), 'Cancel').click();
+    await tick();
+    assert.equal(m.type.value, 'number', 'the field shows the stored type');
+    assert.equal(m.el.querySelector('.db-pop'), m.menu, 'the menu stays');
+  });
+  await t.test('another type', async (t) => {
+    const m = await agreed(t);
+    m.pick(m.menu, 'text');
+    await m.arrive(null);
+    assert.deepEqual(m.told(), [NOT_CHANGED]);
+    assert.equal(m.type.value, 'text', 'the field shows the type that is asked about');
+    await m.arrive(1);
+    assert.match(question(m.el), /from Number to Text/);
+  });
+});
+
+test('a type change goes on when its menu closes, and leaves other menus alone', async (t) => {
+  for (const [what, p] of [['another property', P.status], ['the same property', P.score]]) await t.test(what, async (t) => {
+    const m = await agreed(t);
+    m.menu.dispatch('keydown', { key: 'Escape' });
+    const other = m.open(p);
+    button(other, 'Delete property').click();
+    const asked = question(m.el);
+    await m.arrive(2);
+    assert.deepEqual(m.sent.map(([o]) => [o.op, o.definition.type]), [['set_property', 'checkbox']]);
+    assert.equal(m.el.querySelector('.db-pop'), other);
+    assert.equal(question(m.el), asked);
+    assert.deepEqual(m.told(), []);
+  });
+  for (const [what, answer] of [['other numbers', 3], ['no answer', null]]) await t.test(`${what} after the menu closed`, async (t) => {
+    const m = await agreed(t);
+    m.menu.dispatch('keydown', { key: 'Escape' });
+    await m.arrive(answer);
+    assert.equal(m.sent.length, 0);
+    assert.deepEqual(m.told(), [NOT_CHANGED]);
+  });
+  await t.test('a person who did not agree is told nothing', async (t) => {
+    const m = await agreed(t);
+    await m.arrive(3);
+    m.pick(m.menu, 'text');
+    await m.arrive(null);
+    m.pick(m.menu, 'date');
+    m.menu.dispatch('keydown', { key: 'Escape' });
+    await m.arrive(null);
+    assert.deepEqual(m.told(), []);
+  });
 });
 
 test('a deletion counts the values that are there now, whatever their type is', async (t) => {

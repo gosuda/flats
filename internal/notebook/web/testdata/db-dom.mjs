@@ -142,6 +142,7 @@ export function installDOM() {
   doc.moved = 0;
   doc.createElement = (tag) => new El(tag);
   doc.elementFromPoint = () => null; // there is no layout
+  doc.createElementNS = (_, tag) => new El(tag);
   doc.createTextNode = (text) => { const t = new El('#text'); t._text = String(text); return t; };
   const listeners = new El('document');
   doc.addEventListener = (t, fn) => listeners.addEventListener(t, fn);

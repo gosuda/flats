@@ -8,6 +8,7 @@ import { needsValue, parseDecimal, isEmpty, fold } from './query-worker.js';
 import { SAFE_URL } from './richtext.js';
 import { undoKey } from './undo.js';
 import { reconcile } from './virtual.js';
+import { toast } from './dom.js';
 
 export const TYPES = ['text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'url'];
 export const TYPE_NAMES = {
@@ -563,19 +564,20 @@ export function fieldError(field, message) {
 
 // Conversion asks the server what a type change would empty, shows that,
 // and asks again on confirmation. If the answer changed, the person must
-// confirm the new numbers; nothing is written in between (TECH 6).
+// confirm the new numbers; nothing is written in between (TECH 6). A newer
+// question of the menu takes the place of a change that is not written yet.
 export async function changeType(ctx, prop, definition, ui) {
   let shown = await ctx.preview(ref(prop), definition);
   for (;;) {
     ui.show(conversionText(prop, definition, shown));
     if (!(await ui.confirm())) return false;
     const now = await ctx.preview(ref(prop), definition);
-    if (now.preview === shown.preview) {
+    if (now.preview === shown.preview && ui.newest()) {
       ctx.onOps([ops.setProperty(prop, definition, shown.preview)]);
       return true;
     }
     shown = now;
-    ui.changed?.();
+    ui.changed();
   }
 }
 
@@ -628,28 +630,34 @@ export async function confirmLoss(name, count, ui) {
 // questions is the place in a menu for one open question. A new question
 // answers the one before it with no, also when that one still waits for its
 // text. Cancel gives the focus back to the control that asked, so Escape
-// still closes the menu.
+// still closes the menu. dropped is the notice for a person who said yes when
+// the change is not made and the menu does not show the question any more.
 function questions(status) {
   const box = h('div', { class: 'db-confirm' });
   let answer = null;
   let latest = null;
   const settle = (yes) => { const done = answer; answer = null; box.replaceChildren(); done?.(yes); };
-  const ask = (yes, from) => {
+  const ask = (yes, from, dropped) => {
     status.textContent = '';
     settle(false);
     const mine = latest = {};
+    let agreed = false;
     return {
       show(text) {
         if (latest !== mine) return;
         box.append(h('p', { role: 'alert' }, text),
-          h('button', { type: 'button', class: 'btn primary', onclick: () => settle(true) }, yes),
+          h('button', { type: 'button', class: 'btn primary', onclick: () => { agreed = true; settle(true); } }, yes),
           h('button', { type: 'button', class: 'btn', onclick: () => { settle(false); from.focus(); } }, 'Cancel'));
         box.querySelector('button').focus();
       },
       newest: () => latest === mine,
       confirm: () => (latest === mine ? new Promise((resolve) => { answer = resolve; }) : Promise.resolve(false)),
-      // The status line belongs to the newest question too.
-      say(text) { if (latest === mine) status.textContent = text; },
+      // The status line belongs to the newest question too, and only an open
+      // menu shows it.
+      say(text) {
+        if (latest === mine && box.isConnected) status.textContent = text;
+        else if (agreed) toast(dropped);
+      },
       changed() { this.say('The values changed while you were deciding. Check the new numbers.'); },
     };
   };
@@ -794,16 +802,18 @@ export function propertyMenu(ctx, prop, ui) {
   const question = questions(status);
   // The type can have changed since the menu opened, so only the value counts.
   const holds = (value) => value != null && value !== '' && value !== false && !(Array.isArray(value) && !value.length);
+  // An answer can come after the menu closed, and then another one may be open.
+  const close = () => { if (el.isConnected) ui?.close?.(); };
   const remove = async (e) => {
     if (!(await confirmLoss(prop.name, () => ctx.losing((cells) => holds(cells[prop.id])), question.ask('Delete', e.currentTarget)))) return;
     ctx.onOps([ops.deleteProperty(prop)], `Property “${prop.name}” deleted.`);
-    ui?.close?.();
+    close();
   };
   const removeOption = async (o, from) => {
     const chosen = (value) => (Array.isArray(value) ? value.includes(o.id) : value === o.id);
     if (!(await confirmLoss(o.name, () => ctx.losing((cells) => chosen(cells[prop.id])), question.ask('Delete', from)))) return;
     ctx.onOps([ops.deleteOption(o)], `Option “${o.name}” deleted.`);
-    ui?.close?.();
+    close();
   };
   const typeSel = isTitle ? null : h('select', { 'aria-label': 'Type' }, TYPES.map((t) => h('option', { value: t }, TYPE_NAMES[t])));
   let { type } = prop; // the type of now
@@ -814,7 +824,7 @@ export function propertyMenu(ctx, prop, ui) {
     let picks = 0;
     typeSel.addEventListener('change', () => {
       const pick = ++picks;
-      const asked = question.ask('Change type', typeSel);
+      const asked = question.ask('Change type', typeSel, `The type of “${prop.name}” was not changed.`);
       const p = now();
       if (!p || p.inc === '0') { // the host counts what a change would empty
         typeSel.value = type;
@@ -822,12 +832,10 @@ export function propertyMenu(ctx, prop, ui) {
         return;
       }
       changeType(ctx, p, definitionOf(p, { type: typeSel.value }), asked).then((done) => {
-        // The change was confirmed, but a newer question keeps the menu.
-        if (done) { if (asked.newest()) ui?.close?.(); }
+        if (done) close();
         else if (pick === picks) typeSel.value = type;
       }).catch(() => {
-        if (pick !== picks) return;
-        typeSel.value = type;
+        if (pick === picks) typeSel.value = type;
         asked.say('The change could not be previewed. Try again.');
       });
     });
