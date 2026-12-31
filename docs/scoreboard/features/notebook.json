@@ -1065,6 +1065,7 @@
               "node": "internal/notebook/web/testdata/wide-table.test.mjs",
               "tests": [
                 "the focus shows beside the title after every key",
+                "the focus shows beside the title in a table with groups too",
                 "a key shows the focus also if it was scrolled away before",
                 "Tab shows the headings and their edges",
                 "a press and a focus of the page itself scroll nothing, a double-click shows the editor",

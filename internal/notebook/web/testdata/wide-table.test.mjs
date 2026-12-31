@@ -142,8 +142,8 @@ const ORDERS = {
   third: ['text', 'url', 'title', 'number', 'select', 'date', 'checkbox'],
   last: ['number', 'select', 'date', 'checkbox', 'url', 'text', 'title'],
 };
-const placed = async (t, order, box, { widths = { text: 420, url: 420 }, ...more } = {}) => {
-  const a = await open(t, { items: [view('table', shape({ visible: ORDERS[order].map((k) => P[k]), widths: sizes(widths), wrap: false }))], ...more });
+const placed = async (t, order, box, { widths = { text: 420, url: 420 }, groups = {}, ...more } = {}) => {
+  const a = await open(t, { items: [view('table', shape({ visible: ORDERS[order].map((k) => P[k]), widths: sizes(widths), wrap: false, ...groups }))], ...more });
   t.after(layout(a, box, more.width ? 0.5 : 0.6));
   return a;
 };
@@ -156,6 +156,32 @@ test('the focus shows beside the title after every key', async (t) => {
     a.cell('two', ORDERS[order][0]).focus();
     const walk = (...keys) => { for (const key of keys) { a.press(a.active(), key); assert.equal(a.where(), 'ok', `after ${key} at ${a.active().dataset.prop && keyOf(P, a.active().dataset.prop)}`); } };
     walk(...Array(steps).fill('ArrowRight'), ...Array(steps).fill('ArrowLeft'), 'End', 'ArrowDown', 'Home', 'ArrowUp', 'End');
+  });
+});
+
+test('the focus shows beside the title in a table with groups too', async (t) => {
+  await places(t, async (t, order, box) => {
+    const a = await placed(t, order, box, { groups: { group_by: P.select, show_empty: true } });
+    const [title, far] = [ORDERS[order][0], ORDERS[order].at(-1)];
+    const stops = () => a.db().querySelectorAll('tr[data-row], tr.group').length;
+    const walk = (keys, until) => {
+      const seen = [];
+      for (const key of keys) {
+        a.press(a.active(), key);
+        // The arrow keys stop at the line of a group, which is as wide as the table.
+        if (!a.active().matches('.fold')) assert.equal(a.where(), 'ok', `after ${key} at ${keyOf(P, a.active().dataset.prop)}`);
+        seen.push(a.active().matches('.fold') ? 'line' : a.active().closest('tr').dataset.row);
+      }
+      assert.equal(keyOf(P, a.active().dataset.prop), until);
+      return seen;
+    };
+    a.db().querySelector(`tr[data-row] td[data-prop="${P[title]}"]`).focus();
+    walk(Array(ORDERS[order].length - 1).fill('ArrowRight'), far);
+    const down = walk(Array(stops() - 2).fill('ArrowDown'), far);
+    assert.ok(down.includes('line') && new Set(down).size > 2, down.join());
+    walk(['Home'], title);
+    walk(Array(stops() - 2).fill('ArrowUp'), title);
+    walk(['End'], far);
   });
 });
 
