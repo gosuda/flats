@@ -8,8 +8,8 @@ import { readFileSync } from 'node:fs';
 import { open, view, property, row, keyOf, O, P, R, V } from './rows.mjs';
 import { fire, task } from './dom.mjs';
 import {
-  each, on, any, all, TODO, HIGH, filtered, writes, plain, filterOf, saved, unwritten, chips, chip, cross, inBar, pop,
-  field, choose, mark, bound, apply, press, said, wrong, offers, theirs, menu,
+  each, on, any, all, TODO, HIGH, filtered, writes, plain, filterOf, unwritten, share, written, saved, chips, chip,
+  cross, inBar, pop, field, choose, mark, bound, apply, press, said, wrong, offers, theirs, menu,
 } from './filters.mjs';
 import { dayOf } from '../query-worker.js';
 
@@ -36,10 +36,10 @@ const edit = async (t, ...filter) => { const a = await open(t, filtered(...filte
 test('Or… adds a part and And… a condition, and Apply writes one group in one step', async (t) => {
   const a = await edit(t, TODO, HIGH);
   assert.deepEqual([parts(a), joins(a), conds(a)[0].querySelector('.db-move').hidden], [[], [], true], 'one condition has no more than before');
-  assert.equal(note(a), 'All conditions must hold. Everyone sees this view’s filter.');
+  assert.equal(note(a), 'All conditions must hold. Only you see it until you save it for everyone.');
   press(a, 'Or…');
   assert.deepEqual([parts(a), joins(a)], [[['Part 1 of 2', 1], ['Part 2 of 2', 1]], ['or']]);
-  assert.equal(note(a), 'One part must hold, and all other filters. Everyone sees this view’s filter.');
+  assert.equal(note(a), 'One part must hold, and all other filters. Only you see it until you save it for everyone.');
   a.focused(field(a, 'Property', 1), 'the new condition');
   choose(a, 'Property', P.select, 1);
   mark(a, 'Doing', true, 1);
@@ -50,20 +50,18 @@ test('Or… adds a part and And… a condition, and Apply writes one group in on
   choose(a, 'Property', P.number, 2);
   choose(a, 'Condition', '>', 2);
   a.press(a.type('number', '2', bound(a, 0)), 'Enter');
-  assert.deepEqual(saved(a), [GROUP, HIGH]);
   assert.deepEqual(chips(a).slice(0, 2), [LABEL, 'Score > 2']);
   assert.deepEqual([chip(a, LABEL).getAttribute('title'), chip(a, LABEL).getAttribute('aria-label')], [LABEL, `Filter ${LABEL}. Edit`]);
   a.focused(chip(a, LABEL));
   assert.deepEqual(shown(a), ['one', 'two', 'three'], 'a row that matches one part, and the other filter');
+  assert.deepEqual(offers(), []);
+  assert.deepEqual(saved(a), [GROUP, HIGH]);
   theirs(a, { filter: [GROUP, HIGH] });
   a.ack();
-  assert.deepEqual(offers(), []);
   cross(a, LABEL).click();
-  assert.deepEqual(filterOf(writes(a)[1]), [HIGH]);
-  a.ack();
   assert.deepEqual(offers(), [`Filter “${LABEL}” removed.`]);
-  a.button('Undo', document.querySelector('.toast')).click();
-  assert.equal(a.ops().at(-1).op, 'undo');
+  share(a);
+  assert.deepEqual(filterOf(writes(a)[1]), [HIGH]);
 });
 
 test('a new filter can start with several parts or conditions', async (t) => {
@@ -78,8 +76,8 @@ test('a new filter can start with several parts or conditions', async (t) => {
     more(a);
     choose(a, 'Property', P.checkbox, 1);
     apply(a);
-    assert.deepEqual(saved(a), expected);
     a.focused(a.db().querySelectorAll('.chip-edit')[1], 'the first new filter');
+    assert.deepEqual(saved(a), expected);
   });
 });
 
@@ -102,8 +100,8 @@ test('a condition of a group goes with its ×, and what is left is written in it
     assert.ok(conds(a).every((c) => c.querySelector('.db-move').hidden === !left.length), 'only the last condition has no ×');
     unwritten(a);
     apply(a);
-    assert.deepEqual(saved(a), [on('text', 'is empty'), ...expected, LOW], 'at its place');
     a.focused(a.db().querySelectorAll('.chip-edit')[1]);
+    assert.deepEqual(saved(a), [on('text', 'is empty'), ...expected, LOW], 'at its place');
   });
 });
 
@@ -149,7 +147,7 @@ test('Apply on a filter of any form without a change writes nothing', async (t) 
 test('another change of the view keeps filters of every form', async (t) => {
   const a = await open(t, filtered(...EVERY));
   menu(a, 'number', 'Hide in this view');
-  assert.deepEqual(saved(a), EVERY);
+  assert.deepEqual(written(a), EVERY);
   assert.deepEqual(writes(a)[0].filter[0].any[0].value, [O.todo, O.doing].map((id) => ({ id, inc: '5' })), 'with the full reference of each option');
 });
 
@@ -195,7 +193,7 @@ test('a group with a new property or option that is gone is not written', async 
 });
 
 test('a filter that the host could keep only in part says so', async (t) => {
-  const UNSAVED = 'The filter was not saved, because its property or option was deleted.';
+  const [UNSAVED, SAVED] = ['The filter was not saved, because its property or option was deleted.', 'Saved for everyone.'];
   const PART = 'A part of the filter was not saved, because its property or option was deleted.';
   const DAY = on('date', 'is not empty');
   await each(t, [
@@ -203,9 +201,10 @@ test('a filter that the host could keep only in part says so', async (t) => {
     ['a part is gone', [HIGH, any(TODO, DONE), LOW], PART],
     ['one part is left', [HIGH, TODO, LOW], PART],
     ['one part is left, whose conditions stand in the list', [HIGH, DONE, DAY, LOW], PART],
-    ['nothing is left', [HIGH, LOW], UNSAVED],
-    ['the host changed something else', [any(TODO, all(DONE, DAY)), LOW], undefined],
-    ['the whole filter went and another one too', [LOW], UNSAVED],
+    ['one filter is gone', [HIGH, LOW], PART],
+    ['another filter is gone', [any(TODO, all(DONE, DAY)), LOW], PART],
+    ['nothing is left', [], UNSAVED],
+    ['the host changed something else', [HIGH, any(TODO, all(DONE, DAY)), LOW], SAVED],
     ['a part is left and another filter went', [TODO, LOW], PART],
   ], async (t, filter, text) => {
     const a = await open(t, filtered(HIGH, TODO, LOW));
@@ -219,7 +218,7 @@ test('a filter that the host could keep only in part says so', async (t) => {
     assert.deepEqual(saved(a), [HIGH, any(TODO, all(DONE, DAY)), LOW]);
     a.delta([view('table', { filter }, { ver: '21' })]);
     a.ack('adjusted');
-    assert.deepEqual(offers(), text ? [text] : []);
+    assert.deepEqual(offers(), [text]);
   });
   await t.test('one of two conditions that stand in the list is gone', async (t) => {
     const a = await edit(t, any(TODO, all(DONE, HIGH)));
@@ -245,7 +244,7 @@ test('a view that this page writes before the host repaired it loses the same co
     const a = await open(t, filtered(...filter.map(named)));
     a.gone(names[gone]);
     menu(a, 'url', 'Hide in this view');
-    assert.deepEqual(saved(a), want.map(named));
+    assert.deepEqual(written(a), want.map(named));
   });
 });
 
@@ -390,5 +389,5 @@ test('the chip names each period and range', async (t) => {
     'Tags contains none of Red, Blue or Done is checked',
   ]);
   const b = await open(t, { ...filtered(GROUP), access: 'public' });
-  assert.deepEqual(chips(b), [LABEL], 'a reader sees it too');
+  assert.deepEqual(chips(b).slice(0, 1), [LABEL], 'a reader sees it too');
 });

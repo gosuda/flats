@@ -11,6 +11,7 @@ import { Editor, fieldRuns } from './editor.js';
 import { ModelSelection, readCaret, readEndpoint, placeCaret, selectionText } from './selection.js';
 import { Sidebar, parseRoute, resolveRoute, breadcrumb, routeOf } from './sidebar.js';
 import { OpenViews } from './openviews.js';
+import { OwnViews } from './ownviews.js';
 import { SlashMenu, actionMenu, kindLabel } from './menu.js';
 import { Presence, activity } from './presence.js';
 import { undoOp, undoMessage, undoKey, keepsOwnUndo } from './undo.js';
@@ -76,6 +77,9 @@ export class App {
     this.hash = null;         // the address that is shown
     this.entry = null;        // the number of its entry in the browser's history, if it has one
     this.views = new OpenViews();
+    this.own = new OwnViews(() => globalThis.sessionStorage); // filters and sorts that only this person sees
+    this.saves = new Map();   // action that saves such a one for everyone -> what to do with the answer
+    this.searches = new Map(); // database id -> the text of its quick search
     this.places = new Map();  // where hidden properties stood in their views (dbviews.js)
     this.folds = new Map();   // view id -> its folded groups (table.js)
     this.chips = new Set();   // views whose chips are unfolded at phone width (table.js)
@@ -89,7 +93,9 @@ export class App {
     this.databases = new Map(); // block id -> {el, deps, handle} of mounted database views
     this.viewNotices = new Map(); // view id -> removal notice text (rule 10a)
     this.noticeVersion = 0;
-    this.offer = null; // {action, text, session, toast}: the deletion that Undo would reverse now
+    // {action, text, session, toast}: what Undo would reverse now. A change that
+    // only this person sees has no action.
+    this.offer = null;
     this.restores = 0; // page restores that the host has not answered
     this.#layout();
     this.theme = new Theme(() => this.#layoutClass());
@@ -99,7 +105,11 @@ export class App {
       confirmCreation: (ref) => { this.pageView.confirmCreation(ref); this.editor.confirmCreation(ref); },
       ack: (a, m) => this.#ack(a, m),
       reject: (a, m) => this.#reject(a, m),
-      stopped: () => { this.#dropOffer(); this.render(); },
+      stopped: () => {
+        this.#dropAction();
+        for (const a of this.saves.keys()) this.#saved(a, []);
+        this.render();
+      },
       presence: (m) => { this.presence.update(m); this.render(); },
       activity: (m) => activity(m, this.pageEl),
       overwrote: (list) => this.#overwrote(list),
@@ -303,7 +313,7 @@ export class App {
     const stay = closed || (shut && this.entry === last.entry - 1);
     closed ||= shut && !!seen;
     const same = seen && !link && last.hash?.page === page && last.hash.block === r.block && row === was.row;
-    if (page !== this.page) this.views.clear();
+    if (page !== this.page) { this.views.clear(); this.searches.clear(); }
     if (!stay) this.views.name(r.views ?? []);
     if (was.row && row !== was.row) this.panel.leave();
     if (row !== was.row) { this.row = row; this.rowBlock = null; this.trail = null; }
@@ -537,7 +547,7 @@ export class App {
     // Announced here and not by the banner, which is inserted again whenever any banner changes.
     if (m.read_only) announce(`Read only. ${READ_ONLY}`);
     if (this.page) this.net.presence({ page: this.page, edit: null });
-    if (this.offer && (this.offer.session !== this.net.sessionId || !this.writable())) this.#dropOffer();
+    if (this.offer?.session !== this.net.sessionId || !this.writable()) this.#dropAction();
     this.render();
   }
 
@@ -547,7 +557,7 @@ export class App {
       const remote = !(d.from && d.from.session_id === this.net.sessionId);
       if (remote && (d.changes || []).some((c) => (c.ref && c.ref.id === this.run.block) || (c.deleted && c.deleted.id === this.run.block))) this.closeRun();
     }
-    if (d && d.reset) { this.open.clear(); this.folds.clear(); this.chips.clear(); this.selection.clear(); this.#dropOffer(); }
+    if (d && d.reset) { this.open.clear(); this.folds.clear(); this.chips.clear(); this.selection.clear(); this.#dropAction(); }
     const tree = this.store.canonical.hasScope({ kind: 'tree' });
     if (!this.store.composing) {
       if (!this.page || (this.missing == null && tree && !this.view().get(this.page))) this.#route();
@@ -582,7 +592,7 @@ export class App {
     if (!this.writable() || !ops.length) return null;
     this.closeRun();
     this.#releaseDraft();
-    this.#dropOffer();
+    this.#edited();
     const a = this.store.pending.push({ action_id: act.newActionId(), ops, close });
     if (undoable) {
       const late = typeof undoable === 'function';
@@ -645,7 +655,7 @@ export class App {
   }
 
   #runFor(key, block) {
-    this.#dropOffer();
+    this.#edited();
     if (this.run && this.run.key !== key) this.closeRun();
     if (!this.run) this.run = { key, block, action_id: act.newActionId(), idle: null };
     this.timers.clearTimeout(this.run.idle);
@@ -680,19 +690,70 @@ export class App {
     if (last && last.held) this.store.pending.release(last, !this.run || this.run.key !== last.draftKey);
   }
 
+  // undo takes the newest change back. What only this person sees is newer than
+  // the edits, or it is forgotten (ownviews.js).
   undo(redo) {
-    if (!this.writable()) return;
-    this.queue([undoOp(redo)]);
+    const id = this.own.back(redo, (view) => !!this.view().get(view));
+    if (!id) { this.queue([undoOp(redo)]); return; }
+    this.#dropOffer();
+    const { database, definition } = this.view().get(id);
+    if (!this.#databases().includes(database) || this.views.of(database) !== id) toast(`Your filter or sort of the view “${definition.name}” changed.`);
+    this.render();
   }
 
   // #undoKey runs the undo keys wherever the focus is, except in a field
   // that has its own undo.
   #undoKey(e) {
-    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || !this.writable()) return;
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
     const step = undoKey(e);
     if (!step || keepsOwnUndo(e.target)) return;
+    const redo = step === 'redo';
+    if (!this.writable() && !this.own.can(redo)) return; // the browser can use the key
     e.preventDefault();
-    this.undo(step === 'redo');
+    this.undo(redo);
+  }
+
+  // #edited runs before an edit, which is newer than what the undo keys and the
+  // notice would take back.
+  #edited() {
+    this.#dropOffer();
+    this.own.edited();
+  }
+
+  // #changeOwn runs act, which changes a filter or a sort that only this person
+  // sees. text is for the notice with Undo.
+  #changeOwn(act, text) {
+    this.#dropOffer();
+    act();
+    if (text) this.offer = { text, spoken: true, toast: toast(text, { actions: [['Undo', () => this.undo(false)]] }) };
+    this.render();
+  }
+
+  // #saveOwn sends op, which saves the filter and the sort of a view for
+  // everyone. unsaved gives what the host left out, by what it stored.
+  #saveOwn({ id }, op, unsaved) {
+    const lost = () => { const def = this.#stored(id); return def && unsaved(def); };
+    const done = this.own.save(id);
+    const a = this.queue([op], { undoable: (adjusted) => (adjusted && lost()) || 'Saved for everyone.' });
+    if (!a) { done(null); return; }
+    this.saves.set(a, (applied, adjusted) => {
+      done(applied ? this.#stored(id) : null);
+      const text = adjusted && this.offer?.action !== a && lost();
+      if (text) toast(text); // something newer has taken the notice
+    });
+  }
+
+  // #saved tells such a save how the host answered, or that it never will.
+  #saved(a, statuses) {
+    const done = this.saves.get(a);
+    this.saves.delete(a);
+    done?.(['applied', 'adjusted'].includes(statuses[0]), statuses[0] === 'adjusted');
+  }
+
+  // #stored is the definition of a view that the host has.
+  #stored(id) {
+    const v = this.store.canonical.get(id);
+    return v && normalizeView(v).def;
   }
 
   // The host undoes only the last entry of this session, so the notice goes
@@ -714,7 +775,7 @@ export class App {
   // A restored page is an undo entry of its own. Until the host answers, that
   // entry can be newer than any deletion, so no deletion offers Undo.
   async #restoring(request) {
-    this.#dropOffer();
+    this.#edited();
     this.restores++;
     try { await request; } catch { /* History shows the error. */ }
     this.restores--;
@@ -727,6 +788,9 @@ export class App {
     this.offer = null;
   }
 
+  // #dropAction drops the notice of an edit that Undo cannot reverse any more.
+  #dropAction() { if (this.offer?.action) this.#dropOffer(); }
+
   #speakOffer() {
     if (!this.offer.text || this.offer.spoken) return;
     announce(this.offer.text);
@@ -738,6 +802,8 @@ export class App {
   #ack(a, m) {
     const status = new Map();
     for (const g of m.outcomes || []) for (const i of g.indexes) status.set(i, g);
+    const statuses = a.ops.map((_, i) => status.get(i)?.status);
+    this.#saved(a, statuses);
     const lost = [];
     const refused = [];
     a.ops.forEach((op, i) => {
@@ -766,10 +832,11 @@ export class App {
       if (msg) toast(msg);
     }
     this.render();
-    this.#showOffer(a, a.ops.map((_, i) => status.get(i)?.status)); // it looks at the drawn view
+    this.#showOffer(a, statuses); // it looks at the drawn view
   }
 
   #reject(a, m) {
+    this.#saved(a, []);
     this.#showOffer(a, ['refused']);
     for (const op of a.ops) {
       if (op.op === 'set_cell') this.#lostCell(op);
@@ -1386,7 +1453,8 @@ export class App {
     const mounted = this.databases.get(id);
     // Renders happen on every keystroke; a view needs work only when the
     // display state or what decorates it changed.
-    const at = [this.view(), this.views.of(block.content.database), this.presence.editors, this.noticeVersion, this.writable()];
+    this.#settleOwn(block.content.database);
+    const at = [this.view(), this.views.of(block.content.database), this.own.version, this.presence.editors, this.noticeVersion, this.writable()];
     if (mounted && mounted.el === el && sameItems(mounted.at, at)) return;
     const data = this.#databaseData(block);
     if (!data) {
@@ -1420,13 +1488,19 @@ export class App {
     const writable = () => this.writable();
     const presence = this.presence.editors.filter((e) => e.edit && e.edit.database && e.edit.database.id === id);
     const open = this.views.of(id);
-    const deps = [...items, ...views, ...rows, open, loading, writable(), JSON.stringify(presence), this.noticeVersion];
+    const deps = [...items, ...views, ...rows, open, this.own.version, loading, writable(), JSON.stringify(presence), this.noticeVersion];
     const ctx = {
       schema,
       views,
       open,
       openView: (view, how) => this.openView(id, view, how),
       copyView: (view) => this.#copyLink(null, [view]),
+      own: this.own,
+      onOwn: (act, text) => this.#changeOwn(act, text),
+      onSave: (view, op, unsaved) => this.#saveOwn(view, op, unsaved),
+      stored: (view) => this.#stored(view),
+      searches: this.searches,
+      isPublic: this.net.access === 'public',
       places: this.places,
       folds: this.folds,
       chips: this.chips,
@@ -1440,10 +1514,19 @@ export class App {
       onOps: (ops, undoable) => this.queue(ops, { undoable }),
       openRow: (row) => this.openRow(row),
       offer: (row, property, text) => this.#lostValue(text, property, { row, deleted: !this.view().get(row) }),
-      definitionOf: (id) => { const v = this.view().get(id); return v && normalizeView(v).def; },
       onShown: () => { if (this.row) this.#renderRow(); },
     };
     return { deps, ctx };
+  }
+
+  // #settleOwn ends the personal filters and sorts that everyone has now. A
+  // write of this person that is on its way can still be refused.
+  #settleOwn(database) {
+    const waits = new Set(this.store.pending.actions.flatMap((a) => a.ops).filter((op) => op.op === 'set_view').map((op) => op.view.id));
+    for (const id of this.view().get(database)?.view_order ?? []) {
+      const def = !waits.has(id) && this.own.views.has(id) && this.#stored(id);
+      if (def) this.own.settle(id, def);
+    }
   }
 
   // #schemaOf gathers the properties and options of a database, with the items

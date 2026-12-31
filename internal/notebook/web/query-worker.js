@@ -355,6 +355,74 @@ export function orderRows(schema, view, rows, keep = [], today = dayOf()) {
   return items.map((x) => x.row.id);
 }
 
+// formatNumber shows a canonical decimal in the format of its property.
+export function formatNumber(v, format) {
+  if (v == null) return '';
+  const neg = v.startsWith('-');
+  let [int, frac = ''] = (neg ? v.slice(1) : v).split('.');
+  let suffix = '';
+  if (format === 'percent') {
+    frac = frac.padEnd(2, '0');
+    int = (int + frac.slice(0, 2)).replace(/^0+(?=\d)/, '');
+    frac = frac.slice(2).replace(/0+$/, '');
+    suffix = '%';
+  }
+  if (format === 'comma') int = int.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return (neg ? '-' : '') + int + (frac ? '.' + frac : '') + suffix;
+}
+
+// ---- The quick search of a view (rule 10) ----
+
+// searcher gives the function that tells where a row contains the text, as it is
+// shown: null for nowhere, [] for a property that the view shows, else the
+// hidden properties. shown and hidden are the ids of the ones that count.
+export function searcher(schema, { text, shown, hidden }) {
+  const s = indexSchema(schema);
+  const want = fold(text);
+  const named = new Set(Object.values(s.options).flat().filter((o) => fold(o.name).includes(want)).map((o) => o.id));
+  const holds = (p, v) => {
+    if (!p || isEmpty(p.type, v)) return false;
+    switch (p.type) {
+      case 'select': return named.has(v);
+      case 'multi_select': return v.some((id) => named.has(id));
+      case 'checkbox': return false;
+      case 'number': {
+        const number = formatNumber(v, p.format);
+        return number.includes(want) || number.replaceAll(',', '').includes(want);
+      }
+    }
+    return fold(v).includes(want);
+  };
+  return (row) => {
+    const at = (ids) => ids.filter((id) => holds(s.byId.get(id), row.cells[id]));
+    if (at(shown).length) return [];
+    const under = at(hidden);
+    return under.length ? under : null;
+  };
+}
+
+// answer is what the worker does with a request: the ids of the rows that show,
+// in order, and what to say about some of them in found: the hidden properties
+// of a row that a search finds only there, and null for one that it does not
+// find and that stays because search.keep names it.
+export function answer({ schema, view, rows, keep, today, search }) {
+  const s = indexSchema(schema);
+  const order = orderRows(s, view, rows, keep, today);
+  const found = new Map();
+  if (!search) return { order, found };
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const where = searcher(s, search);
+  const stays = new Set(search.keep);
+  return {
+    order: order.filter((id) => {
+      const at = where(byId.get(id));
+      if (at ? at.length : stays.has(id)) found.set(id, at);
+      return at || stays.has(id);
+    }),
+    found,
+  };
+}
+
 export function indexSchema(schema) {
   if (schema.byId) return schema;
   const byId = new Map(schema.properties.map((p) => [p.id, p]));
@@ -442,9 +510,9 @@ export function normalizeRows(raw) {
 
 if (typeof WorkerGlobalScope !== 'undefined' && globalThis instanceof WorkerGlobalScope) {
   globalThis.onmessage = (e) => {
-    const { id, schema, view, rows, keep, today } = e.data;
+    const { id, request } = e.data;
     try {
-      globalThis.postMessage({ id, order: orderRows(schema, view, rows, keep, today) });
+      globalThis.postMessage({ id, ...answer(request) });
     } catch (err) {
       globalThis.postMessage({ id, error: String(err?.message ?? err) });
     }
@@ -452,7 +520,8 @@ if (typeof WorkerGlobalScope !== 'undefined' && globalThis instanceof WorkerGlob
 }
 
 // createQuery evaluates in a module worker when the platform has one and on
-// the calling thread otherwise. Only the latest request's result is reported.
+// the calling thread otherwise. run takes what answer takes, and cb gets its
+// result. Only the latest request's result is reported.
 export function createQuery() {
   let worker = null;
   let latest = 0;
@@ -463,19 +532,19 @@ export function createQuery() {
       worker.onmessage = (e) => {
         const cb = waiting.get(e.data.id);
         waiting.delete(e.data.id);
-        if (cb && e.data.id === latest && e.data.order) cb(e.data.order);
+        if (cb && e.data.id === latest && e.data.order) cb(e.data);
       };
     } catch {
       worker = null;
     }
   }
   return {
-    run(schema, view, rows, keep, today, cb) {
+    run(request, cb) {
       const id = ++latest;
-      if (!worker) { cb(orderRows(schema, view, rows, keep, today)); return; }
+      if (!worker) { cb(answer(request)); return; }
       waiting.set(id, cb);
-      const plain = { database: schema.database, properties: schema.properties, options: schema.options };
-      worker.postMessage({ id, schema: plain, view, rows, keep, today });
+      const { database, properties, options } = request.schema;
+      worker.postMessage({ id, request: { ...request, schema: { database, properties, options } } });
     },
     stop() { worker?.terminate(); worker = null; waiting.clear(); },
   };

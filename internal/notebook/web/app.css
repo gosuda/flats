@@ -154,7 +154,13 @@ a.ext { color: var(--accent); }
 /* inline databases (table.js, kanban.js, dbschema.js) */
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 section.db { position: relative; margin: 0; }
+.db-bar { display: flex; flex-wrap: wrap; align-items: flex-start; column-gap: 8px; }
+.db-bar > :first-child { flex: 1 1 360px; min-width: 0; }
 .db-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.db-search { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.db-search .note { margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.db-find { width: 180px; min-width: 0; border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; background: var(--bg); color: var(--fg); font-size: 14px; }
+.db-find:hover { border-color: var(--faint); }
 .db-title { font-size: 18px; font-weight: 650; margin-right: 6px; min-width: 0; overflow-wrap: anywhere; }
 .db-title:empty::before { content: "Untitled database"; color: var(--faint); }
 .views { display: flex; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
@@ -177,6 +183,10 @@ section.db { position: relative; margin: 0; }
 .chip-edit { min-width: 0; padding: 2px 4px 2px 10px; border-radius: 999px 0 0 999px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip-x { flex: none; min-width: 26px; padding: 2px 8px 2px 4px; border-radius: 0 999px 999px 0; }
 .chip-edit:hover, .chip-x:hover { color: var(--fg); }
+/* The line has no height of its own while it says nothing. */
+.db-own { margin: 0 0 8px; }
+.db-own:not(:has(button)) { margin: 0; }
+.db-own > :last-child { display: inline-flex; gap: 6px; }
 .db-loading { color: var(--muted); }
 .db-body { min-width: 0; container-type: inline-size; }
 /* --free is set where the box fills the window (fill.js). */
@@ -480,6 +490,8 @@ body:not(.editing) .priv-only, body:not(.editing) .blk > .h { display: none; }
   .editing-tag { margin-left: 0; }
   .db-head { gap: 4px; }
   .db-title { flex-basis: 100%; }
+  .db-search { flex: 1 1 100%; }
+  .db-find { flex: 1; }
   .views { flex: 1 1 0; }
   .chip-fold { display: inline-flex; }
   .chips:not(.open) > :not(.chip-fold) { display: none; }

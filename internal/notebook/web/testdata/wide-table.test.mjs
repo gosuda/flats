@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { open, view, row, keyOf, O, P } from './rows.mjs';
 import { fire, resize, resized, task } from './dom.mjs';
+import { share } from './filters.mjs';
 
 const each = async (t, cases, run) => { for (const [name, ...args] of cases) await t.test(name, (t) => run(t, ...args)); };
 const ALL = [P.title, P.number, P.select, P.date, P.url];
@@ -44,11 +45,11 @@ test('every other change of a view keeps the setting', async (t) => {
   const heading = (a, k) => a.db().querySelector(`th[data-prop="${P[k]}"]`);
   const menu = (a, k, item) => { heading(a, k).querySelector('.th-name').click(); a.button(item, pop(a)).click(); };
   await each(t, [
-    ['a sort', (a) => menu(a, 'number', 'Sort ascending')],
+    ['a sort', (a) => { menu(a, 'number', 'Sort ascending'); share(a); }],
     ['a hidden column', (a) => menu(a, 'number', 'Hide in this view')],
     ['a moved column', (a) => menu(a, 'number', 'Move right')],
     ['a width', (a) => { const grip = heading(a, 'number').querySelector('.col-resize'); grip.focus(); a.press(grip, 'ArrowRight'); a.press(grip, 'Enter'); }],
-    ['a removed filter', (a) => a.button('Remove filter Status is Todo', a.db()).click(), { filter: [{ property: P.select, op: 'is', value: O.todo }] }],
+    ['a removed filter', (a) => { a.button('Remove filter Status is Todo', a.db()).click(); share(a); }, { filter: [{ property: P.select, op: 'is', value: O.todo }] }],
     ['a grouping', (a) => { settings(a); const by = pop(a).querySelectorAll('select').find((s) => s.getAttribute('aria-label') === 'Group by'); by.value = P.select; fire(by, 'change'); }],
     ['a new name', (a) => { settings(a); const name = pop(a).querySelector('input'); name.value = 'Other'; fire(name, 'change'); }],
     ['a copy', (a) => { a.tab('All').click(); a.button('Duplicate', pop(a)).click(); }],
@@ -482,7 +483,7 @@ test('one button stands for the chips on a phone', async (t) => {
     a.db().querySelector('.chip-fold').click();
     assert.deepEqual(fold(a), [text, 'false', false]);
     const r = await open(t, { width: 400, access: 'public', items: [view('table', over)] });
-    assert.deepEqual(fold(r), Object.keys(over).length ? [text, 'false', false] : null, 'a reader has nothing to add');
+    assert.deepEqual(fold(r), [text, 'false', false], 'a reader can add one too');
   });
 });
 
@@ -495,7 +496,7 @@ test('the chips open when the focus has to go to one', async (t) => {
     value.value = '7';
     fire(value, 'input');
     fire(pop(a).querySelector('form'), 'submit');
-    assert.equal(a.ops().length, 1);
+    assert.equal(a.ops().length, 0);
     assert.equal(fold(a)[2], opens, `${width} px`);
     assert.ok(a.active().matches('.chip-edit'), a.active().outerHTML);
   }

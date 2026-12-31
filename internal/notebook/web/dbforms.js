@@ -1,13 +1,14 @@
 // The forms of the filter and the sort of a database view, and what the
-// chips say about them. A form stays open while others change the view, so it
-// reads the view and the schema again on each press. It gets
-//   ctx.now()    {schema, def}: the schema and the open view of this moment
+// chips say about them. What a person changes here only they see (rule 10). A
+// form stays open while others change the view, so it reads the view and the
+// schema again on each press. It gets
+//   ctx.now()    {schema, def, offered}: the schema, the open view as the person
+//                sees it, and the properties to choose from
 //   ctx.close()  closes the form and gives the focus back
-//   ctx.write(def)  writes the view and leaves the form open
-//   ctx.save(def, role, undoable)  closes the form, writes the view and then
-//                gives the focus to the chip with that role (table.js).
-//                undoable is the text of the notice with Undo, or a function
-//                (adjusted, def) that gives it once the host has answered.
+//   ctx.change(content, role, text)  changes the filter or the sort. With a role
+//                it closes the form and gives the focus to the chip with that
+//                role (table.js), and text goes to the notice with Undo.
+//   ctx.shares   whether this person can save the change for everyone
 'use strict';
 
 
@@ -19,8 +20,6 @@ import { plural } from './dom.js';
 
 const GONE = 'Someone changed or removed this filter. Nothing was saved.';
 const CHANGED = 'This property or option was changed. Nothing was saved.';
-const UNSAVED = 'The filter was not saved, because its property or option was deleted.';
-const PART_UNSAVED = 'A part of the filter was not saved, because its property or option was deleted.';
 const HINTS = { number: 'Number', date: 'YYYY-MM-DD' };
 const BOUNDS = {
   number: { names: ['From', 'To'], ordered: (a, b) => compareDecimal(a, b) <= 0, turned: 'This number is below the first one.' },
@@ -70,18 +69,33 @@ export function filterLabel(schema, f) {
   return `${p.name} ${f.op} ${hasOptions(p) ? listOf(f.value).map(name).join(', ') : f.value}`;
 }
 
+// unsavedText tells what the host left out of a filter and a sort when it saved
+// them for everyone, or gives null. stored is what it saved.
+export function unsavedText(sent, stored) {
+  const lost = [];
+  const say = (what, why, left) => lost.push(`${left.length ? `A part of the ${what}` : `The ${what}`} was not saved, because its ${why} was deleted.`);
+  if (sent.filter.some((f) => placeOf(stored.filter, f, 0) < 0)) say('filter', 'property or option', stored.filter);
+  if (sent.sort.length > stored.sort.length) say('sort', 'property', stored.sort);
+  return lost.join(' ') || null;
+}
+
 // removeFilter takes out the entry of place at. It returns false when the view
 // has no such entry any more.
 export function removeFilter(ctx, entry, at) {
   const { schema, def } = ctx.now();
   const i = placeOf(def.filter, entry, at);
   if (i < 0) return false;
-  ctx.save({ ...def, filter: def.filter.filter((_, j) => j !== i) }, { kind: 'filter', at: i }, `Filter “${filterLabel(schema, entry)}” removed.`);
+  ctx.change({ filter: def.filter.filter((_, j) => j !== i) }, { kind: 'filter', at: i }, `Filter “${filterLabel(schema, entry)}” removed.`);
   return true;
 }
 
+export function removeSort(ctx, key) {
+  const { schema, def } = ctx.now();
+  ctx.change({ sort: def.sort.filter((s) => s.property !== key) }, { kind: 'sort' }, `Sort by ${propertyOf(schema, key).name} removed.`);
+}
+
 export function clearFilters(ctx) {
-  ctx.save({ ...ctx.now().def, filter: [] }, { kind: 'filter' }, 'All filters removed.');
+  ctx.change({ filter: [] }, { kind: 'filter' }, 'All filters removed.');
 }
 
 // ---- The fields of a condition ----
@@ -127,11 +141,11 @@ function periodField() {
 }
 
 // conditionFields are the fields of one condition: of cond, or of a new one on
-// property. on is {save, cancel, remove}: what the keys in a value do, and the
-// button that takes the fields away.
-function conditionFields(schema, { cond = null, property = null }, on) {
+// property. offered are the properties to choose from. on is {save, cancel,
+// remove}: what the keys in a value do, and the button that takes the fields away.
+function conditionFields({ schema, offered }, { cond = null, property = null }, on) {
   const cross = h('button', { type: 'button', class: 'btn db-move', onclick: () => on.remove(fields) }, '×');
-  const propSel = h('select', { 'aria-label': 'Property' }, schema.properties.map((p) => h('option', { value: p.id }, p.name)));
+  const propSel = h('select', { 'aria-label': 'Property' }, offered.map((p) => h('option', { value: p.id }, p.name)));
   const opSel = h('select', { 'aria-label': 'Condition' });
   const slot = h('div', { class: 'db-slot' });
   const error = h('p', { class: 'db-error', role: 'alert' });
@@ -206,7 +220,7 @@ function conditionFields(schema, { cond = null, property = null }, on) {
 
   propSel.addEventListener('change', syncOps);
   opSel.addEventListener('change', syncValue);
-  propSel.value = cond?.property ?? property ?? schema.properties[0].id;
+  propSel.value = cond?.property ?? property ?? offered[0].id;
   syncOps();
   if (cond) {
     opSel.value = cond.op;
@@ -244,6 +258,8 @@ function conditionFields(schema, { cond = null, property = null }, on) {
 
 // ---- The filter form ----
 
+const whoSees = (ctx) => (ctx.shares ? 'Only you see it until you save it for everyone.' : 'Only you see it.');
+
 // simpler gives a list of one option the operator for one, which selects the
 // same rows. `is` also fills a new row.
 const simpler = (cond) => (ONE[cond.op] && cond.value.length === 1 ? { ...cond, op: ONE[cond.op], value: cond.value[0] } : cond);
@@ -256,10 +272,10 @@ const entriesOf = (parts) => (parts.length > 1 ? [{ any: parts.map((all) => (all
 // entry that stands at place at. A row must match one of its parts, and all
 // conditions of this part. A form with one condition shows only that.
 export function filterForm(ctx, { entry = null, at = -1, property = null } = {}) {
-  const { schema } = ctx.now();
+  const start = ctx.now();
   const on = { save: submit, cancel: ctx.close, remove };
-  const fieldsOf = (cond) => conditionFields(schema, { cond }, on);
-  let parts = entry ? (entry.any ?? [entry]).map((part) => (part.all ?? [part]).map(fieldsOf)) : [[conditionFields(schema, { property }, on)]];
+  const fieldsOf = (cond) => conditionFields(start, { cond }, on);
+  let parts = entry ? (entry.any ?? [entry]).map((part) => (part.all ?? [part]).map(fieldsOf)) : [[conditionFields(start, { property }, on)]];
 
   // say shows why nothing was written. The form is of no use after that.
   const say = (text) => {
@@ -280,10 +296,7 @@ export function filterForm(ctx, { entry = null, at = -1, property = null } = {})
     const next = entriesOf(read.map((part) => part.map(({ cond }) => simpler(cond))));
     if (entry && [typed, next].some((list) => list.length === 1 && sameFilter(list[0], entry))) { ctx.close(); return; }
     const others = now.def.filter.filter((_, j) => j !== i);
-    ctx.save({ ...now.def, filter: [...others.slice(0, i), ...next, ...others.slice(i)] }, { kind: 'filter', entry: next[0], at: i }, (adjusted, saved) => {
-      if (!adjusted || !saved || next.every((one) => placeOf(saved.filter, one, i) >= 0)) return null;
-      return saved.filter.some((one) => placeOf(others, one, i) < 0) ? PART_UNSAVED : UNSAVED;
-    });
+    ctx.change({ filter: [...others.slice(0, i), ...next, ...others.slice(i)] }, { kind: 'filter', entry: next[0], at: i });
   }
 
   // A part is added at the end, and a condition at the end of its part.
@@ -310,7 +323,7 @@ export function filterForm(ctx, { entry = null, at = -1, property = null } = {})
     const all = parts.flat();
     for (const fields of all) fields.removable = all.length > 1;
     body.replaceChildren(...(all.length > 1 ? parts.flatMap((part, i) => [i ? join('or') : [], partOf(part, i)]).flat() : [all[0].el]));
-    note.textContent = `${parts.length > 1 ? 'One part must hold, and all other filters.' : 'All conditions must hold.'} Everyone sees this view’s filter.`;
+    note.textContent = `${parts.length > 1 ? 'One part must hold, and all other filters.' : 'All conditions must hold.'} ${whoSees(ctx)}`;
   }
   draw();
 
@@ -327,23 +340,23 @@ export function filterForm(ctx, { entry = null, at = -1, property = null } = {})
 
 // sortForm adds a sort key, or edits the one of the property key.
 export function sortForm(ctx, key = null) {
-  const { schema, def } = ctx.now();
+  const { schema, def, offered } = ctx.now();
   const place = () => ctx.now().def.sort.findIndex((s) => s.property === key);
-  const cur = def.sort[place()] || { property: schema.properties.find((p) => !def.sort.some((s) => s.property === p.id))?.id, direction: 'asc' };
-  const propSel = h('select', { 'aria-label': 'Sort by' }, schema.properties.map((p) => h('option', { value: p.id, selected: p.id === cur.property }, p.name)));
+  const cur = def.sort[place()] || { property: offered.find((p) => !def.sort.some((s) => s.property === p.id))?.id, direction: 'asc' };
+  const propSel = h('select', { 'aria-label': 'Sort by' }, offered.map((p) => h('option', { value: p.id, selected: p.id === cur.property }, p.name)));
   const dirSel = h('select', { 'aria-label': 'Direction' },
     h('option', { value: 'asc', selected: cur.direction === 'asc' }, 'Ascending'),
     h('option', { value: 'desc', selected: cur.direction === 'desc' }, 'Descending'));
   propSel.value = cur.property;
   dirSel.value = cur.direction;
   // A key that someone removed meanwhile stays removed, and the form closes.
+  const gone = () => key && place() < 0;
   const replace = (replacement) => {
-    const now = ctx.now().def;
+    if (gone()) { ctx.close(); return; }
     const at = place();
-    if (key && at < 0) { ctx.close(); return; }
-    const sort = now.sort.filter((s, i) => i !== at && s.property !== replacement?.property);
-    if (replacement) sort.splice(at < 0 ? sort.length : at, 0, replacement);
-    ctx.save({ ...now, sort }, { kind: 'sort', property: replacement?.property });
+    const sort = ctx.now().def.sort.filter((s, i) => i !== at && s.property !== replacement.property);
+    sort.splice(at < 0 ? sort.length : at, 0, replacement);
+    ctx.change({ sort }, { kind: 'sort', property: replacement.property });
   };
 
   const head = h('p', { class: 'db-form-head' });
@@ -368,7 +381,7 @@ export function sortForm(ctx, key = null) {
     if (now.sort[to]) {
       const sort = [...now.sort];
       [sort[at], sort[to]] = [sort[to], sort[at]];
-      ctx.write({ ...now, sort });
+      ctx.change({ sort });
     }
     order();
   };
@@ -376,8 +389,8 @@ export function sortForm(ctx, key = null) {
   return h('form', { class: 'db-form', 'aria-label': 'Sort', onsubmit: (e) => { e.preventDefault(); replace({ property: propSel.value, direction: dirSel.value }); } },
     head, propSel, dirSel,
     key && def.sort.length > 1 ? h('div', { class: 'db-form-row' }, up, down) : null,
-    h('p', { class: 'note' }, 'Empty values sort last. Ties keep the shared row order. Everyone sees this view’s sort.'),
+    h('p', { class: 'note' }, `Empty values sort last. Ties keep the shared row order. ${whoSees(ctx)}`),
     h('div', { class: 'db-form-row' },
       h('button', { type: 'submit', class: 'btn primary' }, key ? 'Apply' : 'Add sort'),
-      key ? h('button', { type: 'button', class: 'btn', onclick: () => replace(null) }, 'Remove sort') : null));
+      key ? h('button', { type: 'button', class: 'btn', onclick: () => (gone() ? ctx.close() : removeSort(ctx, key)) }, 'Remove sort') : null));
 }

@@ -7,11 +7,12 @@ import assert from 'node:assert/strict';
 import { open, view, option, property, database, row, settled, place, address, DB, O, P, R, V } from './rows.mjs';
 import { fire, removals } from './dom.mjs';
 import { pid } from './page.mjs';
-import { HIDDEN_NOTE, SORTED_TABLE_NOTE } from '../table.js';
+import { hiddenNote, sortedTableNote } from '../table.js';
 import { byPosition, positionBetween } from '../state.js';
 
 const each = async (t, cases, run) => { for (const [name, ...args] of cases) await t.test(name, (t) => run(t, ...args)); };
 const id = (prefix, tag) => prefix + tag.padEnd(25, 'q') + 'a';
+const [HIDDEN_NOTE, SORTED_TABLE_NOTE] = [hiddenNote, sortedTableNote].map((note) => note('this view’s'));
 const G = id('v_', 'g');
 const LATER = id('o_', 'later');
 const OPTIONS = { todo: O.todo, doing: O.doing, later: LATER };

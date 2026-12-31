@@ -4,7 +4,7 @@
 'use strict';
 
 
-import { operandOf, partsOf, matcher, indexSchema, parseDecimal, isEmpty, fold } from './query-worker.js';
+import { operandOf, partsOf, matcher, indexSchema, parseDecimal, isEmpty, fold, formatNumber } from './query-worker.js';
 import { SAFE_URL } from './richtext.js';
 import { undoKey } from './undo.js';
 import { reconcile } from './virtual.js';
@@ -132,21 +132,6 @@ export function parseInput(type, text) {
       return { value: s === 'true' };
   }
   return { error: 'This value cannot be typed.' };
-}
-
-export function formatNumber(v, format) {
-  if (v == null) return '';
-  const neg = v.startsWith('-');
-  let [int, frac = ''] = (neg ? v.slice(1) : v).split('.');
-  let suffix = '';
-  if (format === 'percent') {
-    frac = frac.padEnd(2, '0');
-    int = (int + frac.slice(0, 2)).replace(/^0+(?=\d)/, '');
-    frac = frac.slice(2).replace(/0+$/, '');
-    suffix = '%';
-  }
-  if (format === 'comma') int = int.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  return (neg ? '-' : '') + int + (frac ? '.' + frac : '') + suffix;
 }
 
 export function optionsOf(schema, prop) {
@@ -403,13 +388,20 @@ export function cellToWire(schema, prop, value) {
   return value;
 }
 
-// filterToWire gives what stays of a condition or a group if what is gone goes,
-// by the rules of the host (rebuild in filter.go), or null.
-function filterToWire(schema, f) {
-  if (partsOf(f)) {
-    const kept = partsOf(f).map((part) => filterToWire(schema, part)).filter(Boolean);
+// rebuild gives the entries that stay of a filter if change drops a condition
+// with null, by the rules of the host (rebuild in filter.go).
+export function rebuild(filter, change) {
+  const part = (f) => {
+    if (!partsOf(f)) return change(f);
+    const kept = partsOf(f).map(part).filter(Boolean);
     return kept.length > 1 ? { [f.any ? 'any' : 'all']: kept } : kept[0] ?? null;
-  }
+  };
+  // The conditions of an all that is left alone stand in the list, which is one.
+  return filter.map(part).flatMap((f) => f?.all ?? f ?? []);
+}
+
+// conditionToWire gives a condition without what is gone, or null.
+function conditionToWire(schema, f) {
   const p = propertyOf(schema, f.property);
   if (!p) return null;
   const out = { property: ref(p), op: f.op };
@@ -455,13 +447,13 @@ export function viewToWire(schema, view) {
     name: view.name,
     display,
     sort: view.sort.filter((s) => prop(s.property)).map((s) => ({ property: ref(prop(s.property)), direction: s.direction })),
-    // The conditions of an all that is left alone stand in the list, which is one.
-    filter: view.filter.map((f) => filterToWire(schema, f)).flatMap((f) => f?.all ?? f ?? []),
+    filter: rebuild(view.filter, (f) => conditionToWire(schema, f)),
   };
 }
 
 // ---- Operations ----
 
+// ops.createRow names a view to let the host fill the row from its filter, or null.
 export const ops = {
   setCell: (schema, row, prop, value) => ({ op: 'set_cell', row: ref(row), cell: { property: ref(prop), value: cellToWire(schema, prop, value) } }),
   createRow(schema, view, cells = {}, before = null) {
@@ -470,7 +462,7 @@ export const ops = {
       op: {
         op: 'create_row', ref: id, proposed_id: id, database: ref(schema.database),
         cells: Object.entries(cells).map(([p, v]) => ({ property: ref(propertyOf(schema, p)), value: cellToWire(schema, propertyOf(schema, p), v) })),
-        before: before ? ref(before) : null, view: ref(view),
+        before: before ? ref(before) : null, ...(view ? { view: ref(view) } : {}),
       },
       id,
     };
@@ -505,24 +497,23 @@ export function definitionOf(prop, changes = {}) {
   return def;
 }
 
-// filterDefaults gives a new row the values that make it match the view's
-// `is` and `is checked` conditions (rule 11). The server applies the same
-// defaults from create_row's view; the client uses them to know whether the
-// new row will need retaining. A group says what a row may be, not what it is.
-// Only the page knows the day, which then matches a condition relative to it.
+// filterDefaults gives a new row the values that make it match the `is` and `is
+// checked` conditions of a filter (rule 11), and none where the conditions on a
+// property contradict each other. The host applies the same defaults from the
+// view of create_row. A group says what a row may be, not what it is. Only the
+// page knows the day, which then matches a condition relative to it.
 export function filterDefaults(schema, view, today) {
   const cells = {};
-  for (const f of view.filter) {
-    if (partsOf(f)) continue;
-    const p = propertyOf(schema, f.property);
-    if (!p || p.type === 'title') continue;
-    if (f.op === 'is checked') cells[p.id] = true;
-    if (f.op === 'is' && p.type !== 'multi_select') cells[p.id] = f.value;
+  const list = view.filter.filter((f) => !partsOf(f));
+  const fits = (id, value, filter) => matcher(indexSchema(schema), { filter }, today)({ cells: { [id]: value } });
+  for (const { op, property: id, value } of list) {
+    const type = propertyOf(schema, id)?.type;
+    if (!type || type === 'multi_select' || (op !== 'is' && op !== 'is checked')) continue;
+    const cell = op === 'is' ? value : true;
+    if (fits(id, cell, list.filter((f) => f.property === id && f.op !== 'is relative to today'))) cells[id] = cell;
   }
-  for (const { op, property: id } of view.filter) {
-    if (op !== 'is relative to today') continue;
-    const own = view.filter.filter((f) => f.property === id);
-    if (matcher(indexSchema(schema), { filter: own }, today)({ cells: { [id]: today } })) cells[id] = today;
+  for (const { op, property: id } of list) {
+    if (op === 'is relative to today' && fits(id, today, list.filter((f) => f.property === id))) cells[id] = today;
   }
   return cells;
 }

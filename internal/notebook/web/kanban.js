@@ -5,6 +5,7 @@
 
 
 import { h, ops, newUnit, propertyOf, optionsOf, cellDisplay, titleProperty } from './dbschema.js';
+import { plural } from './dom.js';
 
 export const COLUMN_PAGE = 100;
 
@@ -48,8 +49,8 @@ export function cardOrder(schema, def, rows, order) {
   return cols.flatMap((c) => byCol.get(c.id).map((r) => r.id));
 }
 
-// renderKanban fills host. m: {schema, view, rows (Map), order, hidden(row),
-// readOnly, onOps, announce, touched(rowId), limits (Map), focus, setFocus,
+// renderKanban fills host. m: {schema, view, rows (Map), order, counts(row) and
+// notesOf(row) (table.js), whose (whose sort it is), readOnly, onOps, announce, touched(rowId), limits (Map), focus, setFocus,
 // openRow(rowId)}.
 export function renderKanban(host, m) {
   const { schema, view } = m;
@@ -97,14 +98,14 @@ export function renderKanban(host, m) {
     const visible = cards.slice(0, limit);
     const pinned = cards.findIndex((r) => r.id === m.focus);
     if (pinned >= limit) visible.push(cards[pinned]);
-    const column = h('div', { class: 'col', role: 'listitem', 'data-col': col.id ?? '', 'aria-label': `${col.name}, ${cards.length} ${cards.length === 1 ? 'card' : 'cards'}` },
-      h('div', { class: 'col-h' }, h('span', { class: 'opt ' + col.color }, col.name), h('span', { class: 'count' }, String(cards.length))));
+    const count = cards.filter(m.counts).length;
+    const column = h('div', { class: 'col', role: 'listitem', 'data-col': col.id ?? '', 'aria-label': `${col.name}, ${plural(count, 'card')}` },
+      h('div', { class: 'col-h' }, h('span', { class: 'opt ' + col.color }, col.name), h('span', { class: 'count' }, String(count))));
     const list = h('div', { class: 'cards', role: 'list', 'aria-label': col.name });
     visible.forEach((r) => {
       const at = cards.indexOf(r);
-      const hidden = m.hidden(r);
       const card = h('div', {
-        class: 'card' + (hidden ? ' hidden-by-filter' : ''), role: 'listitem', tabindex: r.id === stop ? '0' : '-1', 'data-row': r.id,
+        class: 'card' + (m.counts(r) ? '' : ' hidden-by-filter'), role: 'listitem', tabindex: r.id === stop ? '0' : '-1', 'data-row': r.id,
         draggable: m.readOnly ? null : 'true',
         'aria-label': [
           `${r.cells[title.id] || 'Untitled'}.`,
@@ -113,7 +114,7 @@ export function renderKanban(host, m) {
         ].filter(Boolean).join(' '),
       },
       h('span', { class: 'card-title' }, r.cells[title.id] || 'Untitled'),
-      hidden ? h('span', { class: 'note' }, 'Hidden by this view’s filter. It stays until you leave the view.') : null,
+      m.notesOf(r).map((text) => h('span', { class: 'note' }, text)),
       h('div', { class: 'meta' }, shown.map((p) => {
         const d = cellDisplay(schema, p, r.cells[p.id]);
         return d == null ? null : h('span', {}, h('span', { class: 'prop-name' }, p.name), ' ', d);
@@ -152,7 +153,7 @@ export function renderKanban(host, m) {
             }
           } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.altKey) {
             e.preventDefault();
-            if (sorted) { m.announce('Cards follow this view’s sort, so reordering is off here.'); return; }
+            if (sorted) { m.announce(`Cards follow ${m.whose} sort, so reordering is off here.`); return; }
             if (e.key === 'ArrowUp' && at === 0) return;
             if (e.key === 'ArrowDown' && at === cards.length - 1) return;
             m.setFocus(r.id);

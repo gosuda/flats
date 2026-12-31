@@ -19,9 +19,17 @@ export const plain = (value) => (Array.isArray(value) ? value.map(plain) : value
 const entryOf = (f) => (f.any ? any(...f.any.map(entryOf)) : f.all ? all(...f.all.map(entryOf)) : on(keyOf(P, f.property.id), f.op, plain(f.value)));
 export const filterOf = (def) => def.filter.map(entryOf);
 export const sortOf = (def) => def.sort.map((s) => `${keyOf(P, s.property.id)} ${s.direction}`);
-// saved is the filter of the one write that the test made.
-export const saved = (a) => { assert.equal(a.ops().length, 1, 'one write'); return filterOf(writes(a)[0]); };
 export const unwritten = (a) => assert.deepEqual(a.ops(), []);
+// share saves what the person changed for everyone.
+export const share = (a) => a.button('Save for everyone', a.db()).click();
+// written is the filter of the one write that the test made.
+export const written = (a) => { assert.equal(a.ops().length, 1, 'one write'); return filterOf(writes(a)[0]); };
+// saved is that filter after the person has saved it for everyone. The change
+// before that wrote nothing.
+export const saved = (a) => { unwritten(a); share(a); return written(a); };
+// ownLine is what the line about the person's own filter and sort says.
+export const ownLine = (a) => a.db().querySelector('.db-own').firstChild.textContent;
+export const undoIn = (a, text) => document.querySelectorAll('.toast').find((x) => x.querySelector('.toast-text').textContent === text).querySelector('button').click();
 
 export const chips = (a) => a.db().querySelector('.chips').children.filter((c) => !c.classList.contains('chip-fold')).map((c) => (c.classList.contains('pair') ? c.firstChild : c).textContent);
 export const chip = (a, label) => a.db().querySelectorAll('.chip-edit').find((b) => b.textContent === label);

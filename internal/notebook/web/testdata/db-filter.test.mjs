@@ -10,8 +10,9 @@ import { fire } from './dom.mjs';
 import { OPERATORS, needsValue, operandOf } from '../query-worker.js';
 import { popoverAnchor } from '../dbschema.js';
 import {
-  each, on, TODO, HIGH, DUE, filtered, sorted, writes, plain, filterOf, sortOf, saved, unwritten, chips, chip, cross, inBar, pop,
-  field, choose, mark, bound, marks, apply, press, said, wrong, offers, theirs, heading, menu,
+  each, on, TODO, HIGH, DUE, filtered, sorted, writes, plain, filterOf, sortOf, unwritten, share, written, saved,
+  ownLine, undoIn, chips, chip, cross, inBar, pop, field, choose, mark, bound, marks, apply, press, said, wrong,
+  offers, theirs, heading, menu,
 } from './filters.mjs';
 
 test('a click on a filter opens it and writes nothing, and only its × removes it', async (t) => {
@@ -26,10 +27,9 @@ test('a click on a filter opens it and writes nothing, and only its × removes i
   unwritten(a);
   cross(a, 'Status is Todo').click();
   assert.equal(pop(a), null);
-  assert.deepEqual(saved(a), [HIGH]);
   a.focused(chip(a, 'Score > 2'), 'after a removal the next filter');
-  a.ack();
   assert.deepEqual(offers(), ['Filter “Status is Todo” removed.']);
+  assert.deepEqual(saved(a), [HIGH]);
 });
 
 test('a filter of every type and operator opens as it is, and Apply without a change writes nothing', async (t) => {
@@ -65,20 +65,20 @@ test('Apply replaces only its filter, in one write', async (t) => {
   chip(a, 'Score > 2').click();
   choose(a, 'Condition', '≤');
   a.press(a.type('number', '7', pop(a).querySelector('.cell-input')), 'Enter');
+  assert.deepEqual(chips(a).slice(1, 4), ['Status is Todo', 'Score ≤ 7', 'Due after 2026-01-02']);
+  a.focused(chip(a, 'Score ≤ 7'), 'the changed filter');
+  assert.deepEqual(offers(), [], 'a change is no deletion');
   assert.deepEqual(saved(a), [TODO, on('number', '≤', '7'), DUE]);
   const [def] = writes(a);
   assert.deepEqual([def.name, sortOf(def), def.display.visible.length], ['All', ['title asc'], 5]);
-  assert.deepEqual(chips(a).slice(1, 4), ['Status is Todo', 'Score ≤ 7', 'Due after 2026-01-02']);
-  a.focused(chip(a, 'Score ≤ 7'), 'the changed filter');
   theirs(a, { filter: [TODO, on('number', '≤', '7'), DUE] });
   a.ack();
-  assert.deepEqual(offers(), [], 'a change is no deletion');
   chip(a, 'Score ≤ 7').click();
   press(a, 'Remove filter');
-  assert.deepEqual(filterOf(writes(a)[1]), [TODO, DUE]);
   a.focused(chip(a, 'Due after 2026-01-02'));
-  a.ack();
   assert.deepEqual(offers(), ['Filter “Score ≤ 7” removed.']);
+  share(a);
+  assert.deepEqual(filterOf(writes(a)[1]), [TODO, DUE]);
 });
 
 test('Apply writes nothing when it comes to the same condition', async (t) => {
@@ -172,8 +172,8 @@ test('a new filter on a select starts with a list of its options, and one of the
   assert.deepEqual(pop(a).querySelectorAll('.db-value .opt').map((o) => [o.textContent, o.className]), [['Todo', 'opt gray'], ['Doing', 'opt blue']]);
   mark(a, 'Doing');
   apply(a);
-  assert.deepEqual(saved(a), [on('select', 'is', O.doing)]);
   a.focused(chip(a, 'Status is Doing'), 'the new filter');
+  assert.deepEqual(saved(a), [on('select', 'is', O.doing)]);
   a.button('New row', a.db()).click();
   const made = a.ops().at(-1);
   assert.deepEqual([made.op, made.cells.map((c) => [keyOf(P, c.property.id), plain(c.value)])], ['create_row', [['select', O.doing]]]);
@@ -213,13 +213,14 @@ test('Clear all removes every filter in one write and keeps the sort', async (t)
   const a = await open(t, { items: [view('table', { filter: [TODO, HIGH], sort: [{ property: P.title, direction: 'desc' }] })] });
   inBar(a, 'Clear all').focus();
   a.active().click();
+  a.focused(inBar(a, 'Add filter'));
+  assert.deepEqual(offers(), ['All filters removed.']);
+  undoIn(a, 'All filters removed.');
+  assert.deepEqual(chips(a).slice(1, 3), ['Status is Todo', 'Score > 2']);
+  inBar(a, 'Clear all').click();
   assert.deepEqual(saved(a), []);
   assert.deepEqual(sortOf(writes(a)[0]), ['title desc']);
-  a.focused(inBar(a, 'Add filter'));
   a.ack();
-  assert.deepEqual(offers(), ['All filters removed.']);
-  a.button('Undo', document.querySelector('.toast')).click();
-  assert.equal(a.ops().at(-1).op, 'undo');
   theirs(a, { filter: [TODO] });
   assert.equal(inBar(a, 'Clear all'), undefined, 'one filter has its own ×');
 });
@@ -335,19 +336,20 @@ test('a filter that the host could not keep says so and offers Undo', async (t) 
   a.button('Undo', document.querySelector('.toast')).click();
   assert.equal(a.ops().at(-1).op, 'undo');
 
+  const SAVED = 'Saved for everyone.';
   const b = await start(t);
   b.delta([view('table', { filter: [on('select', 'is', O.doing)] }, { ver: '21' })]);
   b.ack('adjusted');
-  assert.deepEqual(offers(), [], 'the host adjusted something else');
+  assert.deepEqual(offers(), [SAVED], 'the host adjusted something else');
   const c = await start(t);
   c.ack('applied');
-  assert.deepEqual(offers(), []);
+  assert.deepEqual(offers(), [SAVED]);
   for (const filter of [[], [on('select', 'is', O.doing)]]) {
     const d = await start(t);
     d.tab('By score').click();
     d.delta([view('table', { filter }, { ver: '21' })]);
     d.ack('adjusted');
-    assert.deepEqual(offers(), filter.length ? [] : [UNSAVED], 'also when another view is open by then');
+    assert.deepEqual(offers(), [filter.length ? SAVED : UNSAVED], 'also when another view is open by then');
   }
   const wire = { property: { id: P.select, inc: '5' }, op: 'is', value: { id: O.doing, inc: '5' } };
   for (const filter of [[], [wire]]) {
@@ -356,24 +358,19 @@ test('a filter that the host could not keep says so and offers Undo', async (t) 
     await settled();
     d.delta([view('table', { filter }, { ver: '21' })]);
     d.ack('adjusted');
-    assert.deepEqual(offers(), filter.length ? [] : [UNSAVED], 'also when another page is open by then');
+    assert.deepEqual(offers(), [filter.length ? SAVED : UNSAVED], 'also when another page is open by then');
   }
   const e = await start(t);
   e.delta([{ deleted: { id: V.table, inc: '5' } }]);
-  e.ack('adjusted');
+  e.ack('ignored');
   assert.deepEqual(offers(), [], 'the view is gone');
   const f = await open(t, filtered(HIGH));
   f.socket().drop();
   chip(f, 'Score > 2').click();
   choose(f, 'Condition', '<');
   apply(f);
-  assert.equal(f.spoken(), '', 'nothing to say without a connection either');
-  f.press(f.cell('four'), 'Delete', { shiftKey: true });
-  assert.equal(f.spoken(), 'Row deleted.');
-  chip(f, 'Score < 2').click();
-  choose(f, 'Condition', '>');
-  apply(f);
-  assert.equal(f.spoken(), 'Row deleted.', 'what was said before stays');
+  share(f);
+  assert.equal(f.spoken(), '', 'nothing to say before the host has answered');
 });
 
 test('a form closes with its view', async (t) => {
@@ -440,14 +437,12 @@ test('the focus stays on its part of the bar when others change the view', async
   a.focused(chip(a, 'Score < 2'));
   a.active().blur();
   theirs(a, { name: 'All 25', filter: [HIGH, TODO] }, '25');
-  a.focused(document.body, 'the focus came to the saved filter once');
-  a.ack();
-  theirs(a, { filter: [HIGH, TODO] }, '26');
+  a.focused(document.body, 'the focus came to the changed filter once');
+  a.button('Reset', a.db()).click();
   cross(a, 'Score > 2').click(); // Safari gives a button no focus on a click
   a.focused(chip(a, 'Status is Todo'));
   a.active().blur();
-  a.ack();
-  theirs(a, { filter: [HIGH, TODO] }, '27');
+  theirs(a, { filter: [TODO, HIGH] }, '27');
   a.focused(document.body, 'also when it was on nothing before');
 });
 
@@ -500,52 +495,55 @@ test('the focus goes to the saved filter also when the view is drawn later', asy
   b.focused(b.app.titleEl, 'the person has gone on');
 });
 
-test('a sort key moves up and down, one write for each step', async (t) => {
+test('a sort key moves up and down, and nothing is written', async (t) => {
   const a = await open(t, sorted(['title', 'asc'], ['number', 'desc'], ['date', 'asc']));
-  const orders = () => writes(a).map((d) => sortOf(d).join(', '));
+  const order = () => a.db().querySelectorAll('.chips .chip.on').map((b) => b.textContent).join(', ');
   const head = () => pop(a).querySelector('.db-form-head').textContent;
   const [up, down] = ['Move up', 'Move down'].map((label) => () => a.button(label, pop(a)));
   inBar(a, 'Score ↓').click();
   assert.equal(head(), 'Sort 2 of 3');
   up().focus();
   up().click();
-  assert.deepEqual(orders(), ['number desc, title asc, date asc']);
-  assert.deepEqual(chips(a).slice(0, 3), ['Score ↓', 'Name ↑', 'Due ↑']);
+  assert.equal(order(), 'Score ↓, Name ↑, Due ↑');
   assert.equal(head(), 'Sort 1 of 3');
   assert.deepEqual([up().disabled, down().disabled], [true, false]);
   a.focused(down(), 'Move up is of no use any more');
   down().click();
   a.focused(down());
+  assert.equal(order(), 'Name ↑, Score ↓, Due ↑');
   down().click();
-  assert.deepEqual(orders().slice(1), ['title asc, number desc, date asc', 'title asc, date asc, number desc']);
+  assert.equal(order(), 'Name ↑, Due ↑, Score ↓');
   assert.deepEqual([up().disabled, down().disabled], [false, true]);
   a.focused(up());
   a.press(a.active(), 'Escape');
   a.focused(inBar(a, 'Score ↓'));
-  assert.equal(a.ops().length, 3);
 
   inBar(a, 'Due ↑').click();
   choose(a, 'Direction', 'desc');
   apply(a);
-  assert.deepEqual(orders().slice(3), ['title asc, date desc, number desc'], 'a changed key keeps its place');
+  assert.equal(order(), 'Name ↑, Due ↓, Score ↓', 'a changed key keeps its place');
   a.focused(inBar(a, 'Due ↓'));
   inBar(a, 'Name ↑').click();
   press(a, 'Remove sort');
-  assert.deepEqual(orders().slice(4), ['date desc, number desc']);
+  assert.equal(order(), 'Due ↓, Score ↓');
+  assert.deepEqual(offers(), ['Sort by Name removed.']);
   a.focused(inBar(a, 'Add sort'));
-
-  const b = await open(t, sorted(['title', 'asc'], ['number', 'desc']));
-  inBar(b, 'Score ↓').click();
-  b.button('Move up', pop(b)).focus();
-  press(b, 'Move up');
-  b.focused(b.button('Move down', pop(b)), 'the other end of two keys');
 
   inBar(a, 'Add sort').click();
   assert.equal(up(), undefined, 'a new key has no place yet');
   assert.equal(field(a, 'Sort by').value, P.title, 'the first property that is no key');
   choose(a, 'Sort by', P.date);
   apply(a);
-  assert.deepEqual(orders().slice(5), ['number desc, date asc'], 'a property is one key at most');
+  assert.equal(order(), 'Score ↓, Due ↑', 'a property is one key at most');
+  unwritten(a);
+  share(a);
+  assert.deepEqual(writes(a).map(sortOf), [['number desc', 'date asc']]);
+
+  const b = await open(t, sorted(['title', 'asc'], ['number', 'desc']));
+  inBar(b, 'Score ↓').click();
+  b.button('Move up', pop(b)).focus();
+  press(b, 'Move up');
+  b.focused(b.button('Move down', pop(b)), 'the other end of two keys');
 });
 
 test('a sort key that someone removed is not moved or written', async (t) => {
@@ -585,8 +583,10 @@ test('the menu of a column sorts by it and keeps the other keys behind it', asyn
     const a = await open(t, sorted(...sort));
     menu(a, 'number', item);
     assert.equal(pop(a), null);
-    assert.deepEqual(writes(a).map((d) => sortOf(d).join(', ')), expected ? [expected] : []);
     a.focused(heading(a, 'number').querySelector('.th-name'));
+    unwritten(a);
+    if (expected) share(a);
+    assert.deepEqual(writes(a).map((d) => sortOf(d).join(', ')), expected ? [expected] : []);
     if (expected) assert.equal(directions(a).length, sort.some(([k]) => k === 'number') ? sort.length : sort.length + 1);
   });
   const a = await open(t);
@@ -605,7 +605,7 @@ test('the heading tells a screen reader the sort of now', async (t) => {
   assert.deepEqual(directions(a), ['Score ascending']);
   menu(a, 'number', 'Sort descending');
   assert.deepEqual(directions(a), ['Score descending']);
-  a.ack();
+  a.button('Reset', a.db()).click();
   theirs(a, { sort: [{ property: P.title, direction: 'asc' }, { property: P.number, direction: 'asc' }] });
   assert.deepEqual(directions(a), ['Name ascending', 'Score ascending']);
   theirs(a, { sort: [{ property: P.number, direction: 'desc' }] }, '21');
@@ -651,8 +651,8 @@ test('the menu of a column filters by it', async (t) => {
   a.focused(heading(a, 'number').querySelector('.th-name'));
   menu(a, 'number', 'Filter by this property');
   a.press(a.type('number', '4', pop(a).querySelector('.cell-input')), 'Enter');
-  assert.deepEqual(saved(a), [on('number', '=', '4')]);
   a.focused(chip(a, 'Score = 4'));
+  assert.deepEqual(saved(a), [on('number', '=', '4')]);
 });
 
 test('hiding a column gives the focus to the next heading, else to the one before', async (t) => {
@@ -677,12 +677,28 @@ test('the focus stays on a heading, or its resize handle, when the table is draw
   }
 });
 
-test('a reader sees the filters without anything to change them', async (t) => {
+test('a reader changes the filter and the sort only for the own page', async (t) => {
   for (const more of [{ access: 'public' }, { readOnly: 'disk_quota' }]) {
     const a = await open(t, { ...filtered(TODO, HIGH), ...more });
-    assert.deepEqual(chips(a), ['Status is Todo', 'Score > 2']);
-    assert.deepEqual(a.db().querySelectorAll('.chips button').map((b) => b.textContent), ['2 filters'], 'only what unfolds the chips on a phone');
-    assert.equal(heading(a, 'number').querySelector('button'), null);
+    assert.deepEqual(chips(a), ['Status is Todo', 'Score > 2', 'Clear all', 'Add filter', 'Sort']);
+    const name = heading(a, 'number').querySelector('.th-name');
+    assert.deepEqual([name.getAttribute('aria-label'), name.getAttribute('draggable')], ['Score, Number. Sort and filter', null]);
+    menu(a, 'number');
+    assert.deepEqual(pop(a).querySelectorAll('button').map((b) => b.textContent), ['Sort ascending', 'Sort descending', 'Filter by this property'], 'and nothing about the property');
+    press(a, 'Sort descending');
+    assert.deepEqual(directions(a), ['Score descending']);
+    assert.equal(ownLine(a), 'Only you see this sort.');
+    assert.equal(a.button('Save for everyone', a.db()), undefined);
+    chip(a, 'Score > 2').click();
+    assert.equal(pop(a).querySelector('.note').textContent, 'All conditions must hold. Only you see it.');
+    a.press(a.active(), 'Escape');
+    inBar(a, 'Add sort').click();
+    assert.match(pop(a).querySelector('.note').textContent, /Only you see it\.$/);
+    a.press(a.active(), 'Escape');
+    assert.equal(a.press(name, 'ArrowRight', { altKey: true }).defaultPrevented, false, 'a column does not move');
+    a.button('Reset', a.db()).click();
+    assert.equal(ownLine(a), '');
+    unwritten(a);
   }
 });
 

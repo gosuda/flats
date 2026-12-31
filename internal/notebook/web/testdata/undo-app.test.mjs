@@ -170,7 +170,6 @@ const deletions = [
   ['a property', (a) => confirmed(a, 'Status, Select. Sort, filter and settings', 'Delete property'), 'delete_property', 'Property “Status” deleted.', 'adjusted'],
   ['an option', (a) => confirmed(a, 'Status, Select. Sort, filter and settings', 'Delete option Todo'), 'delete_option', 'Option “Todo” deleted.', 'adjusted'],
   ['a view', (a) => { a.button('View settings').click(); a.button('Delete view').click(); }, 'delete_view', 'View “Table” deleted.'],
-  ['a filter', (a) => a.db().querySelector('.chip-x').click(), 'set_view', 'Filter “Status is Todo” removed.'],
 ];
 
 test('a deletion in a database offers Undo once the host has applied it', async (t) => {
