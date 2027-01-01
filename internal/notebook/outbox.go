@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -76,11 +75,12 @@ func contentBucket(id ID) string {
 // and all images, or for the whole notebook without a set. It holds
 // identities, not a second mutable copy of notebook data. A caller encodes one
 // bucket at a time from its transaction.
+//
+// A table can have 300,000 blocks in its rows, of which an edit needs one file
+// in 256. So the blocks and rows are listed from an index alone, and only
+// those in a file of the set are looked up in items.
 func contentSources(ctx context.Context, tx *sql.Tx, set contentSet) ([]contentSource, error) {
 	sources := map[string]*contentSource{}
-	if set == nil || set.has("notebook.json") {
-		sources["notebook.json"] = &contentSource{path: "notebook.json"}
-	}
 	add := func(path string, page, id ID) {
 		if set != nil && !set.has(path) {
 			return
@@ -92,105 +92,90 @@ func contentSources(ctx context.Context, tx *sql.Tx, set contentSet) ([]contentS
 		}
 		s.ids = append(s.ids, id)
 	}
-	var pages, databases string
-	if set != nil {
-		inPages, inDatabases := set.owners()
+	inPages, inDatabases := set.owners()
+	if set == nil {
 		var err error
-		if pages, err = idList(inPages); err != nil {
+		if inPages, err = queryIDs(ctx, tx, `SELECT id FROM pages`); err != nil {
 			return nil, err
 		}
-		if databases, err = idList(inDatabases); err != nil {
+		if inDatabases, err = queryIDs(ctx, tx, `SELECT id FROM databases`); err != nil {
 			return nil, err
 		}
 	}
-	queries := []struct {
-		query string
-		kind  Kind
-		owner string
-		among string
+	type table struct {
+		page   ID
+		folder string
+		bodies map[string]bool // the files of the set with bodies
+	}
+	// The pages and databases live. The rows can have a body in the set; if one
+	// is deleted, its blocks are too.
+	var pages, databases, rows []ID
+	tables, tableOf := map[ID]table{}, map[ID]table{} // by database, by row
+	for _, list := range []struct {
+		kind, owner Kind
+		query       string
+		owners      *[]ID
+		add         func(id, owner ID)
 	}{
-		{`SELECT p.id,p.id,'' FROM pages p JOIN items i ON i.id=p.id WHERE i.alive=1`, PageKind, "p.id", pages},
-		{`SELECT b.id,b.page,'' FROM blocks b JOIN items i ON i.id=b.id JOIN items p ON p.id=b.page WHERE i.alive=1 AND p.alive=1 AND p.kind='page'`, BlockKind, "b.page", pages},
-		{`SELECT d.id,b.page,'' FROM databases d JOIN items i ON i.id=d.id JOIN blocks b ON b.id=d.block JOIN items bi ON bi.id=b.id JOIN items p ON p.id=b.page WHERE i.alive=1 AND bi.alive=1 AND p.alive=1`, DatabaseKind, "d.id", databases},
-		{`SELECT r.id,b.page,r.database_id FROM rows r JOIN items i ON i.id=r.id JOIN databases d ON d.id=r.database_id JOIN items di ON di.id=d.id JOIN blocks b ON b.id=d.block JOIN items bi ON bi.id=b.id JOIN items p ON p.id=b.page WHERE i.alive=1 AND di.alive=1 AND bi.alive=1 AND p.alive=1`, RowKind, "r.database_id", databases},
-	}
-	bodies := map[ID]contentSource{} // folder and page by row
-	for _, q := range queries {
-		var args []any
-		if set != nil {
-			q.query += ` AND ` + q.owner + ` IN (SELECT value FROM json_each(?))`
-			args = append(args, q.among)
-		}
-		rows, err := tx.QueryContext(ctx, q.query, args...)
+		{PageKind, PageKind, `SELECT p.id,p.id FROM pages p JOIN items i ON i.id=p.id WHERE i.alive=1 AND p.id`, &inPages, func(id, _ ID) {
+			pages = append(pages, id)
+			add(pageFolder(id)+"page.json", id, id)
+		}},
+		{DatabaseKind, PageKind, `SELECT d.id,b.page FROM databases d JOIN items i ON i.id=d.id JOIN blocks b ON b.id=d.block JOIN items bi ON bi.id=b.id JOIN items p ON p.id=b.page WHERE i.alive=1 AND bi.alive=1 AND p.alive=1 AND d.id`, &inDatabases, func(id, page ID) {
+			folder := databaseFolder(page, id)
+			databases, tables[id] = append(databases, id), table{page, folder, set.bodyFiles(folder + "bodies/")}
+			add(folder+"schema.json", page, id)
+		}},
+		{BlockKind, PageKind, `SELECT id,page FROM blocks WHERE page`, &pages, func(id, page ID) {
+			add(pageFolder(page)+"blocks/"+contentBucket(id)+".json", page, id)
+		}},
+		{RowKind, DatabaseKind, `SELECT id,database_id FROM rows WHERE database_id`, &databases, func(id, database ID) {
+			t := tables[database]
+			add(t.folder+"rows/"+contentBucket(id)+".json", t.page, id)
+			if slices.ContainsFunc(bodyBuckets(id), func(bucket string) bool { return t.bodies[bucket] }) {
+				rows, tableOf[id] = append(rows, id), t
+			}
+		}},
+		{BlockKind, RowKind, `SELECT id,page FROM blocks WHERE page`, &rows, func(id, row ID) {
+			if t, bucket := tableOf[row], bodyBucket(row, id); t.bodies[bucket] {
+				add(t.folder+"bodies/"+bucket+".json", t.page, id)
+			}
+		}},
+	} {
+		owners, err := idList(*list.owners)
 		if err != nil {
 			return nil, err
 		}
-		for rows.Next() {
-			var id, page, database ID
-			if err := rows.Scan(&id, &page, &database); err != nil {
-				rows.Close()
-				return nil, err
+		err = eachRow(ctx, tx, list.query+` IN (SELECT value FROM json_each(?))`, func(rows *sql.Rows) error {
+			var id, owner ID
+			if err := rows.Scan(&id, &owner); err != nil {
+				return err
 			}
-			if err := id.ValidateKind(q.kind); err != nil {
-				rows.Close()
-				return nil, err
+			if err := errors.Join(id.ValidateKind(list.kind), owner.ValidateKind(list.owner)); err != nil {
+				return err
 			}
-			if err := page.ValidateKind(PageKind); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			prefix := pageFolder(page)
-			switch q.kind {
-			case PageKind:
-				add(prefix+"page.json", page, id)
-			case BlockKind:
-				add(prefix+"blocks/"+contentBucket(id)+".json", page, id)
-			case DatabaseKind:
-				add(databaseFolder(page, id)+"schema.json", page, id)
-			case RowKind:
-				if err := database.ValidateKind(DatabaseKind); err != nil {
-					rows.Close()
-					return nil, err
-				}
-				folder := databaseFolder(page, database)
-				add(folder+"rows/"+contentBucket(id)+".json", page, id)
-				if folder += "bodies/"; set.hasBody(folder, id) {
-					bodies[id] = contentSource{path: folder, page: page}
-				}
-			}
-		}
-		err = rows.Err()
-		if closeErr := rows.Close(); err == nil {
-			err = closeErr
-		}
+			list.add(id, owner)
+			return nil
+		}, owners)
 		if err != nil {
 			return nil, err
 		}
 	}
-	holders, err := idList(slices.Collect(maps.Keys(bodies)))
+	if err := keepLiving(ctx, tx, sources); err != nil {
+		return nil, err
+	}
+	if set == nil || set.has("notebook.json") {
+		sources["notebook.json"] = &contentSource{path: "notebook.json"}
+	}
+	images, err := tx.QueryContext(ctx, `SELECT hash,mime,bytes FROM assets WHERE live_refs>0 ORDER BY hash`)
 	if err != nil {
 		return nil, err
 	}
-	err = eachRow(ctx, tx, `SELECT b.id,b.page FROM blocks b JOIN items i ON i.id=b.id WHERE i.alive=1 AND b.page IN (SELECT value FROM json_each(?))`, func(rows *sql.Rows) error {
-		var id, row ID
-		if err := rows.Scan(&id, &row); err != nil {
-			return err
-		}
-		add(bodies[row].path+bodyBucket(row, id)+".json", bodies[row].page, id)
-		return nil
-	}, holders)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT hash,mime,bytes FROM assets WHERE live_refs>0 ORDER BY hash`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
+	defer images.Close()
+	for images.Next() {
 		var hash, mime string
 		var size int64
-		if err := rows.Scan(&hash, &mime, &size); err != nil {
+		if err := images.Scan(&hash, &mime, &size); err != nil {
 			return nil, err
 		}
 		if err := validateContentHash(hash); err != nil {
@@ -203,7 +188,7 @@ func contentSources(ctx context.Context, tx *sql.Tx, set contentSet) ([]contentS
 		f := File{Path: "assets/" + hash + "." + ext, Hash: hash, Size: size}
 		sources[f.Path] = &contentSource{path: f.Path, file: &f}
 	}
-	if err := rows.Err(); err != nil {
+	if err := images.Err(); err != nil {
 		return nil, err
 	}
 	out := make([]contentSource, 0, len(sources))
@@ -213,6 +198,36 @@ func contentSources(ctx context.Context, tx *sql.Tx, set contentSet) ([]contentS
 	}
 	slices.SortFunc(out, func(a, b contentSource) int { return strings.Compare(a.path, b.path) })
 	return out, nil
+}
+
+// keepLiving takes the deleted items out of the files, and with its last item
+// the file.
+func keepLiving(ctx context.Context, tx *sql.Tx, sources map[string]*contentSource) error {
+	var ids []ID
+	for _, source := range sources {
+		ids = append(ids, source.ids...)
+	}
+	living := make(map[ID]bool, len(ids))
+	for part := range slices.Chunk(ids, 1000) {
+		list, err := idList(part)
+		if err != nil {
+			return err
+		}
+		alive, err := queryIDs(ctx, tx, `SELECT id FROM items WHERE alive=1 AND id IN (SELECT value FROM json_each(?))`, list)
+		if err != nil {
+			return err
+		}
+		for _, id := range alive {
+			living[id] = true
+		}
+	}
+	for path, source := range sources {
+		source.ids = slices.DeleteFunc(source.ids, func(id ID) bool { return !living[id] })
+		if len(source.ids) == 0 {
+			delete(sources, path)
+		}
+	}
+	return nil
 }
 
 func idList(ids []ID) (string, error) {
