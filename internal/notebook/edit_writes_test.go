@@ -31,6 +31,7 @@ type checkedStore struct {
 	*undoTestStore
 	proposer
 	limits *editLimits
+	typing *Ref // the block in which a person types without a pause
 	seen   map[string]int
 }
 
@@ -218,13 +219,20 @@ func (f *proposer) propose(ctx context.Context, tx *sql.Tx, seq Sequence, ops []
 func (f *checkedStore) apply(session string, ops ...Operation) (result editResult, outcome error) {
 	f.t.Helper()
 	f.seq++
-	f.now = f.now.Add(2 * time.Second)
+	pause := 2 * time.Second
+	if f.typing != nil {
+		pause = time.Millisecond
+	}
+	f.now = f.now.Add(pause)
 	ctx := f.t.Context()
 	limits := defaultEditLimits()
 	if f.limits != nil {
 		limits = *f.limits
 	}
 	opts := editOptions{Browser: session != "", Session: session, Seq: f.seq, Now: f.now, Limits: &limits}
+	if f.typing != nil && opts.Browser {
+		opts.ActionID, opts.TypingBlock = "typing", f.typing
+	}
 	f.within(func(tx *sql.Tx) error {
 		before, err := measureEditUsage(ctx, tx)
 		if err != nil {

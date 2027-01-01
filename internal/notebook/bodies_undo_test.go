@@ -183,6 +183,37 @@ func TestUndoStepsWithBodies(t *testing.T) {
 				func() { f.must("a", f.paragraph("text", row, "text")) },
 			}
 		},
+		// A row comes and goes in one edit, and nothing of its text comes back.
+		"add a row with text and delete it at once": func(f *notebookExample) []step {
+			return []step{func() {
+				row := &CreateRowOp{CreateFields: CreateFields{Ref: "row"}, Database: editTarget(f.database), Cells: []CellInput{}}
+				text := f.paragraph("text", Ref{}, "text")
+				text.Place.Page = Target{Tmp: "row"}
+				f.must("a", together(row, text, &DeleteRowsOp{Rows: []Target{{Tmp: "row"}}}, setCellText(f.rows[0], f.title, "renamed"))...)
+			}}
+		},
+		// What was typed without a pause is one step, and the steps before it
+		// still know the versions of the table and the page.
+		"type in a new table": func(f *notebookExample) []step {
+			var made map[string]Ref
+			var row, block Ref
+			return []step{
+				func() {
+					made = f.must("a", &CreateDatabaseOp{CreateFields: CreateFields{Ref: "db"}, BlockRef: "block", Place: Placement{Page: editTarget(f.other)}, Title: "Mine"}).Refs
+				},
+				func() {
+					row = f.must("a", &CreateRowOp{CreateFields: CreateFields{Ref: "row"}, Database: editTarget(made["db"]), Cells: []CellInput{}}).Refs["row"]
+				},
+				func() { block = f.must("a", f.paragraph("text", row, "text")).Refs["text"] },
+				func() {
+					f.typing = &block
+					for _, text := range []string{"a", "ab", "abc"} {
+						f.must("a", &SetBlockOp{Block: editTarget(block), Content: editText(Paragraph, text)})
+					}
+					f.typing = nil
+				},
+			}
+		},
 		"add a row with text at once": func(f *notebookExample) []step {
 			return []step{func() {
 				row := &CreateRowOp{CreateFields: CreateFields{Ref: "row"}, Database: editTarget(f.database), Cells: []CellInput{}}
@@ -440,6 +471,37 @@ func TestUndoRowThatTookANewBlock(t *testing.T) {
 			f.requireBody(f.other.ID, step.page...)
 		}
 		f.requireBody(refs["row"].ID, "paragraph: new")
+	}
+}
+
+// Somebody else works in the table of a person who types. That ends nothing for
+// the text, but the person cannot take back the whole table any more.
+func TestUndoOfTypingBesideOthers(t *testing.T) {
+	t.Parallel()
+	for _, others := range []bool{false, true} {
+		f := newNotebookExample(t)
+		made := f.must("a", &CreateDatabaseOp{CreateFields: CreateFields{Ref: "db"}, BlockRef: "block", Place: Placement{Page: editTarget(f.other)}, Title: "Mine"}).Refs
+		row := f.must("a", &CreateRowOp{CreateFields: CreateFields{Ref: "row"}, Database: editTarget(made["db"]), Cells: []CellInput{}}).Refs["row"]
+		block := f.must("a", f.paragraph("text", row, "text")).Refs["text"]
+		f.typing = &block
+		f.must("a", &SetBlockOp{Block: editTarget(block), Content: editText(Paragraph, "a")})
+		if others {
+			theirs := f.must("b", &CreateRowOp{CreateFields: CreateFields{Ref: "row"}, Database: editTarget(made["db"]), Cells: []CellInput{}}).Refs["row"]
+			f.must("b", &DeleteRowsOp{Rows: []Target{editTarget(theirs)}})
+		}
+		f.must("a", &SetBlockOp{Block: editTarget(block), Content: editText(Paragraph, "ab")})
+		f.typing = nil
+		for i := range 3 {
+			if s := f.undo("a", false); !fullUndo(s) {
+				t.Fatalf("others %t, step %d: %+v", others, i, s)
+			}
+			if i == 0 {
+				f.requireBody(row.ID, "paragraph: text")
+			}
+		}
+		if s := f.undo("a", false); fullUndo(s) == others || len(f.tables(f.other.ID)) == 0 == others {
+			t.Errorf("others %t: the undo of the table is %+v", others, s)
+		}
 	}
 }
 
