@@ -16,6 +16,15 @@ import (
 // a few are there already.
 var notebookBodyRows = flag.Int("notebook-body-rows", 300, "rows of the table in the tests of many and large bodies")
 
+// countsOnly leaves a test out with the race detector, where these take two
+// minutes each. One goroutine does what they count.
+func countsOnly(t *testing.T) {
+	t.Helper()
+	if raceEnabled {
+		t.Skip("counts records")
+	}
+}
+
 const livingBlocks = `SELECT count(*) FROM blocks b JOIN items i ON i.id=b.id WHERE substr(b.page,1,2)='r_' AND i.alive=1`
 
 var blockID = regexp.MustCompile(`b_[0-9a-zA-Z]+`)
@@ -103,6 +112,7 @@ func (f *bodyFixture) maintain(t *testing.T, first ...func(tx *sql.Tx) error) (b
 // into it writes one small file, and reading it from a revision opens 16. What
 // both have to look at is about a sixteenth of all bodies.
 func TestOneBodyTouchesASixteenth(t *testing.T) {
+	countsOnly(t)
 	t.Parallel()
 	const per = 32
 	f := newBodyFixture(t)
@@ -193,6 +203,7 @@ func TestOneBodyTouchesASixteenth(t *testing.T) {
 // The bodies of a table go and come back with it as one thing: no message, no
 // receipt and no undo entry grows by a record for each block.
 func TestManyBodiesAreOneThing(t *testing.T) {
+	countsOnly(t)
 	t.Parallel()
 	const per = 10
 	f := newBodyFixture(t)
@@ -292,6 +303,7 @@ func TestManyBodiesAreOneThing(t *testing.T) {
 
 // An agent that copies a table gets the new id of every block.
 func TestCopyOfManyBodiesNamesEachBlock(t *testing.T) {
+	countsOnly(t)
 	t.Parallel()
 	const per = 10
 	f := newBodyFixture(t)
@@ -355,6 +367,7 @@ func TestCopyOfManyBodiesNamesEachBlock(t *testing.T) {
 // Bodies above the budget of the undo leave the store in parts, and edits go
 // on in between.
 func TestBodiesAboveTheUndoBudgetLeaveInParts(t *testing.T) {
+	countsOnly(t)
 	t.Parallel()
 	const per = 28
 	f := newBodyFixture(t)
@@ -387,6 +400,7 @@ func TestBodiesAboveTheUndoBudgetLeaveInParts(t *testing.T) {
 // A rollback can delete many items at once. They leave in parts too, and only
 // what is above the space for deleted items.
 func TestDeletedItemsLeaveInParts(t *testing.T) {
+	countsOnly(t)
 	t.Parallel()
 	f := newBodyFixture(t)
 	text := strings.Repeat("x", 4000)
