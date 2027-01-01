@@ -1323,6 +1323,7 @@ func (c *liveConn) projectDelta(seq Sequence, effects []byte, source string) ([]
 			for _, s := range c.scopes {
 				if s.Row == item.ID() {
 					notice(deltaLocation{Row: s.Row}, item.Ver)
+					delete(c.delivered, s)
 				}
 			}
 		}

@@ -647,6 +647,15 @@ func TestLiveWatchDoesNotTrustTheTab(t *testing.T) {
 			}
 			tab.until(f.sequence(t))
 		},
+		"after the row came back": func(tab *liveTab) {
+			tab.watch("", f.rows[0].ID)
+			for n, op := range []Operation{&DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}}, &UndoOp{}} {
+				if ack := undoBrowserSubmit(t, f.writerFixture, Action{N: Sequence(n + 1), ActionID: fmt.Sprint(n), Ops: []Operation{op}}); ack.Summary.Applied == 0 && ack.Undo == nil {
+					t.Fatalf("%+v", ack)
+				}
+			}
+			tab.until(f.sequence(t))
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tab := newLiveTab(t, f.writerFixture, "private")
