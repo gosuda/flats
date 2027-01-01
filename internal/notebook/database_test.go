@@ -299,6 +299,43 @@ func TestDBRowRekeyPreservesLogicalVersions(t *testing.T) {
 	}
 }
 
+// A move into a gap without room for a key gives all rows new keys. The order
+// has to be right after that, and the tabs have to learn every new key.
+func TestDBRowMovesIntoAFullGap(t *testing.T) {
+	t.Parallel()
+	f := newSchemaTestStore(t, TextType)
+	moved := dbMustApply(f.undoTestStore, false, &CreateRowOp{CreateFields: CreateFields{Ref: "moved"}, Database: editTarget(f.database), Cells: []CellInput{}}).Refs["moved"]
+	if err := f.s.transaction(t.Context(), func(tx *sql.Tx) error {
+		for id, position := range map[ID]string{f.first.ID: "zY" + strings.Repeat("z", MaxPositionBytes-2), f.second.ID: "zZ", moved.ID: "zz"} {
+			record, err := loadRecord(t.Context(), tx, id)
+			if err != nil {
+				return err
+			}
+			row := record.Item.Data.(Row)
+			row.Position = position
+			record.Item.Data = row
+			if err := putRecord(t.Context(), tx, record); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result := dbMustApply(f.undoTestStore, false, &MoveRowsOp{Rows: []Target{editTarget(moved)}, Before: &Target{Ref: &f.second}})
+	last := ""
+	for _, row := range []Ref{f.first, moved, f.second} {
+		position := f.record(row.ID).Item.Data.(Row).Position
+		if position <= last {
+			t.Errorf("row %s has the key %q after %q", row.ID, position, last)
+		}
+		last = position
+		if told, ok := result.Records[row.ID]; !ok || told.Item.Data.(Row).Position != position {
+			t.Errorf("the tabs are not told the key %q of %s", position, row.ID)
+		}
+	}
+}
+
 func TestDBCopyAndCascade(t *testing.T) {
 	t.Parallel()
 	f := newSchemaTestStore(t, SelectType)

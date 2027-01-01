@@ -146,6 +146,17 @@ func TestUndoStepsWithBodies(t *testing.T) {
 					&DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}})...)
 			}}
 		},
+		// The neighbours of the block went with the row.
+		"change the first block and delete its row": func(f *notebookExample) []step {
+			return []step{func() {
+				f.must("a", together(&SetBlockOp{Block: editTarget(f.body(f.rows[0].ID)[0].Item.Ref), Content: editText(Paragraph, "changed")}, &DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}})...)
+			}}
+		},
+		"move a block into a row and delete the row": func(f *notebookExample) []step {
+			return []step{func() {
+				f.must("a", together(&MoveBlocksOp{Blocks: []Target{editTarget(f.item)}, Place: Placement{Page: editTarget(f.rows[0])}}, &DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}})...)
+			}}
+		},
 		"delete a toggle and then its row in one unit": func(f *notebookExample) []step {
 			return []step{func() {
 				blocks := f.body(f.rows[0].ID)
@@ -396,6 +407,69 @@ func TestUndoKeepsBodiesOfOthers(t *testing.T) {
 	if s := f.undo("a", false); !fullUndo(s) || f.shown() != before {
 		t.Fatalf("%+v\n%s\nwant\n%s", s, f.shown(), before)
 	}
+}
+
+// One edit adds a block to a page, and then a row that takes the block. Undo
+// takes the row back and leaves the block where it was before.
+func TestUndoRowThatTookANewBlock(t *testing.T) {
+	t.Parallel()
+	f := newNotebookExample(t)
+	rows, before := len(f.rowsOf(f.table)), f.bodyText(f.other.ID)
+	refs := f.must("a", append([]Operation{f.paragraph("text", f.other, "new")}, together(
+		&CreateRowOp{CreateFields: CreateFields{Ref: "row"}, Database: editTarget(f.database), Cells: []CellInput{}},
+		&MoveBlocksOp{Blocks: []Target{{Tmp: "text"}}, Place: Placement{Page: Target{Tmp: "row"}}})...)...).Refs
+	f.requireBody(refs["row"].ID, "paragraph: new")
+	for range 2 {
+		for i, step := range []struct {
+			redo bool
+			rows int
+			page []string
+		}{{false, rows, append(slices.Clone(before), "paragraph: new")}, {false, rows, before}, {true, rows, append(slices.Clone(before), "paragraph: new")}, {true, rows + 1, before}} {
+			if s := f.undo("a", step.redo); !fullUndo(s) {
+				t.Fatalf("step %d: %+v", i, s)
+			}
+			if got := len(f.rowsOf(f.table)); got != step.rows {
+				t.Errorf("step %d: %d rows, want %d", i, got, step.rows)
+			}
+			f.requireBody(f.other.ID, step.page...)
+		}
+		f.requireBody(refs["row"].ID, "paragraph: new")
+	}
+}
+
+// A browser names its own new block without an incarnation, also when the
+// block went and came back with its row.
+func TestOwnNewBlockKeepsItsName(t *testing.T) {
+	t.Parallel()
+	f := newNotebookExample(t)
+	block := f.must("a", f.paragraph("text", f.rows[0], "new")).Refs["text"]
+	block.Inc = 0
+	f.must("a", &DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}})
+	if s := f.undo("a", false); !fullUndo(s) {
+		t.Fatalf("%+v", s)
+	}
+	f.must("a", &SetBlockOp{Block: editTarget(block), Content: editText(Paragraph, "changed")})
+	f.requireBody(f.rows[0].ID, "paragraph: changed")
+}
+
+// An undo entry counts the living text that it holds, and nothing that was
+// deleted before.
+func TestUndoCountsTheLivingBody(t *testing.T) {
+	t.Parallel()
+	f := newNotebookExample(t)
+	f.fillBodies()
+	f.must("c", &DeleteBlocksOp{Blocks: []Target{editTarget(f.body(f.rows[0].ID)[1].Item.Ref)}})
+	f.requireBody(f.rows[0].ID, "paragraph: first")
+	row, block := f.rows[0].ID, f.body(f.rows[0].ID)[0].Item.ID()
+	f.must("a", &DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}})
+	f.within(func(tx *sql.Tx) error {
+		var counted, want int64
+		err := tx.QueryRowContext(t.Context(), `SELECT bytes-length(CAST(components AS BLOB)),(SELECT length(CAST(data AS BLOB))+128 FROM items WHERE id=?) FROM undo WHERE session='a' AND stack='undo'`, block).Scan(&counted, &want)
+		if err == nil && counted != want {
+			t.Errorf("the undo of %s counts %d bytes for the body, want %d", row, counted, want)
+		}
+		return err
+	})
 }
 
 // An edit that was made before a row was deleted does not reach the body that

@@ -530,6 +530,13 @@ func TestLiveBodyGoesToWhoWatchesTheRow(t *testing.T) {
 				t.Error("outside keeps the block")
 			}
 
+			// What changed in the body before that in the same edit is no news.
+			step("the other row goes", &SetBlockOp{Block: editTarget(refs["a"]), Content: editText(Paragraph, "last")}, &DeleteRowsOp{Rows: []Target{editTarget(f.rows[1])}})
+			expect("outside, the other row goes", outside, []ID{other, f.database.ID})
+			if beside.items[other] != nil || len(beside.bodyText(other)) != 0 {
+				t.Error("beside keeps the row")
+			}
+
 			step("the row goes", &DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}})
 			expect("outside, the row goes", outside, []ID{row, f.database.ID})
 			if inside.items[row] != nil || len(inside.bodyText(row)) != 0 {
@@ -624,6 +631,68 @@ func TestLiveWatchSendsSchemaOfMovedTable(t *testing.T) {
 		if tab.items[id] == nil {
 			t.Errorf("the tab has no %s", id)
 		}
+	}
+}
+
+// After a gap the tab holds nothing for sure, so it gets everything again,
+// also what it named in its last watch.
+func TestLiveResyncSendsWhatTheTabHeld(t *testing.T) {
+	t.Parallel()
+	f := newBodyFixture(t)
+	f.update(t, textIn(f.rows[0], "a", "a"))
+	tab := newLiveTab(t, f.writerFixture, "private")
+	tab.watch(f.page.ID, f.rows[0].ID, f.database.ID)
+	if sent := tab.watch(f.page.ID, f.rows[0].ID, f.database.ID); len(sent) != 0 {
+		t.Fatalf("%v is sent again before the gap", sent)
+	}
+	next := f.sequence(t) + 1
+	if err := f.in.write(t.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(t.Context(), `INSERT INTO deltas(seq,effects,source,bytes,at) VALUES(?,?,'',?,?)`, sequenceString(next), `{"changes":[]}`, livePrivateQueue+1, f.in.now().Unix()); err != nil {
+			return err
+		}
+		return setSequence(t.Context(), tx, next)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for tab.receive() != "resync" {
+	}
+	tab.generation++
+	tab.settle() // ends only when everything came
+}
+
+// A watch that names nonsense as held ends the connection, like one that asks
+// for nonsense.
+func TestLiveWatchRefusesWrongHave(t *testing.T) {
+	t.Parallel()
+	f := newBodyFixture(t)
+	row := liveScope{Kind: "row", ID: f.rows[0].ID}
+	for name, have := range map[string][]liveScope{
+		"another kind": {{Kind: "row", ID: f.page.ID}},
+		"no such kind": {{Kind: "rows", ID: f.rows[0].ID}},
+		"too many":     slices.Repeat([]liveScope{row}, 132),
+	} {
+		t.Run(name, func(t *testing.T) {
+			ws, _ := liveDial(t, f.in, "private", nil)
+			liveHelloSend(t, ws, f.session.Token, f.page.ID)
+			liveUntil(t, ws, "welcome")
+			liveSend(t, ws, liveWatch{Type: "watch", Generation: 2, Page: f.page.ID, Row: row.ID, Databases: []ID{}, Pending: []liveScope{}, Have: slices.Repeat([]liveScope{row}, 131)})
+			for {
+				var head struct {
+					Generation int       `json:"generation"`
+					Scope      liveScope `json:"scope"`
+				}
+				if err := json.Unmarshal(mustLiveEnvelope("snapshot", liveUntil(t, ws, "snapshot")), &head); err != nil {
+					t.Fatal(err)
+				}
+				if head.Generation == 2 && head.Scope == row {
+					break
+				}
+			}
+			liveSend(t, ws, liveWatch{Type: "watch", Generation: 3, Page: f.page.ID, Row: row.ID, Databases: []ID{}, Pending: []liveScope{}, Have: have})
+			if fatal := liveUntil(t, ws, "fatal"); string(fatal["code"]) != `"protocol"` {
+				t.Fatalf("%s", fatal)
+			}
+		})
 	}
 }
 
