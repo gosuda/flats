@@ -1232,8 +1232,9 @@ changes carry scope invalidations and versions instead of invisible rows.
 Thus page changes remain live without downloading all notebook content
 ([rule 14](notebook.md#viewing)).
 
-A row is a scope too: the row and the blocks that it holds. A connection
-watches at most one, in the field `row` of a `watch` or among its pending scopes.
+A row is a scope too: the row and the blocks that it holds. The field `row` of a
+`watch` names the one that the tab shows. Rows with unconfirmed actions of the tab
+are among its pending scopes, as pages are.
 The blocks of a body go only to the connections that watch their row. Others get one
 invalidation for the row, and not one for each block. The row itself is in a delta
 when its cells, its place, or its mark `body` changed, and not for every edit of its
@@ -1252,7 +1253,8 @@ scopes that the tab holds completely and that nothing has marked stale. The host
 leaves out such a scope only if this connection has delivered it to the end and
 has watched it since. A wrong `have` can therefore never leave a tab without
 content that the host did not deliver. A page that got an inline database from
-another page counts as not delivered, because the delta has no schema.
+another page counts as not delivered, because the delta has no schema, and so does a
+row that came back, because the delta has no blocks.
 
 The shared snapshot reader in section 16.1 streams the selected
 scope at sequence S into a scratch spill from one SQLite read transaction,
@@ -1398,7 +1400,7 @@ the contested group ([rule 31](notebook.md#concurrency-rules)).
 | `GET /_notebook/a/<hash>.<ext>` | Checked notebook image | Current live reference on Public, live or retained leased reference on Private |
 | `GET /_notebook/ws` | Upgrade and scope stream | Current reader, Private actions only |
 | `POST /_notebook/api/assets` | Stage image upload | Private writer |
-| `POST /_notebook/api/paste` | Convert inert clipboard HTML or Markdown to a semantic fragment | Private writer |
+| `POST /_notebook/api/paste` | Convert inert clipboard HTML or Markdown to a semantic fragment; `"row": true` if it goes into a row | Private writer |
 | `POST /_notebook/api/conversion-preview` | Preview current property conversion | Private writer |
 | `GET /_notebook/api/revisions` | History metadata and changed-page summaries | Private writer |
 | `GET /_notebook/api/revisions/<n>` | Historical tree, page, Markdown, or database query | Private writer |
