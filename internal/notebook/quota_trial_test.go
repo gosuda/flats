@@ -217,9 +217,9 @@ func TestQuotaTrialDecision(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := quotaTrialFixture(t, tc.recorded, tc.small, tc.large)
-			// The smallest quota with room for the edit, and the smallest
-			// one that needs no trial.
-			var enough, without int64
+			// The smallest quota with room for the edit, the log in it, and
+			// the smallest quota that needs no trial.
+			var enough, log, without int64
 			f.probe(t, func(tx *sql.Tx) error {
 				r, err := f.trial(t, tx)
 				if err != nil {
@@ -229,7 +229,10 @@ func TestQuotaTrialDecision(t *testing.T) {
 				if len(r.measure.DirtySizes) > 0 {
 					needed = max(needed, r.growth)
 				}
-				enough, err = f.quotaFor(t, tx, r, needed)
+				if enough, err = f.quotaFor(t, tx, r, needed); err != nil {
+					return err
+				}
+				log, err = f.in.quotaWALBytes()
 				return err
 			})
 			f.probe(t, func(tx *sql.Tx) (err error) {
@@ -251,8 +254,19 @@ func TestQuotaTrialDecision(t *testing.T) {
 					if other := noRoom(err); other != nil {
 						return other
 					}
-					if (err == nil) != (quota >= enough) {
-						t.Errorf("quota %d: %v, but a trial needs %d and none is made from %d on", quota, err, enough, without)
+					// The databases of a process share their page caches, so
+					// one trial can leave less in the log than another. What
+					// counts is what this one left, if there was one.
+					need := enough
+					if quota < without {
+						now, walErr := f.in.quotaWALBytes()
+						if walErr != nil {
+							return walErr
+						}
+						need += now - log
+					}
+					if (err == nil) != (quota >= need) {
+						t.Errorf("quota %d: %v, but a trial needs %d and none is made from %d on", quota, err, need, without)
 					}
 					return nil
 				})
