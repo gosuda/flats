@@ -296,6 +296,52 @@ func TestBodyEdits(t *testing.T) {
 	f.requireBody(f.rows[2].ID, "bullet: inner", "paragraph: first", "paragraph: inside", "paragraph: second")
 }
 
+// Selected blocks of several rows keep the order in which the table has the
+// rows, whatever their ids are and however deep the blocks stand.
+func TestSelectedBlocksFollowTheRows(t *testing.T) {
+	t.Parallel()
+	for _, swapped := range []bool{false, true} {
+		f := newNotebookExample(t)
+		f.fillBodies()
+		want := []string{"toggle: more", "  paragraph: inside", "paragraph: second"}
+		if swapped {
+			f.must("a", &MoveRowsOp{Rows: []Target{editTarget(f.rows[1])}, Before: new(editTarget(f.rows[0]))})
+			want = []string{"paragraph: second", "toggle: more", "  paragraph: inside"}
+		}
+		toggle, second := f.body(f.rows[0].ID)[1].Item.Ref, f.body(f.rows[1].ID)[0].Item.Ref
+		f.must("a", &MoveBlocksOp{Blocks: []Target{editTarget(toggle), editTarget(second)}, Place: Placement{Page: editTarget(f.rows[2])}})
+		f.requireBody(f.rows[2].ID, want...)
+	}
+}
+
+// Only a page or a row holds blocks.
+func TestHoldersOfBlocks(t *testing.T) {
+	t.Parallel()
+	for kind := range kindPrefixes {
+		err := Block{Page: vocabID(kind, 1), Position: "80", Content: editText(Paragraph, "x")}.Validate()
+		if (err == nil) != (kind == PageKind || kind == RowKind) {
+			t.Errorf("a block in a %s: %v", kind, err)
+		}
+	}
+}
+
+// An edit that says where a block is passes only if it is there.
+func TestStructureChecksSeeBodies(t *testing.T) {
+	t.Parallel()
+	f := newNotebookExample(t)
+	f.fillBodies()
+	blocks := f.body(f.rows[0].ID)
+	write := func(holder Ref, text string) *SetBlockOp {
+		unit, item := "unit", blocks[2].Item
+		check := StructureCheck{Block: editTarget(item.Ref), Page: editTarget(holder), Parent: new(editTarget(blocks[1].Item.Ref))}
+		return &SetBlockOp{OperationMeta: OperationMeta{UnitID: &unit, Structure: []StructureCheck{check}}, Block: editTarget(item.Ref), Content: editText(Paragraph, text)}
+	}
+	f.must("a", write(f.rows[0], "written"))
+	f.requireBody(f.rows[0].ID, "paragraph: first", "toggle: more", "  paragraph: written")
+	f.refusedFor("structure", write(f.rows[1], "no"))
+	f.refusedFor("structure", write(f.page, "no"))
+}
+
 // A copy has its own blocks with the same content and the same order. A link to
 // the copied page leads to the copy.
 func TestBodiesAreCopied(t *testing.T) {

@@ -23,21 +23,21 @@
         ]
       },
       "comparison": {
-        "content": "sha256:34006f26384f6990b92bdb9d7a86b977f0bf2fdb5c337b673a45d2f3428ef87c",
+        "content": "sha256:566a55495c8db28468d8cd96ec92a35d125056db6e562295cf6d8ab38435f678",
         "environment": {
-          "chip": "Apple M3 Max",
-          "cores": 14,
-          "memory_gb": 36,
-          "os": "macOS 27.3.1",
+          "chip": "Intel(R) Xeon(R) Processor",
+          "cores": 8,
+          "memory_gb": 31,
+          "os": "Linux 6.8.0",
           "power": "ac",
-          "load": [3, 2.9]
+          "load": [2, 2.8]
         },
         "pairs_ms": [
-          [47.06, 47.69],
-          [47.13, 47.13],
-          [47.02, 46.33],
-          [48.7, 45.55],
-          [47.51, 46.88]
+          [160.83, 161.53],
+          [133.62, 163.8],
+          [150.37, 149.42],
+          [163.86, 167.12],
+          [129.04, 121.35]
         ]
       }
     }

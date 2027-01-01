@@ -686,6 +686,7 @@
               "go": "./internal/notebook",
               "tests": [
                 "TestBodyEdits",
+                "TestSelectedBlocksFollowTheRows",
                 "TestNoDatabaseInRow",
                 "TestBodiesAreCopied",
                 "TestMovePageIntoRow",
@@ -697,6 +698,7 @@
                 "TestReadMarksEachKind",
                 "TestReadRowRefusals",
                 "TestGuardsSeeBodies",
+                "TestStructureChecksSeeBodies",
                 "TestManyBodiesAreOneThing"
               ]
             },
@@ -1746,6 +1748,8 @@
                 "TestLiveWatchSendsSchemaOfMovedTable",
                 "TestLiveWatchDoesNotTrustTheTab",
                 "TestLiveWatchOfAMissingRow",
+                "TestLiveWatchRefusesWrongHave",
+                "TestLiveResyncSendsWhatTheTabHeld",
                 "TestLiveTabsKeepUp"
               ]
             },
@@ -2264,6 +2268,9 @@
                 "TestUndoStepsWithBodies",
                 "TestUndoCopyAfterChangesInIt",
                 "TestUndoKeepsBodiesOfOthers",
+                "TestUndoRowThatTookANewBlock",
+                "TestUndoCountsTheLivingBody",
+                "TestOwnNewBlockKeepsItsName",
                 "TestBodiesAreLikePages",
                 "TestBodiesAboveTheUndoBudgetLeaveInParts"
               ]
@@ -2508,7 +2515,8 @@
                 "TestHistoryRecoverCopyRemapsDatabaseAndLinks",
                 "TestHistoryRecoveredImagesHaveLiveAssetMetadata",
                 "TestHistoryRollbackClearsUndoAndPreservesSurvivors",
-                "TestReadDamagedBodyOfRevision"
+                "TestReadDamagedBodyOfRevision",
+                "TestReadRowOfSharedFiles"
               ]
             }
           ],
@@ -2810,6 +2818,7 @@
                 "TestReadOnADay",
                 "TestFilterComesBackAsItWas",
                 "TestReadRowWithBody",
+                "TestReadRowWithOptions",
                 "TestReadMarkdownNamesRowsWithText",
                 "TestReadRowRefusals"
               ]

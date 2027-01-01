@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -119,7 +121,11 @@ func TestReadRowWithBody(t *testing.T) {
 					var ids []ID
 					for _, item := range items {
 						ids = append(ids, liveItemID(t, item))
-						if _, nested := item["body"]; nested != (liveItemID(t, item) == f.rows[0].ID && item["body"] == true) {
+						var mark any // only the row says that it has text
+						if liveItemID(t, item) == f.rows[0].ID {
+							mark = true
+						}
+						if item["body"] != mark {
 							t.Fatalf("limit %d: %v", limit, item)
 						}
 					}
@@ -186,6 +192,122 @@ func TestHistoryRouteReadsRow(t *testing.T) {
 	want := []string{string(f.rows[0].ID), string(refs["head"].ID), string(refs["point"].ID), string(refs["under"].ID), string(refs["code"].ID)}
 	if slices.Sort(got); !slices.Equal(got, slices.Sorted(slices.Values(want))) {
 		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// A row that is read alone has the cells that it has in its table, with every
+// option that they name. This one has no text, so that only its cells count.
+func TestReadRowWithOptions(t *testing.T) {
+	t.Parallel()
+	f := newBodyFixture(t)
+	ops := []Operation{
+		&CreatePropertyOp{CreateFields: CreateFields{Ref: "one"}, Database: editTarget(f.database), Definition: PropertyDef{Name: "One", Type: SelectType}},
+		&CreatePropertyOp{CreateFields: CreateFields{Ref: "many"}, Database: editTarget(f.database), Definition: PropertyDef{Name: "Many", Type: MultiSelectType}},
+		&CreateOptionOp{CreateFields: CreateFields{Ref: "only"}, Property: Target{Tmp: "one"}, Name: "Only", Color: "blue"},
+	}
+	var options []Target
+	for i := range 20 {
+		name := fmt.Sprint("option", i)
+		ops = append(ops, &CreateOptionOp{CreateFields: CreateFields{Ref: name}, Property: Target{Tmp: "many"}, Name: name, Color: "red"})
+		options = append(options, Target{Tmp: name})
+	}
+	ops = append(ops, &CreateRowOp{CreateFields: CreateFields{Ref: "row"}, Database: editTarget(f.database), Cells: []CellInput{
+		{Property: Target{Tmp: "one"}, Value: CellInputValue{Option: &Target{Tmp: "only"}}},
+		{Property: Target{Tmp: "many"}, Value: CellInputValue{Options: options}},
+	}})
+	refs := f.update(t, ops...)
+	for _, public := range []bool{false, true} {
+		for name, read := range f.readers(t, public) {
+			table := allItems(t, read, "rows", map[string]any{"database": f.database.ID})
+			i := slices.IndexFunc(table, func(item map[string]any) bool { return liveItemID(t, item) == refs["row"].ID })
+			if i < 0 {
+				t.Fatalf("%s public %t: the table has no such row: %v", name, public, table)
+			}
+			items := allItems(t, read, "row", map[string]any{"row": refs["row"].ID})
+			if len(items) != 1 || !reflect.DeepEqual(items[0], table[i]) {
+				t.Errorf("%s public %t: the row is\n%v\nand in its table\n%v", name, public, items, table[i])
+			}
+			for _, option := range []string{"only", "option0", "option19"} {
+				if raw, err := json.Marshal(items); err != nil || !strings.Contains(string(raw), string(refs[option].ID)) {
+					t.Errorf("%s public %t: no %s in %s (%v)", name, public, option, raw, err)
+				}
+			}
+		}
+	}
+}
+
+// The files of a revision hold the text of several rows. A read of one row
+// takes its own text, and opens no file where none of it can be.
+func TestReadRowOfSharedFiles(t *testing.T) {
+	t.Parallel()
+	f := newBodyFixture(t)
+	refs := f.update(t, &CreateDatabaseOp{CreateFields: CreateFields{Ref: "db"}, BlockRef: "table", Place: Placement{Page: editTarget(f.other)}, Title: "More"})
+	databases := []Ref{f.database, refs["db"]}
+	var ops []Operation
+	for i := range 80 {
+		ops = append(ops, &CreateRowOp{CreateFields: CreateFields{Ref: fmt.Sprint("row", i)}, Database: editTarget(databases[i%2]), Cells: []CellInput{}})
+		for n := range 2 {
+			ops = append(ops, textIn(Ref{}, fmt.Sprint("text", i, "-", n), fmt.Sprint(i, "-", n)))
+			ops[len(ops)-1].(*CreateBlockOp).Place.Page = Target{Tmp: fmt.Sprint("row", i)}
+		}
+	}
+	refs = f.update(t, ops...)
+	source := historySource(t, f.in, 1)
+	paths, opened := map[string]string{}, map[string]bool{}
+	for _, file := range source.Files {
+		paths[file.Hash] = file.Path
+	}
+	read := source.Read
+	source.Read = func(ctx context.Context, hash string) ([]byte, error) {
+		opened[paths[hash]] = true
+		return read(ctx, hash)
+	}
+	shared := 0
+	for i := range 8 {
+		row := refs[fmt.Sprint("row", i)].ID
+		want, others := map[string]bool{"notebook.json": true}, 0
+		for _, file := range source.Files {
+			p, err := parseRevisionPath(file.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.kind == "row" && p.bucket == contentBucket(row) || p.kind == "body" && p.database == databases[i%2].ID && slices.Contains(bodyBuckets(row), p.bucket) {
+				want[file.Path] = true
+				data, err := read(t.Context(), file.Hash)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if p.kind == "body" {
+					others += strings.Count(string(data), `"page"`) - strings.Count(string(data), string(row))
+				}
+			}
+		}
+		if others > 0 {
+			shared++
+		}
+		clear(opened)
+		raw, err := json.Marshal(map[string]any{"row": row})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := f.in.ReadRevision(t.Context(), source, raw)
+		if err != nil {
+			t.Fatalf("row %d: %v (%v)", i, err, errors.Unwrap(err))
+		}
+		for n := range 2 {
+			if text := fmt.Sprintf(`"%d-%d"`, i, n); !strings.Contains(string(body), text) {
+				t.Errorf("row %d has no %s: %s", i, text, body)
+			}
+		}
+		if blocks := strings.Count(string(body), `"b_`); blocks != 2 {
+			t.Errorf("row %d has %d blocks: %s", i, blocks, body)
+		}
+		if !maps.Equal(opened, want) {
+			t.Errorf("row %d: %v are opened, want %v", i, slices.Sorted(maps.Keys(opened)), slices.Sorted(maps.Keys(want)))
+		}
+	}
+	if shared == 0 {
+		t.Error("no two rows share a file")
 	}
 }
 
@@ -297,6 +419,12 @@ func TestReadMarkdownNamesRowsWithText(t *testing.T) {
 	t.Parallel()
 	f := newBodyFixture(t)
 	f.fill(t)
+	refs := f.update(t,
+		&CreateDatabaseOp{CreateFields: CreateFields{Ref: "db"}, BlockRef: "table", Place: Placement{Page: editTarget(f.page)}, Title: "More"},
+		&CreateRowOp{CreateFields: CreateFields{Ref: "one"}, Database: Target{Tmp: "db"}, Cells: []CellInput{}},
+		&CreateRowOp{CreateFields: CreateFields{Ref: "two"}, Database: Target{Tmp: "db"}, Cells: []CellInput{}},
+	)
+	f.update(t, textIn(refs["one"], "a", "a"), textIn(refs["two"], "b", "b"))
 	for name, read := range f.readers(t, false) {
 		t.Run(name, func(t *testing.T) {
 			fields, err := read(map[string]any{"page": f.page.ID, "format": "markdown"})
@@ -308,8 +436,13 @@ func TestReadMarkdownNamesRowsWithText(t *testing.T) {
 				t.Fatalf("%v: %s", err, fields["warnings"])
 			}
 			warnings = slices.DeleteFunc(warnings, func(w Warning) bool { return w.Code != "row_bodies" })
-			if len(warnings) != 1 || warnings[0].Path != string(f.database.ID) || !strings.Contains(warnings[0].Message, "own: 1.") {
-				t.Fatalf("warnings: %+v", warnings)
+			for i, want := range []struct {
+				database ID
+				rows     string
+			}{{f.database.ID, "own: 1."}, {refs["db"].ID, "own: 2."}} {
+				if len(warnings) != 2 || warnings[i].Path != string(want.database) || !strings.Contains(warnings[i].Message, want.rows) {
+					t.Fatalf("warnings: %+v", warnings)
+				}
 			}
 			if strings.Contains(string(fields["markdown"]), "under it") {
 				t.Fatal("the page has the text of a row")
@@ -319,6 +452,20 @@ func TestReadMarkdownNamesRowsWithText(t *testing.T) {
 				t.Fatalf("a page without a table: %v %s", err, fields["warnings"])
 			}
 		})
+	}
+}
+
+// A long body uses all of its files, and a block is in none but those.
+func TestBodyIsSpreadOverItsFiles(t *testing.T) {
+	t.Parallel()
+	row, used := vocabID(RowKind, 1), map[string]bool{}
+	for n := range 256 {
+		used[bodyBucket(row, vocabID(BlockKind, byte(n)))] = true
+	}
+	files := bodyBuckets(row)
+	slices.Sort(files)
+	if got := slices.Sorted(maps.Keys(used)); len(files) != 16 || !slices.Equal(got, files) {
+		t.Errorf("the blocks are in %v, the files of the row are %v", got, files)
 	}
 }
 
@@ -410,6 +557,7 @@ func TestReadDamagedBodyOfRevision(t *testing.T) {
 		{"a row that is not there", replace(func(s string) string { return strings.ReplaceAll(s, string(f.rows[0].ID), string(foreign)) }), []map[string]any{table, page}},
 		{"a page as the holder", replace(func(s string) string { return strings.ReplaceAll(s, string(f.rows[0].ID), string(f.page.ID)) }), []map[string]any{table, page}},
 		{"a file with another number", move(folder + otherBucket(bodyBucket(f.rows[0].ID, refs["head"].ID)) + ".json"), []map[string]any{table, page}},
+		{"a file without a number", move(folder + ".json"), []map[string]any{row, table, page}},
 		{"a folder of another table", move(databaseFolder(f.page.ID, vocabID(DatabaseKind, 55)) + "bodies/" + bodyBucket(f.rows[0].ID, refs["head"].ID) + ".json"), []map[string]any{page}},
 		{"a folder with another name", move(databaseFolder(f.page.ID, f.database.ID) + "texts/" + bodyBucket(f.rows[0].ID, refs["head"].ID) + ".json"), []map[string]any{row, table, page}},
 		{"a table in the text of a row", replace(func(s string) string { return inlineDatabaseInstead(t, s, refs["head"].ID, f.database.ID) }), []map[string]any{row}},

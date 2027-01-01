@@ -156,29 +156,12 @@ func (e *edit) showMarks() error {
 	return nil
 }
 
-// dropBodies deletes the bodies of rows that go. A block that this unit
-// changed before gets a stamp and a part in the undo of its own, because the
-// undo has to give it back as it was before the unit.
+// dropBodies deletes the bodies of rows that go. They get no stamp of their own.
+// A block that this unit changed before has a part in the undo beside the row,
+// which gives it back as it was before the unit.
 func (e *edit) dropBodies(rows []ID) error {
 	if len(rows) == 0 {
 		return nil
-	}
-	going := idSet(rows)
-	goes := func(record itemRecord) bool {
-		return record.Alive && record.inBody() && going[record.Item.Data.(Block).Page]
-	}
-	for _, id := range slices.Sorted(maps.Keys(e.changes)) {
-		if !goes(e.changes[id].After) {
-			continue
-		}
-		record, err := loadRecord(e.ctx, e.tx, id)
-		if err != nil {
-			return err
-		}
-		record.Alive, record.DeletedAt = false, e.seq
-		if err := e.write(record); err != nil {
-			return err
-		}
 	}
 	list, err := idList(rows)
 	if err != nil {
@@ -202,8 +185,9 @@ func (e *edit) dropBodies(rows []ID) error {
 	if _, err := e.tx.ExecContext(e.ctx, `UPDATE items SET alive=0 WHERE alive=1 AND id IN (SELECT id FROM blocks WHERE page IN (SELECT value FROM json_each(?)))`, list); err != nil {
 		return err
 	}
+	going := idSet(rows)
 	for id, record := range e.effects {
-		if goes(record) {
+		if record.inBody() && going[record.Item.Data.(Block).Page] {
 			record.Alive = false
 			e.effects[id] = record
 		}
@@ -317,18 +301,17 @@ func (e *edit) newBodies(changes map[ID]itemChange) (map[ID][]ID, error) {
 		return nil, err
 	}
 	bodies := map[ID][]ID{}
-	err = eachRow(e.ctx, e.tx, `SELECT b.page,b.id FROM blocks b JOIN items i ON i.id=b.id WHERE b.page IN (SELECT value FROM json_each(?)) AND i.alive=1 AND i.inc=? ORDER BY b.id`, func(rows *sql.Rows) error {
+	err = eachRow(e.ctx, e.tx, `SELECT b.page,b.id FROM blocks b JOIN items i ON i.id=b.id WHERE b.page IN (SELECT value FROM json_each(?)) AND i.alive=1 ORDER BY b.id`, func(rows *sql.Rows) error {
 		var row, block ID
 		if err := rows.Scan(&row, &block); err != nil {
 			return err
 		}
-		change, written := e.changes[block]
-		if _, own := changes[block]; written && !own || change.Before != nil && change.Before.Alive {
-			return nil // it has a part: in another component, or because it was elsewhere before
+		if change := changes[block]; change.Before != nil && change.Before.Alive {
+			return nil // it was elsewhere before, so it has a part
 		}
 		bodies[row] = append(bodies[row], block)
 		return nil
-	}, list, sequenceString(e.seq))
+	}, list)
 	return bodies, err
 }
 

@@ -146,6 +146,23 @@ func TestUndoStepsWithBodies(t *testing.T) {
 					&DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}})...)
 			}}
 		},
+		// The neighbours of the block went with the row.
+		"change the first block and delete its row": func(f *notebookExample) []step {
+			return []step{func() {
+				f.must("a", together(&SetBlockOp{Block: editTarget(f.body(f.rows[0].ID)[0].Item.Ref), Content: editText(Paragraph, "changed")}, &DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}})...)
+			}}
+		},
+		// The first step still finds the version that it wrote.
+		"write, and then write again and delete the row": func(f *notebookExample) []step {
+			return []step{text(f, 0, "x"), func() {
+				f.must("a", together(&SetBlockOp{Block: editTarget(f.body(f.rows[0].ID)[0].Item.Ref), Content: editText(Paragraph, "y")}, &DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}})...)
+			}}
+		},
+		"move a block into a row and delete the row": func(f *notebookExample) []step {
+			return []step{func() {
+				f.must("a", together(&MoveBlocksOp{Blocks: []Target{editTarget(f.item)}, Place: Placement{Page: editTarget(f.rows[0])}}, &DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}})...)
+			}}
+		},
 		"delete a toggle and then its row in one unit": func(f *notebookExample) []step {
 			return []step{func() {
 				blocks := f.body(f.rows[0].ID)
@@ -164,6 +181,62 @@ func TestUndoStepsWithBodies(t *testing.T) {
 					row = f.must("a", &CreateRowOp{CreateFields: CreateFields{Ref: "row"}, Database: editTarget(made["db"]), Cells: []CellInput{}}).Refs["row"]
 				},
 				func() { f.must("a", f.paragraph("text", row, "text")) },
+			}
+		},
+		// The toggle gets a part of its own when its change is undone. Its
+		// children are still in the list of the row, or move away with the undo.
+		"add a row with a toggle, move a block into it and write on it": func(f *notebookExample) []step {
+			var toggle Ref
+			return []step{
+				func() {
+					page := Target{Tmp: "row"}
+					toggle = f.must("a", together(
+						&CreateRowOp{CreateFields: CreateFields{Ref: "row"}, Database: editTarget(f.database), Cells: []CellInput{}},
+						&CreateBlockOp{CreateFields: CreateFields{Ref: "toggle"}, Place: Placement{Page: page}, Content: editText(Toggle, "new")},
+						&CreateBlockOp{CreateFields: CreateFields{Ref: "child"}, Place: Placement{Page: page, Parent: &Target{Tmp: "toggle"}}, Content: editText(Paragraph, "child")},
+						&MoveBlocksOp{Blocks: []Target{editTarget(f.item)}, Place: Placement{Page: page, Parent: &Target{Tmp: "toggle"}}})...).Refs["toggle"]
+				},
+				func() {
+					f.must("a", &SetBlockOp{Block: editTarget(toggle), Content: editText(Toggle, "changed")})
+				},
+			}
+		},
+		"add a block and delete it": func(f *notebookExample) []step {
+			var block Ref
+			return []step{
+				func() { block = f.must("a", f.paragraph("text", f.rows[0], "text")).Refs["text"] },
+				func() { f.must("a", &DeleteBlocksOp{Blocks: []Target{editTarget(block)}}) },
+			}
+		},
+		// A row comes and goes in one edit, and nothing of its text comes back.
+		"add a row with text and delete it at once": func(f *notebookExample) []step {
+			return []step{func() {
+				row := &CreateRowOp{CreateFields: CreateFields{Ref: "row"}, Database: editTarget(f.database), Cells: []CellInput{}}
+				text := f.paragraph("text", Ref{}, "text")
+				text.Place.Page = Target{Tmp: "row"}
+				f.must("a", together(row, text, &DeleteRowsOp{Rows: []Target{{Tmp: "row"}}}, setCellText(f.rows[0], f.title, "renamed"))...)
+			}}
+		},
+		// What was typed without a pause is one step, and the steps before it
+		// still know the versions of the table and the page.
+		"type in a new table": func(f *notebookExample) []step {
+			var made map[string]Ref
+			var row, block Ref
+			return []step{
+				func() {
+					made = f.must("a", &CreateDatabaseOp{CreateFields: CreateFields{Ref: "db"}, BlockRef: "block", Place: Placement{Page: editTarget(f.other)}, Title: "Mine"}).Refs
+				},
+				func() {
+					row = f.must("a", &CreateRowOp{CreateFields: CreateFields{Ref: "row"}, Database: editTarget(made["db"]), Cells: []CellInput{}}).Refs["row"]
+				},
+				func() { block = f.must("a", f.paragraph("text", row, "text")).Refs["text"] },
+				func() {
+					f.typing = &block
+					for _, text := range []string{"a", "ab", "abc"} {
+						f.must("a", &SetBlockOp{Block: editTarget(block), Content: editText(Paragraph, text)})
+					}
+					f.typing = nil
+				},
 			}
 		},
 		"add a row with text at once": func(f *notebookExample) []step {
@@ -396,6 +469,160 @@ func TestUndoKeepsBodiesOfOthers(t *testing.T) {
 	if s := f.undo("a", false); !fullUndo(s) || f.shown() != before {
 		t.Fatalf("%+v\n%s\nwant\n%s", s, f.shown(), before)
 	}
+}
+
+// One edit adds a block to a page, and then a row that takes the block. Undo
+// takes the row back and leaves the block where it was before.
+func TestUndoRowThatTookANewBlock(t *testing.T) {
+	t.Parallel()
+	f := newNotebookExample(t)
+	rows, before := len(f.rowsOf(f.table)), f.bodyText(f.other.ID)
+	refs := f.must("a", append([]Operation{f.paragraph("text", f.other, "new")}, together(
+		&CreateRowOp{CreateFields: CreateFields{Ref: "row"}, Database: editTarget(f.database), Cells: []CellInput{}},
+		&MoveBlocksOp{Blocks: []Target{{Tmp: "text"}}, Place: Placement{Page: Target{Tmp: "row"}}})...)...).Refs
+	f.requireBody(refs["row"].ID, "paragraph: new")
+	for range 2 {
+		for i, step := range []struct {
+			redo bool
+			rows int
+			page []string
+		}{{false, rows, append(slices.Clone(before), "paragraph: new")}, {false, rows, before}, {true, rows, append(slices.Clone(before), "paragraph: new")}, {true, rows + 1, before}} {
+			if s := f.undo("a", step.redo); !fullUndo(s) {
+				t.Fatalf("step %d: %+v", i, s)
+			}
+			if got := len(f.rowsOf(f.table)); got != step.rows {
+				t.Errorf("step %d: %d rows, want %d", i, got, step.rows)
+			}
+			f.requireBody(f.other.ID, step.page...)
+		}
+		f.requireBody(refs["row"].ID, "paragraph: new")
+	}
+}
+
+// Somebody else wrote in all of a row that a person had made. When the row goes
+// and comes back, the undo entry of the person only says so, and does not grow
+// with the text. The row stays, also when that text is gone again.
+func TestUndoEntryOfAnOvertakenRow(t *testing.T) {
+	t.Parallel()
+	const blocks = 30
+	f := newNotebookExample(t)
+	ops := []Operation{&CreateRowOp{CreateFields: CreateFields{Ref: "row"}, Database: editTarget(f.database), Cells: []CellInput{}}}
+	for i := range blocks {
+		ops = append(ops, &CreateBlockOp{CreateFields: CreateFields{Ref: fmt.Sprint("text", i)}, Place: Placement{Page: Target{Tmp: "row"}}, Content: editText(Paragraph, "mine")})
+	}
+	row := f.must("a", together(ops...)...).Refs["row"]
+	for _, block := range f.body(row.ID) {
+		f.must("b", &SetBlockOp{Block: editTarget(block.Item.Ref), Content: editText(Paragraph, "theirs")})
+	}
+	f.must("a", &DeleteRowsOp{Rows: []Target{editTarget(row)}})
+	if s := f.undo("a", false); !fullUndo(s) {
+		t.Fatalf("%+v", s)
+	}
+	f.within(func(tx *sql.Tx) error {
+		var raw string
+		err := tx.QueryRowContext(t.Context(), `SELECT components FROM undo WHERE session='a' AND stack='undo'`).Scan(&raw)
+		if n := strings.Count(raw, `"b_`); err == nil && n > 0 {
+			t.Errorf("the entry names %d blocks: %.300s", n, raw)
+		}
+		return err
+	})
+	var all []Target
+	for _, block := range f.body(row.ID) {
+		all = append(all, editTarget(block.Item.Ref))
+	}
+	f.must("b", &DeleteBlocksOp{Blocks: all})
+	before := f.shown()
+	if s := f.undo("a", false); s.Applied != 0 || s.LaterEdits != 1 || f.shown() != before {
+		t.Errorf("the row that somebody else wrote in goes: %+v", s)
+	}
+}
+
+// Undo of a change does not hide that somebody else was there before it. So the
+// undo of a new page with a table is still refused, as it was without the change.
+func TestUndoStillSeesWhoWasThere(t *testing.T) {
+	t.Parallel()
+	for _, others := range []bool{false, true} {
+		f := newNotebookExample(t)
+		page := f.must("a", together(&CreatePageOp{CreateFields: CreateFields{Ref: "page"}, Title: "Mine"},
+			&CreateDatabaseOp{CreateFields: CreateFields{Ref: "db"}, BlockRef: "table", Place: Placement{Page: Target{Tmp: "page"}}, Title: "Table"})...).Refs["page"]
+		f.must("a", &SetPageTitleOp{Page: editTarget(page), Title: "Changed"})
+		if others {
+			block := f.must("b", f.paragraph("text", page, "theirs")).Refs["text"]
+			f.must("b", &DeleteBlocksOp{Blocks: []Target{editTarget(block)}})
+		}
+		if s := f.undo("a", false); !fullUndo(s) {
+			t.Fatalf("others %t: %+v", others, s)
+		}
+		if s := f.undo("a", false); fullUndo(s) == others || f.record(page.ID).Alive != others {
+			t.Errorf("others %t: the undo of the page is %+v", others, s)
+		}
+	}
+}
+
+// Somebody else works in the table of a person who types. That ends nothing for
+// the text, but the person cannot take back the whole table any more.
+func TestUndoOfTypingBesideOthers(t *testing.T) {
+	t.Parallel()
+	for _, others := range []bool{false, true} {
+		f := newNotebookExample(t)
+		made := f.must("a", &CreateDatabaseOp{CreateFields: CreateFields{Ref: "db"}, BlockRef: "block", Place: Placement{Page: editTarget(f.other)}, Title: "Mine"}).Refs
+		row := f.must("a", &CreateRowOp{CreateFields: CreateFields{Ref: "row"}, Database: editTarget(made["db"]), Cells: []CellInput{}}).Refs["row"]
+		block := f.must("a", f.paragraph("text", row, "text")).Refs["text"]
+		f.typing = &block
+		f.must("a", &SetBlockOp{Block: editTarget(block), Content: editText(Paragraph, "a")})
+		if others {
+			theirs := f.must("b", &CreateRowOp{CreateFields: CreateFields{Ref: "row"}, Database: editTarget(made["db"]), Cells: []CellInput{}}).Refs["row"]
+			f.must("b", &DeleteRowsOp{Rows: []Target{editTarget(theirs)}})
+		}
+		f.must("a", &SetBlockOp{Block: editTarget(block), Content: editText(Paragraph, "ab")})
+		f.typing = nil
+		for i := range 3 {
+			if s := f.undo("a", false); !fullUndo(s) {
+				t.Fatalf("others %t, step %d: %+v", others, i, s)
+			}
+			if i == 0 {
+				f.requireBody(row.ID, "paragraph: text")
+			}
+		}
+		if s := f.undo("a", false); fullUndo(s) == others || len(f.tables(f.other.ID)) == 0 == others {
+			t.Errorf("others %t: the undo of the table is %+v", others, s)
+		}
+	}
+}
+
+// A browser names its own new block without an incarnation, also when the
+// block went and came back with its row.
+func TestOwnNewBlockKeepsItsName(t *testing.T) {
+	t.Parallel()
+	f := newNotebookExample(t)
+	block := f.must("a", f.paragraph("text", f.rows[0], "new")).Refs["text"]
+	block.Inc = 0
+	f.must("a", &DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}})
+	if s := f.undo("a", false); !fullUndo(s) {
+		t.Fatalf("%+v", s)
+	}
+	f.must("a", &SetBlockOp{Block: editTarget(block), Content: editText(Paragraph, "changed")})
+	f.requireBody(f.rows[0].ID, "paragraph: changed")
+}
+
+// An undo entry counts the living text that it holds, and nothing that was
+// deleted before.
+func TestUndoCountsTheLivingBody(t *testing.T) {
+	t.Parallel()
+	f := newNotebookExample(t)
+	f.fillBodies()
+	f.must("c", &DeleteBlocksOp{Blocks: []Target{editTarget(f.body(f.rows[0].ID)[1].Item.Ref)}})
+	f.requireBody(f.rows[0].ID, "paragraph: first")
+	row, block := f.rows[0].ID, f.body(f.rows[0].ID)[0].Item.ID()
+	f.must("a", &DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}})
+	f.within(func(tx *sql.Tx) error {
+		var counted, want int64
+		err := tx.QueryRowContext(t.Context(), `SELECT bytes-length(CAST(components AS BLOB)),(SELECT length(CAST(data AS BLOB))+128 FROM items WHERE id=?) FROM undo WHERE session='a' AND stack='undo'`, block).Scan(&counted, &want)
+		if err == nil && counted != want {
+			t.Errorf("the undo of %s counts %d bytes for the body, want %d", row, counted, want)
+		}
+		return err
+	})
 }
 
 // An edit that was made before a row was deleted does not reach the body that

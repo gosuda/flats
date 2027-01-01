@@ -99,7 +99,7 @@ func (tab *liveTab) receive() string {
 		Data       string    `json:"data"`
 	}
 	raw := mustLiveEnvelope(kind, frame)
-	if kind == "snapshot" || kind == "delta_part" || kind == "delta" {
+	if kind == "snapshot" || kind == "delta_part" || kind == "delta" || kind == "resync" {
 		if err := json.Unmarshal(raw, &head); err != nil {
 			tab.t.Fatalf("%s: %v", raw, err)
 		}
@@ -158,6 +158,7 @@ func (tab *liveTab) receive() string {
 			tab.apply(mustLiveEnvelope("delta", fields))
 		}
 	case "resync":
+		tab.generation = head.Generation
 		clear(tab.complete)
 	case "fatal", "reject":
 		tab.t.Fatalf("the connection ended: %s", raw)
@@ -530,12 +531,48 @@ func TestLiveBodyGoesToWhoWatchesTheRow(t *testing.T) {
 				t.Error("outside keeps the block")
 			}
 
+			// What changed in the body before that in the same edit is no news.
+			step("the other row goes", &SetBlockOp{Block: editTarget(refs["a"]), Content: editText(Paragraph, "last")}, &DeleteRowsOp{Rows: []Target{editTarget(f.rows[1])}})
+			expect("outside, the other row goes", outside, []ID{other, f.database.ID})
+			if beside.items[other] != nil || len(beside.bodyText(other)) != 0 {
+				t.Error("beside keeps the row")
+			}
+
 			step("the row goes", &DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}})
 			expect("outside, the row goes", outside, []ID{row, f.database.ID})
 			if inside.items[row] != nil || len(inside.bodyText(row)) != 0 {
 				t.Error("inside keeps the row")
 			}
 		})
+	}
+}
+
+// One edit moves a block into a row and deletes the row. The message says that
+// the block is gone, and not that it stands in a row that nobody has.
+func TestMessageOfABlockThatWentWithItsRow(t *testing.T) {
+	t.Parallel()
+	f := newBodyFixture(t)
+	block := f.update(t, textIn(f.page, "text", "text"))["text"]
+	f.update(t, &MoveBlocksOp{Blocks: []Target{editTarget(block)}, Place: Placement{Page: editTarget(f.rows[0])}}, &DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}})
+	var raw string
+	if err := f.in.readers.QueryRowContext(t.Context(), `SELECT effects FROM deltas WHERE seq=?`, sequenceString(f.sequence(t))).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var message struct {
+		Changes []struct {
+			Ref     Ref  `json:"ref"`
+			Deleted bool `json:"deleted"`
+		} `json:"changes"`
+	}
+	if err := json.Unmarshal([]byte(raw), &message); err != nil {
+		t.Fatal(err)
+	}
+	gone := map[ID]bool{}
+	for _, change := range message.Changes {
+		gone[change.Ref.ID] = change.Deleted
+	}
+	if !gone[block.ID] || !gone[f.rows[0].ID] {
+		t.Errorf("the message is %s", raw)
 	}
 }
 
@@ -624,6 +661,67 @@ func TestLiveWatchSendsSchemaOfMovedTable(t *testing.T) {
 		if tab.items[id] == nil {
 			t.Errorf("the tab has no %s", id)
 		}
+	}
+}
+
+// After a gap the tab holds nothing for sure, so it gets everything again,
+// also what it named in its last watch.
+func TestLiveResyncSendsWhatTheTabHeld(t *testing.T) {
+	t.Parallel()
+	f := newBodyFixture(t)
+	f.update(t, textIn(f.rows[0], "a", "a"))
+	tab := newLiveTab(t, f.writerFixture, "private")
+	tab.watch(f.page.ID, f.rows[0].ID)
+	if sent := scopeNames(tab.watch(f.page.ID, f.rows[0].ID, f.database.ID)); !slices.Equal(sent, []string{"database " + string(f.database.ID)}) {
+		t.Fatalf("%v is sent before the gap", sent)
+	}
+	next := f.sequence(t) + 1
+	if err := f.in.write(t.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(t.Context(), `INSERT INTO deltas(seq,effects,source,bytes,at) VALUES(?,?,'',?,?)`, sequenceString(next), `{"changes":[]}`, livePrivateQueue+1, f.in.now().Unix()); err != nil {
+			return err
+		}
+		return setSequence(t.Context(), tx, next)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for tab.receive() != "resync" {
+	}
+	tab.settle() // ends only when everything came
+}
+
+// A watch that names nonsense as held ends the connection, like one that asks
+// for nonsense.
+func TestLiveWatchRefusesWrongHave(t *testing.T) {
+	t.Parallel()
+	f := newBodyFixture(t)
+	row := liveScope{Kind: "row", ID: f.rows[0].ID}
+	for name, have := range map[string][]liveScope{
+		"another kind": {{Kind: "row", ID: f.page.ID}},
+		"no such kind": {{Kind: "rows", ID: f.rows[0].ID}},
+		"too many":     slices.Repeat([]liveScope{row}, 132),
+	} {
+		t.Run(name, func(t *testing.T) {
+			ws, _ := liveDial(t, f.in, "private", nil)
+			liveHelloSend(t, ws, f.session.Token, f.page.ID)
+			liveUntil(t, ws, "welcome")
+			liveSend(t, ws, liveWatch{Type: "watch", Generation: 2, Page: f.page.ID, Row: row.ID, Databases: []ID{}, Pending: []liveScope{}, Have: slices.Repeat([]liveScope{row}, 131)})
+			for {
+				var head struct {
+					Generation int       `json:"generation"`
+					Scope      liveScope `json:"scope"`
+				}
+				if err := json.Unmarshal(mustLiveEnvelope("snapshot", liveUntil(t, ws, "snapshot")), &head); err != nil {
+					t.Fatal(err)
+				}
+				if head.Generation == 2 && head.Scope == row {
+					break
+				}
+			}
+			liveSend(t, ws, liveWatch{Type: "watch", Generation: 3, Page: f.page.ID, Row: row.ID, Databases: []ID{}, Pending: []liveScope{}, Have: have})
+			if fatal := liveUntil(t, ws, "fatal"); string(fatal["code"]) != `"protocol"` {
+				t.Fatalf("%s", fatal)
+			}
+		})
 	}
 }
 
