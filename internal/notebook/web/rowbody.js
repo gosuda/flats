@@ -28,9 +28,8 @@ export class RowBody {
   show(view, row, { loading, readOnly }) {
     this.blocks.render(view, row, this.root);
     const empty = !this.root.firstChild;
-    this.note.hidden = !(empty && loading);
-    this.start.hidden = !empty || loading || readOnly;
-    this.root.hidden = empty;
+    this.note.hidden = !loading;
+    this.start.hidden = !empty || loading;
     this.el.hidden = empty && !loading && readOnly;
   }
 

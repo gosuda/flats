@@ -420,7 +420,8 @@
             {
               "node": "internal/notebook/web/testdata/app.test.mjs",
               "tests": [
-                "the slash menu filters as the person types and turns the block"
+                "the slash menu filters as the person types and turns the block",
+                "the menus of a block open below it and not at the end of the page"
               ],
               "via": {
                 "go": "./internal/notebook",

@@ -404,6 +404,9 @@ test('blocks move between a page and a row, but not with a table', () => {
   assert.deepEqual([bid('x'), bid('k'), bid('t')].map((id) => items.get(id).page), [rid('1'), rid('1'), pid('a')]);
   assert.equal(move('x', { id: pid('a'), inc: '5' }), true);
   assert.equal(items.get(bid('k')).page, pid('a'));
+  items.set(pid('b'), page('b'));
+  assert.equal(move('t', { id: pid('b'), inc: '5' }), true, 'a page takes a table');
+  assert.equal(items.get(bid('db')).page, pid('b'));
 });
 
 test('an item in a row stands on the page of its table', () => {

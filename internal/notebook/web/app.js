@@ -3,7 +3,7 @@
 'use strict';
 
 
-import { $, h, icon, replace, toast, plural } from './dom.js';
+import { $, h, icon, replace, toast, plural, placeBelow } from './dom.js';
 import { Store, ref, isText, inBody, groupVersion, PARENT_KINDS, TEXT_KINDS, withDefaults } from './state.js';
 import { Net } from './net.js';
 import { PageView } from './blocks.js';
@@ -476,8 +476,8 @@ export class App {
     this.panel.leave();
     this.closeRun();
     this.closeSlash();
-    if (this.popup && this.panelEl.contains(this.popup)) this.#closePopup();
-    if (this.selection.active && this.#listOf(this.selection.anchor.block)?.el === this.body.root) this.selection.clear();
+    this.#closePopup();
+    this.selection.clear();
   }
 
   // #writeRow gives a row its first block.
@@ -1240,7 +1240,7 @@ export class App {
     list.el.focus();
   }
 
-  #selectionKey(e, { el, holder }) {
+  #selectionKey(e, { el, blocks: drawn, holder }) {
     if (e.target !== el || !this.selection.active) return;
     const view = this.view();
     const ids = this.selection.blocks(view, holder());
@@ -1283,7 +1283,7 @@ export class App {
       if (plan && !plan.refused) this.queue(plan.ops);
       return;
     }
-    if (mod && e.key === '/') { e.preventDefault(); this.#blockMenu(blocks, el); }
+    if (mod && e.key === '/') { e.preventDefault(); this.#blockMenu(blocks, el, drawn.entryOf(ids.at(-1)).el); }
   }
 
   #copy(e) {
@@ -1357,20 +1357,25 @@ export class App {
     return y < 0.5 ? 'before' : 'after';
   }
 
-  #popup(menu, anchor) {
+  // #popup opens a menu below an element, which is the anchor if none is named.
+  // The anchor gets the focus back.
+  #popup(menu, anchor, at = anchor) {
     this.#closePopup();
     const close = menu.close;
     menu.close = () => { close(); this.popup = null; anchor.focus && anchor.focus(); };
     this.popup = menu;
-    (this.panelEl.contains(anchor) ? this.panel.body : this.article).appendChild(menu);
+    const host = this.panelEl.contains(anchor) ? this.panel.body : this.article;
+    host.appendChild(menu);
+    placeBelow(menu, host, at, parseFloat(getComputedStyle(host).paddingRight) || 0);
     menu.focusFirst();
+    menu.scrollIntoView({ block: 'nearest' });
     const outside = (e) => { if (!menu.contains(e.target)) { menu.remove(); this.popup = null; document.removeEventListener('pointerdown', outside, true); } };
     document.addEventListener('pointerdown', outside, true);
   }
 
   #closePopup() { if (this.popup) { this.popup.remove(); this.popup = null; } }
 
-  #blockMenu(blocks, anchor) {
+  #blockMenu(blocks, anchor, at = anchor) {
     if (!blocks.length) return;
     const view = this.view();
     const targets = act.turnTargets(blocks);
@@ -1381,16 +1386,16 @@ export class App {
       ['Duplicate', () => this.queue(act.duplicate(blocks))],
       ['Move up', () => { const ops = act.moveBy(view, blocks, -1); if (ops) this.queue(ops); }, { disabled: !act.moveBy(view, blocks, -1) }],
       ['Move down', () => { const ops = act.moveBy(view, blocks, 1); if (ops) this.queue(ops); }, { disabled: !act.moveBy(view, blocks, 1) }],
-      ['Move to page…', () => this.#pagePicker(anchor, 'Move to page', (p) => { this.queue(act.moveToPage(view, blocks, p.ref.id)); toast(`Moved ${plural(blocks.length, 'block')} to ${p.title || 'Untitled'}.`); }, { except: blocks[0].page })],
+      ['Move to page…', () => this.#pagePicker(anchor, 'Move to page', (p) => { this.queue(act.moveToPage(view, blocks, p.ref.id)); toast(`Moved ${plural(blocks.length, 'block')} to ${p.title || 'Untitled'}.`); }, { at, except: blocks[0].page })],
       // An address has one place for a block or a row.
       ['Copy link', () => this.#copyLink(inBody(blocks[0]) ? this.row : blocks[0].ref.id)],
       ['Delete', () => { this.selection.clear(); this.queue(act.remove(blocks)); announce(`Deleted ${plural(blocks.length, 'block')}.`); }]);
-    this.#popup(actionMenu('Block actions', entries), anchor);
+    this.#popup(actionMenu('Block actions', entries), anchor, at);
   }
 
   // #pagePicker offers the pages except one. refuse gives the reason why a page
   // cannot be picked, or null.
-  #pagePicker(anchor, label, onPick, { except = null, refuse = () => null } = {}) {
+  #pagePicker(anchor, label, onPick, { at = anchor, except = null, refuse = () => null } = {}) {
     const view = this.view();
     const entries = [label];
     const walk = (parent, depth) => {
@@ -1402,7 +1407,7 @@ export class App {
     };
     walk(null, 0);
     if (entries.length === 1) entries.push(['There is no other page.', () => {}, { disabled: true }]);
-    this.#popup(actionMenu(label, entries), anchor);
+    this.#popup(actionMenu(label, entries), anchor, at);
   }
 
   async #copyLink(id, views = []) {

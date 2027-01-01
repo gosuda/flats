@@ -545,6 +545,29 @@ test('a superseded page preview cannot overwrite the newer page or follow an old
   assert.match(host.querySelector('.history-preview').textContent, /The newer preview/);
 });
 
+test('the text of a row that comes late does not speak for the row that is open', async () => {
+  const pending = deferred();
+  const at = (id, text) => ({ kind: 'block', ref: { id, inc: '1' }, page: 'r_two', parent: null, position: 'a', content: { kind: 'paragraph', text: [{ text, marks: [] }] } });
+  const { host, fetch, history } = setup([
+    { json: { revisions: [REV2] } }, { json: TREE }, { json: DATABASE_PAGE },
+    { json: { revision: 2, schema: DATABASE_SCHEMA, rows: [{ ...oldRow('r_one', 'First', 'a'), body: true }, { ...oldRow('r_two', 'Second', 'b'), body: true }], complete: true } },
+    () => pending.promise,
+    { json: { revision: 2, row: { items: [at('b_1', 'The second text')] }, complete: true } },
+  ]);
+  await openDatabasePage(history, host);
+  button(host, 'Open database Tasks').click();
+  await settle();
+  button(host, 'Open the text of First').click();
+  button(host, 'Open the text of Second').click();
+  await settle();
+  pending.resolve({ status: 404, json: { code: 'not_found', reason: 'revision' } });
+  await settle();
+  assert.equal(fetch.calls.length, 6);
+  assert.equal(host.querySelector('[role=alert]')?.textContent ?? '', '');
+  const box = host.querySelectorAll('section').find((s) => s.getAttribute('aria-label') === 'Text of Second');
+  assert.match(box.textContent, /The second text/);
+});
+
 test('a repeated content cursor reports a failed read rather than an empty page', async () => {
   const { host, fetch, history } = setup([
     { json: { revisions: [REV2] } }, { json: TREE },

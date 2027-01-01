@@ -528,8 +528,9 @@ Editing is available on Private routes only.
     block, opens a menu of block kinds filtered as the person types. Every
     block has a handle that opens actions (turn into, duplicate, move to
     another page, copy link, delete) and drags the block to reorder it, also
-    into or out of a toggle or list. In the body of a row the menu of kinds has
-    no **Database** (rule 9).
+    into or out of a toggle or list. Both menus open right below the line or
+    the handle. In the body of a row the menu of kinds has no **Database**
+    (rule 9).
 21. **Selection.** People select several blocks by dragging across them or
     with Shift and the arrow keys, then move, delete, duplicate or turn them
     into another kind together. A selection stays in the page or in one body.

@@ -96,6 +96,19 @@ for (const access of ['public', 'private']) {
   });
 }
 
+test('a reconnect asks again for an open row, also before its database is known', () => {
+  const { net, ws, timers } = setup();
+  ws().open();
+  ws().recv(welcome());
+  const row = 'r_' + 'o'.repeat(25) + 'a';
+  net.watch(pid('a'), [], row);
+  ws().drop();
+  timers.advance(1000);
+  ws().open();
+  ws().recv(welcome());
+  assert.deepEqual(ws().frames('watch').map((w) => [w.page, w.row]), [[pid('a'), row]]);
+});
+
 test('actions are sent one at a time in order, and an ack removes but does not apply', () => {
   const { store, net, ws, events } = setup();
   ws().open();

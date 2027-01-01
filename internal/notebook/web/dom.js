@@ -93,3 +93,12 @@ export function toast(content, { actions = [], timeout, error = false } = {}) {
   if (ms) setTimeout(close, ms);
   return t;
 }
+
+// placeBelow puts a popover or a menu right below an element. host is what it
+// stands in, and it keeps end pixels away from the right edge of that.
+export function placeBelow(pop, host, anchor, end = 0) {
+  const a = anchor.getBoundingClientRect();
+  const r = host.getBoundingClientRect();
+  pop.style.left = `${Math.max(0, Math.min(a.left - r.left, r.width - end - (pop.offsetWidth || 0)))}px`;
+  pop.style.top = `${a.bottom - r.top + 4}px`;
+}

@@ -129,7 +129,7 @@ export class Canonical {
       }
     }
     // The host does not name the blocks that went with their row.
-    if (rows.size) for (const it of [...this.items()]) if (it.kind === 'block' && rows.has(it.page)) this.overlay.set(it.ref.id, { seq: d.seq, deleted: it.ref });
+    if (rows.size) for (const it of [...this.items()]) if (rows.has(it.page)) this.overlay.set(it.ref.id, { seq: d.seq, deleted: it.ref });
     for (const s of d.scopes || []) this.stale.add(scopeKey(s.scope || s));
     for (const [h, ext] of Object.entries(d.assets || {})) this.assets.set(h, ext);
     this.seq = d.seq;
@@ -574,7 +574,7 @@ export function applyLocal(items, op, tmp) {
     }
     case 'delete_rows': {
       const rows = new Set(op.rows.map(get).filter(Boolean).map((r) => r.ref.id));
-      for (const [id, it] of items) if (rows.has(id) || (it.kind === 'block' && rows.has(it.page))) items.delete(id);
+      for (const [id, it] of items) if (rows.has(id) || rows.has(it.page)) items.delete(id);
       return rows.size > 0;
     }
   }
