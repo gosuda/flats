@@ -182,7 +182,8 @@
             {
               "node": "internal/notebook/web/testdata/rowbody.test.mjs",
               "tests": [
-                "a person who goes through the rows asks for one text in 300 ms"
+                "a person who goes through the rows asks for one text in 300 ms",
+                "the row of another page is asked for once, with its page"
               ],
               "via": {
                 "go": "./internal/notebook",

@@ -272,6 +272,15 @@ test('a person who goes through the rows asks for one text in 300 ms', async (t)
   assert.deepEqual(asked().slice(before), [R.two, R.four, R.three], 'a closed panel asks for nothing');
 });
 
+test('the row of another page is asked for once, with its page', async (t) => {
+  for (const access of ['private', 'public']) {
+    const a = await open(t, { hash: address(null, 'b'), access });
+    const before = a.watches().length;
+    a.app.go(`${pid('a')}/${R.one}`);
+    assert.deepEqual(a.watches().slice(before).map((w) => [w.page, w.row]), [[pid('a'), R.one]], access);
+  }
+});
+
 test('a watched row names what the tab holds, and a reconnect asks for the row again', async (t) => {
   const a = await written(t);
   a.timers.advance(1000);

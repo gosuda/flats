@@ -360,16 +360,18 @@ export class App {
     // One step back from a row keeps the views that were opened beside it.
     const stay = closed || (shut && this.entry === last.entry - 1);
     closed ||= shut && !!seen;
+    const turned = page !== this.page;
     const same = seen && !link && last.hash?.page === page && last.hash.block === r.block && row === was.row;
-    if (page !== this.page) { this.views.clear(); this.searches.clear(); }
+    if (turned) { this.views.clear(); this.searches.clear(); }
     if (!stay) this.views.name(r.views ?? []);
     if (was.row && row !== was.row) this.#leaveRow();
     if (row !== was.row) { this.row = row; this.rowBlock = null; this.trail = null; }
     this.missing = missing;
     if (r.redirect || !seen) this.#address(history.state, r.redirect ? routeOf(page) : location.hash);
     if (page || missing) this.#show(page);
-    // The text of a row that was deleted and came back is not here any more.
-    if (row && (row !== this.watched.row || !this.store.canonical.hasScope({ kind: 'row', id: row }))) this.#watchRow();
+    // A new page has asked for its row already. The text of a row that was
+    // deleted and came back is not here any more.
+    if (row && !turned && (row !== this.watched.row || !this.store.canonical.hasScope({ kind: 'row', id: row }))) this.#watchRow();
     if (row && this.history.open) this.#toggleHistory(false);
     // Closing the panel to the address of a block returns to the row instead,
     // and a step that changes only the open views moves nothing.

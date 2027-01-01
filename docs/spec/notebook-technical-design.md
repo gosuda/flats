@@ -1388,9 +1388,10 @@ failed compound unit use the same notice and retain the submitted local
 text even if no content version was replaced. Dismissal and reload discard
 those buffers.
 **Keep my text** inserts a new block after the original. When the original is
-gone, the block goes to the end of the page or row that held it, below the table
-of a row that is gone too, or to the end of the open page. It never writes the
-old text back into the contested group ([rule 31](notebook.md#concurrency-rules)).
+gone, text from a row goes to the end of that row, or below the table if the row
+is gone too. Other text goes to the end of the page that was open when the
+notice appeared, or to a surviving page. It never writes the old text back into
+the contested group ([rule 31](notebook.md#concurrency-rules)).
 
 ## 15. HTTP routes, access, and Public projection
 
