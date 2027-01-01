@@ -62,7 +62,9 @@ pre-unit sibling list per namespace rather than rebuilding it for every part.
 
 Admission and structural validation look only at the items that an edit
 changed. The store stays the only server content model: an edit keeps the items
-that it writes as they were before, and counts and sums the rest with indexed
-SQL. The whole schema of a database is still checked after each operation that
-changes it, and undo lookup work is not measured. Database copying and page
-recovery use the same two-pass remapper.
+that it writes as they were before, and counts and sums the rest in SQL. The
+blocks of a page and the rows of a database are counted by an index. The count
+of pages or databases, made when one is added, reads the kind of every item. The
+whole schema of a database is still checked after each operation that changes
+it, and undo lookup work is not measured. Database copying and page recovery use
+the same two-pass remapper.
