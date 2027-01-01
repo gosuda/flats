@@ -822,6 +822,10 @@ func TestEditChecksFindDamage(t *testing.T) {
 		return nil
 	}
 	random := rand.New(rand.NewPCG(1, 361))
+	pairs := 400
+	if raceEnabled {
+		pairs = 40 // one goroutine does all of this
+	}
 	f.within(func(tx *sql.Tx) error {
 		for _, damage := range damages {
 			if err := try(tx, damage); err != nil {
@@ -832,7 +836,7 @@ func TestEditChecksFindDamage(t *testing.T) {
 		if err := try(tx, withoutTag, gone(f.tag)); err != nil {
 			return err
 		}
-		for range 400 {
+		for range pairs {
 			first, second := damages[random.IntN(len(damages))], damages[random.IntN(len(damages))]
 			if first.id == second.id {
 				continue
@@ -843,7 +847,7 @@ func TestEditChecksFindDamage(t *testing.T) {
 		}
 		return nil
 	})
-	if outcomes["valid"] < 10 || outcomes["structure"] < 100 {
+	if outcomes["valid"] < pairs/40 || outcomes["structure"] < pairs/4 {
 		t.Errorf("%v", outcomes)
 	}
 	t.Log(outcomes)
