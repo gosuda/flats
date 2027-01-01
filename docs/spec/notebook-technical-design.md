@@ -1390,9 +1390,11 @@ text even if no content version was replaced. Dismissal and reload discard
 those buffers.
 **Keep my text** inserts a new block after the original. When the original is
 gone, text from a row goes to the end of that row, or below the table if the row
-is gone too. Other text goes to the end of the page that was open when the
-notice appeared, or to a surviving page. It never writes the old text back into
-the contested group ([rule 31](notebook.md#concurrency-rules)).
+is gone too. On a page, composed and overwritten text goes to the end of the page
+that it comes from, and the text of a refused edit to the end of the page that
+was open when the notice appeared. If that page is gone too, the text goes to a
+surviving page. It never writes the old text back into the contested group
+([rule 31](notebook.md#concurrency-rules)).
 
 ## 15. HTTP routes, access, and Public projection
 
