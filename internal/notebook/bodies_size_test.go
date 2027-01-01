@@ -11,7 +11,8 @@ import (
 	"testing"
 )
 
-// With 5,000 rows, the most that a table has, the tests below need minutes.
+// With 4,990 rows the tests below need minutes. A table has at most 5,000, and
+// a few are there already.
 var notebookBodyRows = flag.Int("notebook-body-rows", 300, "rows of the table in the tests of many and large bodies")
 
 const livingBlocks = `SELECT count(*) FROM blocks b JOIN items i ON i.id=b.id WHERE substr(b.page,1,2)='r_' AND i.alive=1`
@@ -52,7 +53,7 @@ func (f *bodyFixture) manyBodies(t *testing.T, rows, blocks int) (size int64) {
 		if err := syncContentFiles(t.Context(), tx, seq); err != nil {
 			return err
 		}
-		return tx.QueryRowContext(t.Context(), `SELECT sum(length(CAST(i.data AS BLOB))+128) FROM blocks b JOIN items i ON i.id=b.id WHERE substr(b.page,1,2)='r_'`).Scan(&size)
+		return tx.QueryRowContext(t.Context(), `SELECT coalesce(sum(length(CAST(i.data AS BLOB))+128),0) FROM blocks b JOIN items i ON i.id=b.id WHERE substr(b.page,1,2)='r_'`).Scan(&size)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -70,10 +71,16 @@ func (f *bodyFixture) number(t *testing.T, query string, args ...any) (n int64) 
 }
 
 // maintain runs the maintenance once, and returns how many blocks of bodies
-// and how many other items it removed.
-func (f *bodyFixture) maintain(t *testing.T) (blocks, others int64, more bool) {
+// and how many other items it removed. The instance runs it every five seconds
+// too. What first does is done before, with no such run in between.
+func (f *bodyFixture) maintain(t *testing.T, first ...func(tx *sql.Tx) error) (blocks, others int64, more bool) {
 	t.Helper()
 	if err := f.in.execute(t.Context(), &writerWork{barrier: func() error {
+		for _, do := range first {
+			if err := f.in.db.transaction(t.Context(), do); err != nil {
+				return err
+			}
+		}
 		count := func() (n [2]int64, err error) {
 			return n, f.in.db.db.QueryRowContext(t.Context(), `SELECT count(*) FILTER (WHERE substr(coalesce(b.page,''),1,2)='r_'),count(*) FROM items i LEFT JOIN blocks b ON b.id=i.id`).Scan(&n[0], &n[1])
 		}
@@ -121,7 +128,12 @@ func TestOneBodyTouchesASixteenth(t *testing.T) {
 	within(func(tx *sql.Tx) error {
 		return tx.QueryRowContext(t.Context(), `SELECT page,id FROM blocks WHERE substr(page,1,2)='r_' ORDER BY id LIMIT 1`).Scan(&row, &block)
 	})
-	f.person(t, &SetBlockOp{Block: editTarget(historyItem(t, f.in, block).Item.Ref), Content: editText(Paragraph, "typed")})
+	typed := historyItem(t, f.in, block).Item
+	version, err := typed.GroupVersion(ContentGroup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.person(t, &SetBlockOp{Block: editTarget(typed.Ref), Content: editText(Paragraph, "typed"), BaseV: &version})
 	within(func(tx *sql.Tx) error {
 		written, err := queryIDs(t.Context(), tx, `SELECT path FROM files WHERE dirty_seq=(SELECT seq FROM meta)`)
 		if err != nil {
@@ -353,18 +365,16 @@ func TestBodiesAboveTheUndoBudgetLeaveInParts(t *testing.T) {
 	if ack := f.person(t, &UndoOp{}); ack.Summary.Applied != 0 || ack.Results[0].Reason != "undo_evicted" {
 		t.Fatalf("the undo says %+v", ack)
 	}
-	left := int64(*notebookBodyRows * per)
 	runs := 0
 	for more := true; more; runs++ {
 		var gone int64
 		if gone, _, more = f.maintain(t); gone > maxCollected || gone < maxCollected && more {
 			t.Fatalf("run %d removed %d blocks, more: %t", runs, gone, more)
 		}
-		left -= gone
 		f.person(t, &SetPageTitleOp{Page: editTarget(f.other), Title: fmt.Sprint("Title ", runs)})
 	}
-	if stored := f.number(t, `SELECT count(*) FROM blocks WHERE substr(page,1,2)='r_'`); left != 0 || stored != 0 {
-		t.Fatalf("after %d runs %d blocks are left, %d in the store", runs, left, stored)
+	if stored := f.number(t, `SELECT count(*) FROM blocks WHERE substr(page,1,2)='r_'`); stored != 0 {
+		t.Fatalf("after %d runs %d blocks are in the store", runs, stored)
 	}
 	if err := f.whole(t); err != nil {
 		t.Fatal(err)
@@ -379,7 +389,7 @@ func TestDeletedItemsLeaveInParts(t *testing.T) {
 	f := newBodyFixture(t)
 	text := strings.Repeat("x", 4000)
 	var each, items int64
-	if err := f.in.write(t.Context(), func(tx *sql.Tx) error {
+	fill := func(tx *sql.Tx) error {
 		for items = 0; items == 0 || items < maxDeletedPayload/each+maxCollected+500; items++ {
 			id, err := NewID(BlockKind)
 			if err != nil {
@@ -395,19 +405,15 @@ func TestDeletedItemsLeaveInParts(t *testing.T) {
 			}
 		}
 		return nil
-	}); err != nil {
-		t.Fatal(err)
 	}
-	var removed int64
-	for run, more := 0, true; more; run++ {
-		var others int64
-		if _, others, more = f.maintain(t); others > maxCollected || more != (run == 0) {
-			t.Fatalf("run %d removed %d items, more: %t", run, others, more)
-		}
-		removed += others
+	if _, others, more := f.maintain(t, fill); others != maxCollected || !more {
+		t.Fatalf("the first run removed %d items, more: %t", others, more)
+	}
+	if _, others, more := f.maintain(t); others > maxCollected || more {
+		t.Fatalf("the second run removed %d items, more: %t", others, more)
 	}
 	held := f.number(t, `SELECT sum(length(CAST(data AS BLOB))+128) FROM items WHERE alive=0`)
 	if held > maxDeletedPayload || held < maxDeletedPayload-2*each {
-		t.Fatalf("%d bytes of %d items are left after %d are gone", held, items, removed)
+		t.Fatalf("%d bytes of %d items are left", held, items)
 	}
 }

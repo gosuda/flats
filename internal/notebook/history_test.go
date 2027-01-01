@@ -285,19 +285,22 @@ func (f writerFixture) recovered(t *testing.T, source RevisionSource, page ID, n
 func TestHistoryRecoveryLimits(t *testing.T) {
 	t.Parallel()
 	title := strings.Repeat("a", MaxTitleCodePoints)
+	block := func(page ID, n int) ItemData {
+		return Block{Page: page, Position: fmt.Sprintf("b%06d", n), Content: editText(Paragraph, "")}
+	}
 	for _, tc := range []struct {
 		name, title string
 		count       int
 		// item makes one more item, on or beside the page.
 		item func(page ID, n int) ItemData
 		ops  func(f writerFixture, page Target) []Operation
-		// A page that fits is recovered again, and its copy does not fit.
-		refused bool
+		// The page is recovered so many times. Each time it fits or not.
+		fits []bool
 	}{
 		// With the page of the fixture and the recovered one.
 		{"pages", "Page", MaxPages - 2, func(_ ID, n int) ItemData {
 			return Page{Title: "Page", Position: fmt.Sprintf("b%06d", n)}
-		}, nil, false},
+		}, nil, []bool{true, false}},
 		{"databases", "Page", 0, nil, func(f writerFixture, page Target) (ops []Operation) {
 			for i := range MaxDatabases {
 				ref := fmt.Sprint("database", i)
@@ -305,13 +308,12 @@ func TestHistoryRecoveryLimits(t *testing.T) {
 				page = editTarget(f.page)
 			}
 			return ops
-		}, false},
-		// The title of the copy is longer.
-		{"title", title, 0, nil, nil, false},
-		{"title too long", title + "a", 0, nil, nil, true},
-		{"blocks", "Page", MaxBlocksPerPage + 1, func(page ID, n int) ItemData {
-			return Block{Page: page, Position: fmt.Sprintf("b%06d", n), Content: editText(Paragraph, "")}
-		}, nil, true},
+		}, []bool{true, false}},
+		// The title of a second copy is longer.
+		{"title", title, 0, nil, nil, []bool{true, false}},
+		{"title too long", title + "a", 0, nil, nil, []bool{false}},
+		{"blocks", "Page", MaxBlocksPerPage, block, nil, []bool{true, true}},
+		{"too many blocks", "Page", MaxBlocksPerPage + 1, block, nil, []bool{false}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -339,12 +341,13 @@ func TestHistoryRecoveryLimits(t *testing.T) {
 			}
 			source := historySource(t, f.in, 1)
 			historyEdit(t, f.in, &DeletePageOp{Page: editTarget(page)})
-			if !tc.refused {
-				if err := f.recovered(t, source, page.ID, "first"); err != nil {
-					t.Fatal(err)
+			for i, fits := range tc.fits {
+				if err := f.recovered(t, source, page.ID, fmt.Sprint("recovery", i)); !fits {
+					writerReason(t, err, "item_limit", false)
+				} else if err != nil {
+					t.Fatalf("recovery %d: %v", i, err)
 				}
 			}
-			writerReason(t, f.recovered(t, source, page.ID, "last"), "item_limit", false)
 		})
 	}
 }

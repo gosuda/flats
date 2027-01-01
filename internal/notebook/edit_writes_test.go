@@ -925,7 +925,7 @@ func TestEditNotesFewFiles(t *testing.T) {
 	bucket := func(folder string, id ID) string { return folder + contentBucket(id) + ".json" }
 	blocks := pageFolder(f.page.ID) + "blocks/"
 	in := func(row, block Ref) string { return table + "bodies/" + bodyBucket(row.ID, block.ID) + ".json" }
-	body := f.body(f.rows[0].ID)[0].Item.Ref
+	body := f.must("a", &CreateBlockOp{CreateFields: CreateFields{Ref: "body"}, Place: Placement{Page: editTarget(f.rows[0])}, Content: editText(Paragraph, "text")}).Refs["body"]
 	created := f.newID(RowKind)
 	f.within(func(tx *sql.Tx) error {
 		e := &edit{ctx: t.Context(), tx: tx, seq: f.seq + 1, session: "a", browser: true, refs: map[string]Ref{}, changes: map[ID]itemChange{}}

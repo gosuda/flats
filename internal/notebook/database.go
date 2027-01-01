@@ -734,50 +734,86 @@ func (e *edit) dbSelectedRows(targets []Target) ([]itemRecord, error) {
 	return records, nil
 }
 
+// dbPlace finds a key for a row before or after another one, or at the end. The
+// rows in exclude are the ones that move, so they do not count.
 func (e *edit) dbPlace(database ID, before, after *Target, exclude map[ID]bool) (string, error) {
-	excluded := func(r itemRecord) bool { return exclude[r.Item.ID()] }
-	rows, err := e.rowPlaces(database)
+	left, right, err := e.rowGap(database, before, after, exclude)
 	if err != nil {
 		return "", err
 	}
-	rows = slices.DeleteFunc(rows, excluded)
-	index := len(rows)
-	anchor := before
-	if after != nil {
-		anchor = after
-	}
-	if anchor != nil {
-		record, err := e.resolve(*anchor, RowKind)
-		if err != nil {
-			return "", err
-		}
-		index = slices.IndexFunc(rows, func(r itemRecord) bool { return r.Item.ID() == record.Item.ID() })
-		if index < 0 {
-			return "", invalidStructure()
-		}
-		if after != nil {
-			index++
-		}
-	}
-	bounds := func() (string, string) {
-		left, right := "", ""
-		if index > 0 {
-			left = rows[index-1].Item.Data.(Row).Position
-		}
-		if index < len(rows) {
-			right = rows[index].Item.Data.(Row).Position
-		}
-		return left, right
-	}
-	left, right := bounds()
 	position, err := positionBetween(left, right)
 	if err == nil && len(position) <= MaxPositionBytes {
 		return position, nil
 	}
-	if rows, err = e.dbRows(database); err != nil {
+	if err := e.rekeyRows(database, exclude); err != nil {
 		return "", err
 	}
-	rows = slices.DeleteFunc(rows, excluded)
+	if left, right, err = e.rowGap(database, before, after, exclude); err != nil {
+		return "", err
+	}
+	return positionBetween(left, right)
+}
+
+// rowGap gives the keys on both sides of a place. A side without a row is empty.
+func (e *edit) rowGap(database ID, before, after *Target, exclude map[ID]bool) (left, right string, err error) {
+	if before == nil && after == nil {
+		left, err = e.rowBeside(database, "", nil, exclude)
+		return left, "", err
+	}
+	side, anchor := "<", before
+	if after != nil {
+		side, anchor = ">", after
+	}
+	record, err := e.resolve(*anchor, RowKind)
+	if err != nil {
+		return "", "", err
+	}
+	row := record.Item.Data.(Row)
+	if row.Database != database || exclude[record.Item.ID()] {
+		return "", "", invalidStructure()
+	}
+	beside, err := e.rowBeside(database, side, []any{row.Position, record.Item.ID()}, exclude)
+	if after != nil {
+		return row.Position, beside, err
+	}
+	return beside, row.Position, err
+}
+
+var errRowFound = errors.New("the row is found")
+
+// rowBeside gives the key of the nearest living row before ("<") or after (">")
+// a key and id, or of the last row if side is empty.
+func (e *edit) rowBeside(database ID, side string, from []any, exclude map[ID]bool) (position string, err error) {
+	where, order := "", "DESC"
+	if side != "" {
+		where = `AND (r.position,r.id)` + side + `(?,?)`
+	}
+	if side == ">" {
+		order = "ASC"
+	}
+	err = eachRow(e.ctx, e.tx, `SELECT r.id,r.position FROM rows r CROSS JOIN items i ON i.id=r.id WHERE r.database_id=? `+where+` AND i.alive=1 ORDER BY r.position `+order+`,r.id `+order, func(rows *sql.Rows) error {
+		var id ID
+		var key string
+		if err := rows.Scan(&id, &key); err != nil || exclude[id] {
+			return err
+		}
+		position = key
+		return errRowFound
+	}, append([]any{database}, from...)...)
+	if errors.Is(err, errRowFound) {
+		err = nil
+	}
+	return position, err
+}
+
+// rekeyRows gives the rows of a table short keys with the same space between
+// them.
+func (e *edit) rekeyRows(database ID, exclude map[ID]bool) error {
+	rows, err := e.dbRows(database)
+	if err != nil {
+		return err
+	}
+	rows = slices.DeleteFunc(rows, func(r itemRecord) bool { return exclude[r.Item.ID()] })
 	positions := rebalancePositions(len(rows))
 	for i, record := range rows {
 		if e.oldPlaces == nil {
@@ -791,13 +827,11 @@ func (e *edit) dbPlace(database ID, before, after *Target, exclude map[ID]bool) 
 		row.Position = positions[i]
 		record.Item.Data = row
 		if err := e.put(&before, record); err != nil {
-			return "", err
+			return err
 		}
 		e.noteEffect(record)
-		rows[i] = record
 	}
-	left, right = bounds()
-	return positionBetween(left, right)
+	return nil
 }
 
 func (e *edit) moveRows(op *MoveRowsOp) error {
