@@ -107,18 +107,19 @@ test('a menu or form that opens before its view is drawn changes that view', asy
     ['Rename', (a) => { fire(a.tab('By score'), 'contextmenu'); pick(a, 'Rename'); typed(a); }, { name: 'Mine' }],
     ['View settings', (a) => { a.tab('By score').click(); named('View settings')(a); typed(a); }, { name: 'Mine' }],
     ['Add sort', (a) => { a.tab('By score').click(); named('Sort')(a); set(labelled(pop(a), 'Sort by'), P.title); fire(pop(a).querySelector('form'), 'submit'); }, { sort: [P.number, P.title] }],
-    ['Add filter', (a) => { a.tab('By score').click(); named('Add filter')(a); set(labelled(pop(a), 'Property'), P.select); set(labelled(pop(a), 'Condition'), 'is empty'); fire(pop(a).querySelector('form'), 'submit'); }, { filter: [P.select] }],
+    ['Add filter', (a) => { a.tab('By score').click(); named('Add filter')(a); set(labelled(pop(a), 'Property'), P.title); set(labelled(pop(a), 'Condition'), 'is empty'); fire(pop(a).querySelector('form'), 'submit'); }, { filter: [P.select, P.title] }],
     ['a condition of the drawn view', (a) => { a.tab('By score').click(); named('Filter Status is Todo. Edit')(a); }, null],
     ['the × of a condition of the drawn view', (a) => { a.tab('By score').click(); named('Remove filter Status is Todo')(a); }, null],
     ['a heading of the drawn view', (a) => { a.tab('By score').click(); heading(a, 'number').click(); }, null],
+    ['a key on a heading of the drawn view', (a) => { a.tab('By score').click(); heading(a, 'number').focus(); a.press(a.active(), 'ArrowRight', { altKey: true }); }, null],
   ], async (t, act, saved) => {
-    const a = await open(t, { items: [view('table', { filter })] });
+    const a = await open(t, { items: [view('table', { filter }), view('sorted', { filter })] });
     a.queries.slow = true;
     act(a);
     assert.equal(openTab(a).textContent, 'All', 'not drawn yet');
     const writes = ops(a, 'set_view').map(({ view, definition: { name, sort, filter } }) => ({ view: view.id, ...plain({ name, sort: sort.map((s) => s.property), filter: filter.map((f) => f.property) }) }));
-    assert.deepEqual(writes, saved ? [{ view: V.sorted, name: 'By score', sort: [P.number], filter: [], ...saved }] : []);
-    if (!saved) assert.equal(pop(a), null, 'nothing opens');
+    assert.deepEqual(writes, saved ? [{ view: V.sorted, name: 'By score', sort: [P.number], filter: [P.select], ...saved }] : []);
+    if (!saved) assert.deepEqual([pop(a), /now column/.test(said(a))], [null, false], 'nothing opens or is told');
     a.queries.answer();
     assert.equal(openTab(a).textContent, saved?.name ?? 'By score');
   });
