@@ -25,7 +25,7 @@ const spillChunk = 64 << 10
 const spillNodeSize = 72
 
 func (c *spillCapture) captureDatabase(ctx context.Context, tx *sql.Tx, scope Scope) error {
-	if err := c.addRecord(ctx, tx, scope.Database, false); err != nil {
+	if err := c.addRecord(ctx, tx, scope.Database, false, false); err != nil {
 		return err
 	}
 	if !c.callback {
@@ -51,7 +51,7 @@ func (c *spillCapture) captureDatabase(ctx context.Context, tx *sql.Tx, scope Sc
 	}
 	wanted := c.view.queried()
 	if err := spillOrder(ctx, tx, scope.Database, PropertyOrderGroup, func(id ID) error {
-		if err := c.addRecord(ctx, tx, id, false); err != nil {
+		if err := c.addRecord(ctx, tx, id, false, false); err != nil {
 			return err
 		}
 		if wanted[id] && !c.callback {
@@ -81,26 +81,27 @@ func (c *spillCapture) captureDatabase(ctx context.Context, tx *sql.Tx, scope Sc
 				}
 			}
 			rank++
-			return c.addRecord(ctx, tx, option, false)
+			return c.addRecord(ctx, tx, option, false, false)
 		})
 	}); err != nil {
 		return err
 	}
-	if err := spillOrder(ctx, tx, scope.Database, ViewOrderGroup, func(id ID) error { return c.addRecord(ctx, tx, id, false) }); err != nil {
+	if err := spillOrder(ctx, tx, scope.Database, ViewOrderGroup, func(id ID) error { return c.addRecord(ctx, tx, id, false, false) }); err != nil {
 		return err
 	}
 	c.schemaNodes = c.nodes
-	rows, err := tx.QueryContext(ctx, `SELECT r.id FROM rows r JOIN items i ON i.id=r.id WHERE r.database_id=? AND i.alive=1 ORDER BY r.position,r.id`, scope.Database)
+	rows, err := tx.QueryContext(ctx, `SELECT r.id,`+rowHasText+` FROM rows r JOIN items i ON i.id=r.id WHERE r.database_id=? AND i.alive=1 ORDER BY r.position,r.id`, scope.Database)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var id ID
-		if err := rows.Scan(&id); err != nil {
+		var marked bool
+		if err := rows.Scan(&id, &marked); err != nil {
 			return err
 		}
-		if err := c.addRecord(ctx, tx, id, true); err != nil {
+		if err := c.addRecord(ctx, tx, id, true, marked); err != nil {
 			return err
 		}
 	}
@@ -155,9 +156,14 @@ func spillOrder(ctx context.Context, tx *sql.Tx, owner ID, kind GroupKey, visit 
 func (c *spillCapture) prepareReferences(ctx context.Context, tx *sql.Tx, scope Scope) error {
 	query, args := scopeIDs(scope)
 	var count int64
-	if err := tx.QueryRowContext(ctx, `WITH selected AS (`+query+`) SELECT count(*) FROM items i JOIN selected s ON s.id=i.id WHERE i.kind<>'row'`, args...).Scan(&count); err != nil {
+	if err := tx.QueryRowContext(ctx, `WITH selected AS (`+query+`) SELECT count(*) FROM items i JOIN selected s ON s.id=i.id WHERE (i.kind<>'row' OR i.id=?)`, append(args, scope.Row)...).Scan(&count); err != nil {
 		return err
 	}
+	named, err := cellRefs(ctx, tx, scope.Row)
+	if err != nil {
+		return err
+	}
+	count += int64(len(named))
 	c.refSlots = 1
 	for c.refSlots < count*2 {
 		c.refSlots *= 2
@@ -173,7 +179,37 @@ func (c *spillCapture) prepareReferences(ctx context.Context, tx *sql.Tx, scope 
 	c.s.manager.mu.Lock()
 	c.s.handles[f] = true
 	c.s.manager.mu.Unlock()
-	return f.Truncate(c.refSlots * readRefSlotBytes)
+	if err := f.Truncate(c.refSlots * readRefSlotBytes); err != nil {
+		return err
+	}
+	for _, ref := range named {
+		if err := c.putReference(ref); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// cellRefs returns what the cells of a row name: properties and options. The
+// capture of one row does not hold them.
+func cellRefs(ctx context.Context, q dbReader, row ID) (refs []Ref, err error) {
+	if row == "" {
+		return nil, nil
+	}
+	err = eachRow(ctx, q, `SELECT id,inc FROM items WHERE alive=1 AND id IN (
+		SELECT property_id FROM cells WHERE row_id=?
+		UNION SELECT json_extract(value,'$.value') FROM cells WHERE row_id=? AND json_extract(value,'$.type')='select'
+		UNION SELECT o.value FROM cells c,json_each(c.value,'$.value') o WHERE c.row_id=? AND json_extract(c.value,'$.type')='multi_select')`, func(rows *sql.Rows) error {
+		var id ID
+		var raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			return err
+		}
+		inc, err := parseDBDecimal(raw)
+		refs = append(refs, Ref{ID: id, Inc: Incarnation(inc)})
+		return err
+	}, row, row, row)
+	return refs, err
 }
 
 func (c *spillCapture) indexReference(n spillNode) error {
@@ -184,6 +220,10 @@ func (c *spillCapture) indexReference(n spillNode) error {
 	if err != nil {
 		return err
 	}
+	return c.putReference(ref)
+}
+
+func (c *spillCapture) putReference(ref Ref) error {
 	hash := sha256.Sum256([]byte(ref.ID))
 	at := int64(binary.LittleEndian.Uint64(hash[:8]) & uint64(c.refSlots-1))
 	var slot [readRefSlotBytes]byte
@@ -579,6 +619,12 @@ func validateSpillScope(s Scope) error {
 			return err
 		}
 	}
+	if s.Row != "" {
+		n++
+		if err := s.Row.ValidateKind(RowKind); err != nil {
+			return err
+		}
+	}
 	if s.Database != "" {
 		n++
 		if err := s.Database.ValidateKind(DatabaseKind); err != nil {
@@ -597,6 +643,10 @@ func scopeIDs(s Scope) (string, []any) {
 	}
 	if s.Page != "" {
 		return `SELECT id FROM items WHERE alive=1 AND (id=? OR id IN (SELECT id FROM blocks WHERE page=?) OR id IN (SELECT d.id FROM databases d JOIN blocks b ON b.id=d.block WHERE b.page=?) OR id IN (SELECT p.id FROM properties p JOIN databases d ON d.id=p.database_id JOIN blocks b ON b.id=d.block WHERE b.page=?) OR id IN (SELECT o.id FROM options o JOIN properties p ON p.id=o.property_id JOIN databases d ON d.id=p.database_id JOIN blocks b ON b.id=d.block WHERE b.page=?) OR id IN (SELECT v.id FROM views v JOIN databases d ON d.id=v.database_id JOIN blocks b ON b.id=d.block WHERE b.page=?)) ORDER BY kind,id`, []any{s.Page, s.Page, s.Page, s.Page, s.Page, s.Page}
+	}
+	if s.Row != "" {
+		// The row comes first, and its body in the order of the ids.
+		return `SELECT id FROM items WHERE alive=1 AND (id=? OR id IN (SELECT id FROM blocks WHERE page=?)) ORDER BY kind<>'row',id`, []any{s.Row, s.Row}
 	}
 	return `SELECT id FROM items WHERE alive=1 AND (id=? OR id IN (SELECT id FROM properties WHERE database_id=?) OR id IN (SELECT o.id FROM options o JOIN properties p ON p.id=o.property_id WHERE p.database_id=?) OR id IN (SELECT id FROM views WHERE database_id=?) OR id IN (SELECT id FROM rows WHERE database_id=?)) ORDER BY kind,id`, []any{s.Database, s.Database, s.Database, s.Database, s.Database}
 }
@@ -645,6 +695,13 @@ func (c *spillCapture) capture(ctx context.Context, tx *sql.Tx, scope Scope, ord
 		return c.captureDatabase(ctx, tx, scope)
 	}
 
+	var marked map[ID]bool
+	if scope.Row != "" {
+		var err error
+		if marked, err = rowsWithText(ctx, tx, []ID{scope.Row}); err != nil {
+			return err
+		}
+	}
 	query, args := scopeIDs(scope)
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -659,7 +716,7 @@ func (c *spillCapture) capture(ctx context.Context, tx *sql.Tx, scope Scope, ord
 		if err := rows.Scan(&id); err != nil {
 			return err
 		}
-		if err := c.addRecord(ctx, tx, id, false); err != nil {
+		if err := c.addRecord(ctx, tx, id, false, marked[id]); err != nil {
 			return err
 		}
 	}
@@ -744,7 +801,11 @@ func writeSpillRow(w io.Writer, item Item, public bool) error {
 			return err
 		}
 	}
-	_, err := io.WriteString(w, "}}\n")
+	end := "}}\n"
+	if row.Body {
+		end = `},"body":true}` + "\n"
+	}
+	_, err := io.WriteString(w, end)
 	return err
 }
 
@@ -821,7 +882,9 @@ func rowValues(i Item) RowValues {
 	return RowValues{Row: i.ID(), Position: r.Position, Cells: r.Cells}
 }
 
-func (c *spillCapture) addRecord(ctx context.Context, tx *sql.Tx, id ID, row bool) error {
+// addRecord adds a stored item. row says that it is one of the rows of a table,
+// and marked that it is a row with text in its body.
+func (c *spillCapture) addRecord(ctx context.Context, tx *sql.Tx, id ID, row, marked bool) error {
 	item := Item{Ref: Ref{ID: id}}
 	if row && c.s.scope.View != nil {
 		values := Row{Cells: map[ID]CellValue{}}
@@ -877,7 +940,7 @@ func (c *spillCapture) addRecord(ctx context.Context, tx *sql.Tx, id ID, row boo
 		item.Data = values
 	}
 	return c.addEncoded(item, row, func(w io.Writer) error {
-		return loadSpillRecord(ctx, tx, id, w, c.s.scope.Public)
+		return loadSpillRecord(ctx, tx, id, w, c.s.scope.Public, marked)
 	})
 }
 

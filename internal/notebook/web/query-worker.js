@@ -502,7 +502,7 @@ export function normalizeRows(raw) {
   return raw.map((r) => {
     const cells = {};
     for (const [k, v] of Object.entries(pick(r, 'cells', 'Cells') ?? {})) cells[k] = cellValue(v);
-    return { id: idOf(pick(r, 'row', 'Row') ?? r.ref ?? r), inc: incOf(r.ref ?? r), position: pick(r, 'position', 'Position') ?? '', cells };
+    return { id: idOf(pick(r, 'row', 'Row') ?? r.ref ?? r), inc: incOf(r.ref ?? r), position: pick(r, 'position', 'Position') ?? '', cells, body: r.body === true };
   });
 }
 

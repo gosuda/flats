@@ -477,7 +477,7 @@ func TestStoreContradictions(t *testing.T) {
 		{`INSERT INTO group_versions(item_id,group_key,property_id,version) VALUES(?,'place','','x')`, f.rows[0], "decimal"},
 		{`UPDATE items SET deleted_seq='99' WHERE id=?`, f.rows[0], "deletion stamp"},
 		{`UPDATE items SET alive=0 WHERE id=?`, f.rows[0], "deletion stamp"},
-		{`UPDATE items SET alive=0,deleted_seq='1',inc='2' WHERE id=?`, f.rows[0], "deletion stamp"},
+		{`UPDATE items SET alive=0,deleted_seq='1',inc='2' WHERE id=?`, f.rows[0], "precedes incarnation"},
 		{`DELETE FROM rows WHERE id=?`, f.rows[0], "no rows"},
 		{`UPDATE rows SET position='zz' WHERE id=?`, f.rows[0], "disagrees"},
 		{`UPDATE blocks SET parent=NULL WHERE id=?`, f.item, "disagrees"},

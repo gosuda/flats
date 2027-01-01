@@ -35,7 +35,8 @@ const (
 	groupedTableSchema = 2 // a table can group its rows
 	layoutSchema       = 3 // a page can be narrow, and a table can show one line
 	filterSchema       = 4 // a filter can have groups and the operators from IsNoneOf on
-	schemaVersion      = filterSchema
+	bodySchema         = 5 // a row can hold blocks
+	schemaVersion      = bodySchema
 )
 
 // schemaOf returns the lowest number whose readers know the content of item.
@@ -46,6 +47,10 @@ func schemaOf(item Item) int {
 		// fills the window again.
 		if _, written := item.V[LayoutGroup]; written || d.Narrow {
 			return layoutSchema
+		}
+	case Block:
+		if d.Page.Kind() == RowKind {
+			return bodySchema
 		}
 	case View:
 		if slices.ContainsFunc(d.Definition.Filter, StoredFilter.isNew) {
@@ -80,8 +85,19 @@ func raiseSchema(ctx context.Context, tx *sql.Tx, n int) error {
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, n)); err != nil {
 		return fmt.Errorf("notebook.db raise version: %w", err)
 	}
+	if n < bodySchema {
+		return nil
+	}
+	// The maintenance looks for dead items every few seconds. The index leaves
+	// out the blocks that went with their row, which can be very many.
+	if _, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS items_dead ON items(deleted_seq,id) WHERE `+deadItem); err != nil {
+		return fmt.Errorf("notebook.db index of dead items: %w", err)
+	}
 	return nil
 }
+
+// deadItem selects the dead items that have a deletion stamp.
+const deadItem = `alive=0 AND deleted_seq<>'0'`
 
 var schema = []string{
 	`CREATE TABLE meta(singleton INTEGER PRIMARY KEY CHECK(singleton = 1), store TEXT NOT NULL,
@@ -349,8 +365,31 @@ func (s *store) transaction(ctx context.Context, fn func(*sql.Tx) error) error {
 type itemRecord struct {
 	Item      Item
 	Alive     bool
-	DeletedAt Sequence
+	DeletedAt Sequence // the step that deleted it; see checkDeletion
 	Aggregate Version
+}
+
+// checkDeletion refuses a wrong deletion stamp. A living item has none, and a
+// dead one has the sequence of its deletion. Only a block that went with its
+// row has none either, so that the row can bring back what went with it.
+func (r itemRecord) checkDeletion() error {
+	stamped := r.DeletedAt != 0
+	if !r.Alive && !stamped && r.inBody() {
+		return nil
+	}
+	if r.Alive == stamped {
+		return fmt.Errorf("notebook.db inconsistent deletion stamp")
+	}
+	if stamped && r.DeletedAt < Sequence(r.Item.Ref.Inc) {
+		return fmt.Errorf("notebook.db deletion precedes incarnation")
+	}
+	return nil
+}
+
+// inBody reports a block that a row holds.
+func (r itemRecord) inBody() bool {
+	block, ok := r.Item.Data.(Block)
+	return ok && block.Page.Kind() == RowKind
 }
 
 func putItem(ctx context.Context, tx *sql.Tx, item Item) error {
@@ -366,8 +405,11 @@ func putRecord(ctx context.Context, tx *sql.Tx, record itemRecord) error {
 	if err != nil {
 		return err
 	}
-	if record.Alive != (record.DeletedAt == 0) {
-		return fmt.Errorf("notebook.db inconsistent deletion stamp")
+	if err := (itemRecord{Item: item, Alive: record.Alive, DeletedAt: record.DeletedAt}).checkDeletion(); err != nil {
+		return err
+	}
+	if row, ok := item.Data.(Row); ok && row.Body {
+		return fmt.Errorf("notebook.db cannot store the mark of a body")
 	}
 	if record.Aggregate > item.Ver {
 		return fmt.Errorf("notebook.db aggregate exceeds item version")
@@ -378,9 +420,6 @@ func putRecord(ctx context.Context, tx *sql.Tx, record itemRecord) error {
 	}
 	if item.Ver != max(own, record.Aggregate) {
 		return fmt.Errorf("notebook.db inconsistent item version")
-	}
-	if !record.Alive && record.DeletedAt < Sequence(item.Ref.Inc) {
-		return fmt.Errorf("notebook.db deletion precedes incarnation")
 	}
 	var fields map[string]json.RawMessage
 	if err := strictDecode(encoded, &fields); err != nil {
@@ -562,6 +601,10 @@ func loadReadSelection(ctx context.Context, q dbReader, id ID) (Item, bool, erro
 		item.Data = data
 	case BlockKind:
 		item.Data = Block{}
+	case RowKind:
+		var data Row
+		err = q.QueryRowContext(ctx, `SELECT database_id FROM rows WHERE id=?`, id).Scan(&data.Database)
+		item.Data = data
 	default:
 		err = fmt.Errorf("unsupported read selection")
 	}
@@ -765,11 +808,8 @@ func (s *storedRecord) record(id ID) (itemRecord, error) {
 		}
 		numbers[i] = n
 	}
-	incarnation, delSeq, ownVersion := numbers[0], numbers[1], Version(numbers[2])
-	record.DeletedAt, record.Aggregate = Sequence(delSeq), Version(numbers[3])
-	if record.Alive != (record.DeletedAt == 0) || (!record.Alive && delSeq < incarnation) {
-		return record, fmt.Errorf("notebook.db invalid deletion stamp")
-	}
+	incarnation, ownVersion := numbers[0], Version(numbers[2])
+	record.DeletedAt, record.Aggregate = Sequence(numbers[1]), Version(numbers[3])
 	computedOwn := Version(incarnation)
 	for _, v := range s.versions {
 		computedOwn = max(computedOwn, v)
@@ -804,10 +844,15 @@ func (s *storedRecord) record(id ID) (itemRecord, error) {
 	if record.Item, err = DecodeItem(encoded); err != nil {
 		return record, err
 	}
+	if err := record.checkDeletion(); err != nil {
+		return record, err
+	}
 	return record, s.checkSubtype(record.Item)
 }
 
-func loadSpillRecord(ctx context.Context, q dbReader, id ID, out io.Writer, public bool) error {
+// loadSpillRecord writes an item as a reader gets it. marked is for a row with
+// text in its body.
+func loadSpillRecord(ctx context.Context, q dbReader, id ID, out io.Writer, public, marked bool) error {
 	if err := id.Validate(); err != nil {
 		return err
 	}
@@ -930,6 +975,11 @@ func loadSpillRecord(ctx context.Context, q dbReader, id ID, out io.Writer, publ
 		}
 		if err := w.WriteByte('}'); err != nil {
 			return err
+		}
+		if marked {
+			if err := field("body", true); err != nil {
+				return err
+			}
 		}
 	}
 	for _, order := range orders {

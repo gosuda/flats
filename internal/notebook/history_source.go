@@ -396,7 +396,7 @@ func (w *revisionSourceWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func streamRevisionCaptureStore(ctx context.Context, src RevisionSource, selectFile func(revisionPath) bool, c *spillCapture, consume func(*sql.Tx, Item, map[string]revisionRange) error, charge func(string) error) (*revisionStore, error) {
+func streamRevisionCaptureStore(ctx context.Context, src RevisionSource, selection *revisionSelection, c *spillCapture, consume func(*sql.Tx, Item, map[string]revisionRange) error, charge func(string) error) (*revisionStore, error) {
 	files, err := checkedRevisionFiles(src)
 	if err != nil {
 		return nil, err
@@ -411,13 +411,6 @@ func streamRevisionCaptureStore(ctx context.Context, src RevisionSource, selectF
 		return nil, err
 	}
 	out := &revisionStore{store: store, dir: dir, files: files}
-	ordered := slices.Clone(files)
-	ranks := map[string]int{"notebook": 0, "page": 1, "block": 2, "schema": 3, "row": 4, "asset": 5}
-	slices.SortStableFunc(ordered, func(a, b File) int {
-		pa, _ := parseRevisionPath(a.Path)
-		pb, _ := parseRevisionPath(b.Path)
-		return ranks[pa.kind] - ranks[pb.kind]
-	})
 	err = store.transaction(ctx, func(tx *sql.Tx) error {
 		for _, query := range []string{
 			`CREATE TABLE history_orders(owner TEXT,kind TEXT,ordinal INTEGER,id TEXT,PRIMARY KEY(owner,kind,id))`,
@@ -427,12 +420,12 @@ func streamRevisionCaptureStore(ctx context.Context, src RevisionSource, selectF
 				return err
 			}
 		}
-		for _, f := range ordered {
+		for _, f := range loadingOrder(files) {
 			p, _ := parseRevisionPath(f.Path)
 			if p.kind == "asset" {
 				continue
 			}
-			if p.kind != "notebook" && selectFile != nil && !selectFile(p) {
+			if p.kind != "notebook" && !selection.file(p) {
 				continue
 			}
 			file, err := os.CreateTemp(dir, "source-")
@@ -459,7 +452,7 @@ func streamRevisionCaptureStore(ctx context.Context, src RevisionSource, selectF
 					if err := (revisionRange{file, 0, scanner.offset}).decode(&marker); err != nil || marker.Format != 1 {
 						return fmt.Errorf("unsupported notebook revision format")
 					}
-				} else if err := c.streamRevisionSource(ctx, tx, p, scanner, consume); err != nil {
+				} else if err := c.streamRevisionSource(ctx, tx, p, selection, scanner, consume); err != nil {
 					return fmt.Errorf("revision %s: %w", f.Path, err)
 				}
 				if err := scanner.end(); err != nil {
@@ -484,9 +477,9 @@ func streamRevisionCaptureStore(ctx context.Context, src RevisionSource, selectF
 	return out, nil
 }
 
-func (c *spillCapture) streamRevisionSource(ctx context.Context, tx *sql.Tx, p revisionPath, s *revisionScanner, consume func(*sql.Tx, Item, map[string]revisionRange) error) error {
+func (c *spillCapture) streamRevisionSource(ctx context.Context, tx *sql.Tx, p revisionPath, selection *revisionSelection, s *revisionScanner, consume func(*sql.Tx, Item, map[string]revisionRange) error) error {
 	if p.kind == "page" {
-		return c.streamRevisionItem(ctx, tx, p, PageKind, s, consume)
+		return c.streamRevisionItem(ctx, tx, p, PageKind, selection, s, consume)
 	}
 	if p.kind == "schema" {
 		fields := map[string]revisionRange{}
@@ -498,7 +491,7 @@ func (c *spillCapture) streamRevisionSource(ctx context.Context, tx *sql.Tx, p r
 			seen[key] = true
 			child := map[string]Kind{"properties": PropertyKind, "options": OptionKind, "views": ViewKind}[key]
 			if child != "" {
-				return s.walk(false, func(string) error { return c.streamRevisionItem(ctx, tx, p, child, s, consume) })
+				return s.walk(false, func(string) error { return c.streamRevisionItem(ctx, tx, p, child, selection, s, consume) })
 			}
 			if !slices.Contains(append([]string{"id"}, revisionItemFields(DatabaseKind)...), key) {
 				return fmt.Errorf("unknown revision field %q", key)
@@ -526,7 +519,7 @@ func (c *spillCapture) streamRevisionSource(ctx context.Context, tx *sql.Tx, p r
 	}
 	var previous ID
 	return s.walk(false, func(string) error {
-		return c.streamRevisionItem(ctx, tx, p, kind, s, func(tx *sql.Tx, item Item, fields map[string]revisionRange) error {
+		return c.streamRevisionItem(ctx, tx, p, kind, selection, s, func(tx *sql.Tx, item Item, fields map[string]revisionRange) error {
 			if previous != "" && item.ID() <= previous {
 				return fmt.Errorf("revision bucket not in id order")
 			}
@@ -536,7 +529,7 @@ func (c *spillCapture) streamRevisionSource(ctx context.Context, tx *sql.Tx, p r
 	})
 }
 
-func (c *spillCapture) streamRevisionItem(ctx context.Context, tx *sql.Tx, p revisionPath, kind Kind, s *revisionScanner, consume func(*sql.Tx, Item, map[string]revisionRange) error) error {
+func (c *spillCapture) streamRevisionItem(ctx context.Context, tx *sql.Tx, p revisionPath, kind Kind, selection *revisionSelection, s *revisionScanner, consume func(*sql.Tx, Item, map[string]revisionRange) error) error {
 	fields := map[string]revisionRange{}
 	include := c.s.scope.Tree && kind == PageKind || c.s.scope.Page != "" && kind != RowKind || c.s.scope.Database != "" && kind != PageKind && kind != BlockKind
 	start := c.writer.offset
@@ -597,6 +590,9 @@ func (c *spillCapture) streamRevisionItem(ctx context.Context, tx *sql.Tx, p rev
 	if err != nil {
 		return err
 	}
+	if takes, err := selection.takesRange(p, kind, fields); err != nil || !takes {
+		return err
+	}
 	if include {
 		var id ID
 		if err := fields["id"].decode(&id); err != nil {
@@ -608,6 +604,34 @@ func (c *spillCapture) streamRevisionItem(ctx context.Context, tx *sql.Tx, p rev
 		fields["$capture"] = revisionRange{c.s.data, start, c.writer.offset - start}
 	}
 	return importRevisionRangeItem(ctx, tx, p, kind, fields, consume)
+}
+
+// takesRange is takes for an item that is not in memory.
+func (s *revisionSelection) takesRange(p revisionPath, kind Kind, fields map[string]revisionRange) (bool, error) {
+	if kind != RowKind && p.kind != "body" {
+		return true, nil
+	}
+	for _, key := range revisionItemFields(kind) {
+		if _, ok := fields[key]; !ok {
+			return false, fmt.Errorf("missing %s", key)
+		}
+	}
+	var id, page ID
+	if err := fields["id"].decode(&id); err != nil {
+		return false, err
+	}
+	var content json.RawMessage
+	if kind == BlockKind {
+		if err := fields["page"].decode(&page); err != nil {
+			return false, err
+		}
+		if fields["content"].size <= spillChunk {
+			if err := fields["content"].decode(&content); err != nil {
+				return false, err
+			}
+		}
+	}
+	return s.takes(p, id, page, content)
 }
 
 func revisionItemFields(kind Kind) []string {

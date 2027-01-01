@@ -19,6 +19,7 @@ import (
 
 const notebookPageID = "p_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 const notebookDatabaseID = "d_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+const notebookRowID = "r_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 const notebookViewID = "v_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 const notebookPropertyID = "pr_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 const notebookUpdateBody = `{"op_id":"api-write-1","ops":[{"op":"create_page","ref":"page","parent":null,"before":null,"title":"Notes"}]}`
@@ -55,6 +56,8 @@ func TestNotebookQuery(t *testing.T) {
 		{"tree", "", 0, `{}`},
 		{"page", "page=" + notebookPageID + "&format=markdown&limit=1&revision=7", 7, `"format":"markdown"`},
 		{"reference", "page=" + url.QueryEscape(`{"id":"`+notebookPageID+`","inc":"7"}`), 0, `"inc":"7"`},
+		{"row", "row=" + notebookRowID + "&format=markdown", 0, `"row":"` + notebookRowID + `"`},
+		{"row reference", "row=" + url.QueryEscape(`{"id":"`+notebookRowID+`","inc":"7"}`) + "&revision=7", 7, `"inc":"7"`},
 		{"database", "database=" + notebookDatabaseID + "&view=" + notebookViewID, 0, `"view":"` + notebookViewID + `"`},
 		{"ad hoc", "database=" + notebookDatabaseID + "&sort=" + url.QueryEscape(`[{"property":{"id":"`+notebookPropertyID+`","inc":"1"},"direction":"asc"}]`) + "&filter=[]", 0, `"direction":"asc"`},
 		{"today", "database=" + notebookDatabaseID + "&view=" + notebookViewID + "&today=2026-07-05", 0, `"today":"2026-07-05"`},
@@ -79,6 +82,8 @@ func TestNotebookReadAdmission(t *testing.T) {
 		{"unknown", "bogus=1"}, {"repeat", "limit=1&limit=2"}, {"empty", "page="},
 		{"bad encoding", "page=%zz"}, {"semicolon", "limit=1;page=x"},
 		{"page type", "page=" + notebookDatabaseID}, {"two scopes", "page=" + notebookPageID + "&database=" + notebookDatabaseID},
+		{"row type", "row=" + notebookPageID}, {"row and page", "row=" + notebookRowID + "&page=" + notebookPageID},
+		{"row and database", "row=" + notebookRowID + "&database=" + notebookDatabaseID}, {"row and sort", "row=" + notebookRowID + "&sort=[]"},
 		{"invalid ref", "page=" + url.QueryEscape(`{"id":"`+notebookPageID+`","inc":"0"}`)},
 		{"extra ref field", "page=" + url.QueryEscape(`{"id":"`+notebookPageID+`","inc":"1","extra":true}`)},
 		{"limit zero", "limit=0"}, {"limit large", "limit=2001"}, {"limit decimal", "limit=1.1"},

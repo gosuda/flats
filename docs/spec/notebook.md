@@ -178,15 +178,15 @@ A typical flow:
    | Limit | Target |
    |---|---|
    | Pages per notebook | 2,000 |
-   | Blocks per page | 2,000 |
+   | Blocks per page, and per database row | 2,000 |
    | Characters of rich text per block | 8,000 |
    | Inline databases per notebook | 200 |
    | Rows per database | 5,000 |
    | Properties per database | 32 |
    | Options per select or multi-select property | 100 |
    | Views per database | 10 |
-   | Data per database (serialized row values) | 64 MiB |
-   | Data per page (serialized blocks) | 64 MiB |
+   | Data per database (serialized row values and the blocks of the rows) | 64 MiB |
+   | Data per page (serialized blocks, and its databases) | 64 MiB |
 
    Each limit is judged on its own. If a lowered limit leaves an item already
    over it, the notebook and rollbacks to its revisions are not refused. Only
@@ -230,9 +230,25 @@ A typical flow:
      before it.
    - Property deletion and type changes also adjust the views that depend
      on them (rule 10a).
-9. **Rows.** A row has an id and one value per property. A missing value is
-   the empty value of its type. Rows are not pages in N1: they hold no
-   blocks.
+9. **Rows.** A row has an id, one value per property, and a list of blocks,
+   its **body**. A missing value is the empty value of its type. A new row has
+   an empty body.
+   - The blocks of a body follow the rules of the blocks of a page: the same
+     kinds, nesting, limits and concurrency rules. Blocks move and are copied
+     between pages and rows.
+   - A body holds no inline database. The host refuses every way to put one
+     there, also a move or a copy of a block that has one.
+   - A body belongs to its row. It is deleted, copied, undone, restored and
+     rolled back with the row, and moves with the database.
+   - A row whose body has anything but empty paragraphs is a row with text. A
+     table and a card show a mark at its title, which a screen reader reads as
+     "Has text". A row is not a page: it is not in the page tree, and no page
+     link leads to it.
+   - **Move page into this row** moves all blocks of a page to the end of a
+     body and deletes the page. The blocks keep their ids, and one undo takes
+     all of it back. It is refused for a page that has subpages or holds an
+     inline database, so also for the page with the table of the row.
+   - Filters and the quick search do not look into bodies.
 10. **Views.** Each database has at least one view. A view has an id, a name,
     a layout and its settings:
     - **Table.** Rows as lines and properties as columns. Settings: visible
@@ -579,7 +595,9 @@ Editing is available on Private routes only.
       leaves that value and says "Changes other people made later were not
       undone".
     - Undoing a person's own deletion restores the page, block or row with
-      its original id.
+      its original id, and a row with its body. If one deletion holds more text
+      than the undo history has room for, it cannot be undone, and undo says
+      so. The text is in History then.
     - The undo and redo keys work wherever the focus is. An open text field,
       such as a cell editor or the page title, keeps the browser's own undo. In
       the pickers of a date, undo first takes back what was typed or picked in
@@ -625,7 +643,7 @@ are overwritten together.
     | Page place | the page's parent and position among its siblings |
     | Page width | whether the page is narrow |
     | Block content | the block's kind and every field of that kind (rich text, checked, tone, language, asset, alt, caption, target) |
-    | Block place | the block's page, parent block and position |
+    | Block place | the page or row that holds the block, the parent block and the position |
     | Database title | the database's title |
     | Property | one property's name, type and number format |
     | Option | one option's name and color |
@@ -655,7 +673,7 @@ are overwritten together.
     indenting, pasting several blocks, or dropping a card into another
     column: if any part of it is ignored or refused, none of it applies and
     the person's text from it is offered back. An edit to a block inside a
-    deleted page is an edit to a deleted block. Because options are their
+    deleted page or row is an edit to a deleted block. Because options are their
     own items, renaming a property never restores an option someone deleted,
     and setting a cell to a deleted option is ignored. Text that a person
     typed into a cell or the row panel is offered back with the reason when it
@@ -714,12 +732,15 @@ ordinary disconnections. These rules match the board's.
     empty top-level page. `update_notebook` also creates a notebook on a slug
     that does not exist yet.
 42. **Read.** `get_notebook` reads the notebook as structured data.
-    - Without a page, it returns the page tree (ids, titles, parents,
+    - Without a selector, it returns the page tree (ids, titles, parents,
       positions) and an identifier of the current state.
     - With a page, it returns that page's blocks with their ids, kinds,
       fields and children, and the schema and views of its inline databases.
       `format: "markdown"` returns the page as Markdown instead, with block
       ids kept in a form `markdown_to_blocks` and the agent can refer to.
+    - With a row, it returns the row and its body, also as Markdown. Rows that
+      are read with a page or a database say whether they have text, and not
+      which. A page as Markdown has one warning for each database with such rows.
     - With a database, it returns rows, optionally through one of its views
       or an ad-hoc sort and filter of the same kinds as views, in pages of
       results. For a filter relative to today the read takes a day or the name
@@ -748,7 +769,9 @@ ordinary disconnections. These rules match the board's.
       `[!CAUTION]`) becomes a callout with the matching tone.
     - A table becomes an inline database: the first column becomes the title
       property, the other columns text properties, and one table view shows
-      them all.
+      them all. In the body of a row, which holds no database, a table stays
+      Markdown text in code blocks, and the result warns about it. No part of a
+      table is lost or refused there because of its size.
     - An image becomes an image block only when its path names an asset of
       the notebook or one uploaded in the same call; otherwise the call is
       refused with that path.
@@ -757,8 +780,8 @@ ordinary disconnections. These rules match the board's.
     - The same input always produces the same blocks.
 45. **Revisions.** Agents use the existing revision tools (`list_revisions`,
     `get_revision`, `rollback_revision`, `pin_revision`) without approval.
-    `get_revision` reads one page of an earlier revision as `get_notebook`
-    does.
+    `get_revision` reads one page, row or database of an earlier revision as
+    `get_notebook` does.
 46. **No versions.** Draft, version, preview, deployment and version
     rollback tools refuse a notebook and point to the notebook and revision
     tools. Version-model tools cannot write notebook content.
@@ -778,7 +801,8 @@ unchanged.
     a rollback applies, open groups close as one revision crediting everyone
     who edited.
 49. **Whole notebook.** A revision holds the whole notebook: every page,
-    block, database, row, view and asset. Unchanged parts share storage.
+    block, database, row with its body, view and asset. Unchanged parts share
+    storage.
 50. **Quotas and pins** follow the existing rules: defaults of 100 revisions
     and 20 pins, changeable per flat, 0 means unlimited.
 51. **Rollback.** Rolling back to revision R creates a new revision equal to
@@ -885,11 +909,10 @@ reference data generator and the measurement scripts.
 
 ## Not in N1
 
-Records as pages, relations, rollups, formulas, gallery and calendar views,
+Databases inside a row, links to a row, relations, rollups, formulas, gallery and calendar views,
 templates, comments, mentions, anonymous guest editing, Notion import,
 character-level text merging inside a block, offline editing, synced blocks,
-embeds, search across pages, and export of a page or notebook as a file. The
-row model leaves room for rows to hold blocks later.
+embeds, search across pages, and export of a page or notebook as a file.
 
 Also outside N1, as for every type: accounts and per-person permissions,
 model calls inside the notebook, plugins and arbitrary HTML, replication
@@ -910,6 +933,8 @@ the approval list unchanged.
 
 Not done yet:
 
+- The browser shows that a row has text, but does not show or edit its body.
+  Agents, the HTTP API and the CLI read and write it.
 - No success criterion is measured. The reference data generator and the
   scripts of the technical design's section 22.5 do not exist yet.
 - Safari, the iPhone, touch, VoiceOver and Korean IME on Safari are

@@ -72,11 +72,8 @@ func applyEdit(ctx context.Context, tx *sql.Tx, opts editOptions, ops []Operatio
 			}
 			if !databaseResolvesDependencies(ops[i]) {
 				failure = walkOperationRefs(reflect.ValueOf(ops[i]), "", opts.Browser, func(t Target, k Kind) error {
-					record, err := e.resolve(t, k)
-					if err != nil {
-						return err
-					}
-					return e.dbRememberPage(record)
+					_, err := e.resolve(t, k)
+					return err
 				})
 			}
 			if failure == nil {
@@ -170,6 +167,9 @@ func applyEdit(ctx context.Context, tx *sql.Tx, opts editOptions, ops []Operatio
 			return rollback(err)
 		}
 	}
+	if err := e.showMarks(); err != nil {
+		return rollback(err)
+	}
 	if _, err := tx.ExecContext(ctx, `RELEASE notebook_action`); err != nil {
 		return result, err
 	}
@@ -225,7 +225,7 @@ func (e *edit) checkStructure(checks []StructureCheck) error {
 		if err != nil {
 			return err
 		}
-		page, err := e.resolve(check.Page, PageKind)
+		page, err := e.resolve(check.Page, blockOwner)
 		if err != nil {
 			return err
 		}
@@ -311,6 +311,8 @@ func (e *edit) apply(op Operation) error {
 			return err
 		}
 		return e.deleteSubtrees([]itemRecord{record})
+	case *MovePageIntoRowOp:
+		return e.movePageIntoRow(op)
 	case *DuplicatePageOp:
 		return e.duplicatePage(op)
 	case *CreateBlockOp:
@@ -380,7 +382,7 @@ func (e *edit) apply(op Operation) error {
 }
 
 func (e *edit) blockDestination(place Placement) (ID, *ID, error) {
-	page, err := e.resolve(place.Page, PageKind)
+	page, err := e.resolve(place.Page, blockOwner)
 	if err != nil {
 		return "", nil, err
 	}

@@ -79,7 +79,7 @@ func TestWriterRuntimeRetentionDoesNotReexecuteOldNumbers(t *testing.T) {
 		t.Fatalf("old number reexecuted: %d deltas", n)
 	}
 	f.clock.Add(int64(time.Hour / time.Second))
-	if err := f.in.write(t.Context(), func(tx *sql.Tx) error { return f.in.maintenance(t.Context(), tx) }); err != nil {
+	if err := f.in.write(t.Context(), func(tx *sql.Tx) error { _, err := f.in.maintenance(t.Context(), tx); return err }); err != nil {
 		t.Fatal(err)
 	}
 	if writerCount(t, f.in, "deltas") != 0 {

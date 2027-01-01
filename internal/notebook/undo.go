@@ -41,6 +41,47 @@ type undoPart struct {
 	GuardInc      Incarnation          `json:"guard_inc,omitempty"`
 	GuardVersion  Version              `json:"guard_version,omitempty"`
 	GuardVersions map[GroupKey]Version `json:"guard_versions,omitempty"`
+
+	// Body lists the blocks that came with the row of this part. Each stands
+	// for a part that created the block, with the incarnation of the row and no
+	// later version. Such a part is written out when its versions become others
+	// (splitBodies). Overtaken says that somebody else changed one of the
+	// blocks before the row went and came back. Nothing can undo that, so the
+	// step stays refused.
+	Body      []ID `json:"body,omitempty"`
+	Overtaken bool `json:"overtaken,omitempty"`
+}
+
+// deletes reports a part whose undo deletes the item.
+func (p undoPart) deletes() bool { return p.Desired == nil || !p.Desired.Alive }
+
+// leaves reports a part whose undo moves the item to another place. So it does
+// not stand in the way if the undo deletes what holds the item now.
+func (p undoPart) leaves() bool {
+	return !p.deletes() && p.Written.Alive && slices.Contains(p.Groups, PlaceGroup)
+}
+
+// revives reports a part whose undo brings the item back.
+func (p undoPart) revives() bool { return !p.deletes() && !p.Written.Alive }
+
+// guardedVersion is the version that a guard compares. The one of a row leaves
+// out its body, because the blocks of the body have guards of their own.
+func guardedVersion(item Item) Version {
+	if item.Kind() != RowKind {
+		return item.Ver
+	}
+	version := Version(item.Ref.Inc)
+	for _, v := range item.V {
+		version = max(version, v)
+	}
+	return version
+}
+
+func (p undoPart) itemVersion() Version {
+	if p.GuardVersion != 0 {
+		return p.GuardVersion
+	}
+	return guardedVersion(p.Written.Item)
 }
 
 func (p undoPart) incarnation() Incarnation {
@@ -59,6 +100,7 @@ func (p undoPart) version(group GroupKey) (Version, error) {
 
 type undoComponent struct {
 	Parts []undoPart `json:"parts"`
+	Held  int64      `json:"held,omitempty"` // size of the bodies that the undo brings back with their rows
 }
 
 // Aggregate lineage reconnects destructive guards without restoring ancestor data.
@@ -76,6 +118,31 @@ type undoEntry struct {
 	At         int64           `json:"at"`
 	Components []undoComponent `json:"components"`
 	Aggregates []undoAggregate `json:"aggregates,omitempty"`
+}
+
+// size is what an entry takes of the budget. It counts the bodies that stay in
+// the store only for this entry.
+func (e undoEntry) size(encoded []byte) int64 {
+	size := int64(len(encoded))
+	for _, component := range e.Components {
+		size += component.Held
+	}
+	return size
+}
+
+// joinLineage extends the lineage of an entry by that of a later edit which
+// joins it. An owner that somebody else changed in between loses its edge.
+func (e *undoEntry) joinLineage(later []undoAggregate) {
+	edges := e.Aggregates[:0]
+	for _, edge := range e.Aggregates {
+		for _, next := range later {
+			if next.Ref == edge.Ref && next.Before == edge.Written {
+				edge.Written = next.Written
+				edges = append(edges, edge)
+			}
+		}
+	}
+	e.Aggregates = edges
 }
 
 type undoState struct {
@@ -131,7 +198,7 @@ func saveUndoEntry(ctx context.Context, tx *sql.Tx, session, stack string, order
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO undo(session,stack,entry_order,components,bytes) VALUES(?,?,?,?,?) ON CONFLICT(session,stack,entry_order) DO UPDATE SET components=excluded.components,bytes=excluded.bytes`, session, stack, order, string(raw), len(raw))
+	_, err = tx.ExecContext(ctx, `INSERT INTO undo(session,stack,entry_order,components,bytes) VALUES(?,?,?,?,?) ON CONFLICT(session,stack,entry_order) DO UPDATE SET components=excluded.components,bytes=excluded.bytes`, session, stack, order, string(raw), entry.size(raw))
 	return err
 }
 
@@ -268,6 +335,7 @@ func recordUndo(e *edit, opts editOptions) error {
 				}
 				if ch.Before.Item.Ref == old.Written.Item.Ref && beforeVersion == writtenVersion {
 					old.Written = ch.After
+					last.Entry.joinLineage(entry.Aggregates)
 					last.Entry.At, last.Entry.Open = entry.At, entry.Open
 					entry, order = last.Entry, last.Order
 				}
@@ -646,6 +714,9 @@ func undoComponents(ctx context.Context, tx *sql.Tx, opts editOptions, redo bool
 		}
 		reasons[i] = reason
 	}
+	if e.entries, err = loadUndoEntries(ctx, tx, opts.Session); err != nil {
+		return summary, err
+	}
 	inverse := undoEntry{At: opts.Now.UnixNano()}
 	applied := make([]bool, len(entry.Components))
 	lineage := map[ID]undoAggregate{}
@@ -659,6 +730,7 @@ func undoComponents(ctx context.Context, tx *sql.Tx, opts editOptions, redo bool
 			e.dbLineage = map[ID]undoAggregate{}
 			e.pageBefore = map[ID]Version{}
 			e.oldPlaces = map[ID]Item{}
+			e.returned = bodyReturn{}
 			savedEffects := maps.Clone(e.effects)
 			e.startStep()
 			err := applyUndoComponent(e, component)
@@ -694,7 +766,7 @@ func undoComponents(ctx context.Context, tx *sql.Tx, opts editOptions, redo bool
 					return summary, err
 				}
 				inverse.Components = append(inverse.Components, reverse.Components...)
-				if err := relinkUndo(ctx, tx, opts.Session, component, e.changes); err != nil {
+				if err := e.relinkUndo(component); err != nil {
 					return summary, err
 				}
 				if _, err := tx.ExecContext(ctx, `RELEASE notebook_undo_component`); err != nil {
@@ -766,6 +838,9 @@ func undoComponents(ctx context.Context, tx *sql.Tx, opts editOptions, redo bool
 	if err := pruneUndo(ctx, tx, opts.UndoBudget); err != nil {
 		return summary, err
 	}
+	if err := e.showMarks(); err != nil {
+		return summary, err
+	}
 	summary.Records = e.effects
 	return summary, nil
 }
@@ -785,7 +860,7 @@ func undoGuard(ctx context.Context, tx *sql.Tx, component undoComponent, start m
 		e := &edit{ctx: ctx, tx: tx}
 		return e.databaseUndoGuard(component, start, missing)
 	}
-	deleting := map[ID]bool{}
+	deleting, going := map[ID]bool{}, map[ID]bool{}
 	for _, part := range component.Parts {
 		id := part.Written.Item.ID()
 		if missing[id] {
@@ -805,10 +880,11 @@ func undoGuard(ctx context.Context, tx *sql.Tx, component undoComponent, start m
 			continue
 		}
 		groups := part.Groups
-		if part.Desired == nil || !part.Desired.Alive {
+		if part.deletes() {
 			groups = undoOwnGroups(current.Item)
-			deleting[id] = true
+			deleting[id], going[id] = true, true
 		}
+		going[id] = going[id] || part.leaves()
 		for _, group := range groups {
 			got, err := current.Item.GroupVersion(group)
 			if err != nil {
@@ -842,7 +918,7 @@ func undoGuard(ctx context.Context, tx *sql.Tx, component undoComponent, start m
 			if err := rows.Scan(&child); err != nil {
 				return "", errors.Join(err, rows.Close())
 			}
-			if !deleting[child] {
+			if !going[child] {
 				outside = true
 			}
 		}
@@ -992,7 +1068,10 @@ func undoRestorePlace(e *edit, part undoPart, reviving map[ID]bool) error {
 		if err != nil {
 			return nil, err
 		}
-		if !record.Alive || (!reviving[ref.ID] && record.Item.Ref != *ref) || !undoSameList(record.Item, id.Kind(), page, parent) {
+		// What came back in this undo has another incarnation than the one
+		// that the neighbour had: a part, or a block of a body.
+		returned := reviving[ref.ID] || record.Item.Ref.Inc == Incarnation(e.seq)
+		if !record.Alive || (!returned && record.Item.Ref != *ref) || !undoSameList(record.Item, id.Kind(), page, parent) {
 			return nil, nil
 		}
 		r := record.Item.Ref
@@ -1094,103 +1173,214 @@ func (e *edit) dbRelinkLineage(session string, entry undoEntry, start map[ID]ite
 	return nil
 }
 
-func relinkUndo(ctx context.Context, tx *sql.Tx, session string, applied undoComponent, changes map[ID]itemChange) error {
+// undoEntries are the undo and redo entries of a person while an undo runs.
+type undoEntries struct {
+	rows   []undoRow
+	parts  map[ID]bool                 // blocks that have a part
+	blocks map[ID]bool                 // blocks that have a part or are the neighbour of one
+	lists  map[ID]map[Incarnation]bool // rows whose part lists their body
+}
+
+func loadUndoEntries(ctx context.Context, tx *sql.Tx, session string) (*undoEntries, error) {
 	rows, err := readUndoRows(ctx, tx, session)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	entries := &undoEntries{rows: rows, parts: map[ID]bool{}, blocks: map[ID]bool{}, lists: map[ID]map[Incarnation]bool{}}
 	for _, row := range rows {
+		for _, component := range row.Entry.Components {
+			for _, part := range component.Parts {
+				id := part.Written.Item.ID()
+				if id.Kind() == BlockKind {
+					entries.parts[id], entries.blocks[id] = true, true
+				}
+				for _, neighbor := range []*Ref{part.Neighbors.Before, part.Neighbors.After} {
+					if neighbor != nil && neighbor.ID.Kind() == BlockKind {
+						entries.blocks[neighbor.ID] = true
+					}
+				}
+				if len(part.Body) > 0 {
+					if entries.lists[id] == nil {
+						entries.lists[id] = map[Incarnation]bool{}
+					}
+					entries.lists[id][part.incarnation()] = true
+				}
+			}
+		}
+	}
+	return entries, nil
+}
+
+// relinkUndo tells the other entries of the person what a component changed,
+// so that they can still be applied.
+func (e *edit) relinkUndo(component undoComponent) error {
+	changes := e.changes
+	applied := make(map[ID]undoPart, len(component.Parts))
+	for _, part := range component.Parts {
+		applied[part.Written.Item.ID()] = part
+	}
+	if len(e.returned.named) > 0 {
+		// A block that came back with its row has no part and no change. Here
+		// it gets what it would have if it had come back alone.
+		changes = maps.Clone(changes)
+		for id, gone := range e.returned.named {
+			former, back := gone, gone
+			former.Alive, back.Alive = true, true
+			back.Item.Ref.Inc, back.Item.V = Incarnation(e.seq), map[GroupKey]Version{}
+			back.Item.Ver, back.Aggregate = Version(e.seq), Version(e.seq)
+			changes[id] = itemChange{Before: &gone, After: back}
+			applied[id] = undoPart{Desired: &former, Written: gone}
+		}
+	}
+	for ri := range e.entries.rows {
+		row := &e.entries.rows[ri]
 		changed := false
 		for ci := range row.Entry.Components {
-			for pi := range row.Entry.Components[ci].Parts {
-				older := &row.Entry.Components[ci].Parts[pi]
-				for _, neighbor := range []*Ref{older.Neighbors.Before, older.Neighbors.After} {
-					if neighbor == nil {
-						continue
-					}
-					ch, ok := changes[neighbor.ID]
-					if ok && ch.Before != nil && !ch.Before.Alive && ch.After.Alive && *neighbor == ch.Before.Item.Ref {
-						*neighbor = ch.After.Item.Ref
-						changed = true
-					}
+			component := &row.Entry.Components[ci]
+			if e.splitBodies(component, applied, changes) {
+				changed = true
+			}
+			for pi := range component.Parts {
+				relinked, err := relinkPart(&component.Parts[pi], applied, changes)
+				if err != nil {
+					return err
 				}
-				for _, part := range applied.Parts {
-					id := part.Written.Item.ID()
-					ch, ok := changes[id]
-					if !ok || ch.Before == nil || part.Desired == nil || !part.Desired.Alive || older.Written.Item.ID() != id || older.incarnation() != ch.Before.Item.Ref.Inc {
-						continue
-					}
-					guardVersion := older.GuardVersion
-					if guardVersion == 0 {
-						guardVersion = older.Written.Item.Ver
-					}
-					appliedVersion := part.GuardVersion
-					if appliedVersion == 0 {
-						appliedVersion = part.Written.Item.Ver
-					}
-					if part.Desired.Item.Ver == guardVersion && ch.Before.Item.Ver == appliedVersion && (id.Kind() != DatabaseKind || !part.Written.Alive) {
-						older.GuardVersion = ch.After.Item.Ver
-						changed = true
-					}
-					groups := ch.Groups
-					if !part.Written.Alive && ch.After.Alive {
-						older.GuardInc = ch.After.Item.Ref.Inc
-						groups = append(undoOwnGroups(ch.After.Item), older.Groups...)
-						slices.Sort(groups)
-						groups = slices.Compact(groups)
-						changed = true
-					}
-					for _, group := range groups {
-						previous, err := part.Desired.Item.GroupVersion(group)
-						if err != nil {
-							return err
-						}
-						written, err := older.version(group)
-						if err != nil {
-							return err
-						}
-						if previous != written {
-							continue
-						}
-						version, err := ch.After.Item.GroupVersion(group)
-						if err != nil {
-							return err
-						}
-						if older.GuardVersions == nil {
-							older.GuardVersions = map[GroupKey]Version{}
-						}
-						older.GuardVersions[group] = version
-						changed = true
-					}
-				}
+				changed = changed || relinked
 			}
 		}
 		for ai := range row.Entry.Aggregates {
 			edge := &row.Entry.Aggregates[ai]
-			for _, part := range applied.Parts {
-				ch, ok := changes[edge.Ref.ID]
-				if !ok || ch.Before == nil || part.Written.Item.ID() != edge.Ref.ID || part.Desired == nil || !part.Desired.Alive || part.Written.Alive || !ch.After.Alive || edge.Ref != ch.Before.Item.Ref {
-					continue
-				}
-				edge.Ref = ch.After.Item.Ref
-				if edge.Written == part.Desired.Item.Ver {
-					edge.Written = ch.After.Item.Ver
-				}
-				changed = true
+			part, ok := applied[edge.Ref.ID]
+			if !ok || !part.revives() {
+				continue
 			}
+			ch, ok := changes[edge.Ref.ID]
+			if !ok || ch.Before == nil || !ch.After.Alive || edge.Ref != ch.Before.Item.Ref {
+				continue
+			}
+			edge.Ref = ch.After.Item.Ref
+			if edge.Written == part.Desired.Item.Ver {
+				edge.Written = ch.After.Item.Ver
+			}
+			changed = true
 		}
 		if changed {
-			if err := saveUndoEntry(ctx, tx, session, row.Stack, row.Order, row.Entry); err != nil {
+			if err := saveUndoEntry(e.ctx, e.tx, row.Session, row.Stack, row.Order, row.Entry); err != nil {
 				return err
 			}
 		}
 	}
-	for id, ch := range changes {
+	for id, ch := range e.changes {
 		if ch.Before != nil && !ch.Before.Alive && ch.After.Alive {
-			if _, err := tx.ExecContext(ctx, `UPDATE created SET inc=? WHERE session=? AND id=?`, fmt.Sprint(uint64(ch.After.Item.Ref.Inc)), session, id); err != nil {
+			if _, err := e.tx.ExecContext(e.ctx, `UPDATE created SET inc=? WHERE session=? AND id=?`, fmt.Sprint(uint64(ch.After.Item.Ref.Inc)), e.session, id); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// splitBodies writes out the parts of listed blocks whose versions become
+// others than those of their row. That is so if the person takes back a step
+// on the block. It is also so if the row comes back and the block had been
+// changed before the row went: then the list says the new incarnation of the
+// row, and only the blocks that nobody had changed have no later version.
+func (e *edit) splitBodies(component *undoComponent, applied map[ID]undoPart, changes map[ID]itemChange) bool {
+	changed := false
+	for pi := range len(component.Parts) {
+		part := &component.Parts[pi]
+		if len(part.Body) == 0 {
+			continue
+		}
+		row, inc := part.Written.Item.ID(), part.incarnation()
+		change, ok := changes[row]
+		returned := ok && change.Before != nil && !change.Before.Alive && change.After.Alive && change.Before.Item.Ref.Inc == inc
+		var split []ID
+		part.Body = slices.DeleteFunc(part.Body, func(id ID) bool {
+			if returned {
+				if e.returned.unchanged[id] {
+					return false
+				}
+				if !e.entries.parts[id] {
+					part.Overtaken = true
+				}
+			} else if step, ok := applied[id]; !ok || step.deletes() {
+				return false
+			}
+			split = append(split, id)
+			return true
+		})
+		if part.Overtaken {
+			part.Body, split = nil, nil
+			changed = true
+		}
+		for _, id := range split {
+			// Only the versions count: the undo of this part deletes the block.
+			block := Block{Page: row, Position: "V", Content: Content{Kind: Divider}}
+			created := Item{Ref: Ref{ID: id, Inc: inc}, Ver: Version(inc), V: map[GroupKey]Version{}, Data: block}
+			component.Parts = append(component.Parts, undoPart{Written: itemRecord{Item: created, Alive: true, Aggregate: Version(inc)}})
+			changed = true
+		}
+	}
+	return changed
+}
+
+// relinkPart moves the guards of a part along, as far as they say the versions
+// that the applied component found.
+func relinkPart(older *undoPart, applied map[ID]undoPart, changes map[ID]itemChange) (bool, error) {
+	changed := false
+	for _, neighbor := range []*Ref{older.Neighbors.Before, older.Neighbors.After} {
+		if neighbor == nil {
+			continue
+		}
+		ch, ok := changes[neighbor.ID]
+		if ok && ch.Before != nil && !ch.Before.Alive && ch.After.Alive && *neighbor == ch.Before.Item.Ref {
+			*neighbor = ch.After.Item.Ref
+			changed = true
+		}
+	}
+	id := older.Written.Item.ID()
+	part, ok := applied[id]
+	if !ok || part.deletes() {
+		return changed, nil
+	}
+	ch, ok := changes[id]
+	if !ok || ch.Before == nil || older.incarnation() != ch.Before.Item.Ref.Inc {
+		return changed, nil
+	}
+	if guardedVersion(part.Desired.Item) == older.itemVersion() && guardedVersion(ch.Before.Item) == part.itemVersion() && (id.Kind() != DatabaseKind || !part.Written.Alive) {
+		older.GuardVersion = guardedVersion(ch.After.Item)
+		changed = true
+	}
+	groups := ch.Groups
+	if !part.Written.Alive && ch.After.Alive {
+		older.GuardInc = ch.After.Item.Ref.Inc
+		groups = append(undoOwnGroups(ch.After.Item), older.Groups...)
+		slices.Sort(groups)
+		groups = slices.Compact(groups)
+		changed = true
+	}
+	for _, group := range groups {
+		previous, err := part.Desired.Item.GroupVersion(group)
+		if err != nil {
+			return false, err
+		}
+		written, err := older.version(group)
+		if err != nil {
+			return false, err
+		}
+		if previous != written {
+			continue
+		}
+		version, err := ch.After.Item.GroupVersion(group)
+		if err != nil {
+			return false, err
+		}
+		if older.GuardVersions == nil {
+			older.GuardVersions = map[GroupKey]Version{}
+		}
+		older.GuardVersions[group] = version
+		changed = true
+	}
+	return changed, nil
 }

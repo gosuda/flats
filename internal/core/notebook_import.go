@@ -171,7 +171,7 @@ func validateNotebookFile(f notebook.File) error {
 			if len(p) == 5 && p[4] == "schema.json" {
 				return nil
 			}
-			if len(p) == 6 && p[4] == "rows" && bucket(p[5]) {
+			if len(p) == 6 && (p[4] == "rows" || p[4] == "bodies") && bucket(p[5]) {
 				return nil
 			}
 		}

@@ -7,6 +7,7 @@ func notebookReadSchema() map[string]any {
 		"slug":       notebookSchemaString(),
 		"revision":   map[string]any{"type": "integer", "minimum": 1},
 		"page":       notebookSchemaSelector("Page"),
+		"row":        notebookSchemaSelector("Row"),
 		"database":   notebookSchemaSelector("Database"),
 		"view":       notebookSchemaSelector("View"),
 		"format":     notebookSchemaEnum("structured", "markdown"),
@@ -29,6 +30,7 @@ func notebookReadSchema() map[string]any {
 	tree := branch([]string{"slug", "revision", "format", "limit", "retry_hint"}, "revision", "format", "limit", "retry_hint")
 	tree["properties"].(map[string]any)["format"] = notebookSchemaEnum("structured")
 	page := branch([]string{"slug", "revision", "page", "format", "limit", "retry_hint"}, "revision", "format", "limit", "retry_hint")
+	row := branch([]string{"slug", "revision", "row", "format", "limit", "retry_hint"}, "revision", "format", "limit", "retry_hint")
 	database := branch(
 		[]string{"slug", "revision", "database", "format", "sort", "filter", "today", "time_zone", "limit", "retry_hint"},
 		"revision", "format", "sort", "filter", "today", "time_zone", "limit", "retry_hint",
@@ -43,10 +45,10 @@ func notebookReadSchema() map[string]any {
 	}
 	schema := notebookSchemaObject(
 		properties,
-		"revision", "page", "database", "view", "format", "sort", "filter", "today", "time_zone", "limit", "cursor", "op_id", "retry_hint",
+		"revision", "page", "row", "database", "view", "format", "sort", "filter", "today", "time_zone", "limit", "cursor", "op_id", "retry_hint",
 	)
 	schema["oneOf"] = []any{
-		tree, page, database, view,
+		tree, page, row, database, view,
 		branch([]string{"slug", "cursor"}),
 		branch([]string{"slug", "op_id", "cursor"}),
 	}
@@ -56,14 +58,15 @@ func notebookReadSchema() map[string]any {
 
 func notebookUpdateSchema() map[string]any {
 	defs := notebookSchemaDefinitions(true)
+	holder := notebookSchemaRef("PageOrRowTarget") // "page" names what holds the block
 	defs["Placement"] = notebookSchemaUnion(
 		notebookSchemaObject(map[string]any{
-			"page":   notebookSchemaRef("PageTarget"),
+			"page":   holder,
 			"parent": notebookSchemaNullable(notebookSchemaRef("BlockTarget")),
 			"before": notebookSchemaNullable(notebookSchemaRef("BlockTarget")),
 		}),
 		notebookSchemaObject(map[string]any{
-			"page":   notebookSchemaRef("PageTarget"),
+			"page":   holder,
 			"parent": notebookSchemaNullable(notebookSchemaRef("BlockTarget")),
 			"after":  notebookSchemaRef("BlockTarget"),
 		}),
@@ -149,6 +152,7 @@ func notebookSchemaOperations() map[string]any {
 			"page": page, "parent": notebookSchemaNullable(page), "before": notebookSchemaNullable(page),
 		}),
 		notebookSchemaOperation("delete_page", map[string]any{"page": page}),
+		notebookSchemaOperation("move_page_into_row", map[string]any{"page": page, "row": row}),
 		notebookSchemaOperation("duplicate_page", map[string]any{"page": page}),
 		notebookSchemaOperation("create_block", map[string]any{
 			"ref": name, "place": place, "content": notebookSchemaRef("CreateContent"),
@@ -216,7 +220,7 @@ func notebookSchemaDefinitions(temporary bool) map[string]any {
 	}
 	for kind, prefix := range map[string]string{
 		"Page": "p", "Block": "b", "Database": "d", "Property": "pr", "Option": "o", "Row": "r", "View": "v",
-		"Any": "(p|b|d|pr|o|r|v)",
+		"PageOrRow": "(p|r)", "Any": "(p|b|d|pr|o|r|v)",
 	} {
 		defs[kind+"ID"] = map[string]any{"type": "string", "pattern": "^" + prefix + "_[a-z2-7]{25}[aeimquy4]$"}
 		defs[kind+"Ref"] = notebookSchemaObject(map[string]any{

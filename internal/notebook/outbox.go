@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -109,10 +110,11 @@ func contentSources(ctx context.Context, tx *sql.Tx, set contentSet) ([]contentS
 		among string
 	}{
 		{`SELECT p.id,p.id,'' FROM pages p JOIN items i ON i.id=p.id WHERE i.alive=1`, PageKind, "p.id", pages},
-		{`SELECT b.id,b.page,'' FROM blocks b JOIN items i ON i.id=b.id JOIN items p ON p.id=b.page WHERE i.alive=1 AND p.alive=1`, BlockKind, "b.page", pages},
+		{`SELECT b.id,b.page,'' FROM blocks b JOIN items i ON i.id=b.id JOIN items p ON p.id=b.page WHERE i.alive=1 AND p.alive=1 AND p.kind='page'`, BlockKind, "b.page", pages},
 		{`SELECT d.id,b.page,'' FROM databases d JOIN items i ON i.id=d.id JOIN blocks b ON b.id=d.block JOIN items bi ON bi.id=b.id JOIN items p ON p.id=b.page WHERE i.alive=1 AND bi.alive=1 AND p.alive=1`, DatabaseKind, "d.id", databases},
 		{`SELECT r.id,b.page,r.database_id FROM rows r JOIN items i ON i.id=r.id JOIN databases d ON d.id=r.database_id JOIN items di ON di.id=d.id JOIN blocks b ON b.id=d.block JOIN items bi ON bi.id=b.id JOIN items p ON p.id=b.page WHERE i.alive=1 AND di.alive=1 AND bi.alive=1 AND p.alive=1`, RowKind, "r.database_id", databases},
 	}
+	bodies := map[ID]contentSource{} // folder and page by row
 	for _, q := range queries {
 		var args []any
 		if set != nil {
@@ -150,7 +152,11 @@ func contentSources(ctx context.Context, tx *sql.Tx, set contentSet) ([]contentS
 					rows.Close()
 					return nil, err
 				}
-				add(databaseFolder(page, database)+"rows/"+contentBucket(id)+".json", page, id)
+				folder := databaseFolder(page, database)
+				add(folder+"rows/"+contentBucket(id)+".json", page, id)
+				if folder += "bodies/"; set.hasBody(folder, id) {
+					bodies[id] = contentSource{path: folder, page: page}
+				}
 			}
 		}
 		err = rows.Err()
@@ -160,6 +166,21 @@ func contentSources(ctx context.Context, tx *sql.Tx, set contentSet) ([]contentS
 		if err != nil {
 			return nil, err
 		}
+	}
+	holders, err := idList(slices.Collect(maps.Keys(bodies)))
+	if err != nil {
+		return nil, err
+	}
+	err = eachRow(ctx, tx, `SELECT b.id,b.page FROM blocks b JOIN items i ON i.id=b.id WHERE i.alive=1 AND b.page IN (SELECT value FROM json_each(?))`, func(rows *sql.Rows) error {
+		var id, row ID
+		if err := rows.Scan(&id, &row); err != nil {
+			return err
+		}
+		add(bodies[row].path+bodyBucket(row, id)+".json", bodies[row].page, id)
+		return nil
+	}, holders)
+	if err != nil {
+		return nil, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT hash,mime,bytes FROM assets WHERE live_refs>0 ORDER BY hash`)
 	if err != nil {

@@ -13388,7 +13388,7 @@
           "id": "notebook-get-command",
           "page": "docs/surfaces.md",
           "under": "CLI",
-          "starts": "notebook get <slug> [--page id\\|--database id]",
+          "starts": "notebook get <slug> [--page id\\|--row id\\|--database id]",
           "checks": [
             {
               "go": "./internal/cli",

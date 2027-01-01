@@ -32,7 +32,7 @@ func (t *tools) notebooks() notebookService {
 func registerNotebook(s *mcp.Server, t *tools) {
 	no := false
 	mcp.AddTool(s, &mcp.Tool{Name: "get_notebook", InputSchema: notebookReadSchema(), Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: &no},
-		Description: "Read a notebook's page tree, a page's blocks and database schemas, or database rows. Select a saved view or ad-hoc sort/filter, not both; format markdown includes mutation-ready references. Pass next as cursor alone for the same captured state; expired cursors require a fresh read. For unavailable admission, repeat the same read with retry_hint set to the returned admission ticket before expiry. With op_id and cursor, read the immutable write-result mapping instead. revision reads retained content. Read before editing; guide topic.notebook."}, t.getNotebook)
+		Description: "Read a notebook's page tree, a page's blocks and database schemas, database rows, or one row with the blocks that it holds (rows with body: true have text). Select a saved view or ad-hoc sort/filter, not both; format markdown includes mutation-ready references. Pass next as cursor alone for the same captured state; expired cursors require a fresh read. For unavailable admission, repeat the same read with retry_hint set to the returned admission ticket before expiry. With op_id and cursor, read the immutable write-result mapping instead. revision reads retained content. Read before editing; guide topic.notebook."}, t.getNotebook)
 	mcp.AddTool(s, t.describe(&mcp.Tool{Name: "update_notebook", InputSchema: notebookUpdateSchema(), Annotations: &mcp.ToolAnnotations{DestructiveHint: &no},
 		Description: "Apply typed page, block, database, property, option, row and view operations, images and markdown_to_blocks atomically as one revision. Creates a notebook on a new or untyped slug. Existing mutation references require id and inc; temporary names refer only to earlier creations. Optional guards protect live state, including people's pending edits. op_id (1-128 ASCII letters, digits, . _ : -) makes matching resends safe. Applies immediately: no Draft, publish or approval; Public viewers see changes now. Visibility and deletion still follow approval policy. Guide topic.notebook."}), t.updateNotebook)
 }
@@ -54,7 +54,7 @@ func notebookReadQuery(in map[string]json.RawMessage) (string, int, []byte, erro
 				return "", 0, nil, fmt.Errorf("%s must be a string", key)
 			}
 			values.Set(key, text)
-		case "page", "database", "view":
+		case "page", "row", "database", "view":
 			var text string
 			if json.Unmarshal(raw, &text) == nil {
 				values.Set(key, text)
@@ -194,7 +194,7 @@ func notebookToolErr(err error, slug string) error {
 }
 
 func notebookRevisionQuery(in RevisionIn) (map[string]json.RawMessage, bool, error) {
-	selected := in.Page != nil || in.Database != nil || in.Format != "" || in.Cursor != "" || in.View != nil || in.Sort != nil || in.Filter != nil || in.Today != "" || in.TimeZone != "" || in.Limit != 0
+	selected := in.Page != nil || in.Row != nil || in.Database != nil || in.Format != "" || in.Cursor != "" || in.View != nil || in.Sort != nil || in.Filter != nil || in.Today != "" || in.TimeZone != "" || in.Limit != 0
 	if !selected {
 		return nil, false, nil
 	}
@@ -213,7 +213,7 @@ func notebookRevisionQuery(in RevisionIn) (map[string]json.RawMessage, bool, err
 		value   any
 		present bool
 	}{
-		{"page", in.Page, in.Page != nil}, {"database", in.Database, in.Database != nil}, {"view", in.View, in.View != nil},
+		{"page", in.Page, in.Page != nil}, {"row", in.Row, in.Row != nil}, {"database", in.Database, in.Database != nil}, {"view", in.View, in.View != nil},
 		{"sort", in.Sort, in.Sort != nil}, {"filter", in.Filter, in.Filter != nil}, {"today", in.Today, in.Today != ""}, {"time_zone", in.TimeZone, in.TimeZone != ""}, {"format", in.Format, in.Format != ""}, {"cursor", in.Cursor, in.Cursor != ""}, {"limit", in.Limit, in.Limit != 0},
 	} {
 		if item.present {
@@ -240,7 +240,9 @@ func notebookRevisionSchema() map[string]any {
 	delete(props, "retry_hint")
 	props["path"] = notebookSchemaString()
 	var branches []any
-	for _, value := range read["oneOf"].([]any)[1:5] {
+	reads := read["oneOf"].([]any)
+	// A tree read needs a selector here, and no revision has a mapping.
+	for _, value := range reads[1 : len(reads)-1] {
 		branch := value.(map[string]any)
 		delete(branch["properties"].(map[string]any), "retry_hint")
 		branch["properties"].(map[string]any)["revision"] = props["revision"]

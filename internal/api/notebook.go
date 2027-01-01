@@ -28,7 +28,7 @@ var notebookOpID = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 // NotebookQuery admits management read selectors and returns the core query
 // without its transport-only revision. The CLI uses the same admission rules.
 func NotebookQuery(q url.Values) (int, []byte, error) {
-	allowed := map[string]bool{"page": true, "database": true, "view": true, "sort": true, "filter": true, "today": true, "time_zone": true, "format": true, "limit": true, "cursor": true, "op_id": true, "revision": true, "retry_hint": true}
+	allowed := map[string]bool{"page": true, "row": true, "database": true, "view": true, "sort": true, "filter": true, "today": true, "time_zone": true, "format": true, "limit": true, "cursor": true, "op_id": true, "revision": true, "retry_hint": true}
 	for k, vs := range q {
 		if !allowed[k] || len(vs) != 1 || vs[0] == "" {
 			return 0, nil, fmt.Errorf("invalid or repeated notebook query field %q", k)
@@ -60,13 +60,19 @@ func NotebookQuery(q url.Values) (int, []byte, error) {
 	if q.Has("op_id") {
 		return 0, nil, errors.New("op_id requires a mapping cursor")
 	}
-	if q.Has("page") && q.Has("database") {
-		return 0, nil, errors.New("select page or database, not both")
+	selected := 0
+	for _, name := range []string{"page", "row", "database"} {
+		if q.Has(name) {
+			selected++
+		}
+	}
+	if selected > 1 {
+		return 0, nil, errors.New("select one of page, row and database")
 	}
 	for _, field := range []struct {
 		name string
 		kind notebook.Kind
-	}{{"page", notebook.PageKind}, {"database", notebook.DatabaseKind}, {"view", notebook.ViewKind}} {
+	}{{"page", notebook.PageKind}, {"row", notebook.RowKind}, {"database", notebook.DatabaseKind}, {"view", notebook.ViewKind}} {
 		if !q.Has(field.name) {
 			continue
 		}
@@ -104,8 +110,8 @@ func NotebookQuery(q url.Values) (int, []byte, error) {
 	}
 	if q.Has("format") {
 		f := q.Get("format")
-		if f != "structured" && f != "markdown" || f == "markdown" && !q.Has("page") {
-			return 0, nil, errors.New("format must be structured, or markdown with a page")
+		if f != "structured" && f != "markdown" || f == "markdown" && !q.Has("page") && !q.Has("row") {
+			return 0, nil, errors.New("format must be structured, or markdown with a page or a row")
 		}
 		body["format"] = f
 	}

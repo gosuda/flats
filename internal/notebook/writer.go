@@ -96,6 +96,7 @@ func (in *Instance) runWriter() {
 	defer close(in.done)
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
+	var again <-chan time.Time // the maintenance has more to remove
 	var next *writerWork
 	for {
 		if in.ctx.Err() != nil {
@@ -115,13 +116,20 @@ func (in *Instance) runWriter() {
 		work := next
 		next = nil
 		if work == nil {
+			// Edits that wait go before the maintenance.
+			select {
+			case work = <-in.queue:
+			default:
+			}
+		}
+		if work == nil {
 			select {
 			case work = <-in.queue:
 			case <-tick.C:
-				if err := in.db.transaction(in.ctx, func(tx *sql.Tx) error { return in.maintenance(in.ctx, tx) }); err != nil && in.ctx.Err() == nil {
-					in.log.Warn("notebook maintenance", "err", err)
-				}
-				in.afterCommit()
+				again = in.maintain()
+				continue
+			case <-again:
+				again = in.maintain()
 				continue
 			case <-in.ctx.Done():
 				continue
@@ -157,6 +165,24 @@ func (in *Instance) runWriter() {
 		}
 		work.done <- err
 	}
+}
+
+// maintain runs the maintenance. If something is left to remove, it returns
+// the time for the next run.
+func (in *Instance) maintain() <-chan time.Time {
+	var more bool
+	err := in.db.transaction(in.ctx, func(tx *sql.Tx) (err error) {
+		more, err = in.maintenance(in.ctx, tx)
+		return err
+	})
+	if err != nil && in.ctx.Err() == nil {
+		in.log.Warn("notebook maintenance", "err", err)
+	}
+	in.afterCommit()
+	if err != nil || !more {
+		return nil
+	}
+	return time.After(100 * time.Millisecond)
 }
 
 func (in *Instance) groupCommit(first *writerWork) *writerWork {
@@ -264,14 +290,31 @@ func setSequence(ctx context.Context, tx *sql.Tx, seq Sequence) error {
 	return err
 }
 
+// wentWithRow reports a block whose row came or went in the same write. What
+// happened to the body follows from the row, so nobody is told about each of
+// its blocks.
+func (r editResult) wentWithRow(at deltaLocation, seq Sequence) bool {
+	row, ok := r.Records[at.Row]
+	return ok && at.PreviousPage == "" && (!row.Alive || row.Item.Ref.Inc == Incarnation(seq))
+}
+
 func saveDelta(ctx context.Context, tx *sql.Tx, seq Sequence, result editResult, source string, now time.Time) error {
 	ids := make([]string, 0, len(result.Records))
-	for id := range result.Records {
+	var rows []ID
+	for id, record := range result.Records {
 		ids = append(ids, string(id))
+		if id.Kind() == RowKind && record.Alive {
+			rows = append(rows, id)
+		}
 	}
 	slices.Sort(ids)
+	marked, err := rowsWithText(ctx, tx, rows)
+	if err != nil {
+		return err
+	}
 	changes := make([]json.RawMessage, 0, len(ids))
 	locations := make(map[ID]deltaLocation, len(ids))
+	told := ids[:0]
 	for _, id := range ids {
 		record := result.Records[ID(id)]
 		location, locationErr := locateDelta(ctx, tx, record.Item)
@@ -284,10 +327,18 @@ func saveDelta(ctx context.Context, tx *sql.Tx, seq Sequence, result editResult,
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
-			if old != location.Page {
+			if old != location.holder() {
 				location.PreviousPage = old
 			}
+			if result.wentWithRow(location, seq) {
+				continue
+			}
 		}
+		if row, ok := record.Item.Data.(Row); ok {
+			row.Body = marked[ID(id)]
+			record.Item.Data = row
+		}
+		told = append(told, id)
 		locations[ID(id)] = location
 		var data []byte
 		var err error
@@ -304,6 +355,7 @@ func saveDelta(ctx context.Context, tx *sql.Tx, seq Sequence, result editResult,
 		}
 		changes = append(changes, data)
 	}
+	ids = told
 	var receiptSession string
 	var receiptN Sequence
 	var tag struct {
@@ -321,17 +373,15 @@ func saveDelta(ctx context.Context, tx *sql.Tx, seq Sequence, result editResult,
 		for _, id := range ids {
 			record := result.Records[ID(id)]
 			loc := locations[ID(id)]
-			kind, scope := "page", loc.Page
+			scopes := []liveScope{loc.scope()}
 			if record.Item.Kind() == PageKind {
-				kind, scope = "tree", ""
-			} else if loc.Database != "" {
-				kind, scope = "database", loc.Database
+				scopes[0] = liveScope{Kind: "tree"}
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO notebook_receipt_units(session,n,kind,scope,item) VALUES(?,?,?,?,?)`, receiptSession, sequenceString(receiptN), kind, scope, id); err != nil {
-				return err
+			if previous := loc.PreviousPage; previous != "" {
+				scopes = append(scopes, liveScope{Kind: string(previous.Kind()), ID: previous})
 			}
-			if loc.PreviousPage != "" && loc.PreviousPage != loc.Page {
-				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO notebook_receipt_units(session,n,kind,scope,item) VALUES(?,?,'page',?,?)`, receiptSession, sequenceString(receiptN), loc.PreviousPage, id); err != nil {
+			for _, scope := range scopes {
+				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO notebook_receipt_units(session,n,kind,scope,item) VALUES(?,?,?,?,?)`, receiptSession, sequenceString(receiptN), scope.Kind, scope.ID, id); err != nil {
 					return err
 				}
 			}
@@ -464,39 +514,40 @@ func (in *Instance) finishGroups() {
 	}
 }
 
-func (in *Instance) maintenance(ctx context.Context, tx *sql.Tx) error {
+// maintenance says whether deleted items are left that another run can remove.
+func (in *Instance) maintenance(ctx context.Context, tx *sql.Tx) (more bool, err error) {
 	if err := in.closeGroups(ctx, tx, false); err != nil {
-		return err
+		return false, err
 	}
 	now := in.now()
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE last_at<=?`, now.Add(-24*time.Hour).Unix()); err != nil {
-		return err
+		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM commands WHERE retain_until IS NOT NULL AND retain_until<=? AND import_status='imported'`, now.Unix()); err != nil {
-		return err
+		return false, err
 	}
 	rows, err := readUndoRows(ctx, tx, "")
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, row := range rows {
 		if row.Entry.Open && now.UnixNano()-row.Entry.At >= int64(time.Second) {
 			if err := closeUndoAction(ctx, tx, row.Session, row.Entry.ActionID); err != nil {
-				return err
+				return false, err
 			}
 		}
 	}
 	if err := pruneUndo(ctx, tx, undoBudget(in.b.Limits().DiskQuota)); err != nil {
-		return err
+		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM deltas WHERE at<=? OR seq IN (SELECT seq FROM deltas ORDER BY seq DESC LIMIT -1 OFFSET 20000)`, now.Add(-time.Hour).Unix()); err != nil {
-		return err
+		return false, err
 	}
 	if err := trimRuntimeBytes(ctx, tx, "deltas", "bytes", 16<<20); err != nil {
-		return err
+		return false, err
 	}
 	if err := trimRuntimeBytes(ctx, tx, "receipts", receiptRuntimeBytes, (16<<20)-refusalHeadroom); err != nil {
-		return err
+		return false, err
 	}
 	return in.collectDeleted(ctx, tx)
 }

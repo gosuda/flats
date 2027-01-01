@@ -47,6 +47,9 @@ func (e *edit) applyDatabase(op Operation) (bool, error) {
 		if len(records) > 0 {
 			e.component = records[0].Item.ID()
 		}
+		if err := e.dropBodies(recordIDs(records)); err != nil {
+			return true, err
+		}
 		for _, record := range records {
 			if err := e.dbDelete(record); err != nil {
 				return true, err
@@ -63,14 +66,8 @@ func (e *edit) createDatabase(op *CreateDatabaseOp) error {
 	if err != nil {
 		return err
 	}
-	if e.session != "" {
-		owner, err := loadRecord(e.ctx, e.tx, page)
-		if err != nil {
-			return err
-		}
-		if err := e.dbRememberPage(owner); err != nil {
-			return err
-		}
+	if page.Kind() == RowKind {
+		return databaseInRow()
 	}
 	position, err := e.place(BlockKind, page, parent, op.Place.Before, op.Place.After, nil)
 	if err != nil {
@@ -225,52 +222,31 @@ func (e *edit) dbBump(database ID) error {
 	if err := e.dbTrackLineage(database); err != nil {
 		return err
 	}
-	owner, err := loadRecord(e.ctx, e.tx, database)
+	owner, err := e.dbRaise(database)
 	if err != nil {
 		return err
+	}
+	e.noteEffect(owner)
+	return nil
+}
+
+// dbRaise raises the versions of a database and its page.
+func (e *edit) dbRaise(database ID) (itemRecord, error) {
+	owner, err := loadRecord(e.ctx, e.tx, database)
+	if err != nil {
+		return owner, err
 	}
 	before := owner
 	owner.Aggregate = max(owner.Aggregate, Version(e.seq))
 	owner.Item.Ver = max(owner.Item.Ver, owner.Aggregate)
 	if err := e.put(&before, owner); err != nil {
-		return err
+		return owner, err
 	}
-	e.noteEffect(owner)
 	block, err := loadRecord(e.ctx, e.tx, owner.Item.Data.(Database).Block)
 	if err != nil {
-		return err
+		return owner, err
 	}
-	return e.bumpPage(block.Item.Data.(Block).Page)
-}
-
-func (e *edit) dbRememberPage(record itemRecord) error {
-	if e.session == "" {
-		return nil
-	}
-	var page ID
-	switch data := record.Item.Data.(type) {
-	case Page:
-		page = record.Item.ID()
-	case Block:
-		page = data.Page
-	default:
-		return nil
-	}
-	if _, ok := e.pageBefore[page]; ok {
-		return nil
-	}
-	if record.Item.Kind() != PageKind {
-		var err error
-		record, err = loadRecord(e.ctx, e.tx, page)
-		if err != nil {
-			return err
-		}
-	}
-	if e.pageBefore == nil {
-		e.pageBefore = map[ID]Version{}
-	}
-	e.pageBefore[page] = record.Item.Ver
-	return nil
+	return owner, e.bumpPage(block.Item.Data.(Block).Page)
 }
 
 func (e *edit) dbTrackLineage(database ID) error {
@@ -303,15 +279,23 @@ func (e *edit) dbTrackLineage(database ID) error {
 	if err != nil {
 		return err
 	}
-	before, remembered := e.pageBefore[pageID]
-	if !remembered {
-		before = page.Item.Ver
-		if change, ok := e.changes[pageID]; ok && change.Before != nil {
-			before = change.Before.Item.Ver
-		}
-	}
-	e.dbLineage[pageID] = undoAggregate{Ref: page.Item.Ref, Before: before}
+	e.dbLineage[pageID] = undoAggregate{Ref: page.Item.Ref, Before: e.versionBefore(page.Item)}
 	return nil
+}
+
+// versionBefore is the version that an item had before the unit. What belongs
+// to a page or a database raises its version before the unit writes it.
+func (e *edit) versionBefore(item Item) Version {
+	if version, ok := e.pageBefore[item.ID()]; ok {
+		return version
+	}
+	if edge, ok := e.dbLineage[item.ID()]; ok && item.Kind() == DatabaseKind {
+		return edge.Before
+	}
+	if change, ok := e.changes[item.ID()]; ok && change.Before != nil {
+		return change.Before.Item.Ver
+	}
+	return item.Ver
 }
 
 func (e *edit) dbAttachLineage(entry *undoEntry) error {
@@ -326,34 +310,20 @@ func (e *edit) dbAttachLineage(entry *undoEntry) error {
 		}
 		contributors[id][ci] = true
 	}
-	pages := map[ID]ID{}
+	homes := map[ID][]ID{}
 	for ci, component := range entry.Components {
 		for _, part := range component.Parts {
-			switch data := part.Written.Item.Data.(type) {
-			case Page:
-				add(part.Written.Item.ID(), ci)
-			case Block:
-				add(data.Page, ci)
-			default:
-				database, err := e.dbOwner(part.Written)
+			for _, state := range []*itemRecord{part.Desired, &part.Written} {
+				if state == nil {
+					continue
+				}
+				owners, err := e.lineageOwners(*state, homes)
 				if err != nil {
 					return err
 				}
-				add(database, ci)
-				page, ok := pages[database]
-				if !ok {
-					owner, err := loadRecord(e.ctx, e.tx, database)
-					if err != nil {
-						return err
-					}
-					block, err := loadRecord(e.ctx, e.tx, owner.Item.Data.(Database).Block)
-					if err != nil {
-						return err
-					}
-					page = block.Item.Data.(Block).Page
-					pages[database] = page
+				for _, owner := range owners {
+					add(owner, ci)
 				}
-				add(page, ci)
 			}
 		}
 	}
@@ -373,6 +343,41 @@ func (e *edit) dbAttachLineage(entry *undoEntry) error {
 		}
 	}
 	return nil
+}
+
+// lineageOwners names the page and the database whose version an item raises.
+// The map keeps the answer for each database and row.
+func (e *edit) lineageOwners(record itemRecord, homes map[ID][]ID) ([]ID, error) {
+	var owner ID
+	switch data := record.Item.Data.(type) {
+	case Page:
+		return []ID{record.Item.ID()}, nil
+	case Block:
+		if data.Page.Kind() == PageKind {
+			return []ID{data.Page}, nil
+		}
+		owner = data.Page
+	default:
+		var err error
+		if owner, err = e.dbOwner(record); err != nil {
+			return nil, err
+		}
+	}
+	if owners, ok := homes[owner]; ok {
+		return owners, nil
+	}
+	database, page := owner, ID("")
+	var err error
+	if owner.Kind() == RowKind {
+		database, page, err = rowHome(e.ctx, e.tx, owner)
+	} else {
+		page, err = e.databasePage(owner)
+	}
+	if err != nil {
+		return nil, err
+	}
+	homes[owner] = []ID{database, page}
+	return homes[owner], nil
 }
 
 func (e *edit) dbDelete(record itemRecord) error {
@@ -854,6 +859,11 @@ func (e *edit) deleteDatabaseOf(block ID) error {
 		if err != nil {
 			return err
 		}
+		if kind == RowKind {
+			if err := e.dropBodies(recordIDs(members)); err != nil {
+				return err
+			}
+		}
 		for _, member := range members {
 			if property, ok := member.Item.Data.(Property); ok {
 				for _, id := range property.OptionOrder {
@@ -907,6 +917,13 @@ func (e *edit) copyDatabase(source ID, ownerCopy ID, remap map[ID]ID) error {
 				}
 			}
 		}
+		if kind == RowKind {
+			blocks, err := e.bodies(recordIDs(members))
+			if err != nil {
+				return err
+			}
+			records = append(records, blocks...)
+		}
 	}
 	for _, record := range records {
 		if _, ok := remap[record.Item.ID()]; ok {
@@ -934,7 +951,11 @@ func (e *edit) copyDatabase(source ID, ownerCopy ID, remap map[ID]ID) error {
 		if allocated != 0 {
 			return schemaFailure("allocated_id")
 		}
-		if err := e.dbWrite(copy); err != nil {
+		write := e.dbWrite
+		if copy.inBody() {
+			write = e.write
+		}
+		if err := write(copy); err != nil {
 			return err
 		}
 		e.result.Copies = append(e.result.Copies, copyMapping{Index: e.index, Source: records[i].Item.Ref, Ref: copy.Item.Ref, Ver: copy.Item.Ver})
@@ -1181,9 +1202,25 @@ func makeDatabaseUndoEntry(e *edit, changes map[ID]itemChange) (undoEntry, error
 func makeDatabaseUndoComponents(e *edit, changes map[ID]itemChange, neighbors map[undoList]map[ID]undoNeighbors, bound bool) (undoEntry, error) {
 	entry := undoEntry{}
 	var component undoComponent
+	bodies, err := e.newBodies(changes)
+	if err != nil {
+		return entry, err
+	}
+	listed := map[ID]bool{}
+	for _, body := range bodies {
+		for _, id := range body {
+			listed[id] = true
+		}
+	}
 	for _, id := range slices.Sorted(maps.Keys(changes)) {
+		if listed[id] {
+			continue
+		}
 		change := changes[id]
-		part := undoPart{Desired: change.Before, Written: change.After, Groups: slices.Clone(change.Groups)}
+		part := undoPart{Desired: change.Before, Written: change.After, Groups: slices.Clone(change.Groups), Body: bodies[id]}
+		if id.Kind() == RowKind && part.Desired != nil && part.Desired.Alive && !part.Written.Alive {
+			component.Held += e.dropped[id]
+		}
 		structural := bound || len(changes) > 1 || change.Before == nil || !change.Before.Alive || !change.After.Alive || slices.Contains(change.Groups, PlaceGroup)
 		if structural && change.Before != nil && change.Before.Alive && (id.Kind() == RowKind || id.Kind() == PageKind || id.Kind() == BlockKind) {
 			page, parent, _ := undoPlace(change.Before.Item)
@@ -1293,9 +1330,11 @@ func databaseUndoGroups(item Item) []GroupKey {
 }
 
 func (e *edit) databaseUndoGuard(component undoComponent, start map[ID]itemRecord, missing map[ID]bool) (string, error) {
-	deleting := map[ID]bool{}
+	deleting, named, going := map[ID]bool{}, map[ID]bool{}, map[ID]bool{}
+	var rows []undoPart
 	for _, part := range component.Parts {
 		id := part.Written.Item.ID()
+		named[id] = true
 		current, ok := start[id]
 		if missing[id] || !ok || current.Item.Ref.Inc != part.incarnation() || current.Alive != part.Written.Alive {
 			return "missing", nil
@@ -1307,15 +1346,18 @@ func (e *edit) databaseUndoGuard(component undoComponent, start map[ID]itemRecor
 			continue
 		}
 		groups := part.Groups
-		if part.Desired == nil || !part.Desired.Alive {
+		going[id] = part.leaves()
+		if part.deletes() {
 			groups = databaseUndoGroups(current.Item)
-			deleting[id] = true
-			version := part.GuardVersion
-			if version == 0 {
-				version = part.Written.Item.Ver
-			}
-			if current.Item.Ver != version {
+			deleting[id], going[id] = true, true
+			if part.Overtaken || guardedVersion(current.Item) != part.itemVersion() {
 				return "later", nil
+			}
+			if id.Kind() == RowKind {
+				rows = append(rows, part)
+				for _, block := range part.Body {
+					going[block] = true
+				}
 			}
 		}
 		for _, group := range groups {
@@ -1330,6 +1372,11 @@ func (e *edit) databaseUndoGuard(component undoComponent, start map[ID]itemRecor
 			if got != want {
 				return "later", nil
 			}
+		}
+	}
+	for _, row := range rows {
+		if reason, err := e.bodyGuard(row, named); err != nil || reason != "" {
+			return reason, err
 		}
 	}
 	for id := range deleting {
@@ -1350,12 +1397,12 @@ func (e *edit) databaseUndoGuard(component undoComponent, start map[ID]itemRecor
 		default:
 			continue
 		}
-		children, err := e.records(query, args...)
+		children, err := queryIDs(e.ctx, e.tx, query, args...)
 		if err != nil {
 			return "", err
 		}
 		for _, child := range children {
-			if !deleting[child.Item.ID()] {
+			if !going[child] {
 				return "later", nil
 			}
 		}
@@ -1492,9 +1539,17 @@ func (e *edit) applyDatabaseUndoComponent(component undoComponent) error {
 	}
 
 	reviving := map[ID]bool{}
+	var came, gone []ID // rows
 	for _, part := range component.Parts {
-		if part.Desired != nil && part.Desired.Alive && !part.Written.Alive {
-			reviving[part.Written.Item.ID()] = true
+		id := part.Written.Item.ID()
+		if part.revives() {
+			reviving[id] = true
+		}
+		if id.Kind() == RowKind && part.revives() {
+			came = append(came, id)
+		}
+		if id.Kind() == RowKind && part.deletes() {
+			gone = append(gone, id)
 		}
 	}
 	for _, part := range component.Parts {
@@ -1505,7 +1560,10 @@ func (e *edit) applyDatabaseUndoComponent(component undoComponent) error {
 		if original, ok := staged[current.Item.ID()]; ok {
 			current = original
 		}
-		if part.Desired == nil || !part.Desired.Alive {
+		if part.deletes() {
+			if current.Alive && current.inBody() && slices.Contains(gone, current.Item.Data.(Block).Page) {
+				continue // it goes with its row below
+			}
 			current.Alive, current.DeletedAt = false, e.seq
 		} else if !part.Written.Alive {
 			current = *part.Desired
@@ -1532,8 +1590,11 @@ func (e *edit) applyDatabaseUndoComponent(component undoComponent) error {
 			e.changes[current.Item.ID()] = change
 		}
 	}
+	if err := e.reviveBodies(came); err != nil {
+		return err
+	}
 	places := slices.DeleteFunc(slices.Clone(component.Parts), func(part undoPart) bool {
-		return part.Desired == nil || !part.Desired.Alive || (part.Written.Alive && !slices.Contains(part.Groups, PlaceGroup)) || (part.Written.Item.Kind() != RowKind && part.Written.Item.Kind() != BlockKind && part.Written.Item.Kind() != PageKind)
+		return part.deletes() || (part.Written.Alive && !slices.Contains(part.Groups, PlaceGroup)) || (part.Written.Item.Kind() != RowKind && part.Written.Item.Kind() != BlockKind && part.Written.Item.Kind() != PageKind)
 	})
 	slices.SortStableFunc(places, func(a, b undoPart) int {
 		position := func(part undoPart) string {
@@ -1604,6 +1665,10 @@ func (e *edit) applyDatabaseUndoComponent(component undoComponent) error {
 		if err := e.dbWrite(current, PlaceGroup); err != nil {
 			return err
 		}
+	}
+	// Blocks that the undo moves out of these rows are elsewhere now.
+	if err := e.dropBodies(gone); err != nil {
+		return err
 	}
 	databases := map[ID]bool{}
 	for _, part := range component.Parts {

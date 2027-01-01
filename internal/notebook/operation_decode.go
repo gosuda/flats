@@ -23,6 +23,8 @@ func newOperation(name string) Operation {
 		return &MovePageOp{}
 	case "delete_page":
 		return &DeletePageOp{}
+	case "move_page_into_row":
+		return &MovePageIntoRowOp{}
 	case "duplicate_page":
 		return &DuplicatePageOp{}
 	case "create_block":
@@ -545,6 +547,8 @@ func operationKind(name string) Kind {
 		return RowKind
 	case "view":
 		return ViewKind
+	case "owner":
+		return blockOwner
 	}
 	return ""
 }
@@ -881,7 +885,7 @@ func decodeOperationList(raw rawOperations, browser bool, assets []UploadAsset) 
 			if !ok {
 				return fmt.Errorf("unknown or forward temporary name %q", t.Tmp)
 			}
-			if kind != "" && createdKind != kind {
+			if kind != "" && !kind.allows(createdKind) {
 				return fmt.Errorf("temporary name %q has wrong kind", t.Tmp)
 			}
 			return nil

@@ -17,7 +17,7 @@ type Page struct {
 	Narrow   bool   `json:"narrow,omitempty"`
 }
 type Block struct {
-	Page     ID      `json:"page"`
+	Page     ID      `json:"page"` // the page or the row that holds it
 	Parent   *ID     `json:"parent"`
 	Position string  `json:"position"`
 	Content  Content `json:"content"`
@@ -42,6 +42,7 @@ type Row struct {
 	Database ID               `json:"database"`
 	Position string           `json:"position"`
 	Cells    map[ID]CellValue `json:"cells"`
+	Body     bool             `json:"body,omitempty"` // the row has text; computed for a reader, never stored
 }
 type View struct {
 	Database   ID         `json:"database"`
@@ -67,7 +68,7 @@ func (p Page) Validate() error {
 	return validatePosition(p.Position)
 }
 func (b Block) Validate() error {
-	if err := b.Page.ValidateKind(PageKind); err != nil {
+	if err := b.Page.ValidateKind(blockOwner); err != nil {
 		return err
 	}
 	if b.Parent != nil {

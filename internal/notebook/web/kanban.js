@@ -5,7 +5,7 @@
 
 
 import { h, ops, newUnit, propertyOf, optionsOf, cellDisplay, titleProperty } from './dbschema.js';
-import { plural } from './dom.js';
+import { plural, textMark } from './dom.js';
 
 export const COLUMN_PAGE = 100;
 
@@ -109,11 +109,12 @@ export function renderKanban(host, m) {
         draggable: m.readOnly ? null : 'true',
         'aria-label': [
           `${r.cells[title.id] || 'Untitled'}.`,
+          r.body ? 'Has text.' : '',
           m.openRow ? 'Enter opens it.' : '',
           m.readOnly ? 'Arrows move between cards.' : `Left and right arrows change ${prop.name}; ${sorted ? 'the sort sets the order' : 'Alt and up or down arrows reorder'}.`,
         ].filter(Boolean).join(' '),
       },
-      h('span', { class: 'card-title' }, r.cells[title.id] || 'Untitled'),
+      h('span', { class: 'card-title' }, r.body ? textMark() : null, r.cells[title.id] || 'Untitled'),
       m.notesOf(r).map((text) => h('span', { class: 'note' }, text)),
       h('div', { class: 'meta' }, shown.map((p) => {
         const d = cellDisplay(schema, p, r.cells[p.id]);

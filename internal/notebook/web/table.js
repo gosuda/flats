@@ -48,7 +48,7 @@ import { searchField } from './dbsearch.js';
 import { compareManual, conditionsOf, createQuery, dayOf, indexSchema, isRelative, matcher, normalizeRows, normalizeSchema, normalizeView } from './query-worker.js';
 import { createVirtualRows } from './virtual.js';
 import { renderKanban, cardMoveOps, cardOrder } from './kanban.js';
-import { icon, plural } from './dom.js';
+import { icon, plural, textMark } from './dom.js';
 import { PHONE } from './theme.js';
 import { arrowMove, groupsOf, isLine, keepsPlace, lineOf, linesOf } from './groups.js';
 
@@ -221,7 +221,7 @@ function createDatabaseView(block, el, initial) {
     const changed = new Set(kept);
     const nextSignatures = new Map();
     for (const r of list) {
-      const sig = r.inc + JSON.stringify(r.cells);
+      const sig = r.inc + r.body + JSON.stringify(r.cells);
       nextSignatures.set(r.id, sig);
       if (signatures.get(r.id) !== sig) changed.add(r.id);
     }
@@ -1077,6 +1077,7 @@ function createDatabaseView(block, el, initial) {
       }));
     } else {
       const shown = cellDisplay(schema, p, value);
+      if (p.type === 'title' && r.body) td.append(textMark());
       td.append(shown == null ? h('span', { class: 'empty' }, 'Empty') : shown);
     }
     if (p.type === 'title') td.append(...notesOf(r).map((text) => h('span', { class: 'note' }, text)));

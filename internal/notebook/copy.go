@@ -204,6 +204,11 @@ func (e *edit) duplicateSubtrees(roots []itemRecord, page ID, parent *ID, anchor
 		if !ok || block.Content.Kind != InlineDatabase {
 			continue
 		}
+		if page.Kind() == RowKind {
+			// Said here and not after the step: the row can belong to the
+			// table, and then the copy would contain itself.
+			return databaseInRow()
+		}
 		database, err := loadRecord(e.ctx, e.tx, block.Content.Database)
 		if errors.Is(err, sql.ErrNoRows) {
 			return invalidStructure()

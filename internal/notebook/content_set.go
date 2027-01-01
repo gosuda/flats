@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -28,6 +29,11 @@ func (s contentSet) has(path string) bool {
 		}
 	}
 	return false
+}
+
+// hasBody says whether a file of the body of a row can be in the set.
+func (s contentSet) hasBody(folder string, row ID) bool {
+	return s == nil || s.has(folder) || slices.ContainsFunc(bodyBuckets(row), func(bucket string) bool { return s[folder+bucket+".json"] })
 }
 
 // owners names the pages and databases that hold the items of the set.

@@ -169,7 +169,7 @@ incarnations and zero-incarnation agent references are refused.
 ### 4.2 Typed content
 
 Pages store a plain title, parent, sibling position, and `narrow` only when
-it is true. Blocks store a page,
+it is true. Blocks store a page or a row,
 optional parent block, sibling position, and a tagged content value.
 The content tags are `paragraph`, `heading1`, `heading2`, `heading3`,
 `bullet`, `numbered`, `todo`, `toggle`, `quote`, `callout`, `code`, `divider`,
@@ -186,7 +186,11 @@ A database has one owning block. Properties, rows, and views have one
 immutable database owner. Options have one immutable property owner.
 A cell is identified by its row and property, not a separate item id.
 A missing cell means the empty value of the property's current type.
-There is no orphan-database operation or row block tree in N1.
+There is no orphan-database operation.
+
+The blocks that a row holds are its **body**. They are ordinary blocks: the
+`page` of a block, of a placement, and of a `structure` check holds a page id or a
+row id, and everything below applies to both unless it says otherwise.
 
 | Value type | Canonical representation |
 |---|---|
@@ -221,7 +225,7 @@ can submit an arbitrary JSON path or change part of a group.
 | Page | `place` | Parent and position |
 | Page | `layout` | Whether the page is narrow |
 | Block | `content` | Kind and every field of that kind |
-| Block | `place` | Page, parent block, and position |
+| Block | `place` | Page or row, parent block, and position |
 | Database | `title` | Database title |
 | Database | `property_order` | Ordered property ids |
 | Database | `view_order` | Ordered view ids |
@@ -242,14 +246,20 @@ The `layout` group is newer than the others. A page has a version for it only
 after the first write. Before that its incarnation counts.
 
 An item's `ver` is the maximum of its incarnation, own group versions, and
-aggregate version. A row aggregate includes its cells. A database aggregate
-includes its schema, options, views, row membership, cells, and manual order.
+aggregate version. A row aggregate includes its cells and its body. A database
+aggregate includes its schema, options, views, row membership, cells, bodies, and
+manual order.
 A page aggregate includes all blocks, inline databases, and ownership
 changes on that page, but not content on descendant pages. Page-tree changes
 advance the global state and the changed page's version. A guard for a whole
 subtree must name its pages or use the global state token.
 A cross-page move advances both affected page aggregates and each moved
 block's place version, including descendants.
+
+So a guard on a row, its database, or its page sees an edit in the body, and
+"delete this row if nothing changed since I read it" protects what someone just
+wrote there. No browser operation depends on the version of a row, and no message
+tells the browser of this one.
 
 ## 5. Positions and structural rules
 
@@ -281,10 +291,12 @@ The following checks use the current tree, not a client's snapshot
 - A page subtree has no cycle and fits within eight levels, with roots at one.
 - A block subtree fits within six levels, with page-root blocks at one.
 - Only `bullet`, `numbered`, `todo`, and `toggle` hold children.
-- Every live child has a live owner. Every block belongs to one live page.
+- Every live child has a live owner. Every block belongs to one live page or row.
+- A row holds no inline database. Every way to put one there is refused with
+  `database_in_row`.
 - Moving an inline database means moving its owner block and derived page location.
 - Deleting a page expands its current page subtree and all owned content.
-- Deleting an owning block expands its database, properties, options, rows, cells, and views.
+- Deleting an owning block expands its database, properties, options, rows, cells, bodies, and views.
 - At least one page, exactly one title property per database, and at least one view per database remain.
 
 They run after each operation, each undo component, and a page recovery, and
@@ -292,8 +304,9 @@ only where the content of an item changed. Everything else was valid before and
 depends on nothing that changed:
 
 - The page tree is checked whole if a page came, went, or got another parent.
-- The blocks of a page are checked whole if one of them changed, or if the page
-  came or went.
+- The blocks of a page or a row are checked whole if one of them changed, or if
+  the page or the row came or went. A living block of a row that is gone is
+  refused and not lost.
 - The schema of a database is checked whole if its owner block, a property, an
   option, a view, or the database itself changed. Changed rows are always
   checked. The other rows are checked only if a property went, changed its type,
@@ -500,7 +513,7 @@ with unrelated optional fields.
 | Family | Operations |
 |---|---|
 | Pages | `create_page`, `set_page_title`, `set_page_layout`, `move_page`, `delete_page`, `duplicate_page` |
-| Blocks | `create_block`, `set_block`, `turn_blocks`, `move_blocks`, `delete_blocks`, `duplicate_blocks` |
+| Blocks | `create_block`, `set_block`, `turn_blocks`, `move_blocks`, `delete_blocks`, `duplicate_blocks`, `move_page_into_row` |
 | Databases | `create_database`, `set_database_title`. Delete and move through the owner block |
 | Properties | `create_property`, `set_property`, `delete_property`, `set_property_order` |
 | Options | `create_option`, `set_option`, `delete_option`, `set_option_order` |
@@ -552,8 +565,16 @@ not share a parent. `duplicate_page {page}` copies the complete current page
 subtree next to its source, with the same titles. Both are single semantic operations, not lists of creates, and each
 counts as one explicit operation regardless of the number of copied items.
 
+`move_page_into_row {page, row}` moves the top-level blocks of the page, with
+their children, to the end of the body, in order and with their ids, and deletes
+the page. It is one operation, so a block that someone adds to the page just
+before is moved too and not deleted. It is refused, and nothing changes, if the
+page has subpages (`has_subpages`) or an inline database (`database_in_row`), or if
+the body would exceed a limit. Undo gives the page and its blocks back. Links to
+the page show "Missing page", as after any deletion.
+
 Every copied item gets a fresh id and incarnation. Inline databases include
-their schema, options, rows, typed cells, saved views, and order vectors.
+their schema, options, rows, typed cells, bodies, saved views, and order vectors.
 The copy remaps ownership edges and internal references in two passes using
 the same implementation as page recovery in section 11.2. Page links and
 rich-text page links to copied pages follow the copies. External targets
@@ -562,8 +583,8 @@ reference mapping for every copied item, inline or through the paged mapping
 in sections 8 and 16.2. The browser ack contains only copied roots and per-kind
 counts, with root samples if needed. Neither result includes copied content.
 Section 8 bounds the encoded result and replay receipt to 64 KiB. Every copied
-item reaches subscribed clients through the canonical delta, with
-`delta_part` or scope resync when necessary. Agents
+item except the blocks of a body (section 13) reaches subscribed clients through
+the canonical delta, with `delta_part` or scope resync when necessary. Agents
 read the copies with `get_notebook`. The server checks the complete copied
 content against current structure, item limits, serialized-data limits, and
 disk quota. A failure leaves no partial copies. Each duplicate is one undo unit.
@@ -817,6 +838,45 @@ parents, depth, minima, item limits, and disk quota. A missing page parent
 falls back to a top-level page. A missing block parent can fall back to its
 surviving original page root. A missing page is not invented.
 
+A body that comes or goes with its row is one thing, because the rows of one
+database can hold more than 200,000 blocks. What a person sees is the same as for
+the blocks of a page:
+
+- **Going.** When a row is deleted, alone or with its database or page, one
+  statement sets its living blocks dead. Their deletion sequence is 0, which
+  means "gone with its row". Every other dead item has the sequence of its
+  deletion. The undo entry has a part for the row and none for these blocks. A
+  block that the same action changed before is deleted on its own, with a
+  sequence and a part, because undo gives it back as it was before the action.
+- **Coming back.** When an undo or a redo brings the row back, one statement sets
+  the blocks with that mark alive, with a new incarnation and no older versions.
+  They keep their place, because nothing could have been put beside them. If a page
+  recovery has put a block of the body on a page meanwhile, the row comes back
+  without it. If that block had children in the body, the undo is refused.
+- **After every write** a block with the mark has a dead row, and a dead row has no
+  living block. So a page recovery or a rollback that writes a row and its body
+  from a revision gives an ordinary sequence to what is left behind of the
+  earlier body. It does not come back later.
+- **A step that brought a row** (a copy, a recovery, the undo of a deletion) has a
+  list `body` in the part of the row with the ids of the blocks that came with it.
+  An id in the list stands for a part whose incarnation and versions are all the
+  incarnation of the row. It gets a part of its own when the same person takes back
+  or redoes a step that names the block. If another person changed the block and
+  the row comes back later, the part of the row says that it was overtaken. No
+  undo can change that any more, and the step stays refused.
+- **The guard** of a row that an undo or a redo would delete compares the version
+  that the row has of its own, and then the body. Every id of the list must be a
+  living block of this row with the incarnation of the row and no later version,
+  every part has its own guard, and there may be no other living block. Otherwise
+  the step is skipped, as for a page. Blocks that the same step moves away do not
+  count.
+- **Lineage.** A block of a body counts for its database and its page, as a cell
+  does. So a person can add a database, add a row, write in it, and take back all
+  three steps.
+- **Limits.** An undo that brings a body back does not count its blocks or the
+  length of their texts again. They were accepted before, and these limits are
+  constants. The bytes of the page and the database are checked.
+
 Redo records only changes undo actually applied. New local edits clear redo.
 When undo creates a new version, an older same-session inverse can relink to
 it only if its recorded written version equals the just-reverted previous
@@ -826,7 +886,11 @@ rows. Other tabs' pending edits remain stale.
 
 The server retains at most 100 entries per session and a per-flat undo
 budget of `min(32 MiB, disk quota / 16)`, or 32 MiB with unlimited quota.
-Eviction says that no earlier undo is available. Undo-held deleted content
+Eviction says that no earlier undo is available. The size of an entry counts
+the bodies that only this entry holds: the data of each block plus 128 bytes,
+counted once, when the row goes. A block of 40 characters counts about 300 bytes,
+so a deletion of about 100,000 such blocks can be undone. A larger one empties the
+list, as the deletion of a page with that much text does. Undo-held deleted content
 and images remain sweep roots until their entries expire. Reconnect retains
 undo. Reload and whole-notebook rollback clear it for all affected sessions.
 
@@ -879,7 +943,7 @@ and clear personal undo.
 ### 11.2 Page recovery
 
 A historical read contains the chosen page's complete subtree, blocks,
-schemas, rows, views, and referenced assets. Core leases that immutable
+schemas, rows, bodies, views, and referenced assets. Core leases that immutable
 source outside the writer and retains the lease through commit.
 Recovery is a normal, undoable browser action subject to current structure,
 limits, and quota ([rule 53](notebook.md#revisions)).
@@ -931,6 +995,7 @@ what a reader of the content must know:
 | 2 | a table that groups its rows |
 | 3 | the width of a page and a table without wrapping |
 | 4 | a group in a filter, and the operators `is none of`, `contains any of`, `contains all of`, `contains none of`, `is between` and `is relative to today` |
+| 5 | a block that a row holds, and a dead item whose deletion sequence is 0 |
 
 It goes up in the transaction that first stores the new form, by whatever way
 that comes: a person, an agent, undo, a rollback or a recovered page. Opening a
@@ -940,6 +1005,11 @@ it is true and `wrap` only when it is false, so a notebook that uses neither
 keeps its bytes and revision hashes. So an older release that accepts `flats.db` still
 opens a notebook in which nobody used the form, and refuses the others before it
 writes. The number never goes down, because revisions keep the form.
+
+The transaction that raises the number to 5 also makes the index `items_dead` of the
+dead items that have a deletion sequence. The maintenance reads this index instead of
+the whole table of items, so it visits no living item and no block that went with
+its row.
 
 Before an upgrade that rewrites stored content, the notebook uses a coherent
 SQLite backup. Each migration and its version change commit together.
@@ -951,7 +1021,7 @@ auto-vacuum. One connection owns writes.
 | `meta` | Singleton store id, sequence, reset sequence, newest file list, WAL maintenance state |
 | `items` | `id` primary key, item type, incarnation, alive flag, deletion sequence, own and aggregate versions, typed content JSON |
 | `pages` | Item id foreign key, parent, position. Index `(parent, position, id)` |
-| `blocks` | Item id foreign key, page, parent block, position. Index `(page, parent, position, id)` |
+| `blocks` | Item id foreign key, page or row, parent block, position. Index `(page, parent, position, id)` |
 | `databases` | Item id, unique owner block |
 | `properties` | Item id, database, exact name key. Unique live `(database, name_key)` |
 | `options` | Item id, property, exact name key. Unique live `(property, name_key)` |
@@ -980,6 +1050,12 @@ undo, `created` mappings, and bounded runtime references release them.
 Ordinary proposed browser ids still cannot reuse a previously allocated id.
 A compact allocated-id ledger remains after tombstone payload eviction.
 
+One run of the maintenance removes at most 2,000 blocks of bodies and 2,000 other
+items, so that edits do not wait for long. While more is left, the next run comes
+after 100 ms, and edits that wait go first. A dead body is kept while an undo or redo
+entry would bring its row back. It does not count against the 16 MiB for
+deleted items, because the entry counts it. A dead row goes only after its blocks.
+
 ### 12.2 Content files
 
 Canonical JSON uses sorted object keys, deterministic number strings, UTF-8,
@@ -993,6 +1069,7 @@ pages/<page>/page.json                          id, title, parent, position
 pages/<page>/blocks/<hh>.json                    block content and place
 pages/<page>/databases/<database>/schema.json    title, properties, options, views, orders
 pages/<page>/databases/<database>/rows/<hh>.json  rows, positions, and cells
+pages/<page>/databases/<database>/bodies/<hh>.json  blocks that the rows hold
 assets/<sha256>.<ext>                           live referenced images
 ```
 
@@ -1001,6 +1078,18 @@ lowercase hexadecimal characters. Buckets contain items in id order.
 Empty buckets are omitted. Every identifier and path is validated, never
 joined from user-supplied path fragments. There are 256 possible block
 buckets per page and 256 row buckets per database.
+
+The `hh` of a block in a body is the first byte of the hash of its row plus the
+lowest four bits of the first byte of the hash of the block, modulo 256. So one
+body is spread over 16 files, and a character typed into a body of 1 MB writes
+about 64 kB and not 1 MB, for the edit and for the next revision. What this costs:
+a file can hold blocks of a sixteenth of the rows, and reading one body from a
+revision opens up to 16 files. Both grow with the size of all bodies of the
+database. A read of a table from a revision opens these files only to say which rows
+have text. A block whose row is not in the same database of the revision, or that
+is in a wrong file, is refused as damaged by every read that opens the whole
+database, by recovery, and by rollback. The read of one row opens only its own
+files and sees only the damage there.
 
 The page tree reconstructs from page headers. No redundant global tree or
 page-hash manifest duplicates it. A text edit changes one block bucket,
@@ -1143,8 +1232,29 @@ changes carry scope invalidations and versions instead of invisible rows.
 Thus page changes remain live without downloading all notebook content
 ([rule 14](notebook.md#viewing)).
 
+A row is a scope too: the row and the blocks that it holds. A connection
+watches at most one, in the field `row` of a `watch` or among its pending scopes.
+The blocks of a body go only to the connections that watch their row. Others get one
+invalidation for the row, and not one for each block. The row itself is in a delta
+when its cells, its place, or its mark `body` changed, and not for every edit of its
+text, because each open table sorts its rows again for a row in a delta. For a
+connection that watches only the former holder, a block that moves between a page
+and a row, or between rows, is deleted, as between pages.
+
+A body that comes or goes with its row is neither in the delta nor in the units of a
+receipt. A deleted row says that its body is gone. For a row that came, who watches
+it gets the invalidation and reads it again.
+
 A `watch` has a generation, selected page, visible database ids, and pending
-scopes. The shared snapshot reader in section 16.1 streams the selected
+scopes. Alone it makes the host send each of them again, which for a step from one
+row to the next would be the whole table. So a `watch` can name in `have` the
+scopes that the tab holds completely and that nothing has marked stale. The host
+leaves out such a scope only if this connection has delivered it to the end and
+has watched it since. A wrong `have` can therefore never leave a tab without
+content that the host did not deliver. A page that got an inline database from
+another page counts as not delivered, because the delta has no schema.
+
+The shared snapshot reader in section 16.1 streams the selected
 scope at sequence S into a scratch spill from one SQLite read transaction,
 then closes the transaction. The capture barrier defines S, but does not block
 live delivery. Canonical deltas with seq > S keep flowing during capture and
@@ -1350,12 +1460,15 @@ router ([rule 60](notebook.md#lifecycle-and-access)).
 
 ### 16.1 Structured reads and consistent paging
 
-`get_notebook` accepts one selector: tree by default, page, database, an
+`get_notebook` accepts one selector: tree by default, page, row, database, an
 opaque content cursor, or `{op_id, cursor}` for a stored write-result mapping.
 Mapping reads use section 16.2, not the snapshot-spill lifetime below. A page
 returns its header, nested blocks, inline database schemas, properties,
-options, views, and order vectors. Database rows hydrate through a separate
-database query. A query can select a saved view or supply ad-hoc sort and
+options, views, and order vectors. A row returns itself with its cells, and then
+the blocks of its body. Database rows hydrate through a separate database query. A
+row that is read has `body: true` if its body has a block other than an empty
+paragraph, and no such field otherwise. The host computes that for each read, never
+stores it, and stops at the first such block of a row. A query can select a saved view or supply ad-hoc sort and
 filter, never both. A database query also takes `today`, a day from 1900
 through 2999, or `time_zone`, an IANA name, never both. An unknown zone, an
 empty name and `Local` are refused. Without them the day in UTC counts. If the
@@ -1619,6 +1732,13 @@ WARNING→warning, and CAUTION→danger. A table creates a database with the
 first column as title, other columns as text, and one table view that shows
 every column.
 
+In a body a table becomes code blocks with the language `markdown` that hold the
+lines of the table, with the warning `table_in_row`. Each block takes as many lines
+as fit into 8,000 characters and repeats the two lines of the head, so each is a
+table of its own. If the head and one line do not fit into one block together, the
+text of the table is cut into pieces of 8,000 characters. No text is lost, and no
+table is refused for its size. The same holds for a paste into a body.
+
 Each image path must identify an existing notebook asset or a same-call
 uploaded asset. An unknown or external path refuses the whole agent call
 and names that path. Images within paragraphs split text and image blocks
@@ -1651,7 +1771,9 @@ literal unsupported input.
 Markdown reads emit documented readable fallbacks with warnings for toggles,
 page-link blocks, image captions, and non-text database types that Markdown
 cannot represent. Toggle content becomes a summary paragraph followed by
-its children. A page-link block becomes a link using the target's title or
+its children. A table does not show the text of its rows: the warning
+`row_bodies` names each database that has rows with text, and how many. A row itself
+reads as Markdown like a page. A page-link block becomes a link using the target's title or
 `Missing page`. Image captions become following paragraphs. Non-text database
 cells use their display text in a table. This is a read format, not a
 lossless notebook archive.
@@ -1679,7 +1801,9 @@ checked upload and inserts its image block in one browser action.
 
 Browser `ignored:gone` and `ignored:kind` are operation results, not successful
 agent partial writes. An agent kind mismatch without a permitted conversion
-is `invalid` with reason `kind`. A failed browser compound reports its first
+is `invalid` with reason `kind`. An operation that would put an inline database
+into a row has the reason `database_in_row`, and `move_page_into_row` of a page
+with subpages has `has_subpages`. A failed browser compound reports its first
 failure on the whole unit, as required by [rule 32](notebook.md#concurrency-rules).
 [Rule 37](notebook.md#concurrency-rules) includes the forbidden-kind ignore
 reason. Browser `adjusted` identifies sanitized order or view fields.
@@ -1880,7 +2004,7 @@ spec update before release. New text-field bounds use the same status.
 | Limit | N1 value | Status or enforcement |
 |---|---:|---|
 | Pages per notebook | 2,000 | Fixed after measurement |
-| Blocks per page, including nested blocks | 2,000 | Fixed after measurement |
+| Blocks per page and per row, including nested blocks | 2,000 | Fixed after measurement |
 | Rich-text code points per block, including caption where present | 8,000 | Fixed after measurement |
 | Code text and image alt text code points | 8,000 each | Fixed after measurement |
 | Page and database title code points | 8,000 | Fixed after measurement |
@@ -1892,7 +2016,7 @@ spec update before release. New text-field bounds use the same status.
 | Properties per database, including title | 32 | Fixed after measurement |
 | Options per select or multi-select property | 100 | Fixed after measurement |
 | Views per database | 10 | Fixed after measurement |
-| Data per database (serialized row values) | 64 MiB | Fixed after measurement |
+| Data per database (serialized row values and bodies) | 64 MiB | Fixed after measurement |
 | Data per page (serialized blocks) | 64 MiB | Fixed after measurement |
 | Page and block depth | 8 and 6 | Product structure rules |
 | Markdown parser nesting | 64 open blocks, plus a required list-item wrapper | Both parsing passes flatten excess quote/list prefixes before allocating more containers. Warning lookup does not walk subtrees or rescan source prefixes |
@@ -1914,15 +2038,15 @@ spec update before release. New text-field bounds use the same status.
 | Undo | 100 entries per session | Per-flat byte budget in section 10 |
 | Private delta log | 20,000 entries, 1 hour, or 16 MiB | First reached bound |
 | Ack, receipt outcome, and agent write result | 64 KiB each, including envelope | Summaries first. Agent mappings are complete inline or paged from `notebook.db`. Browser acks have no temporary-name map and carry only copied roots for duplicates. Warning and detail samples have completeness flags. Exact bounded-outcome replay |
-| Browser receipts and deletion payloads | 16 MiB each per notebook | Explicit expired results, allocated-id ledger retained |
+| Browser receipts and deletion payloads | 16 MiB each per notebook | Explicit expired results, allocated-id ledger retained. One run of the maintenance removes at most 2,000 blocks of bodies and 2,000 other items |
 | Public encoded frames | 256 MiB host-wide | Queued and in-flight encoded frames only. Scope source bytes use scratch spills, not frozen memory |
 | Connections | 64 Private and 256 Public per notebook, a socket counted until its close has ended | Bounded host memory and send queues in section 13 |
 
 Serialized-data limits count canonical UTF-8 content JSON, without runtime
 versions, receipts, or undo. A database counts its row values with property
-and option ids. A page counts the complete serialized block tree, including
-inline databases' schema, options, rows, cells, and views owned by those
-blocks. It excludes assets' file bytes and descendant pages. This count uses
+and option ids, and the blocks that its rows hold. A page counts the complete
+serialized block tree, including inline databases' schema, options, rows, cells,
+bodies, and views owned by those blocks. It excludes assets' file bytes and descendant pages. This count uses
 the logical owned content, not just database ids in block-bucket files.
 The same encoder counts bytes for writes, duplication, recovery, and undo.
 Lowered limits and rollback can retain content above these targets. Reads
@@ -2038,6 +2162,13 @@ A second randomized test compares each edit with the full checks. After every
 action, undo, and recovery, the structure, databases, and limits of the whole
 notebook are checked, and a full synchronization must find nothing to change in
 `files`. One example of each operation, and its undo, runs the same comparison.
+
+For the undo of bodies a model exists already: the blocks of a page. A third
+randomized test does the same steps of two people in two notebooks. What is in a
+row of the first is on a page below the page of the table in the second. After each
+step, undo, and redo, the texts, the order, the parents, and what was skipped must
+be the same, and no block may be in a state that section 10 excludes. The test names
+the places where a table and a page differ on purpose, and ends a history there.
 
 Counterexample tests fix these receive orders and expected outcomes:
 
@@ -2381,9 +2512,10 @@ Target<K>    = Ref<K> | {tmp: name}
 State        = {store: opaque-string, seq: decimal}
 ItemGuard    = {ref: Ref<any>, ver: decimal}
 Guards       = {state?: State, items?: ItemGuard[]}
-Placement    = {page: Target<page>, parent: Target<block> | null,
+Holder       = Target<page> | Target<row>
+Placement    = {page: Holder, parent: Target<block> | null,
                before: Target<block> | null} |
-               {page: Target<page>, parent: Target<block> | null,
+               {page: Holder, parent: Target<block> | null,
                 after: Target<block>}
 Run          = {text: string, marks: Mark[], link?: {url: string} | {page: page-id}}
 Mark         = bold | italic | strike | code
@@ -2444,6 +2576,7 @@ Operation =
 | {op: move_blocks, blocks: Target<block>[], place: Placement}
 | {op: delete_blocks, blocks: Target<block>[]}
 | {op: duplicate_blocks, blocks: Target<block>[], after: Target<block>}
+| {op: move_page_into_row, page: Target<page>, row: Target<row>}
 | {op: create_database, ref: name, block_ref: name, place: Placement,
    title: string, title_property_name?: string}
 | {op: set_database_title, database: Target<database>, title: string}
@@ -2508,7 +2641,8 @@ reject every proposed-id field, including nested proposed ids. Browser
 instead use guards.
 
 ```text
-ReadQuery = {slug: string, page?: typed-page-selector, database?: typed-db-selector,
+ReadQuery = {slug: string, page?: typed-page-selector, row?: typed-row-selector,
+             database?: typed-db-selector,
              format?: structured | markdown, view?: typed-view-selector,
              sort?: Sort, filter?: Filter, today?: day, time_zone?: string,
              limit?: integer, cursor?: string} |
@@ -2516,7 +2650,8 @@ ReadQuery = {slug: string, page?: typed-page-selector, database?: typed-db-selec
 MappingResult = {op_id: string, total: integer, entries: MappingEntry[],
                  next: string | null, complete: bool}
 ReadResult = {state: State, revision: integer | null, pending: bool, today?: day,
-              tree?: PageHeader[], page?: PageData, rows?: RowData[],
+              tree?: PageHeader[], page?: PageData,
+              row?: {items: [RowData, ...BlockData[]]}, rows?: RowData[],
               markdown?: string, references?: ReferenceEntry[],
               next: string | null, complete: bool, warnings: Warning[]}
 ReferenceEntry = {marker: string, ref: Ref<any>, ver: decimal}
@@ -2564,20 +2699,21 @@ flat quota. Stored write-result mappings are persistent quota-counted SQL
 rows, not snapshot spills, and do not use this idle lifetime.
 
 ```text
-C -> S hello {version: 1 | 2 | 3, session?: token, watermark?: decimal,
+C -> S hello {version: 1 | 2 | 3 | 4 | 5, session?: token, watermark?: decimal,
               pending: {count: integer, first_n?: decimal}, name?: string,
               page?: page-id, pending_scopes?: Scope[],
               spill?: opaque-string, next_window?: integer}
 S -> C welcome {access: private | public, session?: token, session_id?: opaque-string,
                 expires?: timestamp, me?: {label: string, verified: bool},
                 read_only?: disk_quota}
-C -> S watch {generation: integer, page: page-id,
-              visible_databases: database-id[], pending_scopes: Scope[]}
+C -> S watch {generation: integer, page: page-id, row?: row-id,
+              visible_databases: database-id[], pending_scopes: Scope[],
+              have?: Scope[]}
 S -> C snapshot {generation: integer, seq: decimal, scope: Scope,
                  spill: opaque-string, window?: integer, rows?: integer,
                  final_window?: bool, spill_part: integer,
                  part: integer, parts: integer, data: object}
-StructureCheck = {block: Target<block>, page: Target<page>,
+StructureCheck = {block: Target<block>, page: Holder,
                   parent: Target<block> | null, after?: Target<block>}
 BrowserCreate =
   {op: create_page, ref: name, proposed_id: page-id,
@@ -2628,7 +2764,8 @@ S -> C presence {editors: [{label: string, verified: bool, page: page-id,
                            edit: object | null}]}
 S -> C view_adjustment {view: view-id, notice_seq: decimal, removed: string[]}
 S -> C activity {message: string, changed: typed-id[]}
-Scope = {kind: tree} | {kind: page, id: page-id} | {kind: database, id: database-id}
+Scope = {kind: tree} | {kind: page, id: page-id} | {kind: row, id: row-id} |
+        {kind: database, id: database-id}
 OperationResult = {index: integer, unit_id?: string,
                    status: applied | adjusted | ignored | refused,
                    reason?: string, failed_index?: integer,

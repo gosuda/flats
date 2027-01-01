@@ -40,6 +40,17 @@
     }
   },
   {
+    "op": "move_page_into_row",
+    "page": {
+      "id": "p_aaaaaaaaaaaaaaaaaaaaaaaaae",
+      "inc": "42"
+    },
+    "row": {
+      "id": "r_aaaaaaaaaaaaaaaaaaaaaaaaae",
+      "inc": "42"
+    }
+  },
+  {
     "op": "duplicate_page",
     "page": {
       "id": "p_aaaaaaaaaaaaaaaaaaaaaaaaae",
