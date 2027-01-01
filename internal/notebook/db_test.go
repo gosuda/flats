@@ -509,6 +509,22 @@ func TestStoreContradictions(t *testing.T) {
 	}
 }
 
+// Whether a row has a body is read from its blocks, never from the row.
+func TestStoreRefusesTheMarkOfABody(t *testing.T) {
+	t.Parallel()
+	f := newNotebookExample(t)
+	record := f.record(f.rows[0].ID)
+	row := record.Item.Data.(Row)
+	row.Body = true
+	record.Item.Data = row
+	f.within(func(tx *sql.Tx) error {
+		if err := putRecord(t.Context(), tx, record); err == nil || !strings.Contains(err.Error(), "mark of a body") {
+			t.Errorf("the store says %v", err)
+		}
+		return nil
+	})
+}
+
 func TestStoreTombstoneAggregateReopen(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), dbName)

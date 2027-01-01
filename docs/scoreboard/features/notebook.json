@@ -2270,6 +2270,8 @@
                 "TestUndoKeepsBodiesOfOthers",
                 "TestUndoRowThatTookANewBlock",
                 "TestUndoCountsTheLivingBody",
+                "TestUndoEntryOfAnOvertakenRow",
+                "TestUndoStillSeesWhoWasThere",
                 "TestOwnNewBlockKeepsItsName",
                 "TestBodiesAreLikePages",
                 "TestBodiesAboveTheUndoBudgetLeaveInParts"
@@ -2589,7 +2591,8 @@
               "tests": [
                 "TestHistoryRollbackClearsUndoAndPreservesSurvivors",
                 "TestHistoryRollbackRevivalRejectsOldIncarnation",
-                "TestReturnedRowHasTheBodyOfTheRevision"
+                "TestReturnedRowHasTheBodyOfTheRevision",
+                "TestRollbackOfABodyRaisesItsOwners"
               ]
             }
           ],
