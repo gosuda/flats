@@ -73,8 +73,8 @@ func bodyBuckets(row ID) []string {
 }
 
 func bodyBucket(row, block ID) string {
-	hash := sha256.Sum256([]byte(block))
-	return bodyBuckets(row)[hash[0]&15]
+	first, hash := sha256.Sum256([]byte(row)), sha256.Sum256([]byte(block))
+	return hex.EncodeToString([]byte{first[0] + hash[0]&15})
 }
 
 // bodies returns the living blocks of rows.

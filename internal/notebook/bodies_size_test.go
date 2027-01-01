@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -149,9 +150,10 @@ func TestOneBodyTouchesASixteenth(t *testing.T) {
 			return fmt.Errorf("%d files for %s: %w", len(sources), path, err)
 		}
 		source = sources[0]
+		files := set.bodyFiles(folder)
 		rows, err := queryIDs(t.Context(), tx, `SELECT id FROM rows`)
 		for _, id := range rows {
-			if set.hasBody(folder, id) {
+			if slices.ContainsFunc(bodyBuckets(id), func(name string) bool { return files[name] }) {
 				listed += per
 			}
 		}
