@@ -48,6 +48,9 @@ func addCheckedImages(ctx context.Context, tx *sql.Tx) error {
 
 func newCheckedStore(t *testing.T) *checkedStore {
 	t.Helper()
+	if raceEnabled {
+		t.Skip("one goroutine edits and compares a store of its own")
+	}
 	f := &checkedStore{undoTestStore: newUndoTestStore(t), seen: map[string]int{}}
 	f.within(func(tx *sql.Tx) error {
 		if err := addCheckedImages(t.Context(), tx); err != nil {

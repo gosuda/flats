@@ -822,10 +822,7 @@ func TestEditChecksFindDamage(t *testing.T) {
 		return nil
 	}
 	random := rand.New(rand.NewPCG(1, 361))
-	pairs := 400
-	if raceEnabled {
-		pairs = 40 // one goroutine does all of this
-	}
+	const pairs = 400
 	f.within(func(tx *sql.Tx) error {
 		for _, damage := range damages {
 			if err := try(tx, damage); err != nil {
