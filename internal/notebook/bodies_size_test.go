@@ -11,7 +11,8 @@ import (
 	"testing"
 )
 
-// With 5,000 rows, the most that a table has, the tests below need minutes.
+// With 4,990 rows the tests below need minutes. A table has at most 5,000, and
+// a few are there already.
 var notebookBodyRows = flag.Int("notebook-body-rows", 300, "rows of the table in the tests of many and large bodies")
 
 const livingBlocks = `SELECT count(*) FROM blocks b JOIN items i ON i.id=b.id WHERE substr(b.page,1,2)='r_' AND i.alive=1`
@@ -52,7 +53,7 @@ func (f *bodyFixture) manyBodies(t *testing.T, rows, blocks int) (size int64) {
 		if err := syncContentFiles(t.Context(), tx, seq); err != nil {
 			return err
 		}
-		return tx.QueryRowContext(t.Context(), `SELECT sum(length(CAST(i.data AS BLOB))+128) FROM blocks b JOIN items i ON i.id=b.id WHERE substr(b.page,1,2)='r_'`).Scan(&size)
+		return tx.QueryRowContext(t.Context(), `SELECT coalesce(sum(length(CAST(i.data AS BLOB))+128),0) FROM blocks b JOIN items i ON i.id=b.id WHERE substr(b.page,1,2)='r_'`).Scan(&size)
 	}); err != nil {
 		t.Fatal(err)
 	}
