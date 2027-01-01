@@ -1,0 +1,415 @@
+// The text of a row in the row panel (rowbody.js): when it is asked for, how it
+// is edited with the editor of the page, and what becomes of it when the row
+// goes.
+'use strict';
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { open, address, settled, row, text, ROWS, R, P, DB } from './rows.mjs';
+import { page, block, para, pid, bid, run, editable, caretAt, queued, Storage } from './page.mjs';
+import { fire, resize } from './dom.mjs';
+
+const WRITTEN = ROWS.map((r) => (r.ref.id === R.one ? { ...r, body: true } : r));
+const TEXT = [
+  text('first', 'one', para('First line'), { position: 'A' }),
+  text('list', 'one', para('A point', 'bullet'), { position: 'B' }),
+  text('inner', 'one', para('Below it', 'bullet'), { position: 'A', parent: 'list' }),
+  text('last', 'one', para('Last line'), { position: 'C' }),
+];
+// written opens the panel of a row that holds TEXT.
+async function written(t, more = {}) {
+  const a = await open(t, { hash: address('one'), rows: WRITTEN, ...more });
+  a.body('one', more.text ?? TEXT);
+  return a;
+}
+const body = (a) => a.app.body;
+const shown = (a) => body(a).root.querySelectorAll('.blk').map((b) => b.dataset.id.slice(2).replace(/a+$/, ''));
+const buttons = (a) => (body(a).start.hidden ? [] : body(a).start.children.map((b) => b.textContent));
+const ops = (a, name) => a.ops().filter((o) => o.op === name);
+const key = (a, el, k, props) => a.press(el, k, props);
+const menu = (a, host) => host.querySelectorAll('.menu .mi').map((b) => b.textContent);
+const choose = (host, label) => host.querySelectorAll('.menu .mi').find((b) => b.textContent === label).click();
+
+test('the panel asks for the text of its row and shows it below the properties', async (t) => {
+  const a = await open(t, { hash: address('one'), rows: WRITTEN });
+  const watch = a.watches().at(-1);
+  assert.equal(watch.row, R.one);
+  assert.deepEqual(watch.have, [{ kind: 'tree' }, { kind: 'page', id: pid('a') }], 'what the tab holds is not sent again');
+  assert.equal(body(a).note.hidden, false, 'it says that the text is loading');
+  assert.deepEqual(buttons(a), []);
+  a.body('one', TEXT);
+  assert.equal(body(a).note.hidden, true);
+  assert.deepEqual(shown(a), ['first', 'list', 'inner', 'last']);
+  assert.ok(a.panel.contains(editable(a.app, 'first')));
+  assert.equal(a.app.pageEl.contains(editable(a.app, 'first')), false, 'the page does not show it');
+  assert.equal(body(a).start.hidden, true);
+});
+
+test('a row without text offers writers to start one, and shows readers nothing', async (t) => {
+  const a = await open(t, { hash: address('one') });
+  assert.deepEqual(buttons(a), ['Write something', 'Move a page here…'], 'at once, because the row says that it has no text');
+  a.button('Write something').click();
+  const [made] = ops(a, 'create_block');
+  assert.deepEqual(made.place, { page: { id: R.one, inc: '5' }, parent: null, before: null });
+  assert.deepEqual(made.content, para(''));
+  a.focused(a.app.editableOf(made.proposed_id), 'the new block');
+  assert.deepEqual(buttons(a), []);
+
+  for (const more of [{ access: 'public' }, { readOnly: 'disk_quota' }]) {
+    const b = await open(t, { hash: address('one'), ...more });
+    assert.equal(body(b).el.hidden, true);
+  }
+});
+
+test('the editor of the page works in a row', async (t) => {
+  const a = await written(t);
+  const el = caretAt(a.app, 'first', 5);
+  fire(el, 'beforeinput', { inputType: 'insertText', data: '!' });
+  assert.deepEqual(queued(a.app).ops, [{ op: 'set_block', block: { id: bid('first'), inc: '5' }, content: para('First! line'), base_v: '5' }]);
+  a.timers.advance(200);
+  a.ack();
+  key(a, editable(a.app, 'first'), 'Enter');
+  const [made] = ops(a, 'create_block');
+  assert.deepEqual(made.place, { page: { id: R.one, inc: '5' }, parent: null, after: { id: bid('first'), inc: '5' } });
+  a.focused(a.app.editableOf(made.proposed_id));
+  a.ack();
+  // Tab, a shortcut and the arrows look at the blocks of the row only.
+  const last = caretAt(a.app, 'last', 0);
+  key(a, last, 'Tab');
+  assert.deepEqual(ops(a, 'move_blocks')[0].place, { page: { id: R.one, inc: '5' }, parent: { id: bid('list'), inc: '5' }, before: null });
+  a.ack();
+  caretAt(a.app, 'first', 0);
+  key(a, editable(a.app, 'first'), 'ArrowUp');
+  a.focused(editable(a.app, 'first'), 'the first block of a row has nothing above it');
+});
+
+test('Escape selects the block, ends the selection, and closes the panel', async (t) => {
+  const a = await written(t);
+  const el = caretAt(a.app, 'first', 2);
+  key(a, el, 'Escape');
+  assert.ok(a.app.body.blocks.entryOf(bid('first')).el.classList.contains('sel'));
+  a.focused(body(a).root, 'the list of the row');
+  a.isOpen('one');
+  key(a, body(a).root, 'Escape');
+  assert.equal(a.app.selection.active, false);
+  a.isOpen('one');
+  key(a, body(a).root, 'Escape');
+  await settled();
+  a.isClosed();
+});
+
+test('a selection of blocks stays in its list and takes the keys there', async (t) => {
+  const a = await written(t);
+  a.app.selectBlocks([bid('first'), bid('list')]);
+  assert.deepEqual(a.panel.querySelectorAll('.blk.sel').length, 2);
+  const copied = {};
+  fire(document, 'copy', { clipboardData: { setData: (k, v) => { copied[k] = v; } } });
+  assert.equal(copied['text/plain'], 'First line\nA point');
+  key(a, body(a).root, 'ArrowDown', { shiftKey: true });
+  assert.deepEqual([...a.panel.querySelectorAll('.blk.sel')].length, 3);
+  key(a, a.app.pageEl, 'Delete');
+  assert.deepEqual(a.ops(), [], 'the keys of the page do not reach it');
+  // The focus in the other list ends it.
+  editable(a.app, 'x').focus();
+  assert.equal(a.app.selection.active, false);
+  // A drag from the page into the panel selects no blocks.
+  const sel = getSelection();
+  sel.setBaseAndExtent(editable(a.app, 'x').firstChild, 1, editable(a.app, 'first').firstChild, 2);
+  fire(document, 'mouseup');
+  assert.equal(a.app.selection.active, false);
+  sel.setBaseAndExtent(editable(a.app, 'first').firstChild, 1, editable(a.app, 'last').firstChild, 2);
+  fire(document, 'mouseup');
+  assert.equal(a.app.selection.active, true);
+  a.focused(body(a).root);
+  key(a, body(a).root, 'Delete');
+  assert.deepEqual(ops(a, 'delete_blocks')[0].blocks.map((b) => b.id), [bid('first'), bid('list'), bid('last')]);
+  assert.deepEqual(shown(a), []);
+  assert.deepEqual(buttons(a), ['Write something', 'Move a page here…']);
+});
+
+test('the slash menu of a row has no database, and that of a page has one', async (t) => {
+  const a = await written(t, { text: [text('first', 'one', para(''))] });
+  const keys = () => document.querySelectorAll('.slash .mi').map((m) => m.dataset.key);
+  for (const [tag, has] of [['first', false], ['x', true]]) {
+    const el = caretAt(a.app, tag, 0);
+    fire(el, 'beforeinput', { inputType: 'insertText', data: '/' });
+    assert.equal(keys().includes('database'), has, tag);
+    assert.ok(keys().includes('image'), tag);
+    key(a, editable(a.app, tag), 'Escape');
+  }
+  const el = caretAt(a.app, 'first', 1);
+  fire(el, 'beforeinput', { inputType: 'insertText', data: 'new' });
+  key(a, editable(a.app, 'first'), 'Enter');
+  const [made] = ops(a, 'create_page');
+  assert.equal(made.parent.id, pid('a'), 'a page that is made in a row stands under the page of its table');
+});
+
+test('the menu of a block in a row', async (t) => {
+  const a = await written(t);
+  const open = () => { a.app.body.blocks.entryOf(bid('first')).el.querySelector('.grip').click(); return a.panel; };
+  assert.ok(menu(a, open()).includes('Duplicate'), 'it stands in the panel');
+  key(a, a.panel.querySelector('.menu .mi'), 'Escape');
+  a.isOpen('one');
+  assert.deepEqual(a.panel.querySelectorAll('.menu').length, 0, 'Escape closes the menu and not the panel');
+  choose(open(), 'Copy link');
+  await settled();
+  assert.equal(globalThis.__clipboard, 'https://nb.test/' + address('one'), 'an address names a row');
+  choose(open(), 'Move to page…');
+  assert.deepEqual(menu(a, a.panel), ['Home', 'Plans'], 'also the page that is shown');
+  choose(a.panel, 'Plans');
+  assert.deepEqual(ops(a, 'move_blocks')[0], { op: 'move_blocks', blocks: [{ id: bid('first'), inc: '5' }], place: { page: { id: pid('b'), inc: '5' }, parent: null, before: null } });
+  assert.deepEqual(shown(a), ['list', 'inner', 'last']);
+});
+
+test('a block of a page moves to another page', async (t) => {
+  const a = await open(t);
+  a.app.pageView.entryOf(bid('x')).el.querySelector('.grip').click();
+  choose(a.app.article, 'Move to page…');
+  assert.deepEqual(menu(a, a.app.article), ['Plans']);
+  choose(a.app.article, 'Plans');
+  assert.deepEqual(ops(a, 'move_blocks')[0].place, { page: { id: pid('b'), inc: '5' }, parent: null, before: null });
+});
+
+test('a page moves into a row that has no text', async (t) => {
+  const pages = [page('a', { title: 'Home', position: 'A' }), page('b', { title: 'Plans', position: 'B' }), page('c', { title: 'Sub', parent: 'b' })];
+  const a = await open(t, { hash: address('one'), pages });
+  a.button('Move a page here…').click();
+  const items = a.panel.querySelectorAll('.menu .mi');
+  assert.deepEqual(items.map((b) => [b.querySelector('.lbl').textContent.trim(), b.disabled]), [['PlansIt has subpages.', true], ['Sub', false]]);
+  items[1].click();
+  assert.deepEqual(a.ops(), [{ op: 'move_page_into_row', page: { id: pid('c'), inc: '5' }, row: { id: R.one, inc: '5' } }]);
+  a.ack();
+  assert.ok(document.querySelector('.toast').textContent.startsWith('“Sub” is in this row now.'));
+  assert.ok(document.querySelector('.toast').querySelectorAll('button').some((b) => b.textContent === 'Undo'));
+});
+
+test('the page says why a page did not move into a row', async (t) => {
+  for (const [reason, says] of [['database_in_row', 'A row cannot hold a table.'], ['has_subpages', 'It has subpages.'], ['item_limit', 'The row cannot hold that much.'], ['deleted', 'Reason: deleted.']]) {
+    const a = await open(t, { hash: address('one') });
+    a.button('Move a page here…').click();
+    choose(a.panel, 'Plans');
+    const m = a.socket().frames('action').at(-1);
+    a.socket().recv({ t: 'ack', n: m.n, seq: '10', outcomes: [{ indexes: [0], status: 'refused', reason }], summary: {}, results: [] });
+    assert.equal(document.querySelector('.toast.error .toast-text').textContent, `The page was not moved. ${says}`);
+  }
+});
+
+test('a person who goes through the rows asks for one text in 300 ms', async (t) => {
+  const a = await open(t, { hash: address('one'), rows: ROWS.map((r) => ({ ...r, body: true })) });
+  const asked = () => a.watches().map((w) => w.row);
+  a.timers.advance(1000);
+  const before = asked().length;
+  a.button('Next row').click();
+  assert.deepEqual(asked().slice(before), [R.two], 'the first one at once');
+  a.button('Next row').click();
+  a.timers.advance(299);
+  a.button('Next row').click();
+  a.isOpen('four');
+  assert.deepEqual(asked().slice(before), [R.two]);
+  a.timers.advance(1);
+  assert.deepEqual(asked().slice(before), [R.two, R.four], 'then the last one');
+  a.timers.advance(5000);
+  assert.deepEqual(asked().slice(before), [R.two, R.four]);
+  a.button('Previous row').click();
+  a.button('Previous row').click();
+  a.app.closeRow();
+  a.timers.advance(5000);
+  assert.deepEqual(asked().slice(before), [R.two, R.four, R.three], 'a closed panel asks for nothing');
+});
+
+test('a watched row names what the tab holds, and a reconnect asks for the row again', async (t) => {
+  const a = await written(t);
+  a.timers.advance(1000);
+  a.button('Next row').click();
+  const names = (w) => w.have.map((s) => s.kind + (s.id ? ':' + s.id : ''));
+  assert.deepEqual(names(a.watches().at(-1)), ['tree', `page:${pid('a')}`, `database:${DB}`]);
+  a.timers.advance(1000);
+  a.button('Previous row').click();
+  assert.deepEqual(names(a.watches().at(-1)), ['tree', `page:${pid('a')}`, `row:${R.one}`, `database:${DB}`]);
+  assert.deepEqual(shown(a), ['first', 'list', 'inner', 'last'], 'the text that the tab holds is there at once');
+
+  const el = caretAt(a.app, 'first', 0);
+  fire(el, 'beforeinput', { inputType: 'insertText', data: 'x' });
+  a.socket().drop();
+  a.timers.advance(60000);
+  const hello = a.socket().open();
+  assert.deepEqual(hello.pending_scopes, [{ kind: 'row', id: R.one }], 'the host takes no row for a page');
+  a.welcome();
+  const again = a.watches().at(-1);
+  assert.equal(again.row, R.one);
+  assert.deepEqual(names(again), ['tree']);
+  assert.deepEqual(again.pending_scopes, [{ kind: 'row', id: R.one }]);
+});
+
+test('text typed into a row that someone deletes is offered back in the panel', async (t) => {
+  const a = await written(t);
+  const el = caretAt(a.app, 'first', 10);
+  fire(el, 'beforeinput', { inputType: 'insertText', data: ' and more' });
+  a.gone(R.one);
+  assert.deepEqual(shown(a), [], 'the blocks go with their row');
+  assert.equal(body(a).el.hidden, true);
+  a.focused(a.panel);
+  a.timers.advance(1000);
+  a.ack('ignored');
+  assert.deepEqual(a.notices(), [['The row you were editing was deleted.', 'First line and more']]);
+  a.button('Keep my text').click();
+  const [made] = ops(a, 'create_block');
+  assert.deepEqual(made.place, { page: { id: pid('a'), inc: '5' }, parent: null, after: { id: bid('db'), inc: '5' } }, 'below the table');
+});
+
+test('a row that is back shows its text again', async (t) => {
+  const a = await written(t);
+  a.gone(R.one);
+  a.timers.advance(1000);
+  const before = a.watches().length;
+  a.delta([row('one', { title: 'One' }, { inc: '12' }), ], { scopes: [{ kind: 'row', id: R.one, invalidated: true, ver: '12' }] });
+  assert.equal(a.watches().length, before + 1);
+  const watch = a.watches().at(-1);
+  assert.equal(watch.row, R.one);
+  assert.equal(watch.have.some((s) => s.kind === 'row'), false, 'the host has to send it');
+  a.app.store.canonical.get(R.one).body = true;
+  a.body('one', TEXT.map((b) => ({ ...b, ref: { ...b.ref, inc: '12' } })));
+  assert.deepEqual(shown(a), ['first', 'list', 'inner', 'last']);
+});
+
+test('a block of the row that goes leaves the focus in the row', async (t) => {
+  const a = await written(t);
+  caretAt(a.app, 'list', 0);
+  a.delta([{ deleted: { id: bid('list'), inc: '5' } }, { deleted: { id: bid('inner'), inc: '5' } }]);
+  a.focused(editable(a.app, 'last'), 'the next block of the row');
+  a.delta([{ deleted: { id: bid('last'), inc: '5' } }]);
+  a.focused(editable(a.app, 'first'), 'the one before');
+  a.delta([{ deleted: { id: bid('first'), inc: '5' } }]);
+  a.focused(a.panel, 'the panel, not the title of the page');
+  assert.deepEqual(buttons(a), ['Write something', 'Move a page here…']);
+});
+
+test('a block that moves between the page and the row keeps the focus', async (t) => {
+  const a = await written(t);
+  caretAt(a.app, 'x', 2);
+  a.delta([{ ...text('x', 'one', para('hello'), { position: 'D' }), ver: '11' }]);
+  assert.deepEqual(shown(a), ['first', 'list', 'inner', 'last', 'x']);
+  a.focused(a.app.body.blocks.editableOf(bid('x')));
+  a.delta([{ ...block('x', 'a', para('hello'), { position: 'A' }), ver: '12' }]);
+  a.focused(a.app.pageView.editableOf(bid('x')));
+  assert.deepEqual(shown(a), ['first', 'list', 'inner', 'last']);
+});
+
+// compose types text with an input method, and end completes it.
+function compose(a, tag, whole) {
+  const el = caretAt(a.app, tag, 0);
+  fire(el, 'compositionstart');
+  el.firstChild.data = whole;
+  getSelection().setBaseAndExtent(el.firstChild, 1, el.firstChild, 1);
+  return { el, end: () => fire(el, 'compositionend') };
+}
+const written1 = (a) => ops(a, 'set_block').map((o) => [o.block.id, o.content.text.map((r) => r.text).join('')]);
+
+test('a composition holds back only the list that it stands in', async (t) => {
+  const a = await written(t);
+  const typed = compose(a, 'first', '한First line');
+  a.delta([{ ...block('x', 'a', para('changed', 'heading1'), { position: 'A' }), ver: '11' }, { ...text('new', 'one', para('New'), { position: 'E' }), ver: '11' }]);
+  assert.equal(editable(a.app, 'x').tagName, 'H2', 'the page goes on');
+  assert.deepEqual(shown(a), ['first', 'list', 'inner', 'last'], 'the row waits');
+  typed.end();
+  assert.deepEqual(shown(a), ['first', 'list', 'inner', 'last', 'new']);
+  a.timers.advance(1000);
+  assert.deepEqual(written1(a), [[bid('first'), '한First line']]);
+  a.ack();
+
+  const other = compose(a, 'x', '글changed');
+  a.delta([{ deleted: { id: bid('new'), inc: '5' } }]);
+  assert.deepEqual(shown(a), ['first', 'list', 'inner', 'last'], 'the row goes on');
+  other.end();
+  a.timers.advance(1000);
+  assert.deepEqual(written1(a).at(-1), [bid('x'), '글changed']);
+});
+
+test('what an input method composes is kept when the row is left or goes', async (t) => {
+  for (const [name, leave] of [
+    ['the next row', (a) => a.app.openRow(R.two)], ['close', (a) => a.app.closeRow()], ['back', async (a) => { location.hash = address(); await settled(); }], ['another page', (a) => a.app.go(pid('b'))],
+  ]) {
+    await t.test(name, async (t) => {
+      const a = await written(t);
+      compose(a, 'first', '한First line');
+      await leave(a);
+      assert.equal(a.app.store.composing, null);
+      a.timers.advance(1000);
+      assert.deepEqual(written1(a), [[bid('first'), '한First line']]);
+      assert.deepEqual(shown(a), []);
+      assert.equal(a.panel.contains(document.activeElement) && a.app.row !== R.two, false);
+    });
+  }
+  await t.test('someone deletes the row', async (t) => {
+    const a = await written(t);
+    const typed = compose(a, 'first', '한First line');
+    a.gone(R.one);
+    assert.ok(typed.el.isConnected, 'the text stays until it is complete');
+    typed.end();
+    assert.deepEqual(shown(a), []);
+    assert.deepEqual(a.notices().map((n) => n[1]), ['한First line']);
+    assert.equal(a.app.notices[0].original, bid('db'));
+  });
+  await t.test('someone moves the block to the page', async (t) => {
+    const a = await written(t);
+    const typed = compose(a, 'first', '한First line');
+    a.delta([{ ...block('first', 'a', para('First line'), { position: 'Z' }), ver: '11' }]);
+    typed.end();
+    a.timers.advance(1000);
+    assert.deepEqual(written1(a), [[bid('first'), '한First line']]);
+  });
+});
+
+test('no table gets into a row by a drop, and text does', async (t) => {
+  const a = await written(t, { more: [block('fold2', 'a', para('Tables', 'toggle'), { position: 'D' }), block('inside', 'a', { kind: 'database', database: 'd_' + 'x'.repeat(26) }, { position: 'A', parent: 'fold2' })] });
+  const drop = (ids) => fire(a.app.body.blocks.entryOf(bid('first')).el, 'drop', { clientX: 0, clientY: 20, dataTransfer: { types: ['application/x-notebook-blocks'], getData: () => JSON.stringify(ids.map(bid)) } });
+  for (const tag of ['db', 'fold2']) {
+    drop([tag]);
+    assert.deepEqual(a.ops(), [], tag);
+    assert.equal(document.querySelector('.toasts').lastChild.querySelector('.toast-text').textContent, 'The blocks were not moved. A row cannot hold a table.');
+  }
+  drop(['x']);
+  assert.deepEqual(a.ops()[0].place, { page: { id: R.one, inc: '5' }, parent: null, after: { id: bid('first'), inc: '5' } });
+  assert.deepEqual(shown(a), ['first', 'x', 'list', 'inner', 'last']);
+});
+
+test('a paste says that its place is a row', async (t) => {
+  const sent = [];
+  const fetch = async (url, { body: data } = {}) => {
+    if (url.endsWith('/paste')) sent.push(JSON.parse(data));
+    return { ok: true, json: async () => ({ markdown: '| a |\n| - |', refs: [{ ref: 'x', kind: 'block' }], warnings: [{ message: 'A row holds no table, so this one became text.' }], revisions: [] }) };
+  };
+  const a = await written(t, { fetch });
+  for (const tag of ['first', 'x']) {
+    const el = caretAt(a.app, tag, 0);
+    fire(el, 'paste', { clipboardData: { types: ['text/plain'], files: [], getData: () => '| a |\n| - |\n\nb' } });
+    await settled();
+  }
+  assert.deepEqual(sent, [{ markdown: '| a |\n| - |\n\nb', row: true }, { markdown: '| a |\n| - |\n\nb' }]);
+  assert.deepEqual(ops(a, 'markdown_to_blocks').map((o) => o.place.page.id), [R.one, pid('a')]);
+  assert.match(document.querySelector('.toast').textContent, /A row holds no table/);
+});
+
+test('the panel takes the place of the page, and the browser remembers it', async (t) => {
+  const a = await written(t);
+  const wide = () => a.button('Full width');
+  assert.equal(wide().getAttribute('aria-pressed'), 'false');
+  assert.equal(a.app.scroll.inert, false);
+  wide().click();
+  assert.equal(wide().getAttribute('aria-pressed'), 'true');
+  assert.ok(a.panel.classList.contains('wide'));
+  assert.equal(a.app.scroll.inert, true, 'the covered page takes no focus');
+  a.button('Close').click();
+  assert.equal(a.app.scroll.inert, false);
+
+  const b = await open(t, { hash: address('two'), device: a.device });
+  assert.ok(b.panel.classList.contains('wide'));
+  assert.equal(b.app.scroll.inert, true);
+  b.button('Full width').click();
+  assert.equal(b.app.scroll.inert, false);
+  const c = await open(t, { hash: address('two'), device: a.device });
+  assert.equal(c.panel.classList.contains('wide'), false);
+  const d = await open(t, { hash: address('two'), device: null });
+  d.button('Full width').click();
+  assert.equal(d.app.scroll.inert, true, 'also in a browser that refuses its storage');
+});

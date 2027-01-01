@@ -50,7 +50,7 @@ test('client envelopes use only Go type fields and the first watch exceeds hello
   const { store, net, socket, timers } = setup();
   assert.deepEqual(socket.sent[0], { type: 'hello', version: 5, pending: { count: 0 } });
   net.watch(pageID, [databaseID]);
-  assert.deepEqual(socket.sent.at(-1), { type: 'watch', generation: 2, page: pageID, visible_databases: [databaseID], pending_scopes: [] });
+  assert.deepEqual(socket.sent.at(-1), { type: 'watch', generation: 2, page: pageID, visible_databases: [databaseID], pending_scopes: [], have: [] });
   timers.advance(50);
   net.presence({ page: pageID, edit: null });
   assert.deepEqual(socket.sent.at(-1), { type: 'presence', page: pageID, edit: null });

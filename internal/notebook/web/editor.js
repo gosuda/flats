@@ -74,6 +74,7 @@ export class Editor {
     this.suppress = null; // {el, text}: the duplicate input after compositionend
   }
 
+  // attach takes the edits of a list of blocks: those of the page, or of a row.
   attach(root) {
     root.addEventListener('beforeinput', (e) => this.beforeinput(e));
     root.addEventListener('input', (e) => this.input(e));
@@ -331,7 +332,15 @@ export class Editor {
     if (!t) return;
     this.app.closeRun();
     this.composition = new Composition(t.block, t.field, this.caretOf(t.el, fieldRuns(t.block, t.field)));
-    this.app.store.composing = { block: t.block.ref.id };
+    this.app.store.composing = { block: t.block.ref.id, page: t.block.page };
+  }
+
+  // finish ends the composition in a list of blocks that is about to go. A
+  // browser ends it with the focus.
+  finish(page) {
+    if (this.app.store.composing?.page !== page) return;
+    document.activeElement?.blur?.();
+    if (this.composition) this.compositionend({ target: this.app.editableOf(this.composition.block, this.composition.field) });
   }
 
   compositionend(e) {
@@ -339,7 +348,8 @@ export class Editor {
     if (!c) return;
     this.composition = null;
     this.app.store.composing = null;
-    const el = this.app.editableOf(c.block, c.field) || (e.target && e.target.closest && e.target.closest('[data-field]'));
+    // The block can have moved between the page and a row, which draws it anew.
+    const el = (e.target && e.target.closest && e.target.closest('[data-field]')) || this.app.editableOf(c.block, c.field);
     const text = el ? domText(el) : '';
     const caret = el ? readCaret(el) : null;
     const r = c.end(this.app.view(), text);

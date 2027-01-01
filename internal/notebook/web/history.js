@@ -222,7 +222,7 @@ export class History {
       if (!isCurrent()) return null;
       for (const [hash, url] of Object.entries(data.assets ?? {})) assets.set(hash, url);
       const lists = field === 'database' ? [data.schema, data.rows]
-        : [field === 'page' && !Array.isArray(data.page) ? data.page?.items : data[field]];
+        : [['page', 'row'].includes(field) && !Array.isArray(data[field]) ? data[field]?.items : data[field]];
       for (const items of lists) {
         if (items !== null && !Array.isArray(items)) {
           throw new Error('The notebook returned invalid historical content.');
@@ -370,6 +370,30 @@ export class History {
       this._error = e.message;
     }
     db.loading = false;
+    this.render();
+  }
+
+  // _openRow reads the text of a row of the database that is open.
+  async _openRow(db, row, name) {
+    const text = { id: row.id, title: name, records: [], warnings: [], loading: true, error: false };
+    db.row = text;
+    this._error = '';
+    this._focusKey = 'row-preview';
+    this.render();
+    const view = this._view;
+    const isCurrent = () => this._view === view && view?.preview?.database === db && db.row === text;
+    try {
+      const url = `${API}/revisions/${encodeURIComponent(view.revision)}?row=${encodeURIComponent(row.id)}`;
+      const result = await this._getAll(url, 'row', isCurrent);
+      if (!isCurrent()) return;
+      text.records = result.records;
+      text.warnings = result.warnings;
+    } catch (e) {
+      if (!isCurrent()) return;
+      text.error = true;
+      this._error = e.message;
+    }
+    text.loading = false;
     this.render();
   }
 
@@ -638,12 +662,20 @@ export class History {
     }
     if (pv.error) return box;
     if (pv.warnings.length) box.appendChild(el('ul', { class: 'history-warnings', role: 'list' }, pv.warnings.map((w) => el('li', {}, warningText(w)))));
-    const blocks = pv.records.filter((r) => r.kind === 'block' && r.page === pv.page);
-    if (!blocks.length) {
+    const blocks = this._renderBlocks(view, pv.records, pv.page);
+    if (!blocks) {
       box.appendChild(el('p', { class: 'history-empty' }, 'This page is empty.'));
       return box;
     }
-    const databases = pv.records.filter((r) => r.kind === 'database');
+    box.appendChild(blocks);
+    if (pv.database) box.appendChild(this._renderDatabase(view, pv.database));
+    return box;
+  }
+
+  // _renderBlocks lists the blocks of a page or of a row, or is null without any.
+  _renderBlocks(view, records, holder) {
+    const blocks = records.filter((r) => r.kind === 'block' && r.page === holder);
+    const databases = records.filter((r) => r.kind === 'database');
     const pageTitles = new Map(view.tree.map((p) => [p.id, p.title]));
     const kids = childrenOf(blocks, (b) => b.parent);
     const seen = new Set();
@@ -657,9 +689,7 @@ export class History {
         return el('li', { class: `history-block block-${cssToken(b.content?.kind)}` }, this._renderBlock(b, databases, pageTitles, number), branch(b.id));
       }));
     };
-    box.appendChild(branch(null));
-    if (pv.database) box.appendChild(this._renderDatabase(view, pv.database));
-    return box;
+    return branch(null);
   }
 
   _renderDatabase(view, db) {
@@ -682,11 +712,28 @@ export class History {
     if (views.length) box.appendChild(el('p', {}, `Saved views: ${views.map((v) => v.definition.name).join(', ')}`));
     const rows = db.records.filter((r) => r.kind === 'row' && r.database === db.id);
     const label = `${title} at revision ${view.revision}`;
+    const named = columns.find((p) => p.type === 'title');
+    const textOf = (r) => {
+      const name = titleOf(r.cells[named?.id]?.value);
+      return button('Text', () => this._openRow(db, r, name), { 'aria-label': `Open the text of ${name}`, 'data-key': `row-${r.id}`, disabled: this._busy });
+    };
     box.appendChild(el('div', { class: 'history-table', role: 'group', 'aria-label': label, tabindex: '0' },
       el('table', { 'aria-label': label },
         el('thead', {}, el('tr', {}, columns.map((p) => el('th', { scope: 'col' }, p.name)))),
-        el('tbody', {}, rows.map((r) => el('tr', {}, columns.map((p) => el('td', {}, cellDisplay(schema, p, r.cells[p.id]?.value)))))))));
+        el('tbody', {}, rows.map((r) => el('tr', {}, columns.map((p) => el('td', {}, cellDisplay(schema, p, r.cells[p.id]?.value), p === named && r.body ? textOf(r) : null))))))));
     if (!rows.length) box.appendChild(el('p', { class: 'history-empty' }, 'This database has no rows.'));
+    if (db.row) box.appendChild(this._renderRowText(view, db.row));
+    return box;
+  }
+
+  _renderRowText(view, text) {
+    const box = el('section', { class: 'history-database', 'aria-label': `Text of ${text.title}`, 'aria-busy': String(text.loading) },
+      el('h5', { tabindex: '-1', 'data-key': 'row-preview' }, text.title),
+      el('p', { class: 'history-readonly' }, `As of revision ${view.revision}, read-only.`));
+    if (text.loading) box.appendChild(el('p', { class: 'history-loading' }, 'Loading…'));
+    if (text.loading || text.error) return box;
+    if (text.warnings.length) box.appendChild(el('ul', { class: 'history-warnings', role: 'list' }, text.warnings.map((w) => el('li', {}, warningText(w)))));
+    box.appendChild(this._renderBlocks(view, text.records, text.id) ?? el('p', { class: 'history-empty' }, 'This row has no text.'));
     return box;
   }
 

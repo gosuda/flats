@@ -6,7 +6,7 @@
 'use strict';
 
 
-import { Store } from './state.js';
+import { Store, scopeKey } from './state.js';
 
 export const FRAME_MAX = 256 * 1024; // client frame, encoded UTF-8 bytes
 export const ACTION_MAX = 8 * 1024 * 1024;
@@ -94,7 +94,7 @@ export class Net {
     this.lastSeq = null;       // last delta sequence applied on any socket
     this.snapParts = new Map(); // generation|scope|seq|window -> {parts, got}
     this.deltaParts = null;
-    this.watching = { page: null, visible_databases: [] };
+    this.watching = { page: null, visible_databases: [], row: null };
     this.inflight = null;      // n awaiting ack or reject
     this.retryTimer = null;
     this.reconnectTimer = null;
@@ -147,14 +147,18 @@ export class Net {
     return m;
   }
 
-  // watch selects the page and visible databases. A new generation makes
-  // older snapshot parts stale; scopes touched by pending actions stay
-  // subscribed until those actions settle.
-  watch(page, databases = []) {
-    this.watching = { page, visible_databases: [...databases] };
+  // watch selects the page, its visible databases and the open row. A new
+  // generation makes older snapshot parts stale; scopes touched by pending
+  // actions stay subscribed until those actions settle. have names what this
+  // tab holds, so the host need not send it again.
+  watch(page, databases = [], row = null) {
+    this.watching = { page, visible_databases: [...databases], row };
     if (!this.open) return;
     this.generation++;
-    this.#send({ type: 'watch', generation: this.generation, page, visible_databases: this.watching.visible_databases, pending_scopes: this.store.pendingScopes() });
+    const pending = this.store.pendingScopes();
+    const shown = [{ kind: 'tree' }, page && { kind: 'page', id: page }, row && { kind: 'row', id: row }, ...databases.map((id) => ({ kind: 'database', id }))].filter(Boolean);
+    const have = [...new Map([...shown, ...pending].map((s) => [scopeKey(s), s])).values()].filter((s) => this.store.canonical.hasScope(s));
+    this.#send({ type: 'watch', generation: this.generation, page, ...(row && { row }), visible_databases: this.watching.visible_databases, pending_scopes: pending, have });
   }
 
   // flush sends the oldest unsent action when nothing is in flight. One
@@ -245,13 +249,14 @@ export class Net {
     if (m.type === 'welcome') this.generation = Math.max(this.generation, 1);
     this.reconnectDelay = RETRY_MIN;
     this.inflight = null;
-    // hello named the page; visible databases need their own watch. A watch
-    // makes the host send all its scopes. Without one, the host may go on from
-    // the watermark and never send the page again.
-    const { page, visible_databases: databases } = this.watching;
-    this.store.canonical.outdate(databases.length ? null : page && `page:${page}`);
+    // hello named the page; visible databases and a row need their own watch. A
+    // watch makes the host send all its scopes. Without one, the host may go on
+    // from the watermark and never send the page again.
+    const { page, visible_databases: databases, row } = this.watching;
+    const more = databases.length > 0 || !!row;
+    this.store.canonical.outdate(more ? null : page && `page:${page}`);
     this.h.welcome?.(m);
-    if (page && databases.length) this.watch(page, databases);
+    if (page && more) this.watch(page, databases, row);
     this.flush();
     this.h.status?.();
   }

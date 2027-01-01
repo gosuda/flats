@@ -6,6 +6,7 @@
 
 import { h, icon } from './dom.js';
 import { KIND_NAMES } from './blocks.js';
+import { inBody } from './state.js';
 
 // SLASH_ITEMS: [key, label, description, icon, shortcut]. Text kinds turn
 // the current block; the others create a block.
@@ -60,7 +61,7 @@ export class SlashMenu {
   get open() { return !!this.el; }
 
   show(editable, block, query, range) {
-    this.items = filterSlash(query);
+    this.items = filterSlash(query).filter(([key]) => key !== 'database' || !inBody(block)); // a row holds no table
     if (this.block !== block.ref.id) this.sel = 0;
     this.sel = Math.min(this.sel, Math.max(0, this.items.length - 1));
     this.block = block.ref.id;

@@ -242,7 +242,7 @@ export function moveBy(view, blocks, dir) {
   return [{ op: 'move_blocks', blocks: blocks.map(ref), place }];
 }
 
-// moveToPage moves blocks to the end of another page.
+// moveToPage moves blocks to the end of another page. page is its id.
 export const moveToPage = (view, blocks, page) => [{ op: 'move_blocks', blocks: blocks.map(ref), place: { page: pageRef(view, page), parent: null, before: null } }];
 
 // moveTo drops blocks before or after a target block, or into it as its
@@ -275,7 +275,7 @@ export function replaceWith(view, block, create, empty) {
 
 export function newPageLink(view, block, title = '') {
   const page = newId('page'), link = newId('block');
-  const parent = view.get(block.page);
+  const parent = view.get(view.pageOf(block.ref.id));
   return {
     ops: [
       { op: 'create_page', ref: 'page', proposed_id: page, parent: ref(parent), before: null, title },

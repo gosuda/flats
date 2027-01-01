@@ -1834,7 +1834,7 @@ external runtime dependency.
 | `actions.js`, `menu.js` | Slash filtering, handles, convert, duplicate, move, delete, pointer and keyboard equivalents |
 | `table.js`, `groups.js`, `kanban.js` | Typed cells, schema and view controls, conversion confirmation, groups of a table, row and card movement |
 | `dbschema.js`, `dbforms.js`, `dbviews.js` | Typed value parsing and editors, property, view, filter and sort forms, tabs, lists that can be reordered, and the operations they send |
-| `rowpanel.js` | The fields of one open row, saving and offering back on leaving, and folded empty properties |
+| `rowpanel.js`, `rowbody.js` | The fields of one open row, saving and offering back on leaving, folded empty properties, and the blocks of its body |
 | `query-worker.js`, `virtual.js`, `fill.js` | Database evaluation away from the main thread, measured windows, focus pinning, scroll anchoring, and the height of a last table |
 | `presence.js`, `undo.js`, `history.js` | Private activity, inverse results, historical reads, pins, recovery, rollback |
 | `paste.js`, `a11y.js` | Clipboard discrimination, staged images, focus movement, announcements, and keyboard parity |
@@ -1876,6 +1876,25 @@ otherwise one of the two texts of [rule 13](notebook.md#viewing). A resync marks
 every page and database that the tab holds as stale until its new capture. A
 reconnect does the same, except for a page that is watched without a database,
 because the host may go on from the watermark and never send that page again.
+
+The blocks of the open page and of the open row are two lists, each drawn by a
+`PageView` of its own. One editor, one slash menu, one block menu and one
+selection serve both. A block belongs to the list whose holder its `page` names,
+so a selection, a drop and a paste find their list from the block. While an input
+method composes in one list, the other one goes on changing. When the focused
+block moves from one list to the other, the focus follows it. Leaving the row
+ends its composition, its typing run, its menus and its selection.
+
+The panel shows the cells of a row at once, because they came with the table, and
+asks for the body with a `watch`. It asks for the first row at once, and then at
+most once in 300 ms, for the row that is open at that time. So a person who steps
+through the rows sends few requests, and a Public visitor stays below the limit
+of section 13. Each `watch` names in `have` what the tab holds completely and
+without a mark as stale. The mark `body` of a row tells the panel if it has to
+wait: without the mark the body counts as empty and can be written at once.
+
+`move_page_into_row` and the mark `body` are not computed before the host
+answers. The page stays where it is until the delta with the moved blocks comes.
 
 Opening a row pushes one entry with a mark in `history.state`. Another row
 replaces the address and keeps the mark. Closing takes one step back if the

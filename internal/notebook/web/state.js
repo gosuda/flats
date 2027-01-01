@@ -57,11 +57,18 @@ export const byPosition = (x, y) => (x.position < y.position ? -1 : x.position >
 
 export const scopeKey = (s) => (s.kind === 'tree' ? 'tree' : s.kind + ':' + s.id);
 
+// The page field of a block names what holds it: a page, or a database row.
+const isRow = (holder) => !!holder && holder.startsWith('r_');
+
+// inBody tells whether a block stands in the body of a row.
+export const inBody = (block) => isRow(block.page);
+
 // inScope reports whether item belongs to scope, given a lookup for owners.
 function inScope(scope, item, get) {
   switch (scope.kind) {
     case 'tree': return item.kind === 'page';
     case 'page': return pageOf(item, get) === scope.id && item.kind !== 'page' && item.kind !== 'row';
+    case 'row': return item.ref.id === scope.id || (item.kind === 'block' && item.page === scope.id);
     case 'database': {
       if (item.kind === 'database') return item.ref.id === scope.id;
       if (item.kind === 'option') { const p = get(item.property); return !!p && p.database === scope.id; }
@@ -72,7 +79,7 @@ function inScope(scope, item, get) {
 }
 
 // pageOf is the page an item lives on: a block's page, or the page of the
-// block owning its database.
+// block owning its database. For a block in the body of a row it is the row.
 function pageOf(item, get) {
   switch (item.kind) {
     case 'page': return item.ref.id;
@@ -110,15 +117,19 @@ export class Canonical {
 
   // applyDelta applies one complete canonical delta at once.
   applyDelta(d) {
+    const rows = new Set();
     for (const rec of [...(d.tree || []), ...(d.changes || [])]) {
       if (rec.deleted) {
         const deleted = rec.deleted === true ? rec.ref || { id: rec.id } : rec.deleted;
         this.overlay.set(deleted.id, { seq: d.seq, deleted });
+        if (isRow(deleted.id)) rows.add(deleted.id);
       } else {
         const item = readItem(rec);
         this.overlay.set(item.ref.id, { seq: d.seq, item });
       }
     }
+    // The host does not name the blocks that went with their row.
+    if (rows.size) for (const it of [...this.items()]) if (it.kind === 'block' && rows.has(it.page)) this.overlay.set(it.ref.id, { seq: d.seq, deleted: it.ref });
     for (const s of d.scopes || []) this.stale.add(scopeKey(s.scope || s));
     for (const [h, ext] of Object.entries(d.assets || {})) this.assets.set(h, ext);
     this.seq = d.seq;
@@ -272,6 +283,13 @@ export class View {
   pages(parent = null) { return this.kids('p:' + (parent || '')); }
   blocks(page, parent = null) { return this.kids('b:' + page + ':' + (parent || '')); }
 
+  // pageOf is the page that a block, a row or a part of a database stands on.
+  pageOf(id) {
+    const get = (at) => this.get(at);
+    const at = this.get(id) && pageOf(this.get(id), get);
+    return isRow(at) ? this.pageOf(at) : at || null;
+  }
+
   // subtreeSize counts the page's descendant pages.
   subtreeSize(page) { return this.pages(page).reduce((n, p) => n + 1 + this.subtreeSize(p.ref.id), 0); }
 
@@ -287,7 +305,7 @@ export class View {
 
   firstPage() { return this.pages(null)[0] || null; }
 
-  // order lists the page's blocks in document order (depth first).
+  // order lists the blocks of a page or of a row in document order (depth first).
   order(page) {
     const out = [];
     const walk = (parent) => { for (const b of this.blocks(page, parent)) { out.push(b); walk(b.ref.id); } };
@@ -468,6 +486,8 @@ export function applyLocal(items, op, tmp) {
       const list = op.blocks.map(get).filter(Boolean);
       if (!list.length) return false;
       const moving = new Set(list.map((b) => b.ref.id));
+      // The host refuses a table in a row.
+      if (isRow(resolve(op.place.page, tmp)) && list.some((b) => blockSubtree(items, b.ref.id).some((id) => items.get(id).content.kind === 'database'))) return false;
       let place = op.place;
       for (const b of list) {
         const p = placeKey(items, place, tmp, moving);
@@ -553,9 +573,9 @@ export function applyLocal(items, op, tmp) {
       return true;
     }
     case 'delete_rows': {
-      const list = op.rows.map(get).filter(Boolean);
-      for (const r of list) items.delete(r.ref.id);
-      return list.length > 0;
+      const rows = new Set(op.rows.map(get).filter(Boolean).map((r) => r.ref.id));
+      for (const [id, it] of items) if (rows.has(id) || (it.kind === 'block' && rows.has(it.page))) items.delete(id);
+      return rows.size > 0;
     }
   }
   return false; // duplicates, schema and other server-computed results wait for the delta
@@ -609,7 +629,8 @@ export class Store {
           if (id.startsWith('d_')) add('database', id);
           return;
         }
-        add('page', pageOf(it, get));
+        const holder = pageOf(it, get);
+        add(isRow(holder) ? 'row' : 'page', holder);
         let owner = it;
         if (owner.kind === 'option') owner = get(owner.property);
         if (!owner) return;
@@ -644,11 +665,20 @@ export class Store {
           case 'create_option': create('option', op.proposed_id, { property: resolve(op.property, tmp) }, op.ref); break;
         }
         visit(op);
+        // What moves into a row shows there, and not only as a mark of the row.
+        const into = op.op === 'move_page_into_row' ? op.row : op.place?.page;
+        if (isRow(resolve(into, tmp))) add('row', resolve(into, tmp));
       }
       this.pendingScopesByAction.set(a, touched);
       for (const [key, scope] of touched) scopes.set(key, scope);
     }
     return [...scopes.values()];
+  }
+
+  // bodyOf is the row whose body an action wrote to, or null.
+  bodyOf(a) {
+    for (const s of this.pendingScopesByAction.get(a)?.values() ?? []) if (s.kind === 'row') return s.id;
+    return null;
   }
 
   // unsentText lists the text of every unconfirmed block write, for the

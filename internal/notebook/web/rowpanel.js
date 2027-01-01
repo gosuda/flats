@@ -2,12 +2,14 @@
 // editor for each, beside the page or over it on narrow screens (rule 12).
 //
 // The app decides which row is open and gives the panel what to show:
-//   update({id, state, row, schema, readOnly, visible, presence, prev, next})
+//   update({id, state, row, schema, readOnly, visible, presence, prev, next, view, loading})
 // state is 'row', 'loading', 'deleted' or 'none'; visible is the set of
-// property ids to list, or null for all. The app calls leave before it opens
-// another row. The panel calls the app for everything else: app.close(),
-// app.step(id), app.copyLink(), app.remove(), app.submit(ops),
-// app.offer(property, text) and app.announce(text).
+// property ids to list, or null for all. view and loading are for the text of
+// the row, which app.body shows below the properties (rowbody.js). The app
+// calls leave before it opens another row. The panel calls the app for
+// everything else: app.close(), app.step(id), app.copyLink(), app.remove(),
+// app.submit(ops), app.offer(property, text), app.announce(text), and
+// app.resized() when it changed its width.
 //
 // A text that a person typed is never dropped without a word: leaving the row
 // saves what fits its type and offers the rest back (rule 32).
@@ -24,6 +26,9 @@ const GONE = {
   none: 'This page has no such row. It may have been deleted, or moved to another page with its database.',
 };
 
+// WIDE is where the browser keeps whether the panel takes the place of the page.
+const WIDE = 'flats-notebook-row-wide';
+
 export class RowPanel {
   constructor(el, app) {
     this.el = el;
@@ -35,6 +40,11 @@ export class RowPanel {
     const button = (name, label, onclick) => h('button', { type: 'button', class: 'btn icon', 'aria-label': label, title: label, onclick }, icon(name));
     this.prevBtn = button('up', 'Previous row', () => this.#step(this.model.prev));
     this.nextBtn = button('down', 'Next row', () => this.#step(this.model.next));
+    this.wideBtn = button('wide', 'Full width', () => {
+      this.#widen(!this.wide);
+      try { localStorage.setItem(WIDE, String(this.wide)); } catch { /* It lasts as long as this page. */ }
+      app.resized();
+    });
     this.linkBtn = button('link', 'Copy link', () => app.copyLink());
     this.deleteBtn = button('trash', 'Delete row', () => app.remove());
     this.notices = h('div', { class: 'rowpanel-notices' });
@@ -43,12 +53,22 @@ export class RowPanel {
     this.foldText = h('span');
     this.foldBtn = h('button', { type: 'button', class: 'rowpanel-fold', onclick: () => { this.unfolded = !this.unfolded; this.#arrange(); } }, icon('chev'), this.foldText);
     this.rest = h('div', { class: 'rowpanel-fields' });
-    this.body = h('div', { class: 'rowpanel-inner' }, this.note, this.main, this.foldBtn, this.rest);
+    this.body = h('div', { class: 'rowpanel-inner' }, this.note, this.main, this.foldBtn, this.rest, app.body.el);
     el.append(
-      h('div', { class: 'rowpanel-head' }, this.prevBtn, this.nextBtn, h('span', { class: 'rowpanel-gap' }), this.linkBtn, this.deleteBtn, button('close', 'Close', () => app.close())),
+      h('div', { class: 'rowpanel-head' }, this.prevBtn, this.nextBtn, h('span', { class: 'rowpanel-gap' }), this.wideBtn, this.linkBtn, this.deleteBtn, button('close', 'Close', () => app.close())),
       this.notices,
       h('div', { class: 'rowpanel-body' }, this.body));
     el.addEventListener('keydown', (e) => this.#key(e));
+    let wide = null;
+    try { wide = localStorage.getItem(WIDE); } catch { /* A browser can refuse its storage. */ }
+    this.#widen(wide === 'true');
+  }
+
+  // #widen gives the panel the place of the page, or sets it beside the page.
+  #widen(wide) {
+    this.wide = wide;
+    this.el.classList.toggle('wide', wide);
+    this.wideBtn.setAttribute('aria-pressed', String(wide));
   }
 
   // typed tells whether a field holds text that is not saved.
@@ -71,6 +91,7 @@ export class RowPanel {
       if (GONE[m.state]) this.app.announce(text);
     }
     this.note.hidden = !text;
+    if (m.state === 'row') this.app.body.show(m.view, m.id, m); else this.app.body.gone();
     this.#head();
     // A browser takes the focus from an element that got hidden only later.
     if (inside && (!this.el.contains(document.activeElement) || document.activeElement.closest('[hidden]'))) this.focus();
@@ -85,6 +106,7 @@ export class RowPanel {
   // close empties the panel. The app has called leave.
   close() {
     this.#clear();
+    this.app.body.clear();
     this.model = null;
   }
 
