@@ -10,6 +10,7 @@ import { pid } from './page.mjs';
 import { fire } from './dom.mjs';
 import { copyName } from '../dbviews.js';
 import { popoverAnchor } from '../dbschema.js';
+import { orderRows } from '../query-worker.js';
 
 const each = async (t, cases, run) => { for (const [name, ...args] of cases) await t.test(name, (t) => run(t, ...args)); };
 const plain = (x) => (Array.isArray(x) ? x.map(plain) : x && typeof x === 'object' ? (x.id ?? (x.tmp ? { tmp: x.tmp } : Object.fromEntries(Object.entries(x).map(([k, v]) => [k, plain(v)])))) : x);
@@ -89,6 +90,38 @@ test('a button that is pressed when its view goes away changes no other view', a
     ['a heading', (a) => heading(a, 'title')],
   ], async (t, find) => assert.equal(await press(t, find), null, 'nothing opens'));
   await t.test('Add view, which is for no view', async (t) => assert.equal(await press(t, named('Add view')), 'New view'));
+});
+
+test('a menu or form that opens before its view is drawn changes that view', async (t) => {
+  const asked = [];
+  globalThis.Worker = class {
+    postMessage(m) { asked.push([this, m]); }
+    terminate() {}
+  };
+  t.after(() => { delete globalThis.Worker; });
+  const draw = () => { for (const [worker, { id, schema, view, rows, keep }] of asked.splice(0)) worker.onmessage({ data: { id, order: orderRows(schema, view, rows, keep) } }); };
+  const named = (label) => (a) => a.button(label, a.db()).click();
+  const typed = (a) => { const el = labelled(pop(a), 'View name'); el.value = 'Mine'; fire(el, 'change'); };
+  const filter = [{ property: P.select, op: 'is', value: O.todo }];
+  await each(t, [
+    ['Rename', (a) => { fire(a.tab('By score'), 'contextmenu'); pick(a, 'Rename'); typed(a); }, { name: 'Mine' }],
+    ['View settings', (a) => { a.tab('By score').click(); named('View settings')(a); typed(a); }, { name: 'Mine' }],
+    ['Add sort', (a) => { a.tab('By score').click(); named('Sort')(a); set(labelled(pop(a), 'Sort by'), P.title); fire(pop(a).querySelector('form'), 'submit'); }, { sort: [P.number, P.title] }],
+    ['Add filter', (a) => { a.tab('By score').click(); named('Add filter')(a); set(labelled(pop(a), 'Property'), P.select); set(labelled(pop(a), 'Condition'), 'is empty'); fire(pop(a).querySelector('form'), 'submit'); }, { filter: [P.select] }],
+    ['a condition of the drawn view', (a) => { a.tab('By score').click(); named('Filter Status is Todo. Edit')(a); }, null],
+    ['the × of a condition of the drawn view', (a) => { a.tab('By score').click(); named('Remove filter Status is Todo')(a); }, null],
+    ['a heading of the drawn view', (a) => { a.tab('By score').click(); heading(a, 'number').click(); }, null],
+  ], async (t, act, saved) => {
+    const a = await open(t, { items: [view('table', { filter })] });
+    draw();
+    act(a);
+    assert.equal(openTab(a).textContent, 'All', 'not drawn yet');
+    const writes = ops(a, 'set_view').map(({ view, definition: { name, sort, filter } }) => ({ view: view.id, ...plain({ name, sort: sort.map((s) => s.property), filter: filter.map((f) => f.property) }) }));
+    assert.deepEqual(writes, saved ? [{ view: V.sorted, name: 'By score', sort: [P.number], filter: [], ...saved }] : []);
+    if (!saved) assert.equal(pop(a), null, 'nothing opens');
+    draw();
+    assert.equal(openTab(a).textContent, saved?.name ?? 'By score');
+  });
 });
 
 test('the menu of the open tab opens with a click, a key and the right button', async (t) => {
