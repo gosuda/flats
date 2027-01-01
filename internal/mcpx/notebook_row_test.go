@@ -109,6 +109,7 @@ func TestNotebookRowIsTheSameEverywhere(t *testing.T) {
 		{"row": string(row.ID), "format": "markdown"},
 		{"row": string(row.ID), "revision": revision},
 		{"row": string(row.ID), "revision": revision, "format": "markdown"},
+		{"row": string(row.ID), "revision": revision, "limit": "50"},
 		{"database": string(created.Refs["db"].Ref.ID)},
 		{"database": string(created.Refs["db"].Ref.ID), "revision": revision},
 		{"page": string(home.ID), "format": "markdown"},
@@ -118,7 +119,7 @@ func TestNotebookRowIsTheSameEverywhere(t *testing.T) {
 			for _, name := range slices.Sorted(maps.Keys(query)) {
 				values.Set(name, query[name])
 				flags = append(flags, "--"+name, query[name])
-				if args[name] = query[name]; name == "revision" {
+				if args[name] = query[name]; name == "revision" || name == "limit" {
 					args[name] = json.Number(query[name])
 				}
 			}
