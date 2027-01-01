@@ -99,7 +99,7 @@ func (tab *liveTab) receive() string {
 		Data       string    `json:"data"`
 	}
 	raw := mustLiveEnvelope(kind, frame)
-	if kind == "snapshot" || kind == "delta_part" || kind == "delta" {
+	if kind == "snapshot" || kind == "delta_part" || kind == "delta" || kind == "resync" {
 		if err := json.Unmarshal(raw, &head); err != nil {
 			tab.t.Fatalf("%s: %v", raw, err)
 		}
@@ -158,6 +158,7 @@ func (tab *liveTab) receive() string {
 			tab.apply(mustLiveEnvelope("delta", fields))
 		}
 	case "resync":
+		tab.generation = head.Generation
 		clear(tab.complete)
 	case "fatal", "reject":
 		tab.t.Fatalf("the connection ended: %s", raw)
@@ -546,6 +547,35 @@ func TestLiveBodyGoesToWhoWatchesTheRow(t *testing.T) {
 	}
 }
 
+// One edit moves a block into a row and deletes the row. The message says that
+// the block is gone, and not that it stands in a row that nobody has.
+func TestMessageOfABlockThatWentWithItsRow(t *testing.T) {
+	t.Parallel()
+	f := newBodyFixture(t)
+	block := f.update(t, textIn(f.page, "text", "text"))["text"]
+	f.update(t, &MoveBlocksOp{Blocks: []Target{editTarget(block)}, Place: Placement{Page: editTarget(f.rows[0])}}, &DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}})
+	var raw string
+	if err := f.in.readers.QueryRowContext(t.Context(), `SELECT effects FROM deltas WHERE seq=?`, sequenceString(f.sequence(t))).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var message struct {
+		Changes []struct {
+			Ref     Ref  `json:"ref"`
+			Deleted bool `json:"deleted"`
+		} `json:"changes"`
+	}
+	if err := json.Unmarshal([]byte(raw), &message); err != nil {
+		t.Fatal(err)
+	}
+	gone := map[ID]bool{}
+	for _, change := range message.Changes {
+		gone[change.Ref.ID] = change.Deleted
+	}
+	if !gone[block.ID] || !gone[f.rows[0].ID] {
+		t.Errorf("the message is %s", raw)
+	}
+}
+
 // What comes back with a row is not in the delta. A tab that watches the row
 // hears that it has to read the body again, and gets it with the next watch.
 func TestLiveBodyComesBackWithItsRow(t *testing.T) {
@@ -641,9 +671,9 @@ func TestLiveResyncSendsWhatTheTabHeld(t *testing.T) {
 	f := newBodyFixture(t)
 	f.update(t, textIn(f.rows[0], "a", "a"))
 	tab := newLiveTab(t, f.writerFixture, "private")
-	tab.watch(f.page.ID, f.rows[0].ID, f.database.ID)
-	if sent := tab.watch(f.page.ID, f.rows[0].ID, f.database.ID); len(sent) != 0 {
-		t.Fatalf("%v is sent again before the gap", sent)
+	tab.watch(f.page.ID, f.rows[0].ID)
+	if sent := scopeNames(tab.watch(f.page.ID, f.rows[0].ID, f.database.ID)); !slices.Equal(sent, []string{"database " + string(f.database.ID)}) {
+		t.Fatalf("%v is sent before the gap", sent)
 	}
 	next := f.sequence(t) + 1
 	if err := f.in.write(t.Context(), func(tx *sql.Tx) error {
@@ -656,7 +686,6 @@ func TestLiveResyncSendsWhatTheTabHeld(t *testing.T) {
 	}
 	for tab.receive() != "resync" {
 	}
-	tab.generation++
 	tab.settle() // ends only when everything came
 }
 

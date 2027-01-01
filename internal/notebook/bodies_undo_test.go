@@ -152,6 +152,12 @@ func TestUndoStepsWithBodies(t *testing.T) {
 				f.must("a", together(&SetBlockOp{Block: editTarget(f.body(f.rows[0].ID)[0].Item.Ref), Content: editText(Paragraph, "changed")}, &DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}})...)
 			}}
 		},
+		// The first step still finds the version that it wrote.
+		"write, and then write again and delete the row": func(f *notebookExample) []step {
+			return []step{text(f, 0, "x"), func() {
+				f.must("a", together(&SetBlockOp{Block: editTarget(f.body(f.rows[0].ID)[0].Item.Ref), Content: editText(Paragraph, "y")}, &DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}})...)
+			}}
+		},
 		"move a block into a row and delete the row": func(f *notebookExample) []step {
 			return []step{func() {
 				f.must("a", together(&MoveBlocksOp{Blocks: []Target{editTarget(f.item)}, Place: Placement{Page: editTarget(f.rows[0])}}, &DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}})...)

@@ -845,9 +845,9 @@ the blocks of a page:
 - **Going.** When a row is deleted, alone or with its database or page, one
   statement sets its living blocks dead. Their deletion sequence is 0, which
   means "gone with its row". Every other dead item has the sequence of its
-  deletion. The undo entry has a part for the row and none for these blocks. A
-  block that the same action changed before is deleted on its own, with a
-  sequence and a part, because undo gives it back as it was before the action.
+  deletion. The undo entry has a part for the row and none for these blocks. Only
+  a block that the same edit changed before has a part too, because undo gives it
+  back as it was before the edit.
 - **Coming back.** When an undo or a redo brings the row back, one statement sets
   the blocks with that mark alive, with a new incarnation and no older versions.
   They keep their place, because nothing could have been put beside them. If a page
