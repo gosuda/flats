@@ -21,9 +21,10 @@
 # detector.
 #
 # The notebook lanes run the package between them with its default model
-# seed count; -notebook-model-seeds=200 is a separate stress run. Tests in
-# which one goroutine does all the work leave themselves out here if they
-# take minutes (raceEnabled). scripts/ci-test.sh runs them.
+# seed count; -notebook-model-seeds=200 is a separate stress run. Some tests
+# in which one goroutine does all the work leave themselves out here
+# (raceEnabled), because together they take minutes. scripts/ci-test.sh runs
+# them.
 # notebook-1 takes the Markdown and reader tests, about half of the package's time;
 # notebook-2 everything else. The package took about
 # nine minutes under -race in one lane, so both lanes keep the 18-minute
