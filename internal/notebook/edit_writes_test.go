@@ -940,6 +940,52 @@ func TestEditNotesFewFiles(t *testing.T) {
 	})
 }
 
+// An action leaves every file alone that it does not change, also if nothing
+// comes of the action.
+func TestEditLeavesOtherFiles(t *testing.T) {
+	t.Parallel()
+	f := newNotebookExample(t)
+	gone := editTarget(Ref{ID: vocabID(PageKind, 77), Inc: 1})
+	for _, tc := range []struct {
+		name string
+		ops  []Operation
+		want []string
+	}{
+		{"applied", []Operation{&SetPageTitleOp{Page: editTarget(f.child), Title: "typed"}}, []string{"applied"}},
+		{"refused", []Operation{&MovePageOp{Page: editTarget(f.child), Parent: new(editTarget(f.child))}}, []string{"refused"}},
+		{"ignored", []Operation{&SetPageTitleOp{Page: gone, Title: "typed"}}, []string{"ignored"}},
+		{"empty", nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := pageFolder(f.other.ID) + "page.json"
+			f.within(func(tx *sql.Tx) error {
+				if err := execute(t.Context(), tx, `SAVEPOINT other_files`, `UPDATE files SET bytes=1 WHERE path='`+path+`'`); err != nil {
+					return err
+				}
+				result, err := applyEdit(t.Context(), tx, editOptions{Browser: true, Session: "a", Seq: f.seq + 1, Now: f.now}, tc.ops)
+				if err != nil {
+					return err
+				}
+				var got []string
+				for _, r := range result.Results {
+					got = append(got, r.Status)
+				}
+				if !slices.Equal(got, tc.want) {
+					t.Errorf("results %v, want %v", got, tc.want)
+				}
+				var size int
+				if err := tx.QueryRowContext(t.Context(), `SELECT bytes FROM files WHERE path=?`, path).Scan(&size); err != nil {
+					return err
+				}
+				if size != 1 {
+					t.Errorf("the action replaced the file of another page")
+				}
+				return execute(t.Context(), tx, `ROLLBACK TO other_files`, `RELEASE other_files`)
+			})
+		})
+	}
+}
+
 // A synchronization replaces only what differs, and names the size from before.
 func TestSyncReplacesDifferences(t *testing.T) {
 	t.Parallel()

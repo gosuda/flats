@@ -1781,9 +1781,11 @@ vectors cover all property types, operators, empty values, Unicode, ties, and
 option-order changes.
 
 A second randomized test compares each edit with the full checks. After every
-action, undo, and recovery, the structure, databases, and limits of the whole
-notebook are checked, and a full synchronization must find nothing to change in
-`files`. One example of each operation, and its undo, runs the same comparison.
+action and undo, the structure, databases, and limits of the whole notebook are
+checked, and a full synchronization must find nothing to change in `files`. One
+example of each operation, and its undo, runs the same comparison. A third one
+mixes actions of two people and an agent with page recoveries and rollbacks, and
+checks all but the limits. Named cases compare the limits of a page recovery.
 
 Counterexample tests fix these receive orders and expected outcomes:
 

@@ -996,8 +996,9 @@ func (e *edit) checkDatabases(changed []itemStep) error {
 }
 
 // breaksCells reports whether rows that did not change can have become
-// invalid: a database came, or a property lost something that a cell can name.
-// The options that a cell can name are those in the order of its property.
+// invalid: a property lost something that a cell can name. The options that a
+// cell can name are those in the order of its property. What came takes nothing
+// away from a cell.
 func (s itemStep) breaksCells() bool {
 	if s.before == nil {
 		return false

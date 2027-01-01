@@ -158,6 +158,10 @@ func (e *edit) databasePage(database ID) (ID, error) {
 // date. It keeps the size that each of them had at the start of the action,
 // and names those that it replaced.
 func (e *edit) syncFiles() ([]string, error) {
+	// For syncContentSet no set is every file, and here it is none.
+	if len(e.files) == 0 {
+		return nil, nil
+	}
 	if e.recorded == nil {
 		var err error
 		if e.recorded, err = recordedFiles(e.ctx, e.tx); err != nil {
