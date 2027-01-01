@@ -398,20 +398,32 @@ func TestBodiesAboveTheUndoBudgetLeaveInParts(t *testing.T) {
 }
 
 // A rollback can delete many items at once. They leave in parts too, and only
-// what is above the space for deleted items.
+// what is above the space for deleted items. A row waits until its blocks are
+// gone, because only the row says that they can go.
 func TestDeletedItemsLeaveInParts(t *testing.T) {
 	countsOnly(t)
 	t.Parallel()
 	f := newBodyFixture(t)
 	text := strings.Repeat("x", 4000)
+	f.update(t, &DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}})
+	deleted := f.sequence(t)
 	var each, items int64
 	fill := func(tx *sql.Tx) error {
+		for range maxCollected + 500 {
+			id, err := NewID(BlockKind)
+			if err != nil {
+				return err
+			}
+			if err := putRecord(t.Context(), tx, itemRecord{Item: Item{Ref: Ref{ID: id, Inc: 1}, Ver: 1, V: map[GroupKey]Version{}, Data: Block{Page: f.rows[0].ID, Position: "a1", Content: editText(Paragraph, "x")}}}); err != nil {
+				return err
+			}
+		}
 		for items = 0; items == 0 || items < maxDeletedPayload/each+maxCollected+500; items++ {
 			id, err := NewID(BlockKind)
 			if err != nil {
 				return err
 			}
-			if err := putRecord(t.Context(), tx, itemRecord{Item: Item{Ref: Ref{ID: id, Inc: 1}, Ver: 1, V: map[GroupKey]Version{}, Data: Block{Page: f.other.ID, Position: "a1", Content: editText(Paragraph, text)}}, DeletedAt: 1}); err != nil {
+			if err := putRecord(t.Context(), tx, itemRecord{Item: Item{Ref: Ref{ID: id, Inc: 1}, Ver: 1, V: map[GroupKey]Version{}, Data: Block{Page: f.other.ID, Position: "a1", Content: editText(Paragraph, text)}}, DeletedAt: deleted + 1}); err != nil {
 				return err
 			}
 			if items == 0 {
@@ -422,11 +434,14 @@ func TestDeletedItemsLeaveInParts(t *testing.T) {
 		}
 		return nil
 	}
-	if _, others, more := f.maintain(t, fill); others != maxCollected || !more {
-		t.Fatalf("the first run removed %d items, more: %t", others, more)
+	if blocks, others, more := f.maintain(t, fill); blocks != maxCollected || others != maxCollected || !more {
+		t.Fatalf("the first run removed %d blocks of the row and %d items, more: %t", blocks, others, more)
 	}
 	if _, others, more := f.maintain(t); others > maxCollected || more {
 		t.Fatalf("the second run removed %d items, more: %t", others, more)
+	}
+	if left := f.number(t, `SELECT count(*) FROM blocks WHERE page=?`, f.rows[0].ID); left != 0 {
+		t.Fatalf("%d blocks of the row are left", left)
 	}
 	held := f.number(t, `SELECT sum(length(CAST(data AS BLOB))+128) FROM items WHERE alive=0`)
 	if held > maxDeletedPayload || held < maxDeletedPayload-2*each {

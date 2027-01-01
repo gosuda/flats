@@ -552,8 +552,10 @@ func TestLiveBodyGoesToWhoWatchesTheRow(t *testing.T) {
 func TestMessageOfABlockThatWentWithItsRow(t *testing.T) {
 	t.Parallel()
 	f := newBodyFixture(t)
-	block := f.update(t, textIn(f.page, "text", "text"))["text"]
-	f.update(t, &MoveBlocksOp{Blocks: []Target{editTarget(block)}, Place: Placement{Page: editTarget(f.rows[0])}}, &DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}})
+	refs := f.update(t, textIn(f.page, "text", "text"), textIn(f.rows[1], "stays", "stays"))
+	block, stays := refs["text"], refs["stays"]
+	f.update(t, &MoveBlocksOp{Blocks: []Target{editTarget(block)}, Place: Placement{Page: editTarget(f.rows[0])}},
+		&SetBlockOp{Block: editTarget(stays), Content: editText(Paragraph, "changed")}, &DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}})
 	var raw string
 	if err := f.in.readers.QueryRowContext(t.Context(), `SELECT effects FROM deltas WHERE seq=?`, sequenceString(f.sequence(t))).Scan(&raw); err != nil {
 		t.Fatal(err)
@@ -571,7 +573,7 @@ func TestMessageOfABlockThatWentWithItsRow(t *testing.T) {
 	for _, change := range message.Changes {
 		gone[change.Ref.ID] = change.Deleted
 	}
-	if !gone[block.ID] || !gone[f.rows[0].ID] {
+	if other, ok := gone[stays.ID]; !gone[block.ID] || !gone[f.rows[0].ID] || !ok || other {
 		t.Errorf("the message is %s", raw)
 	}
 }

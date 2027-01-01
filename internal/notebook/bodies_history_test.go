@@ -47,6 +47,39 @@ func (f *bodyFixture) requireHolds(t *testing.T, holder Ref, want ...string) {
 	}
 }
 
+// A step of a person still names the row that somebody else deleted, but it
+// does not bring the row back. So the text leaves the store, and with it the
+// note of who created the blocks.
+func TestTextOfADeletedRowLeaves(t *testing.T) {
+	t.Parallel()
+	f := newBodyFixture(t)
+	proposed := func(kind Kind, name string) CreateFields {
+		id, err := NewID(kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return CreateFields{Ref: name, ProposedID: &id}
+	}
+	fields := proposed(RowKind, "row")
+	ops := []Operation{&CreateRowOp{CreateFields: fields, Database: editTarget(f.database), Cells: []CellInput{}}}
+	for _, name := range []string{"one", "two", "three"} {
+		ops = append(ops, &CreateBlockOp{CreateFields: proposed(BlockKind, name), Place: Placement{Page: Target{Tmp: "row"}}, Content: editText(Paragraph, name)})
+	}
+	row := Ref{ID: *fields.ProposedID, Inc: Incarnation(f.person(t, together(ops...)...).Seq)}
+	f.requireHolds(t, row, "one", "two", "three")
+	f.update(t, &DeleteRowsOp{Rows: []Target{editTarget(row)}})
+	f.maintain(t)
+	if left := f.number(t, `SELECT count(*) FROM blocks WHERE page=?`, row.ID); left != 0 {
+		t.Errorf("%d blocks are left", left)
+	}
+	if left := f.number(t, `SELECT count(*) FROM created WHERE id NOT IN (SELECT id FROM items)`); left != 0 {
+		t.Errorf("%d notes of blocks that are gone are left", left)
+	}
+	if ack := f.person(t, &UndoOp{}); ack.Summary.Applied != 0 {
+		t.Errorf("the undo says %+v", ack)
+	}
+}
+
 // A page recovery and a rollback give a row the body of the revision. What
 // else went with the row must not come back with it later.
 func TestReturnedRowHasTheBodyOfTheRevision(t *testing.T) {
