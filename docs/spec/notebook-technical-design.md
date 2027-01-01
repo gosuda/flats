@@ -1696,7 +1696,7 @@ window the caller must read and reconcile rather than assume an old id
 remains deduplicated.
 
 `get_revision` keeps metadata-only behavior and adds notebook `page`,
-`database`, `format`, `cursor`, and paging selectors using the same reader.
+`row`, `database`, `format`, `cursor`, and paging selectors using the same reader.
 A missing selected blob or incomplete historical subtree is an explicit
 error, never a fabricated complete page. `list_revisions`, `pin_revision`,
 and `rollback_revision` reuse shared revision semantics without approval
