@@ -490,12 +490,7 @@ func (w *bodyTwins) operation() (ops twinOps) {
 
 func TestBodiesAreLikePages(t *testing.T) {
 	t.Parallel()
-	seeds := *bodyTwinSeeds
-	if raceEnabled {
-		// One goroutine goes through a history, so more of them show no other race.
-		seeds = max(seeds/4, 1)
-	}
-	for seed := range seeds {
+	for seed := range *bodyTwinSeeds {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			t.Parallel()
 			random := rand.New(rand.NewPCG(seed, 5))
