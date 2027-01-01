@@ -271,14 +271,23 @@ func TestQuotaTrialDecision(t *testing.T) {
 					}
 					// The databases of a process share their page caches, so
 					// one trial can leave less in the log than another. What
-					// counts is what this one left, if there was one.
+					// counts is what this one left. The log is empty before,
+					// and stays empty without a trial. Then the decision has
+					// to be the one of the trial above.
 					need := enough
-					if quota < without {
+					left, logErr := f.logBytes()
+					if logErr != nil {
+						return logErr
+					}
+					if left > 0 {
 						now, walErr := f.in.quotaWALBytes()
 						if walErr != nil {
 							return walErr
 						}
 						need += now - log
+					}
+					if quota >= without && left > 0 {
+						t.Errorf("quota %d: a trial was made, but none is needed from %d on", quota, without)
 					}
 					if (err == nil) != (quota >= need) {
 						t.Errorf("quota %d: %v, but a trial needs %d and none is made from %d on", quota, err, need, without)
