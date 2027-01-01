@@ -86,6 +86,45 @@ func TestReturnedRowHasTheBodyOfTheRevision(t *testing.T) {
 	}
 }
 
+// A rollback that changes the text of a row raises the versions of the row, its
+// database and its page, so an agent that read them before does not overwrite
+// what came back. A row whose text stays as it is keeps its version.
+func TestRollbackOfABodyRaisesItsOwners(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(f *bodyFixture, block Ref) Operation{
+		"changed": func(_ *bodyFixture, block Ref) Operation {
+			return &SetBlockOp{Block: editTarget(block), Content: editText(Paragraph, "changed")}
+		},
+		"added":   func(f *bodyFixture, _ Ref) Operation { return textIn(f.rows[0], "more", "more") },
+		"deleted": func(_ *bodyFixture, block Ref) Operation { return &DeleteBlocksOp{Blocks: []Target{editTarget(block)}} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newBodyFixture(t)
+			block := f.update(t, textIn(f.rows[0], "a", "a"), textIn(f.rows[1], "b", "b"))["a"]
+			source := historySource(t, f.in, 1)
+			f.update(t, change(f, block))
+			versions := func() (all []Version) {
+				for _, ref := range []Ref{f.rows[0], f.database, f.page, f.rows[1], f.other} {
+					all = append(all, historyItem(t, f.in, ref.ID).Item.Ver)
+				}
+				return all
+			}
+			before := versions()
+			if _, err := f.in.Rollback(t.Context(), source, "Person"); err != nil {
+				t.Fatal(err)
+			}
+			f.requireHolds(t, f.rows[0], "a")
+			after := versions()
+			for i, name := range []string{"the row", "the database", "the page", "another row", "another page"} {
+				if raised := after[i] > before[i]; raised != (i < 3) {
+					t.Errorf("%s has version %d after %d", name, after[i], before[i])
+				}
+			}
+		})
+	}
+}
+
 // A page recovery can use the id of a block that went with a row, because the
 // block was on that page before. Then the row comes back without it. A block
 // that had children in the body would leave them without a parent, so the row

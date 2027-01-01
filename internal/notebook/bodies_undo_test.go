@@ -183,6 +183,31 @@ func TestUndoStepsWithBodies(t *testing.T) {
 				func() { f.must("a", f.paragraph("text", row, "text")) },
 			}
 		},
+		// The toggle gets a part of its own when its change is undone. Its
+		// children are still in the list of the row, or move away with the undo.
+		"add a row with a toggle, move a block into it and write on it": func(f *notebookExample) []step {
+			var toggle Ref
+			return []step{
+				func() {
+					page := Target{Tmp: "row"}
+					toggle = f.must("a", together(
+						&CreateRowOp{CreateFields: CreateFields{Ref: "row"}, Database: editTarget(f.database), Cells: []CellInput{}},
+						&CreateBlockOp{CreateFields: CreateFields{Ref: "toggle"}, Place: Placement{Page: page}, Content: editText(Toggle, "new")},
+						&CreateBlockOp{CreateFields: CreateFields{Ref: "child"}, Place: Placement{Page: page, Parent: &Target{Tmp: "toggle"}}, Content: editText(Paragraph, "child")},
+						&MoveBlocksOp{Blocks: []Target{editTarget(f.item)}, Place: Placement{Page: page, Parent: &Target{Tmp: "toggle"}}})...).Refs["toggle"]
+				},
+				func() {
+					f.must("a", &SetBlockOp{Block: editTarget(toggle), Content: editText(Toggle, "changed")})
+				},
+			}
+		},
+		"add a block and delete it": func(f *notebookExample) []step {
+			var block Ref
+			return []step{
+				func() { block = f.must("a", f.paragraph("text", f.rows[0], "text")).Refs["text"] },
+				func() { f.must("a", &DeleteBlocksOp{Blocks: []Target{editTarget(block)}}) },
+			}
+		},
 		// A row comes and goes in one edit, and nothing of its text comes back.
 		"add a row with text and delete it at once": func(f *notebookExample) []step {
 			return []step{func() {
@@ -471,6 +496,66 @@ func TestUndoRowThatTookANewBlock(t *testing.T) {
 			f.requireBody(f.other.ID, step.page...)
 		}
 		f.requireBody(refs["row"].ID, "paragraph: new")
+	}
+}
+
+// Somebody else wrote in all of a row that a person had made. When the row goes
+// and comes back, the undo entry of the person only says so, and does not grow
+// with the text. The row stays, also when that text is gone again.
+func TestUndoEntryOfAnOvertakenRow(t *testing.T) {
+	t.Parallel()
+	const blocks = 30
+	f := newNotebookExample(t)
+	ops := []Operation{&CreateRowOp{CreateFields: CreateFields{Ref: "row"}, Database: editTarget(f.database), Cells: []CellInput{}}}
+	for i := range blocks {
+		ops = append(ops, &CreateBlockOp{CreateFields: CreateFields{Ref: fmt.Sprint("text", i)}, Place: Placement{Page: Target{Tmp: "row"}}, Content: editText(Paragraph, "mine")})
+	}
+	row := f.must("a", together(ops...)...).Refs["row"]
+	for _, block := range f.body(row.ID) {
+		f.must("b", &SetBlockOp{Block: editTarget(block.Item.Ref), Content: editText(Paragraph, "theirs")})
+	}
+	f.must("a", &DeleteRowsOp{Rows: []Target{editTarget(row)}})
+	if s := f.undo("a", false); !fullUndo(s) {
+		t.Fatalf("%+v", s)
+	}
+	f.within(func(tx *sql.Tx) error {
+		var raw string
+		err := tx.QueryRowContext(t.Context(), `SELECT components FROM undo WHERE session='a' AND stack='undo'`).Scan(&raw)
+		if n := strings.Count(raw, `"b_`); err == nil && n > 0 {
+			t.Errorf("the entry names %d blocks: %.300s", n, raw)
+		}
+		return err
+	})
+	var all []Target
+	for _, block := range f.body(row.ID) {
+		all = append(all, editTarget(block.Item.Ref))
+	}
+	f.must("b", &DeleteBlocksOp{Blocks: all})
+	before := f.shown()
+	if s := f.undo("a", false); s.Applied != 0 || s.LaterEdits != 1 || f.shown() != before {
+		t.Errorf("the row that somebody else wrote in goes: %+v", s)
+	}
+}
+
+// Undo of a change does not hide that somebody else was there before it. So the
+// undo of a new page with a table is still refused, as it was without the change.
+func TestUndoStillSeesWhoWasThere(t *testing.T) {
+	t.Parallel()
+	for _, others := range []bool{false, true} {
+		f := newNotebookExample(t)
+		page := f.must("a", together(&CreatePageOp{CreateFields: CreateFields{Ref: "page"}, Title: "Mine"},
+			&CreateDatabaseOp{CreateFields: CreateFields{Ref: "db"}, BlockRef: "table", Place: Placement{Page: Target{Tmp: "page"}}, Title: "Table"})...).Refs["page"]
+		f.must("a", &SetPageTitleOp{Page: editTarget(page), Title: "Changed"})
+		if others {
+			block := f.must("b", f.paragraph("text", page, "theirs")).Refs["text"]
+			f.must("b", &DeleteBlocksOp{Blocks: []Target{editTarget(block)}})
+		}
+		if s := f.undo("a", false); !fullUndo(s) {
+			t.Fatalf("others %t: %+v", others, s)
+		}
+		if s := f.undo("a", false); fullUndo(s) == others || f.record(page.ID).Alive != others {
+			t.Errorf("others %t: the undo of the page is %+v", others, s)
+		}
 	}
 }
 
