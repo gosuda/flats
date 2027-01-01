@@ -1572,10 +1572,16 @@ export class App {
     }
     const empty = !textLength(block.content.text);
     try {
-      const r = await paste.convert(this.fetch, { ...(c.kind === 'html' ? { html: c.html } : { markdown: c.text }), ...(inBody(block) && { row: true }) });
-      const view = this.view();
-      const live = view.get(block.ref.id);
-      if (!live) return;
+      let r, view, inRow, live = block;
+      // A table becomes code in a row, so a block that moved meanwhile needs
+      // the answer for its new place.
+      do {
+        inRow = inBody(live);
+        r = await paste.convert(this.fetch, { ...(c.kind === 'html' ? { html: c.html } : { markdown: c.text }), ...(inRow && { row: true }) });
+        view = this.view();
+        live = view.get(block.ref.id);
+        if (!live) return;
+      } while (inBody(live) !== inRow);
       const op = {
         op: 'markdown_to_blocks',
         place: { page: ref(view.get(live.page)), parent: live.parent ? ref(view.get(live.parent)) : null, after: ref(live) },

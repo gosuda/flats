@@ -520,7 +520,8 @@
             {
               "node": "internal/notebook/web/testdata/rowbody.test.mjs",
               "tests": [
-                "a paste says that its place is a row"
+                "a paste says that its place is a row",
+                "a paste into a block that someone moves between the page and a row is converted for its new place"
               ],
               "via": {
                 "go": "./internal/notebook",

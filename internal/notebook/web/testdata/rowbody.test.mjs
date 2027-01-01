@@ -641,6 +641,30 @@ test('a paste says that its place is a row', async (t) => {
   assert.match(document.querySelector('.toast').textContent, /A row holds no table/);
 });
 
+test('a paste into a block that someone moves between the page and a row is converted for its new place', async (t) => {
+  const sent = [];
+  let move = null;
+  const fetch = async (url, { body: data } = {}) => {
+    if (!url.endsWith('/paste')) return { ok: true, json: async () => ({ revisions: [] }) };
+    const inRow = !!JSON.parse(data).row;
+    sent.push(inRow);
+    move?.();
+    move = null;
+    return { ok: true, json: async () => ({ markdown: '| a |', refs: [{ ref: inRow ? 'code' : 'table', kind: 'block' }], warnings: [] }) };
+  };
+  const a = await written(t, { fetch });
+  const paste = async (tag, moved) => {
+    sent.length = 0;
+    move = () => a.delta([moved]);
+    fire(caretAt(a.app, tag, 0), 'paste', { clipboardData: { types: ['text/plain'], files: [], getData: () => '| a |\n| - |' } });
+    await settled();
+    const op = ops(a, 'markdown_to_blocks').at(-1);
+    return [[...sent], op.place.page.id, op.proposed_ids.map((p) => p.ref)];
+  };
+  assert.deepEqual(await paste('first', { ...block('first', 'a', para('First line'), { position: 'Z' }), ver: '11' }), [[true, false], pid('a'), ['table']]);
+  assert.deepEqual(await paste('x', { ...text('x', 'one', para('hello'), { position: 'D' }), ver: '12' }), [[false, true], R.one, ['code']]);
+});
+
 test('the panel takes the place of the page, and the browser remembers it', async (t) => {
   const a = await written(t);
   const wide = () => a.button('Full width');
