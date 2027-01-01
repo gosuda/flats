@@ -283,6 +283,9 @@ func (f writerFixture) recovered(t *testing.T, source RevisionSource, page ID, n
 }
 
 func TestHistoryRecoveryLimits(t *testing.T) {
+	if raceEnabled {
+		t.Skip("one goroutine fills and checks a notebook up to its limits, which takes minutes")
+	}
 	t.Parallel()
 	title := strings.Repeat("a", MaxTitleCodePoints)
 	block := func(page ID, n int) ItemData {
@@ -317,9 +320,6 @@ func TestHistoryRecoveryLimits(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if raceEnabled && tc.count == MaxBlocksPerPage {
-				t.Skip("takes 5 minutes with the race detector")
-			}
 			f := newWriterFixture(t)
 			page := Ref{ID: vocabID(PageKind, 9), Inc: 1}
 			if err := f.in.write(t.Context(), func(tx *sql.Tx) error {
