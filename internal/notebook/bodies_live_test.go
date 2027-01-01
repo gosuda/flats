@@ -623,16 +623,24 @@ func TestLiveWatchSendsOnlyWhatIsMissing(t *testing.T) {
 	tab := newLiveTab(t, f.writerFixture, "private")
 	for i, tc := range []struct {
 		row        liveScope
+		returned   bool // the row goes and comes back before
 		have, want []liveScope
 	}{
-		{first, nil, []liveScope{tree, page, first, database}},
-		{first, []liveScope{tree, page, first, database}, nil},
-		{second, []liveScope{tree, page, first, database}, []liveScope{second}},
-		{first, []liveScope{tree, page, second, database}, []liveScope{first}}, // nobody watched it meanwhile
-		{first, []liveScope{database}, []liveScope{tree, page, first}},
-		{second, []liveScope{tree, page, second, database}, []liveScope{second}}, // the tab is wrong
-		{second, []liveScope{tree, page, second, database}, nil},
+		{first, false, nil, []liveScope{tree, page, first, database}},
+		{first, false, []liveScope{tree, page, first, database}, nil},
+		{second, false, []liveScope{tree, page, first, database}, []liveScope{second}},
+		{first, false, []liveScope{tree, page, second, database}, []liveScope{first}}, // nobody watched it meanwhile
+		{first, false, []liveScope{database}, []liveScope{tree, page, first}},
+		{second, false, []liveScope{tree, page, second, database}, []liveScope{second}}, // the tab is wrong
+		{second, false, []liveScope{tree, page, second, database}, nil},
+		{second, true, []liveScope{tree, page, second, database}, []liveScope{second}},
+		{second, false, []liveScope{tree, page, second, database}, nil}, // it was sent since
 	} {
+		if tc.returned {
+			f.person(t, &DeleteRowsOp{Rows: []Target{editTarget(f.rows[1])}})
+			f.person(t, &UndoOp{})
+			tab.until(f.sequence(t))
+		}
 		tab.generation++
 		liveSend(t, tab.ws, liveWatch{Type: "watch", Generation: tab.generation, Page: f.page.ID, Row: tc.row.ID, Databases: []ID{f.database.ID}, Pending: []liveScope{last}, Have: tc.have})
 		clear(tab.complete)
@@ -768,6 +776,69 @@ func TestLiveWatchDoesNotTrustTheTab(t *testing.T) {
 				t.Fatalf("the body is %q", got)
 			}
 		})
+	}
+}
+
+// A change can bring content to a scope that its delta does not hold, while the
+// host still sends the scope as it was before. The end of that is not the end of
+// the scope: a later watch gets it again.
+func TestLiveOldCaptureCompletesNothing(t *testing.T) {
+	t.Parallel()
+	for _, public := range []bool{false, true} {
+		for name, tc := range map[string]struct {
+			scope  func(f *bodyFixture) Scope
+			change func(f *bodyFixture)
+		}{
+			"a row came back": {func(f *bodyFixture) Scope { return Scope{Row: f.rows[0].ID} }, func(f *bodyFixture) {
+				f.person(t, &DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}})
+				f.person(t, &UndoOp{})
+			}},
+			"a table came from another page": {func(f *bodyFixture) Scope { return Scope{Page: f.other.ID} }, func(f *bodyFixture) {
+				f.update(t, &MoveBlocksOp{Blocks: []Target{editTarget(f.table)}, Place: Placement{Page: editTarget(f.other)}})
+			}},
+			"a rollback": {func(f *bodyFixture) Scope { return Scope{Database: f.database.ID} }, func(f *bodyFixture) {
+				if _, err := f.in.Rollback(t.Context(), historySource(t, f.in, 1), "Person"); err != nil {
+					t.Fatal(err)
+				}
+			}},
+		} {
+			t.Run(fmt.Sprintf("%s, public %t", name, public), func(t *testing.T) {
+				f := newBodyFixture(t)
+				f.update(t, textIn(f.rows[0], "a", "a"))
+				scope := tc.scope(f)
+				scope.Public = public
+				c := &liveConn{in: f.in, ctx: t.Context(), public: public, scopes: []Scope{scope}}
+				ends := func(seq Sequence) bool {
+					c.installSnapshot(liveSnapshot{complete: &scope, seq: seq})
+					return c.delivered[scope]
+				}
+				before := f.sequence(t)
+				if !ends(before) {
+					t.Fatal("a capture that was sent to the end does not count")
+				}
+				tc.change(f)
+				if err := eachRow(t.Context(), f.in.readers, `SELECT seq,effects FROM deltas WHERE seq>? ORDER BY seq`, func(rows *sql.Rows) error {
+					var seq uint64
+					var effects []byte
+					if err := rows.Scan(&seq, &effects); err != nil {
+						return err
+					}
+					_, err := c.projectDelta(Sequence(seq), effects, "")
+					return err
+				}, sequenceString(before)); err != nil {
+					t.Fatal(err)
+				}
+				if c.delivered[scope] {
+					t.Error("the scope counts as delivered after the change")
+				}
+				if ends(before) {
+					t.Error("the capture from before the change completes the scope")
+				}
+				if !ends(f.sequence(t)) {
+					t.Error("a capture from after the change does not complete the scope")
+				}
+			})
+		}
 	}
 }
 

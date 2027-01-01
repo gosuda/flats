@@ -72,7 +72,7 @@ type liveSnapshot struct {
 	ack        *Ack
 	receipt    *Ack
 	database   ID
-	complete   *Scope // everything of this scope was sent before
+	complete   *Scope // everything of this scope was sent before, as it was at seq
 	seq        Sequence
 }
 
@@ -96,8 +96,9 @@ type liveConn struct {
 	generation         int
 	seq                Sequence
 	scopes             []Scope
-	delivered          map[Scope]bool // sent to the end, and watched since then
-	held               map[Scope]bool // what the last watch says that the tab has
+	delivered          map[Scope]bool     // sent to the end, and watched since then
+	lacking            map[Scope]Sequence // the last change whose content was not in its delta
+	held               map[Scope]bool     // what the last watch says that the tab has
 	hydration          context.CancelFunc
 	hydrationWG        sync.WaitGroup
 	resynced           bool
@@ -734,6 +735,7 @@ func (c *liveConn) pump() {
 				c.scopes, _ = cmd.watch.scopes(c.public)
 				c.held, _ = cmd.watch.held(c.public)
 				maps.DeleteFunc(c.delivered, func(s Scope, _ bool) bool { return !slices.Contains(c.scopes, s) })
+				maps.DeleteFunc(c.lacking, func(s Scope, _ Sequence) bool { return !slices.Contains(c.scopes, s) })
 				c.startHydration(nil, 0)
 			} else if cmd.ack != nil {
 				if err := c.deliverDeltas(); err != nil {
@@ -787,6 +789,9 @@ func (c *liveConn) installSnapshot(frame liveSnapshot) bool {
 		return c.hydratedNotices(frame.database, frame.seq) == nil
 	}
 	if frame.complete != nil {
+		if c.lacking[*frame.complete] > frame.seq {
+			return true // it changed while this was on the way
+		}
 		if c.delivered == nil {
 			c.delivered = map[Scope]bool{}
 		}
@@ -906,8 +911,8 @@ func (c *liveConn) hydrate(resume *liveResume, next int) {
 			}
 			spill, err := c.in.spills.Capture(ctx, c.in.ReadTx, scope, nil)
 			if err != nil && scope.Database != "" {
-				if c.emptyDatabase(ctx, generation, scope, emit) == nil {
-					if !emit(liveSnapshot{generation: generation, complete: &scope}) {
+				if seq, err := c.emptyDatabase(ctx, generation, scope, emit); err == nil {
+					if !emit(liveSnapshot{generation: generation, complete: &scope, seq: seq}) {
 						return
 					}
 					continue
@@ -939,7 +944,7 @@ func (c *liveConn) hydrate(resume *liveResume, next int) {
 				}
 				return
 			}
-			if !emit(liveSnapshot{generation: generation, complete: &scope}) {
+			if !emit(liveSnapshot{generation: generation, complete: &scope, seq: spill.Sequence}) {
 				return
 			}
 		}
@@ -1253,6 +1258,16 @@ func locateDelta(ctx context.Context, q dbReader, item Item) (deltaLocation, err
 	return loc, nil
 }
 
+// lacks notes that the change at seq brought content to a scope that its delta
+// does not hold. Only a capture from then or later has it.
+func (c *liveConn) lacks(scope Scope, seq Sequence) {
+	delete(c.delivered, scope)
+	if c.lacking == nil {
+		c.lacking = map[Scope]Sequence{}
+	}
+	c.lacking[scope] = seq
+}
+
 func (c *liveConn) projectDelta(seq Sequence, effects []byte, source string) ([]byte, error) {
 	var payload struct {
 		Reset     bool                 `json:"reset"` // of the whole notebook
@@ -1264,7 +1279,9 @@ func (c *liveConn) projectDelta(seq Sequence, effects []byte, source string) ([]
 		return nil, err
 	}
 	if payload.Reset {
-		clear(c.delivered)
+		for _, s := range c.scopes {
+			c.lacks(s, seq)
+		}
 	}
 	tree, changes, scopes := []json.RawMessage{}, []json.RawMessage{}, []any{}
 	noticed := map[ID]bool{}
@@ -1323,7 +1340,7 @@ func (c *liveConn) projectDelta(seq Sequence, effects []byte, source string) ([]
 			for _, s := range c.scopes {
 				if s.Row == item.ID() {
 					notice(deltaLocation{Row: s.Row}, item.Ver)
-					delete(c.delivered, s)
+					c.lacks(s, seq)
 				}
 			}
 		}
@@ -1349,7 +1366,7 @@ func (c *liveConn) projectDelta(seq Sequence, effects []byte, source string) ([]
 		if block, ok := item.Data.(Block); ok && block.Content.Kind == InlineDatabase && location.PreviousPage != "" {
 			// The schema of a table that came from another page is not in the
 			// delta. The tab gets it with the page, when it shows the table.
-			delete(c.delivered, Scope{Page: location.Page})
+			c.lacks(Scope{Page: location.Page, Public: c.public}, seq)
 		}
 		encoded := raw
 		if c.public {
@@ -1498,7 +1515,7 @@ func (c *liveConn) hydrateReceipt(ctx context.Context, generation int, ack *Ack,
 		}
 		spill, err := c.in.spills.Capture(ctx, read, scope, nil)
 		if err != nil && scope.Database != "" {
-			if c.emptyDatabase(ctx, generation, scope, emit) == nil {
+			if _, err := c.emptyDatabase(ctx, generation, scope, emit); err == nil {
 				continue
 			}
 		}
@@ -1591,9 +1608,8 @@ func liveWindowRanges(s *Spill, windows map[int]bool) ([][2]int, error) {
 	}
 	return ranges, nil
 }
-func (c *liveConn) emptyDatabase(ctx context.Context, generation int, scope Scope, emit func(liveSnapshot) bool) error {
-	var seq Sequence
-	err := c.in.ReadTx(ctx, func(tx *sql.Tx, current Sequence) error {
+func (c *liveConn) emptyDatabase(ctx context.Context, generation int, scope Scope, emit func(liveSnapshot) bool) (seq Sequence, err error) {
+	err = c.in.ReadTx(ctx, func(tx *sql.Tx, current Sequence) error {
 		seq = current
 		var alive bool
 		err := tx.QueryRowContext(ctx, `SELECT alive FROM items WHERE id=?`, scope.Database).Scan(&alive)
@@ -1609,15 +1625,15 @@ func (c *liveConn) emptyDatabase(ctx context.Context, generation int, scope Scop
 		return nil
 	})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	token, err := randomNotebookToken()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	data := mustLiveEnvelope("snapshot", map[string]any{"generation": generation, "seq": seq, "scope": liveScope{Kind: "database", ID: scope.Database}, "spill": token, "window": 0, "rows": 0, "final_window": true, "spill_part": 0, "part": 0, "parts": 1, "data": `{"items":[]}`})
 	if !emit(liveSnapshot{generation: generation, data: data}) {
-		return ctx.Err()
+		return 0, ctx.Err()
 	}
-	return nil
+	return seq, nil
 }

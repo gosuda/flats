@@ -1254,7 +1254,8 @@ leaves out such a scope only if this connection has delivered it to the end and
 has watched it since. A wrong `have` can therefore never leave a tab without
 content that the host did not deliver. A page that got an inline database from
 another page counts as not delivered, because the delta has no schema, and so does a
-row that came back, because the delta has no blocks.
+row that came back, because the delta has no blocks. That holds too if the host is
+still sending the scope as it was before the change.
 
 The shared snapshot reader in section 16.1 streams the selected
 scope at sequence S into a scratch spill from one SQLite read transaction,

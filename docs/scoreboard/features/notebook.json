@@ -1642,6 +1642,7 @@
                 "TestLiveWatchSendsOnlyWhatIsMissing",
                 "TestLiveWatchSendsSchemaOfMovedTable",
                 "TestLiveWatchDoesNotTrustTheTab",
+                "TestLiveOldCaptureCompletesNothing",
                 "TestLiveWatchOfAMissingRow",
                 "TestLiveWatchRefusesWrongHave",
                 "TestLiveResyncSendsWhatTheTabHeld",
