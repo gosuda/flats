@@ -32,6 +32,19 @@ var quotaTrialCases = []struct {
 	{"both", 100, 500, slices.Repeat([]int{300}, 6)},
 }
 
+// skipUnderRace leaves out content that takes minutes with the race detector.
+// The writer is one goroutine, and the run without the detector has it all.
+func skipUnderRace(t *testing.T, small int, large []int) {
+	t.Helper()
+	size := small // in KiB, at most
+	for _, kib := range large {
+		size += kib
+	}
+	if raceEnabled && size > 600 {
+		t.Skip("too large for the race detector")
+	}
+}
+
 func quotaTrialFixture(t *testing.T, recorded, small int, large []int) writerFixture {
 	t.Helper()
 	f := newWriterFixture(t)
@@ -189,6 +202,7 @@ func TestQuotaTrialBound(t *testing.T) {
 	for _, tc := range quotaTrialCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			skipUnderRace(t, tc.small, tc.large)
 			f := quotaTrialFixture(t, tc.recorded, tc.small, tc.large)
 			f.probe(t, func(tx *sql.Tx) error {
 				r, err := f.trial(t, tx)
@@ -216,6 +230,7 @@ func TestQuotaTrialDecision(t *testing.T) {
 	for _, tc := range quotaTrialCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			skipUnderRace(t, tc.small, tc.large)
 			f := quotaTrialFixture(t, tc.recorded, tc.small, tc.large)
 			// The smallest quota with room for the edit, the log in it, and
 			// the smallest quota that needs no trial.
@@ -295,6 +310,7 @@ func TestQuotaTrialEdits(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			skipUnderRace(t, tc.small, tc.large)
 			f := quotaTrialFixture(t, 0, tc.small, tc.large)
 			action := Action{N: 1, ActionID: "a"}
 			for i := range tc.texts {
