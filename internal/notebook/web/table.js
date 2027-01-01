@@ -697,7 +697,7 @@ function createDatabaseView(block, el, initial) {
 
   // orderColumns writes the order ids after the column id has moved.
   function orderColumns(ids, id) {
-    if (!ids) return;
+    if (!ids || !stands()) return;
     form.write({ ...view().def, visible: ids });
     announce(`${propertyOf(schema, id).name} is now column ${ids.indexOf(id) + 1} of ${ids.length}.`);
   }
