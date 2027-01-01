@@ -328,22 +328,88 @@ test('text typed into a row that someone deletes is offered back in the panel', 
   assert.deepEqual(made.place, { page: { id: pid('a'), inc: '5' }, parent: null, after: { id: bid('db'), inc: '5' } }, 'below the table');
 });
 
+test('text that was typed into a deleted row has its place below the table after the panel went on', async (t) => {
+  for (const [name, leave] of [['another row', (a) => a.app.openRow(R.two)], ['a closed panel', (a) => a.app.closeRow()]]) {
+    for (const answer of ['ignored', 'reject']) {
+      const a = await written(t);
+      fire(caretAt(a.app, 'first', 10), 'beforeinput', { inputType: 'insertText', data: ' and more' });
+      a.timers.advance(1000);
+      leave(a);
+      a.gone(R.one);
+      if (answer === 'reject') a.reject(); else a.ack(answer);
+      assert.equal(a.notices()[0][1], 'First line and more', `${name}, ${answer}`);
+      a.button('Keep my text', document.body).click();
+      assert.deepEqual(ops(a, 'create_block')[0].place, { page: { id: pid('a'), inc: '5' }, parent: null, after: { id: bid('db'), inc: '5' } }, `${name}, ${answer}`);
+    }
+  }
+});
+
 test('a row that is back shows its text again', async (t) => {
   const a = await written(t);
   a.gone(R.one);
   a.timers.advance(1000);
   const before = a.watches().length;
-  a.delta([row('one', { title: 'One' }, { inc: '12' }), ], { scopes: [{ kind: 'row', id: R.one, invalidated: true, ver: '12' }] });
+  a.delta([{ ...row('one', { title: 'One' }, { inc: '12' }), body: true }], { scopes: [{ kind: 'row', id: R.one, invalidated: true, ver: '12' }] });
   assert.equal(a.watches().length, before + 1);
+  assert.deepEqual([body(a).note.hidden, buttons(a)], [false, []], 'the text is not here yet');
   a.timers.advance(1000);
   a.delta([], { scopes: [{ kind: 'row', id: R.two, invalidated: true, ver: '13' }] });
   assert.equal(a.watches().length, before + 1, 'another row is not asked for');
   const watch = a.watches().at(-1);
   assert.equal(watch.row, R.one);
   assert.equal(watch.have.some((s) => s.kind === 'row'), false, 'the host has to send it');
-  a.app.store.canonical.get(R.one).body = true;
   a.body('one', TEXT.map((b) => ({ ...b, ref: { ...b.ref, inc: '12' } })));
   assert.deepEqual(shown(a), ['first', 'list', 'inner', 'last']);
+});
+
+test('a row that came back while the panel was closed is asked for when it opens', async (t) => {
+  const a = await written(t);
+  a.button('Delete row').click();
+  a.isClosed();
+  a.gone(R.one, { from: { session_id: 'me', n: '1' } });
+  a.ack();
+  a.timers.advance(1000);
+  const before = a.watches().length;
+  a.delta([{ ...row('one', { title: 'One' }, { inc: '12' }), body: true }], { scopes: [{ kind: 'row', id: R.one, invalidated: true, ver: '12' }] });
+  assert.equal(a.watches().length, before, 'nobody sees it');
+  a.app.openRow(R.one);
+  assert.equal(a.watches().length, before + 1);
+  assert.equal(a.watches().at(-1).row, R.one);
+  assert.equal(a.watches().at(-1).have.some((s) => s.kind === 'row'), false, 'the host has to send it');
+  assert.deepEqual([shown(a), body(a).note.hidden, buttons(a)], [[], false, []], 'it has text, which is not here yet');
+  a.body('one', TEXT.map((b) => ({ ...b, ref: { ...b.ref, inc: '12' } })));
+  assert.deepEqual([shown(a), body(a).note.hidden], [['first', 'list', 'inner', 'last'], true]);
+  a.timers.advance(1000);
+  a.app.closeRow();
+  await settled();
+  a.app.openRow(R.one);
+  a.isOpen('one');
+  assert.equal(a.watches().length, before + 1, 'a text that is here is not asked for again');
+});
+
+test('a block that the person leaves with its page or row was not removed', async (t) => {
+  const a = await written(t);
+  caretAt(a.app, 'first', 2);
+  a.app.openRow(R.two, { focus: false });
+  assert.doesNotMatch(a.spoken(), /removed|selected/, 'another row');
+  assert.ok(document.activeElement !== a.app.titleEl);
+  a.app.openRow(R.one, { focus: false });
+  caretAt(a.app, 'first', 2);
+  a.app.closeRow();
+  assert.doesNotMatch(a.spoken(), /removed|selected/, 'the closed panel');
+  assert.ok(document.activeElement !== a.app.titleEl, 'the row has the focus');
+
+  caretAt(a.app, 'x', 2);
+  a.app.go(pid('b'));
+  assert.equal(a.app.page, pid('b'));
+  assert.doesNotMatch(a.spoken(), /removed|selected/, 'another page');
+  assert.ok(document.activeElement !== a.app.titleEl);
+  const there = block('there', 'b', para('Over there'), { position: 'A' });
+  a.app.go(pid('a'));
+  caretAt(a.app, 'x', 2);
+  a.app.go(`${pid('b')}/${bid('there')}`);
+  a.pageOf('b', [there]);
+  a.focused(editable(a.app, 'there'), 'the block that the link names');
 });
 
 test('a block of the row that goes leaves the focus in the row', async (t) => {
@@ -363,24 +429,68 @@ test('a block of the row that goes leaves the focus in the row', async (t) => {
   b.focused(editable(b.app, 'first'), 'not a neighbor that went to the page');
 });
 
-test('text of a block that someone deletes is offered back below its place', async (t) => {
+test('text of a block that someone deletes is offered back and has its place in the row', async (t) => {
+  const keep = (a, holder) => {
+    a.button('Keep my text', document.body).click();
+    assert.deepEqual(ops(a, 'create_block')[0].place, { page: { id: holder, inc: '5' }, parent: null, before: null });
+    return document.querySelector('.toasts').lastChild.querySelector('.toast-text').textContent;
+  };
   const a = await written(t);
   fire(caretAt(a.app, 'first', 10), 'beforeinput', { inputType: 'insertText', data: '!' });
   a.delta([{ deleted: { id: bid('first'), inc: '5' } }]);
   a.timers.advance(1000);
   a.ack('ignored');
   assert.deepEqual(a.notices(), [['The block you edited was deleted, so your edit was not applied.', 'First line!']], 'the row is still there');
+  assert.equal(keep(a, R.one), 'Your text was added as a new block. Nothing else changed.');
+  assert.equal(shown(a).length, 4);
+  a.focused(editable(a.app, 'list'), 'where the person went on');
 
   const b = await written(t);
   compose(b, 'first', '한First line');
   b.delta([{ deleted: { id: bid('first'), inc: '5' } }]);
   b.app.closeRow();
   assert.deepEqual(b.notices().map((n) => n[1]), ['한First line'], 'also what an input method composes');
+  assert.equal(keep(b, R.one), 'Your text was added as a new block in its row. Nothing else changed.');
+  assert.equal(b.app.selection.active, false, 'nothing that the page does not show is selected');
 
   const c = await written(t);
-  c.gone(R.one);
-  c.app.notice('Something else.', para('Text of the page'), bid('x'));
-  assert.equal(c.app.notices.at(-1).original, bid('x'), 'a block of the page keeps its place');
+  fire(caretAt(c.app, 'x', 5), 'beforeinput', { inputType: 'insertText', data: '!' });
+  c.delta([{ deleted: { id: bid('x'), inc: '5' } }]);
+  c.timers.advance(1000);
+  c.ack('ignored');
+  keep(c, pid('a')); // the open row has nothing to do with it
+
+  const d = await written(t);
+  fire(caretAt(d.app, 'first', 10), 'beforeinput', { inputType: 'insertText', data: '!' });
+  d.timers.advance(1000);
+  const { n } = d.ack();
+  const by = (text, ver) => ({ ...TEXT[0], content: para(text), ver, v: { content: ver } });
+  d.delta([by('Theirs', '12')], { overwrote: [{ source: { session_id: 'me', n }, block: { id: bid('first'), inc: '5' }, by: { label: 'Bob' } }] });
+  assert.deepEqual(d.notices(), [['Bob changed this text after you.', 'First line!']]);
+  d.gone(bid('first'));
+  keep(d, R.one);
+
+  const e = await written(t);
+  const typed = compose(e, 'first', '한First line');
+  e.reconnect({ session: undefined, session_id: undefined, read_only: 'disk_quota' });
+  typed.end();
+  assert.match(e.notices()[0][0], /stopped taking edits/);
+  e.reconnect({ session: 'tok', session_id: 'me' });
+  e.all();
+  e.gone(bid('first'));
+  keep(e, R.one);
+
+  const f = await written(t);
+  f.gone(R.one);
+  f.app.notice('Moved before.', para('a'), bid('x'), R.one);
+  f.app.render();
+  f.button('Keep my text').click();
+  assert.deepEqual(ops(f, 'create_block')[0].place.after, { id: bid('x'), inc: '5' }, 'the block left the row before it was deleted');
+  f.app.go(pid('b'));
+  f.app.notice('Unknown.', para('b'), bid('nothing'), R.three.replace('three', 'other'));
+  f.app.render();
+  f.button('Keep my text', document.body).click();
+  assert.equal(ops(f, 'create_block')[1].place.page.id, pid('b'), 'a place that nobody knows is the end of the open page');
 });
 
 test('a block that moves between the page and the row keeps the focus', async (t) => {
@@ -451,7 +561,8 @@ test('what an input method composes is kept when the row is left or goes', async
     typed.end();
     assert.deepEqual(shown(a), []);
     assert.deepEqual(a.notices().map((n) => n[1]), ['한First line']);
-    assert.equal(a.app.notices[0].original, bid('db'));
+    a.button('Keep my text').click();
+    assert.deepEqual(ops(a, 'create_block')[0].place.after, { id: bid('db'), inc: '5' });
   });
   await t.test('someone moves the block to the page', async (t) => {
     const a = await written(t);
@@ -475,9 +586,33 @@ test('no table gets into a row by a drop, and text does', async (t) => {
   assert.deepEqual(a.ops().at(-1).place.page, { id: pid('a'), inc: '5' }, 'a table moves on its page');
   a.timers.advance(1000);
   a.ack();
+  const before = a.ops().length;
+  drop(['first']);
+  assert.equal(a.ops().length, before, 'a block does not move to itself');
   drop(['x']);
   assert.deepEqual(a.ops().at(-1).place, { page: { id: R.one, inc: '5' }, parent: null, after: { id: bid('first'), inc: '5' } });
   assert.deepEqual(shown(a), ['first', 'x', 'list', 'inner', 'last']);
+});
+
+test('blocks can be dropped on a row without text', async (t) => {
+  const a = await open(t, { hash: address('one') });
+  const { start } = body(a);
+  const transfer = (ids, types = ['application/x-notebook-blocks']) => ({ clientX: 0, clientY: 2, dataTransfer: { types, getData: () => JSON.stringify(ids) } });
+  assert.equal(fire(start, 'dragover', transfer([], ['Files'])).defaultPrevented, false);
+  assert.equal(start.dataset.drop, undefined, 'a file has no place here');
+  assert.equal(fire(start, 'dragover', transfer([])).defaultPrevented, true);
+  assert.equal(start.dataset.drop, 'inside');
+  fire(start, 'dragleave');
+  assert.equal(start.dataset.drop, undefined);
+  fire(start, 'dragover', transfer([]));
+  fire(start, 'drop', transfer([bid('db')]));
+  assert.equal(start.dataset.drop, undefined);
+  assert.deepEqual(a.ops(), [], 'a table stays on its page');
+  fire(start, 'drop', transfer([]));
+  assert.deepEqual(a.ops(), []);
+  fire(start, 'drop', transfer([bid('x')]));
+  assert.deepEqual(a.ops(), [{ op: 'move_blocks', blocks: [{ id: bid('x'), inc: '5' }], place: { page: { id: R.one, inc: '5' }, parent: null, before: null } }]);
+  assert.deepEqual([shown(a), start.hidden], [['x'], true]);
 });
 
 test('a paste says that its place is a row', async (t) => {

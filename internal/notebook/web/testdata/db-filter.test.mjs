@@ -32,6 +32,20 @@ test('a click on a filter opens it and writes nothing, and only its × removes i
   assert.deepEqual(saved(a), [HIGH]);
 });
 
+test('a form opens right below what opened it', async (t) => {
+  const a = await open(t, filtered(TODO, HIGH));
+  const at = (el, left, top, width) => { el.getBoundingClientRect = () => ({ left, top, right: left + width, bottom: top + 24, width, height: 24 }); };
+  chip(a, 'Score > 2').click();
+  at(pop(a).parentNode, 100, -500, 900);
+  a.press(a.active(), 'Escape');
+  for (const [el, place] of [[chip(a, 'Score > 2'), ['60px', '628px']], [inBar(a, 'Add filter'), ['300px', '628px']]]) {
+    at(el, 100 + parseInt(place[0], 10), 100, 80);
+    el.click();
+    assert.deepEqual([pop(a).style.left, pop(a).style.top], place);
+    a.press(a.active(), 'Escape');
+  }
+});
+
 test('a filter of every type and operator opens as it is, and Apply without a change writes nothing', async (t) => {
   const VALUES = {
     title: 'two\nlines ', text: ' a\nb', url: 'https://x.test/a b', number: '-3.50', date: '2026-12-31T09:08:07', select: O.doing, multi: O.blue,

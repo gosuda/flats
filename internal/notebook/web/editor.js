@@ -38,6 +38,7 @@ export function withField(block, field, runs) {
 export class Composition {
   constructor(block, field, caret) {
     this.block = block.ref.id;
+    this.page = block.page;
     this.inc = block.ref.inc;
     this.field = field;
     this.content = block.content;
@@ -66,7 +67,7 @@ const MARK_KEYS = { b: 'bold', i: 'italic', e: 'code' };
 export class Editor {
   // app: {store, view(), page, writable(), typing(block, content, opts),
   //       queue(ops, opts), render(), focusBlock(id, offset), menu, selection,
-  //       notice(text, content, original), undo(redo), paste(e, block, caret),
+  //       notice(text, content, original, holder), undo(redo), paste(e, block, caret),
   //       openSlash(el, block, query), closeSlash(), selectBlocks(ids)}
   constructor(app) {
     this.app = app;
@@ -354,12 +355,12 @@ export class Editor {
     const caret = el ? readCaret(el) : null;
     const r = c.end(this.app.view(), text);
     if (r.orphan) {
-      this.app.notice('The block you were writing in was removed, so your text was not saved there.', r.orphan.content, null);
+      this.app.notice('The block you were writing in was removed, so your text was not saved there.', r.orphan.content, null, c.page);
       this.app.render();
       return;
     }
     if (r.op && !this.app.writable()) {
-      this.app.notice('This page stopped taking edits while you were writing, so your text was not saved.', r.op.content, c.block);
+      this.app.notice('This page stopped taking edits while you were writing, so your text was not saved.', r.op.content, c.block, c.page);
       this.app.render();
       return;
     }

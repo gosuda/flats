@@ -118,6 +118,7 @@ export async function open(t, { hash, state, storage, device, access = 'private'
     tree: (list = pages) => snapshot({ kind: 'tree' }, list),
     // The host sends a page with the schema of its databases, and without rows.
     page: (list = [...blocks, ...items]) => snapshot({ kind: 'page', id: pid('a') }, list),
+    pageOf: (tag, list) => snapshot({ kind: 'page', id: pid(tag) }, list),
     window: (window, list, final, db = DB) => snapshot({ kind: 'database', id: db }, list, { window, rows: list.filter((i) => i.kind === 'row').length, final_window: final, spill_part: window }),
     schema: () => a.window(0, items, false),
     rows: (list = rows) => a.window(1, list, true),

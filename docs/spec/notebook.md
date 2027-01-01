@@ -560,8 +560,9 @@ Editing is available on Private routes only.
     - The panel edits the body of the row as rules 19 to 22 say for a page. An
       empty body offers **Write something**, which adds a paragraph and puts the
       caret into it, and **Move a page here…** (rule 9), which asks for the page.
-      Blocks go from a page into the open row and back by dragging, and from a
-      row to any page with **Move to page…**.
+      While the panel stands beside the page, blocks go from the page into the
+      open row, also an empty one, and back by dragging. They go from a row to
+      any page with **Move to page…**.
     - A filter chip opens its condition or its group. Only its × and **Remove
       filter** remove it, and **Clear all** removes the whole filter in one step.
       In the form, **Or…** adds a part and **And…** adds a condition to a part.
@@ -692,8 +693,8 @@ are overwritten together.
     typed into a cell or the row panel is offered back with the reason when it
     is not saved: the row or property was deleted, the property got another
     type, the host did not apply the edit, or the tab stopped taking edits.
-    The same holds for text in the body of a row that someone deleted. **Keep my
-    text** then puts it below the table.
+    The same holds for text in a body. **Keep my text** puts it at the end of
+    the row if someone deleted the block, and below the table if the row is gone.
 33. **Restored items.** When a page, block or row reappears through undo,
     page recovery or a rollback, edits prepared before that do not apply to
     it.

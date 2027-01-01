@@ -130,6 +130,7 @@ export class Canonical {
     }
     // The host does not name the blocks that went with their row.
     if (rows.size) for (const it of [...this.items()]) if (rows.has(it.page)) this.overlay.set(it.ref.id, { seq: d.seq, deleted: it.ref });
+    for (const id of rows) this.installed.delete(scopeKey({ kind: 'row', id })); // a row that comes back is asked for again
     for (const s of d.scopes || []) this.stale.add(scopeKey(s.scope || s));
     for (const [h, ext] of Object.entries(d.assets || {})) this.assets.set(h, ext);
     this.seq = d.seq;
@@ -588,7 +589,7 @@ export class Store {
     this.canonical = new Canonical();
     this.pendingScopesByAction = new WeakMap();
     this.pending = new Pending(() => this.pendingScopes());
-    this.composing = null; // {block, inc} while an input method composes
+    this.composing = null; // {block, page} while an input method composes
     this.cached = null;
     this.cachedAt = null;
   }

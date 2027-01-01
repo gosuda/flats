@@ -242,7 +242,7 @@ export function moveBy(view, blocks, dir) {
   return [{ op: 'move_blocks', blocks: blocks.map(ref), place }];
 }
 
-// moveToPage moves blocks to the end of another page. page is its id.
+// moveToPage moves blocks to the end of another page or a row. page is its id.
 export const moveToPage = (view, blocks, page) => [{ op: 'move_blocks', blocks: blocks.map(ref), place: { page: pageRef(view, page), parent: null, before: null } }];
 
 // moveTo drops blocks before or after a target block, or into it as its

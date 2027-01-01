@@ -731,6 +731,7 @@
               "tests": [
                 "the panel asks for the text of its row and shows it below the properties",
                 "no table gets into a row by a drop, and text does",
+                "blocks can be dropped on a row without text",
                 "a page moves into a row that has no text",
                 "the page says why a page did not move into a row"
               ],
@@ -845,6 +846,7 @@
               "node": "internal/notebook/web/testdata/db-filter.test.mjs",
               "tests": [
                 "a click on a filter opens it and writes nothing, and only its × removes it",
+                "a form opens right below what opened it",
                 "a filter of every type and operator opens as it is, and Apply without a change writes nothing",
                 "Apply replaces only its filter, in one write",
                 "Apply writes nothing when it comes to the same condition",
@@ -1750,7 +1752,8 @@
               "node": "internal/notebook/web/testdata/rowbody.test.mjs",
               "tests": [
                 "a watched row names what the tab holds, and a reconnect asks for the row again",
-                "a row that is back shows its text again"
+                "a row that is back shows its text again",
+                "a row that came back while the panel was closed is asked for when it opens"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -1884,7 +1887,9 @@
             {
               "node": "internal/notebook/web/testdata/rowbody.test.mjs",
               "tests": [
-                "text typed into a row that someone deletes is offered back in the panel"
+                "text typed into a row that someone deletes is offered back in the panel",
+                "text that was typed into a deleted row has its place below the table after the panel went on",
+                "text of a block that someone deletes is offered back and has its place in the row"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -3720,7 +3725,8 @@
               "node": "internal/notebook/web/testdata/rowbody.test.mjs",
               "tests": [
                 "Escape selects the block, ends the selection, and closes the panel",
-                "a block of the row that goes leaves the focus in the row"
+                "a block of the row that goes leaves the focus in the row",
+                "a block that the person leaves with its page or row was not removed"
               ],
               "via": {
                 "go": "./internal/notebook",

@@ -84,6 +84,7 @@ export class App {
     this.missing = null;      // unknown page id from the address
     this.row = null;          // row id of the address: the row that the panel shows
     this.rowBlock = null;     // database block of that row, once the row was seen
+    this.tables = new Map();  // the same for every row that the panel has shown
     this.trail = null;        // {order, at}: the last place of that row in the view
     this.arrival = null;      // {row or block, from}: gets the focus once it is loaded
     this.leaving = null;      // address changes that wait for the step back of closeRow
@@ -151,6 +152,8 @@ export class App {
       write: () => this.#writeRow(),
       take: (button) => this.#takePage(button),
     });
+    // An empty row has no block to drop another one on.
+    this.#takesBlocks(this.body.start, () => 'inside', (view, blocks) => ({ inRow: true, ops: act.moveToPage(view, blocks, this.row) }));
     // The two lists of blocks that the editor serves. order is the one of the
     // last render.
     this.lists = [
@@ -365,7 +368,8 @@ export class App {
     this.missing = missing;
     if (r.redirect || !seen) this.#address(history.state, r.redirect ? routeOf(page) : location.hash);
     if (page || missing) this.#show(page);
-    if (row && row !== this.watched.row) this.#watchRow();
+    // The text of a row that was deleted and came back is not here any more.
+    if (row && (row !== this.watched.row || !this.store.canonical.hasScope({ kind: 'row', id: row }))) this.#watchRow();
     if (row && this.history.open) this.#toggleHistory(false);
     // Closing the panel to the address of a block returns to the row instead,
     // and a step that changes only the open views moves nothing.
@@ -549,7 +553,7 @@ export class App {
     const db = item?.kind === 'row' ? view.get(item.database) : null;
     const block = db && view.get(db.block);
     const here = block?.page === this.page;
-    if (here) this.rowBlock = block.ref.id;
+    if (here) { this.rowBlock = block.ref.id; this.tables.set(this.row, this.rowBlock); }
     const handle = this.#closedToggle(this.rowBlock) ? null : this.databases.get(this.rowBlock)?.handle;
     const shared = { id: this.row, readOnly: !this.writable(), ...this.#beside(handle?.shown) };
     if (!here) {
@@ -923,7 +927,7 @@ export class App {
         : first.status === 'ignored' ? 'The block you edited was deleted, so your edit was not applied.'
           : first.failed_index != null ? 'Your edit could not be applied whole, so none of it was applied.'
             : `Your edit was refused (${first.reason || first.status}).`;
-      for (const { op } of lost) if (op.content && (isText(op.content.kind) || op.content.kind === 'code') && plainText(fieldRuns({ content: op.content }, 'text'))) this.notice(message, op.content, originalOf(op));
+      for (const { op } of lost) if (op.content && (isText(op.content.kind) || op.content.kind === 'code') && plainText(fieldRuns({ content: op.content }, 'text'))) this.notice(message, op.content, originalOf(op), row);
     }
     if (a.ops.length === 1 && (a.ops[0].op === 'undo' || a.ops[0].op === 'redo')) {
       const msg = undoMessage(m.undo, a.ops[0].op === 'redo');
@@ -939,7 +943,7 @@ export class App {
     for (const op of a.ops) {
       if (op.op === 'set_cell') this.#lostCell(op);
       if ((op.op === 'set_block' || op.op === 'create_block') && op.content && (isText(op.content.kind) || op.content.kind === 'code')) {
-        this.notice(`Your edit was refused (${m.code}).`, op.content, op.block ? op.block.id : null);
+        this.notice(`Your edit was refused (${m.code}).`, op.content, op.block ? op.block.id : null, this.store.bodyOf(a));
       }
     }
     if (!this.#refused(a.ops.map((op) => [op, m.code])) && !this.notices.length) toast(`Your edit was refused (${m.code}).`, { error: true });
@@ -971,17 +975,16 @@ export class App {
       if (!r) continue;
       const block = this.view().get(o.block.id);
       const who = o.by && o.by.label ? o.by.label : 'Someone';
-      this.notice(`${who} changed this ${block ? kindLabel(block.content.kind).toLowerCase() : 'block'} after you.`, r.content, o.block.id);
+      this.notice(`${who} changed this ${block ? kindLabel(block.content.kind).toLowerCase() : 'block'} after you.`, r.content, o.block.id, block?.page);
     }
     this.render();
   }
 
-  // notice keeps text the person would otherwise lose, with Keep my text. The
-  // text of a row that was deleted has its place below the table.
-  notice(message, content, original) {
-    const view = this.view();
-    const place = this.row && !view.get(this.row) && !view.get(original) ? this.rowBlock : original;
-    this.notices.push({ id: act.newUnitId(), message, content, original: place, page: this.page });
+  // notice keeps text the person would otherwise lose, with Keep my text.
+  // original is the block that the text belongs to, and holder the page or the
+  // row that it was written in, or null for the open page.
+  notice(message, content, original, holder = null) {
+    this.notices.push({ id: act.newUnitId(), message, content, original, holder, page: this.page });
     while (this.notices.length > NOTICES_MAX) this.notices.shift();
     announce(message);
   }
@@ -1006,12 +1009,17 @@ export class App {
     this.#banners();
   }
 
+  // #keep puts such a text after its block, at the end of the page or row where
+  // the block was, or below the table of a row that is gone too.
   #keep(n) {
-    const plan = act.keepMyText(this.view(), n.original, n.content, n.page);
+    const view = this.view();
+    const held = view.get(n.holder);
+    const plan = act.keepMyText(view, held || view.get(n.original) ? n.original : this.tables.get(n.holder), n.content, held ? n.holder : n.page);
     this.notices = this.notices.filter((x) => x !== n);
     // An open panel keeps the focus, and the page stays where it is.
-    if (plan) this.queue(plan.ops, this.row ? {} : { focus: { block: plan.id, offset: 0 } });
-    toast('Your text was added as a new block. Nothing else changed.');
+    const inRow = held?.kind === 'row';
+    if (plan) this.queue(plan.ops, this.row || inRow ? {} : { focus: { block: plan.id, offset: 0 } });
+    toast(`Your text was added as a new block${inRow && n.holder !== this.row ? ' in its row' : ''}. Nothing else changed.`);
   }
 
   // ---- rendering ----
@@ -1071,15 +1079,15 @@ export class App {
 
   // #settleFocus gives the focus to what an action asked for, to the focused
   // block if it moved between the page and the open row, and to a neighbor if it
-  // is gone.
+  // is gone. A block that the person left with its page or row is still there.
   #settleFocus(view, focused) {
     const list = this.lists.find((l) => l.order.includes(focused));
     const now = focused && this.#listOf(focused);
-    if (focused && !now) {
+    if (focused && !view.get(focused)) {
       const next = nearestSurvivor(list?.order ?? [], focused, (id) => this.#listOf(id) === list);
       if (next) this.focusBlock(next, 0); else (list ?? this.lists[0]).leave();
       announce('The block you were editing was removed.');
-    } else if (list && now !== list) this.focusBlock(focused, 0);
+    } else if (list && now && now !== list) this.focusBlock(focused, 0);
     for (const l of this.lists) l.order = l.holder() ? view.order(l.holder()).map((b) => b.ref.id) : [];
     const f = this.focusAfter;
     this.focusAfter = null;
@@ -1328,10 +1336,22 @@ export class App {
       e.dataTransfer.setData('application/x-notebook-blocks', JSON.stringify(list));
       e.dataTransfer.effectAllowed = 'move';
     });
+    const target = () => this.view().get(b.ref.id);
+    this.#takesBlocks(el, (e) => this.#dropWhere(e, el, target()), (view, blocks, e) => {
+      const at = target();
+      if (!at || blocks.some((x) => x.ref.id === b.ref.id)) return null;
+      return { inRow: inBody(at), ops: act.moveTo(view, blocks, at, this.#dropWhere(e, el, at)) };
+    });
+  }
+
+  // #takesBlocks lets a person drop blocks on an element. where tells which mark
+  // the element gets, and plan gives the operations and whether they lead into a
+  // row, or null for no move.
+  #takesBlocks(el, where, plan) {
     el.addEventListener('dragover', (e) => {
       if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('application/x-notebook-blocks')) return;
       e.preventDefault();
-      el.dataset.drop = this.#dropWhere(e, el, this.view().get(b.ref.id));
+      el.dataset.drop = where(e);
     });
     el.addEventListener('dragleave', () => { delete el.dataset.drop; });
     el.addEventListener('drop', (e) => {
@@ -1339,14 +1359,14 @@ export class App {
       e.stopPropagation();
       delete el.dataset.drop;
       const view = this.view();
-      const target = view.get(b.ref.id);
       let ids;
       try { ids = JSON.parse(e.dataTransfer.getData('application/x-notebook-blocks')); } catch { return; }
       const blocks = act.roots(view, ids);
-      if (!target || !blocks.length || blocks.some((x) => x.ref.id === target.ref.id)) return;
+      const move = blocks.length ? plan(view, blocks, e) : null;
+      if (!move) return;
       const table = (x) => x.content.kind === 'database' || view.blocks(x.page, x.ref.id).some(table);
-      if (inBody(target) && blocks.some(table)) { toast(`The blocks were not moved. ${TABLE_IN_ROW}`, { error: true }); return; }
-      this.queue(act.moveTo(view, blocks, target, this.#dropWhere(e, el, target)));
+      if (move.inRow && blocks.some(table)) { toast(`The blocks were not moved. ${TABLE_IN_ROW}`, { error: true }); return; }
+      this.queue(move.ops);
     });
   }
 

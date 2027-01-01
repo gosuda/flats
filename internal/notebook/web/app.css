@@ -368,7 +368,8 @@ fieldset.db-value, .db-visible { border: 1px solid var(--line); border-radius: 6
 .rowpanel-fold:hover { color: var(--fg); }
 .rowpanel-fold[aria-expanded="true"] svg { transform: rotate(90deg); }
 .rowbody { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); font-size: var(--fs); }
-.rowbody-start { display: flex; flex-wrap: wrap; gap: 8px; }
+.rowbody-start { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 64px; }
+.rowbody-start[data-drop] { outline: 2px dashed var(--accent); outline-offset: 4px; }
 .rowpanel.wide { position: absolute; inset: 0; z-index: 26; width: auto; border-left: 0; }
 @media (max-width: 1100px) {
   .rowpanel { position: absolute; inset: 0; z-index: 26; width: auto; border-left: 0; }
