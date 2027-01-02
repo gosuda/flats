@@ -144,7 +144,8 @@ export class Net {
     if (this.watching.page) m.page = this.watching.page;
     const scopes = this.store.pendingScopes();
     if (scopes.length) m.pending_scopes = scopes;
-    if (this.spill) { m.spill = this.spill.spill; m.next_window = this.spill.next_window; }
+    // A host that goes on with a table sends nothing else before the next watch. Only a page with a table sends one.
+    if (this.spill && this.watching.visible_databases.length) { m.spill = this.spill.spill; m.next_window = this.spill.next_window; }
     return m;
   }
 

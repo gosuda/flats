@@ -294,11 +294,15 @@ test('an unfinished database capture is resumed with its spill and next window',
   const scope = { kind: 'database', id: 'd_' + 'd'.repeat(26) };
   ws().recv({ t: 'snapshot', generation: 0, seq: '10', scope, spill: 'sp', window: 0, spill_part: 0, part: 0, parts: 1, data: { items: [] } });
   ws().recv({ t: 'snapshot', generation: 0, seq: '10', scope, spill: 'sp', window: 1, rows: 1000, spill_part: 1, part: 0, parts: 2, data: { items: [] } });
-  ws().drop();
-  net.start();
-  const hello = ws().open();
-  assert.equal(hello.spill, 'sp');
-  assert.equal(hello.next_window, 1, 'the partial window restarts');
+  const again = (databases) => {
+    net.watch(pid('a'), databases);
+    ws().drop();
+    net.start();
+    const { page, spill, next_window } = ws().open();
+    return [page, spill, next_window];
+  };
+  assert.deepEqual(again([scope.id]), [pid('a'), 'sp', 1], 'the partial window restarts');
+  assert.deepEqual(again([]), [pid('a'), undefined, undefined], 'the host would send the rest of the table and not the page');
 });
 
 test('an oversized action is split into zero-based parts within the frame limit', () => {

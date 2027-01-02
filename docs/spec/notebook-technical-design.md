@@ -1905,9 +1905,9 @@ asks for the body with a `watch`. It asks for the first row at once, and then at
 most once in 300 ms, for the row that is open at that time. So a person who steps
 through the rows sends few requests, and a Public visitor stays below the limit
 of section 13. Each `watch` names in `have` what came completely on this
-connection and has no mark as stale. The mark `body` of a row tells the panel if
-it has to wait: without the mark the body counts as empty and can be written at
-once.
+connection since its last `resync` and has no mark as stale. The mark `body` of a
+row tells the panel if it has to wait: without the mark the body counts as empty
+and can be written at once.
 
 `move_page_into_row` and the mark `body` are not computed before the host
 answers. The page stays where it is until the delta with the moved blocks comes.
@@ -2893,8 +2893,10 @@ complete base with the overlay applied.
 
 Snapshot frames identify the connection-owned `spill`. On reconnect, `hello`
 supplies both `spill` and the next uninstalled `next_window`, starting at 0
-if schema is still missing. Scope and sequence remain those of the spill;
-new frames use the resumed connection's generation. Partial windows are
+if schema is still missing. It does so only while the page shows a database:
+the host then sends the rest of the spill and nothing else until the next
+`watch`, which the client sends at once for such a page. Scope and sequence
+remain those of the spill; new frames use the resumed connection's generation. Partial windows are
 restarted, not treated as installed. `spill_part` is the stable zero-based
 index across every part of every window in the spill. A fitting spill expires
 60 seconds after any part, including replay, and survives an ordinary
