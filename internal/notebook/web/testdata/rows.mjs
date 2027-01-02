@@ -79,15 +79,16 @@ const PAGES = [page('a', { title: 'Home', position: 'A' }), page('b', { title: '
 // replaces the rows, and items replaces or adds other parts of the database.
 // The query of a view answers as the worker of a browser does: after the event
 // or message that asks for it. A test that sets slow says itself when, with
-// answer. now is the time on the clock, which then runs by t.mock.timers. more
-// are blocks that the page has below the database.
-export async function open(t, { hash, state, storage, device, access = 'private', readOnly = null, width, load = true, inToggle = false, order, rows = ROWS, items: own = [], now, pages = PAGES, more = [], fetch } = {}) {
+// answer. With worker false the query answers at once, as in a browser that
+// cannot start one. now is the time on the clock, which then runs by
+// t.mock.timers. more are blocks that the page has below the database.
+export async function open(t, { hash, state, storage, device, access = 'private', readOnly = null, width, load = true, inToggle = false, order, rows = ROWS, items: own = [], now, pages = PAGES, more = [], worker = true, fetch } = {}) {
   t.mock.timers.reset();
   t.mock.timers.enable(now ? { apis: ['setTimeout', 'setInterval', 'Date'], now: new Date(now) } : { apis: ['setTimeout'] });
   const { setTimeout } = globalThis;
   globalThis.setTimeout = (fn, ms) => setTimeout(() => task(fn), ms);
   const queries = { slow: false, asked: [], answer() { for (const reply of queries.asked.splice(0)) reply(); } };
-  globalThis.Worker = class {
+  if (worker) globalThis.Worker = class {
     postMessage({ id, request }) {
       queries.asked.push(() => this.onmessage({ data: { id, ...answer(request) } }));
       if (!queries.slow) post(queries.answer);

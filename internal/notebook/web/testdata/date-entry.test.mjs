@@ -469,12 +469,14 @@ test('a press that saves a date moves no row before the release', async (t) => {
   const byDate = view('table', { sort: [{ property: P.date, direction: 'asc' }] });
   const rows = [row('one', { title: 'One', date: '2026-01-01' }), row('two', { title: 'Two', date: '2026-02-01' }), row('three', { title: 'Three', date: '2026-03-01' })];
   const order = (a) => a.db().querySelectorAll('tr[data-row] td.title').map((td) => td.textContent.replace('Open', ''));
-  await each(t, [
+  const places = [
     ['in a cell', undefined, inCell, (a) => a.cell('three')],
     ['in a cell, pressed on that cell', undefined, inCell, (a) => a.cell('one', 'date')],
     ['in the row panel', address('one'), inPanel, (a) => a.cell('three')],
-  ], async (t, hash, show, target) => {
-    const a = await open(t, { hash, rows, items: [byDate] });
+  ];
+  // Without a worker the saved date sorts the rows within the press itself.
+  await each(t, [true, false].flatMap((worker) => places.map(([name, ...rest]) => [worker ? name : `${name}, without a worker`, worker, ...rest])), async (t, worker, hash, show, target) => {
+    const a = await open(t, { hash, rows, items: [byDate], worker });
     const f = show(a);
     f.pick(f.day, '2026-04-01');
     const el = target(a);

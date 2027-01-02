@@ -595,8 +595,12 @@ test('the focus goes to what is beside a removed condition or key', async (t) =>
     press(a, remove);
     a.focused(chip(a, next) ?? inBar(a, next));
   });
-  await t.test('for a visitor, who can only remove the next one', async (t) => {
-    const a = await open(t, { ...filtered(TODO, HIGH, on('text', 'contains', 'F')), access: 'public' });
+  const NOTES = on('text', 'contains', 'F');
+  await each(t, [
+    ['for a visitor, who can only remove the next one', [TODO, HIGH, NOTES]],
+    ['for a visitor, who can only remove the one before', [TODO, NOTES, HIGH]],
+  ], async (t, list) => {
+    const a = await open(t, { ...filtered(...list), access: 'public' });
     assert.equal(chip(a, 'Notes contains F').tagName, 'SPAN', 'its property is not shown');
     cross(a, 'Score > 2').click();
     a.focused(cross(a, 'Notes contains F'));
