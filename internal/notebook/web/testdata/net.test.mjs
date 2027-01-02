@@ -250,6 +250,63 @@ test('duplicate deltas are ignored and a gap reconnects', () => {
   assert.equal(FakeSocket.all.length, before + 1, 'a new socket');
 });
 
+test('changes missed while away need no second reconnect', () => {
+  const again = ({ ws, timers }) => { ws().drop(); timers.advance(1000); return ws().open(); };
+  const delta = (seq, title) => ({ t: 'delta', generation: 0, seq, tree: [page('a', { title })], changes: [] });
+  const title = ({ store }) => store.canonical.get(pid('a')).title;
+  for (const first of ['snapshot', 'delta']) {
+    const s = setup();
+    s.ws().open();
+    s.ws().recv(welcome());
+    s.ws().recv(tree('10', [page('a')]));
+    again(s);
+    s.ws().recv(welcome());
+    const sockets = FakeSocket.all.length;
+    const came = [tree('15', [page('a', { title: 'captured' })]), delta('16', 'next')];
+    for (const m of first === 'snapshot' ? came : came.reverse()) s.ws().recv(m);
+    assert.equal(title(s), 'next', first);
+    s.ws().recv(delta('17', 'last'));
+    assert.equal(title(s), 'last');
+    assert.equal(FakeSocket.all.length, sockets, 'the same socket');
+    s.ws().recv(delta('19', 'skipped'));
+    assert.equal(FakeSocket.all.length, sockets + 1, 'a later gap still reconnects');
+  }
+});
+
+test('after a resync the changes that follow it count, also behind a newer capture', () => {
+  const { ws, net, timers, store } = setup();
+  ws().open();
+  ws().recv(welcome());
+  ws().recv(tree('10', [page('a')]));
+  ws().drop();
+  timers.advance(1000);
+  ws().open();
+  ws().recv(welcome());
+  ws().recv({ t: 'resync', generation: 2, seq: '12' });
+  ws().recv(tree('14', [page('a', { title: 'captured' })], 2));
+  assert.equal(net.lastSeq, '12');
+  const sockets = FakeSocket.all.length;
+  ws().recv({ t: 'delta', generation: 2, seq: '13', tree: [page('b')], changes: [] });
+  assert.deepEqual([net.lastSeq, !!store.canonical.get(pid('b')), FakeSocket.all.length], ['13', true, sockets]);
+});
+
+test('a tab that asks for the rest of a table takes no newer capture for the last change', () => {
+  const s = setup();
+  const database = 'd_' + 'd'.repeat(25) + 'a';
+  s.ws().open();
+  s.ws().recv(welcome());
+  s.ws().recv(tree('10', [page('a')]));
+  s.net.watch(pid('a'), [database]);
+  s.ws().recv({ t: 'snapshot', generation: s.net.generation, seq: '10', scope: { kind: 'database', id: database }, spill: 'db', window: 0, rows: 0, final_window: false, spill_part: 0, part: 0, parts: 1, data: { items: [] } });
+  s.ws().drop();
+  s.timers.advance(1000);
+  const hello = s.ws().open();
+  assert.deepEqual([hello.spill, hello.next_window, hello.watermark], ['db', 1, '10']);
+  s.ws().recv(welcome());
+  s.ws().recv(tree('12', [page('a', { title: 'captured' })], s.net.generation));
+  assert.equal(s.net.lastSeq, '10', 'the host goes on with the changes after 10');
+});
+
 test('delta parts apply once, after the last part', () => {
   const { store, ws } = setup();
   ws().open();
