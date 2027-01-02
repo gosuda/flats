@@ -226,6 +226,22 @@ test('one Enter after a composition saves the text and adds no line', () => {
   assert.equal(sent.length, 0);
 });
 
+test('a line break without the Enter key adds a line', () => {
+  const { el, sent } = linesSetup();
+  const field = openEditor(el, NOTES);
+  const add = (why) => {
+    assert.equal(field.dispatch('beforeinput', { inputType: 'insertLineBreak' }).defaultPrevented, false, why);
+    assert.deepEqual([sent.length, field.isConnected], [0, true], why);
+  };
+  add('dictation in an editor that saw no key');
+  field.dispatch('keydown', { key: 'o', ctrlKey: true });
+  add('Control+O on a Mac');
+  field.dispatch('keyup', { key: 'o', ctrlKey: true });
+  field.dispatch('keydown', { key: 'ㅎ', keyCode: 229 });
+  field.dispatch('keyup', { key: 'ㅎ', keyCode: 229 });
+  add('dictation after a composition');
+});
+
 test('an equal value that is typed differently is not written', () => {
   const { el, sent } = setup();
   const cell = cellOf(el, row(1), P.score);

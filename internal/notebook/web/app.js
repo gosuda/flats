@@ -293,7 +293,7 @@ export class App {
       else this.#address(history.state, this.hash);
     });
     addEventListener('beforeunload', (e) => {
-      if (!this.store.pending.size && !this.panel.typed) return;
+      if (!this.store.pending.size && !this.panel.typed && ![...this.databases.values()].some((m) => m.handle.typed)) return;
       e.preventDefault();
       e.returnValue = '';
     });

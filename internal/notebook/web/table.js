@@ -48,7 +48,7 @@ import { searchField } from './dbsearch.js';
 import { compareManual, conditionsOf, createQuery, dayOf, indexSchema, isRelative, matcher, normalizeRows, normalizeSchema, normalizeView } from './query-worker.js';
 import { createVirtualRows } from './virtual.js';
 import { renderKanban, cardMoveOps, cardOrder } from './kanban.js';
-import { icon, plural, textMark } from './dom.js';
+import { icon, placeBelow, plural, textMark } from './dom.js';
 import { PHONE } from './theme.js';
 import { arrowMove, groupsOf, isLine, keepsPlace, lineOf, linesOf } from './groups.js';
 
@@ -534,10 +534,14 @@ function createDatabaseView(block, el, initial) {
     for (const type of RELEASE) document.removeEventListener(type, letGo, true);
     setTimeout(() => { const now = held; held = null; if (now?.late) paint(new Set()); }); // the click comes first
   };
-  root.addEventListener('pointerdown', () => {
+  // A press can close an editor and save what is in it. The document tells of it
+  // here first, because this was added before any editor was open.
+  const press = (e) => {
+    if (!root.contains(e.target)) return;
     held ??= { late: false };
     for (const type of RELEASE) document.addEventListener(type, letGo, true);
-  });
+  };
+  document.addEventListener('pointerdown', press, true);
 
   // The focus stays with what stands for the drawn-over element, unless a form
   // that was saved, another view, or a row that was added or moved sends it
@@ -593,7 +597,9 @@ function createDatabaseView(block, el, initial) {
     groups = by && groupsOf(schema, v.def, rows, order, counts);
     groupedBy = by?.id ?? null;
     const shape = isBoard(v) ? 'board' : tableShape(v);
-    if (editing && laidOut?.shape !== shape) leaveCell?.();
+    // A date is beside its cell, so it stays while the table still has the column.
+    const beside = editing?.beside && !isBoard(v) && columns().some((p) => p.id === editing.prop);
+    if (editing && !beside && laidOut?.shape !== shape) leaveCell?.();
     const foot = [];
     if (!readOnly()) {
       if (v.def.sort.length) foot.push(h('p', { class: 'note db-sorted' }, by ? `Rows follow ${whose('sort')} sort. ${DRAG_ROW} to change its ${by.name}.` : (v.def.layout === 'kanban' ? sortedKanbanNote : sortedTableNote)(whose('sort'))));
@@ -643,12 +649,22 @@ function createDatabaseView(block, el, initial) {
     if (stood) {
       laidOut.wrap.scrollLeft = stood.left;
       if (stood.place) virtual.scrollTo(stood.place);
+      if (beside) keepBeside();
     }
     markStop();
     loose = groups ? groups.filter((g) => folded().has(g.id)).flatMap((g) => g.rows).map((r) => r.id).filter((id) => here.has(id)) : [];
     if (coming || !before || slots.body.contains(document.activeElement)) return;
     const column = at.closest('th')?.dataset.prop;
     if (column && cols) focusHeading(column, cols, { part: at.className, how: before }); else refocus(before);
+  }
+
+  // keepBeside puts an open date at its cell again, which stands elsewhere when
+  // the columns change. While its row is scrolled out of sight, it stays.
+  function keepBeside() {
+    const cell = virtual.element(editing.row)?.querySelector(`td[data-prop=${editing.prop}]`);
+    if (!cell) return;
+    const [c, w] = [cell, laidOut.wrap].map((el) => el.getBoundingClientRect());
+    if (c.bottom > w.top && c.top < w.bottom) editing.beside(cell);
   }
 
   // setLines draws the lines ids. If the one with the focus is gone, the next one
@@ -1183,6 +1199,7 @@ function createDatabaseView(block, el, initial) {
     leaveCell = (back) => finish(true, back) || finish(false, back);
     const leave = () => leaveCell?.(document.activeElement === entry.input);
     const entry = valueEntry(p, r.cells[p.id], { save: () => finish(true), cancel: () => finish(false), leave });
+    editing.entry = entry;
     td.replaceChildren(...entry.nodes);
     entry.input.focus();
   }
@@ -1215,7 +1232,7 @@ function createDatabaseView(block, el, initial) {
     const pop = rowPopover(r, td, p.name, h('div', { 'data-row': r.id, 'data-prop': p.id }, entry.nodes), { closed: () => finish(true) || finish(false), update: follow });
     // A press on the frame leaves the focus where it is, so it is no leaving.
     pop.addEventListener('mousedown', (e) => { if (e.target === pop) e.preventDefault(); });
-    editing = { row: r.id, prop: p.id };
+    editing = { row: r.id, prop: p.id, entry, beside: (cell) => placeBelow(pop, root, cell) };
     leaveCell = () => closePopover(root, true);
   }
 
@@ -1325,11 +1342,13 @@ function createDatabaseView(block, el, initial) {
     update,
     // resized draws the rows that fit now that the box can have another size.
     resized() { virtual?.paint(); relimit?.(); },
-    stop() { held = null; leaveCell?.(); watchDay(false); query.stop(); closePopover(root); },
+    stop() { document.removeEventListener('pointerdown', press, true); held = null; leaveCell?.(); watchDay(false); query.stop(); closePopover(root); },
     get view() { return view(); },
     get order() { return order; },
     get kept() { return new Set(kept); },
     get editing() { return editing; },
+    // typed tells whether an open cell holds text that is not saved.
+    get typed() { return !!editing?.entry?.typed; },
     createRow,
     // shown lists the rows in the order of the view, group by group.
     get shown() { return isBoard(view()) || grouping() ? cardOrder(schema, view().def, rows, order) : order; },

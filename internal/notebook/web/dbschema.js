@@ -197,18 +197,20 @@ function textEntry(prop, value, { save, cancel, leave, now }) {
   };
   input.addEventListener('input', grow);
   if (leave) input.addEventListener('blur', () => leave());
-  let shift = false;
+  let enter = false;
+  input.addEventListener('keyup', () => { enter = false; });
   input.addEventListener('keydown', (e) => {
     e.stopPropagation();
-    shift = e.shiftKey;
+    enter = (e.key === 'Enter' || e.keyCode === 229) && !e.shiftKey;
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && !(lines && e.shiftKey)) { e.preventDefault(); save(); }
     else if (e.key === 'Escape') { e.preventDefault(); if (!e.repeat) cancel(); }
   });
   // The Enter that ends a composition belongs to the input method. Some
-  // browsers send a second Enter after it and others only its line break.
+  // browsers send a second Enter after it and others only its line break. A line
+  // break without that key, as from dictation or Control+O on a Mac, adds a line.
   input.addEventListener('beforeinput', (e) => {
-    if (shift || (e.inputType !== 'insertLineBreak' && e.inputType !== 'insertParagraph')) return;
+    if ((lines && !enter) || (e.inputType !== 'insertLineBreak' && e.inputType !== 'insertParagraph')) return;
     e.preventDefault();
     save();
   });
