@@ -519,7 +519,7 @@ function createDatabaseView(block, el, initial) {
   // newProperty asks for a property, and gives the focus to its column once
   // that is drawn.
   function newProperty(button) {
-    if (!canAddProperty(form)) return;
+    if (!there() || !canAddProperty(form)) return;
     const content = propertyForm(form, (id, list) => {
       form.close();
       arrival = { role: { kind: 'column', property: id }, from: document.activeElement };

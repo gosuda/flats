@@ -88,6 +88,7 @@ test('a button that is pressed when its view goes away changes no other view', a
     ['a sort key', named('Sorted by Score, descending. Edit')],
     ['Add filter', named('Add filter')],
     ['a heading', (a) => heading(a, 'title')],
+    ['Add property', named('Add property')],
   ], async (t, find) => assert.equal(await press(t, find), null, 'nothing opens'));
   await t.test('Add view, which is for no view', async (t) => assert.equal(await press(t, named('Add view')), 'New view'));
 });
@@ -108,6 +109,7 @@ test('a menu or form that opens before its view is drawn changes that view', asy
     ['View settings', (a) => { a.tab('By score').click(); named('View settings')(a); typed(a); }, { name: 'Mine' }],
     ['Add sort', (a) => { a.tab('By score').click(); named('Sort')(a); set(labelled(pop(a), 'Sort by'), P.title); fire(pop(a).querySelector('form'), 'submit'); }, { sort: [P.number, P.title] }],
     ['Add filter', (a) => { a.tab('By score').click(); named('Add filter')(a); set(labelled(pop(a), 'Property'), P.title); set(labelled(pop(a), 'Condition'), 'is empty'); fire(pop(a).querySelector('form'), 'submit'); }, { filter: [P.select, P.title] }],
+    ['Add property', (a) => { a.tab('By score').click(); named('Add property')(a); fire(pop(a).querySelector('form'), 'submit'); }, {}],
     ['a condition of the drawn view', (a) => { a.tab('By score').click(); named('Filter Status is Todo. Edit')(a); }, null],
     ['the × of a condition of the drawn view', (a) => { a.tab('By score').click(); named('Remove filter Status is Todo')(a); }, null],
     ['a heading of the drawn view', (a) => { a.tab('By score').click(); heading(a, 'number').click(); }, null],
@@ -897,6 +899,35 @@ test('the settings of a property follow the changes of others', async (t) => {
   set(labelled(pop(a), 'Property name'), 'Name');
   assert.match(pop(a).textContent, /Another property already has this name/);
   assert.deepEqual(a.ops(), []);
+});
+
+test('the settings of a property write nothing to one that was deleted and came back', async (t) => {
+  const a = await open(t);
+  a.app.fetch = async () => ({ ok: true, json: async () => ({ preview: 'p', emptied: 0, options_created: 0 }) });
+  heading(a, 'number').click();
+  const name = labelled(pop(a), 'Property name');
+  name.value = 'Mine';
+  fire(name, 'input');
+  a.gone(P.number);
+  const back = { ...property('number', { name: 'Back' }), ref: { id: P.number, inc: '8' }, ver: '30' };
+  a.delta([back]);
+  for (const [label, value] of [['Property name', 'Mine'], ['Number format', 'percent'], ['Type', 'text']]) {
+    const field = pop(a) && labelled(pop(a), label);
+    if (field) set(field, value);
+  }
+  await settled();
+  assert.deepEqual(a.ops(), []);
+});
+
+test('the settings of a new property write to it after the host has confirmed it', async (t) => {
+  const a = await open(t);
+  a.button('Add property', a.db()).click();
+  fire(pop(a).querySelector('form'), 'submit');
+  const { proposed_id: id } = ops(a, 'create_property')[0];
+  heading(a, id).click();
+  confirm(a);
+  set(labelled(pop(a), 'Property name'), 'Mine');
+  assert.deepEqual(ops(a, 'set_property').map((o) => [o.property.id, o.property.inc, o.definition.name]), [[id, '9', 'Mine']]);
 });
 
 test('the settings of a property follow a change of its type', async (t) => {

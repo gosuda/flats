@@ -820,7 +820,14 @@ function optionsEditor(ctx, prop, remove) {
 export function propertyMenu(ctx, prop, ui) {
   const isTitle = prop.type === 'title';
   // The property can have changed, or have been confirmed, since the menu opened.
-  const now = () => propertyOf(ctx.now().schema, prop.id);
+  // One that was deleted and came back is another one: what was typed or picked
+  // here was not meant for it.
+  let { inc } = prop;
+  const now = () => {
+    const p = propertyOf(ctx.now().schema, prop.id);
+    if (p && inc === '0') inc = p.inc; // the host has confirmed it
+    return p?.inc === inc ? p : undefined;
+  };
   const set = (changes) => { const p = now(); if (p) ctx.onOps([ops.setProperty(p, definitionOf(p, changes))]); };
   const named = () => (now() ?? prop).name;
   const status = h('p', { class: 'db-status', role: 'status' });
