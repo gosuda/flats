@@ -718,6 +718,17 @@ func TestEditChecksFindDamage(t *testing.T) {
 			v.Definition.Filter = []StoredFilter{{Property: f.tag.ID, Op: op, Value: json.RawMessage(fmt.Sprintf(value, options...))}}
 		}
 	}
+	contains := func(options ...Ref) func(*View) {
+		return func(v *View) {
+			v.Definition.Filter = []StoredFilter{{Property: refs["tags"].ID, Op: ContainsAllOf, Value: json.RawMessage(fmt.Sprintf(`[{"option":%q},{"option":%q}]`, options[0].ID, options[1].ID))}}
+		}
+	}
+	group := func(property, option Ref) func(*View) {
+		return func(v *View) {
+			empty := StoredFilter{Property: f.text.ID, Op: IsEmpty}
+			v.Definition.Filter = []StoredFilter{{Any: []StoredFilter{empty, {All: []StoredFilter{empty, {Property: property.ID, Op: Is, Value: json.RawMessage(fmt.Sprintf(`{"option":%q}`, option.ID))}}}}}}
+		}
+	}
 	withoutTag := damaged("an order without a property", f.database, func(d *Database) {
 		d.PropertyOrder = slices.DeleteFunc(d.PropertyOrder, func(id ID) bool { return id == f.tag.ID })
 	})
@@ -774,6 +785,18 @@ func TestEditChecksFindDamage(t *testing.T) {
 		damaged("a filter with an option of another property", f.view, filter(Is, `{"option":%q}`, refs["red"].ID)),
 		damaged("a filter with several options", f.view, filter(IsAnyOf, `[{"option":%q},{"option":%q}]`, f.red.ID, refs["red"].ID)),
 		damaged("a filter without a value", f.view, filter(IsEmpty, "")),
+		damaged("a filter against an option of another property", f.view, filter(IsNoneOf, `[{"option":%q}]`, refs["red"].ID)),
+		damaged("a filter with all of two options", refs["db.view"], contains(refs["red"], refs["blue"])),
+		damaged("a filter with all of two options, one of another property", refs["db.view"], contains(refs["red"], f.red)),
+		damaged("a group of filters with an option", f.view, group(f.tag, f.blue)),
+		damaged("a group of filters with an option of another property", f.view, group(f.tag, refs["red"])),
+		damaged("a group of filters with another property", f.view, group(refs["tags"], refs["red"])),
+		damaged("a view in groups", f.view, func(v *View) { v.Definition.Display.GroupBy = &f.tag.ID }),
+		damaged("a view in groups of texts", f.view, func(v *View) { v.Definition.Display.GroupBy = &f.text.ID }),
+		damaged("a view in groups of another property", f.view, func(v *View) { v.Definition.Display.GroupBy = new(refs["tags"].ID) }),
+		damaged("a width of another property", f.view, func(v *View) {
+			v.Definition.Display.Widths = []StoredWidth{{Property: refs["tags"].ID, PX: 200}}
+		}),
 		damaged("a view goes to another database", f.view, func(v *View) { v.Database = refs["db"].ID }),
 	}
 	for _, ref := range []Ref{f.page, f.other, f.child, f.list, f.item, f.image, f.table, f.database, f.view, f.title, f.text, f.tag, f.red, f.blue, f.rows[0], refs["table"], refs["db"], refs["db.view"], refs["tags"], refs["red"], refs["row"]} {
