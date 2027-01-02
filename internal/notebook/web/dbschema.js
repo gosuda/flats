@@ -828,21 +828,29 @@ export function propertyMenu(ctx, prop, ui) {
     if (p && inc === '0') inc = p.inc; // the host has confirmed it
     return p?.inc === inc ? p : undefined;
   };
-  const named = () => (now() ?? prop).name;
-  const GONE = 'This property was deleted.';
+  let shown = prop; // the last one that the menu has shown
+  const named = () => (now() ?? shown).name;
   const status = h('p', { class: 'db-status', role: 'status' });
   const question = questions(status);
   const set = (changes) => {
     const p = now();
-    if (p) ctx.onOps([ops.setProperty(p, definitionOf(p, changes))]);
-    else status.textContent = GONE;
+    if (p) ctx.onOps([ops.setProperty(p, definitionOf(p, changes))]); else gone();
   };
   // The type can have changed since the menu opened, so only the value counts.
   const holds = (value) => value != null && value !== '' && value !== false && !(Array.isArray(value) && !value.length);
   // An answer can come after the menu closed, and then another one may be open.
   const close = () => { if (el.isConnected) ui?.close?.(); };
+  // Nothing in the menu works without its property. What the host refused has its own message.
+  let over = false;
+  const gone = () => {
+    if (over) return;
+    over = true;
+    close();
+    if (inc !== '0') ctx.tell(`Property “${named()}” was deleted.`);
+  };
   const remove = async (e) => {
     if (!(await confirmLoss(named, () => ctx.losing((cells) => holds(cells[prop.id])), question.ask('Delete', e.currentTarget)))) return;
+    over = true;
     ctx.onOps([ops.deleteProperty(prop)], `Property “${named()}” deleted.`);
     close();
   };
@@ -864,9 +872,10 @@ export function propertyMenu(ctx, prop, ui) {
       const pick = ++picks;
       const asked = question.ask('Change type', typeSel, () => `The type of “${named()}” was not changed.`);
       const p = now();
-      if (!p || p.inc === '0') { // the host counts what a change would empty
+      if (!p) { gone(); return; }
+      if (p.inc === '0') { // the host counts what a change would empty
         typeSel.value = type;
-        asked.say(p ? 'The property is not saved yet.' : GONE);
+        asked.say('The property is not saved yet.');
         return;
       }
       changeType(ctx, now, typeSel.value, asked).then((done) => {
@@ -882,7 +891,6 @@ export function propertyMenu(ctx, prop, ui) {
     Object.entries(FORMATS).map(([k, v]) => h('option', { value: k }, v)));
   const head = h('p', { class: 'db-form-head' });
   const name = nameInput('Property name', prop.name, (v) => {
-    if (!now()) return GONE;
     if (ctx.now().schema.properties.some((p) => p.name === v)) return 'Another property already has this name.';
     set({ name: v });
     return null;
@@ -890,7 +898,8 @@ export function propertyMenu(ctx, prop, ui) {
   const options = optionsEditor(ctx, prop, removeOption);
   const update = () => {
     const p = now();
-    if (!p) return;
+    if (!p) { gone(); return; }
+    shown = p;
     head.textContent = p.name;
     name.show(p.name);
     // A type that the person has picked and not confirmed stays in the field.

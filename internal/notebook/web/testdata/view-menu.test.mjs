@@ -391,7 +391,9 @@ test('a view that the host refuses goes away and says why', async (t) => {
     b.button('Add property', b.db()).click();
     fire(pop(b).querySelector('form'), 'submit');
     assert.equal(columns(b).at(-1), 'Property');
+    heading(b, ops(b, 'create_property')[0].proposed_id).click();
     refuse(b);
+    assert.equal(pop(b), null);
     assert.deepEqual(toasts(), ['The property was not added. The database has reached a limit.']);
     assert.ok(!columns(b).includes('Property'));
     const c = await open(t);
@@ -903,24 +905,47 @@ test('the settings of a property follow the changes of others', async (t) => {
 
 const restored = (over) => ({ ...property('number', over), ref: { id: P.number, inc: '8' }, ver: '30' });
 
-test('the settings of a property write nothing to one that was deleted and came back', async (t) => {
-  const a = await open(t);
-  a.app.fetch = async () => ({ ok: true, json: async () => ({ preview: 'p', emptied: 0, options_created: 0 }) });
-  heading(a, 'number').click();
-  const name = labelled(pop(a), 'Property name');
-  name.value = 'Mine';
-  fire(name, 'input');
-  a.gone(P.number);
-  a.delta([restored({ name: 'Back' })]);
-  const why = [];
-  for (const [label, value, place] of [['Property name', 'Mine', '.db-error'], ['Number format', 'percent', '.db-status'], ['Type', 'text', '.db-status']]) {
-    pop(a).querySelector('.db-status').textContent = '';
-    set(labelled(pop(a), label), value);
+test('the settings of a property close and say so when it is deleted', async (t) => {
+  const TOLD = ['Property “Points” was deleted.'];
+  const typed = (a, text) => { const el = labelled(pop(a), 'Property name'); el.value = text; return el; };
+  const opened = async (t) => {
+    const a = await open(t);
+    a.app.fetch = async () => ({ ok: true, json: async () => ({ preview: 'p', emptied: 2, options_created: 0 }) });
+    heading(a, 'number').click();
+    a.delta([property('number', { name: 'Points', ver: '20' })]);
+    return a;
+  };
+  await each(t, [
+    ['while nothing is typed', () => {}],
+    ['while a name is typed', (a) => typed(a, 'Mine')],
+    ['while a type is picked', async (a) => { set(labelled(pop(a), 'Type'), 'text'); await settled(); assert.ok(a.button('Change type', pop(a))); }],
+  ], async (t, act) => {
+    const a = await opened(t);
+    await act(a);
+    a.gone(P.number);
+    assert.equal(pop(a), null);
+    assert.deepEqual(toasts(), TOLD);
+    a.delta([restored({ name: 'Back' })]);
+    assert.deepEqual([a.ops(), toasts()], [[], TOLD]);
+  });
+  // A change of others is drawn after the release of a press. Until then the menu is still there.
+  await each(t, [
+    ['a name', (a) => fire(typed(a, 'Mine'), 'change')],
+    ['a format', (a) => set(labelled(pop(a), 'Number format'), 'percent')],
+    ['a type', (a) => set(labelled(pop(a), 'Type'), 'text')],
+    ['nothing', () => {}],
+  ], async (t, act) => {
+    const a = await opened(t);
+    fire(pop(a), 'pointerdown');
+    a.gone(P.number);
+    a.delta([restored({ name: 'Back' }), database()]);
+    act(a);
+    fire(document.body, 'pointerup');
+    t.mock.timers.tick(1);
     await settled();
-    why.push(pop(a).querySelector(place).textContent);
-  }
-  assert.deepEqual(a.ops(), []);
-  assert.deepEqual(why, Array(3).fill('This property was deleted.'));
+    assert.equal(pop(a), null);
+    assert.deepEqual([a.ops(), toasts()], [[], TOLD]);
+  });
 });
 
 test('a heading opens the settings of the property of now', async (t) => {

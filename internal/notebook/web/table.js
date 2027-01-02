@@ -548,7 +548,7 @@ function createDatabaseView(block, el, initial) {
         ? [label, () => { form.close(); orderColumns(moved(form.now().order, p.id, step), p.id); }] : null)),
       p.type === 'title' ? null : ['Hide in this view', () => { form.close(); hideProperties(form, [p.id]); }],
     ].filter(Boolean).map(([label, act]) => [label, () => (propertyOf(schema, p.id) ? act() : form.close())]);
-    const { el, update } = propertyMenu({ now: form.now, onOps: submit, announce, preview: ctx.preview || defaultPreview, losing }, p, { items, close: form.close });
+    const { el, update } = propertyMenu({ now: form.now, onOps: submit, announce, tell: form.tell, preview: ctx.preview || defaultPreview, losing }, p, { items, close: form.close });
     openPopover(root, button, `${p.name} settings`, el, { ...back, update });
   }
 

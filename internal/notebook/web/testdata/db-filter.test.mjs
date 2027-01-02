@@ -642,11 +642,12 @@ test('the heading tells a screen reader the sort of now', async (t) => {
 });
 
 test('the menu of a column that was deleted only closes', async (t) => {
-  for (const item of ['Sort ascending', 'Sort descending', 'Filter by this property', 'Hide in this view']) {
+  for (const item of [null, 'Sort ascending', 'Sort descending', 'Filter by this property', 'Hide in this view']) {
     const a = await open(t);
     menu(a, 'number');
+    if (item) fire(pop(a), 'pointerdown');
     a.gone(P.number);
-    press(a, item);
+    if (item) { press(a, item); fire(document.body, 'pointerup'); t.mock.timers.tick(1); }
     assert.equal(pop(a), null, item);
     unwritten(a);
     a.focused(heading(a, 'select').querySelector('.th-name'));
