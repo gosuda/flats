@@ -42,10 +42,21 @@ function Wait-Down([int]$Seconds) {
 	}
 	Fail "the service still answers after $Seconds seconds"
 }
-function Get-ServePid {
-	$words = (Get-Content -LiteralPath (Join-Path $data 'flats.lock') -Raw).Trim() -split '\s+'
+# Open-Server returns the process of the server that the service runs on a data
+# directory. Windows gives its ID to no other process while the handle is open, so
+# HasExited and WaitForExit cannot mean a later server.
+function Open-Server([string]$Dir = $data) {
+	$words = (Get-Content -LiteralPath (Join-Path $Dir 'flats.lock') -Raw).Trim() -split '\s+'
 	if ($words[1] -ne 'service') { Fail "the server did not record the role of the service: $words" }
-	return [int]$words[0]
+	$server = Get-Process -Id ([int]$words[0])
+	if (-not $server.Handle) { Fail "cannot open the server process $($server.Id)" }
+	return $server
+}
+# Wait-Exit waits for a server that the task brings back. At each full minute the
+# task starts a server if none runs, and that one can answer before a request of
+# Wait-Down fails.
+function Wait-Exit([Diagnostics.Process]$Server, [int]$Seconds) {
+	if (-not $Server.WaitForExit($Seconds * 1000)) { Fail "the server still runs after $Seconds seconds" }
 }
 function Install([hashtable]$Options = @{}) {
 	$installer = [scriptblock]::Create((Get-Content -LiteralPath (Join-Path $root 'install.ps1') -Raw))
@@ -158,26 +169,26 @@ $err = & $flats serve --data $data 2>&1 | Out-String
 if ($err -notmatch 'already in use') { Fail "second server: $err" }
 
 Step 'the service comes back after a crash'
-$serve = Get-ServePid
-Stop-Process -Id $serve -Force
-Wait-Down 10 | Out-Null
+$server = Open-Server
+Stop-Process -InputObject $server -Force
+Wait-Exit $server 10
 $seconds = Wait-Healthy 120
 Write-Host "back after ${seconds}s"
 
 Step 'ending the task stops the server in order, and the service comes back'
-$before = Get-ServePid
+$server = Open-Server
 & schtasks.exe /End /TN Flats | Out-Null
-Wait-Down 20 | Out-Null
+Wait-Exit $server 20
 $log = Join-Path $data 'logs\serve.log'
 if ((Get-Content -LiteralPath $log -Raw) -notmatch 'shutting down') { Fail 'the server did not shut down in order' }
 Wait-Healthy 120 | Out-Null
-if ((Get-ServePid) -eq $before) { Fail 'the same server still runs' }
 
 Step 'rerun restarts the service'
-$before = Get-ServePid
+$server = Open-Server
 $out = Install
 Wait-Healthy 30 | Out-Null
-if ((Get-ServePid) -eq $before) { Fail 'the service was not restarted' }
+if (-not $server.HasExited) { Fail 'the service was not restarted' }
+Open-Server | Out-Null
 
 Step 'a stopped service stays stopped on upgrade'
 & $flats uninstall
@@ -211,10 +222,11 @@ Remove-Item Env:FLATS_DATA
 if ($out -notmatch [regex]::Escape("Flats is running at $customUrl")) { Fail 'the installer did not wait for the --listen address' }
 $url = $customUrl
 Wait-Healthy 30 | Out-Null
-$before = Get-Content -LiteralPath (Join-Path $custom 'flats.lock') -Raw
+$server = Open-Server $custom
 & $install *>&1 | Out-String | Write-Host
 Wait-Healthy 30 | Out-Null
-if ((Get-Content -LiteralPath (Join-Path $custom 'flats.lock') -Raw) -eq $before) { Fail 'the upgrade did not restart the service' }
+if (-not $server.HasExited) { Fail 'the upgrade did not restart the service' }
+Open-Server $custom | Out-Null
 $status = Invoke-RestMethod -Uri "$url/api/status"
 if ($status.system.data_dir -ne $custom) { Fail "the upgrade moved the host to $($status.system.data_dir)" }
 
