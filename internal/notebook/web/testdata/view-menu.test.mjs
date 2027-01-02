@@ -148,7 +148,7 @@ test('a menu or form that opens before its view is drawn changes that view', asy
     const writes = () => ops(a, 'set_view').map(({ view, definition: { name, sort, filter } }) => ({ view: view.id, ...plain({ name, sort: sort.map((s) => s.property), filter: filter.map((f) => f.property) }) }));
     const expected = saved ? [{ view: V.sorted, name: 'By score', sort: [P.number], filter: [P.select], ...saved }] : [];
     assert.deepEqual(writes(), own ? [] : expected, 'what is for everyone is written before the view is drawn');
-    if (!saved) assert.deepEqual([pop(a), /now column/.test(said(a))], [null, false], 'nothing opens or is told');
+    assert.deepEqual([!!pop(a), /now column/.test(said(a))], [!!saved?.name, false], 'only the settings stay open, and no move is told');
     a.queries.slow = false;
     a.queries.answer();
     assert.equal(openTab(a).textContent, saved?.name ?? 'By score');
