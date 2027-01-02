@@ -260,9 +260,9 @@ test('an open date follows its cell, and the undo key shows the date of now', as
   const a = await open(t, { rows: [row('one', { title: 'One' })] });
   const f = inCell(a);
   f.day.focus();
-  let writes = 0;
+  let [writes, day] = [0, ''];
   const { set, get } = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(f.day), 'value') ?? {};
-  Object.defineProperty(f.day, 'value', { configurable: true, get() { return get ? get.call(this) : ''; }, set(v) { writes++; set?.call(this, v); } });
+  Object.defineProperty(f.day, 'value', { configurable: true, get() { return get ? get.call(this) : day; }, set(v) { writes++; day = v; set?.call(this, v); } });
   a.delta([row('one', { title: 'Another' }, { ver: '20' })]);
   assert.equal(writes, 0, 'a half typed day stays, because the browser clears it with every new value');
   theirs(a, '2027-02-03');
@@ -272,6 +272,38 @@ test('an open date follows its cell, and the undo key shows the date of now', as
   assert.equal(f.text.value, '', 'also back to what it was at first');
   a.gone(R.one);
   assert.deepEqual([pop(a), a.ops(), a.notices()], [null, [], []], 'the row is gone and nothing was entered');
+});
+
+test('a time that is picked before its day stays when someone else changes the date', async (t) => {
+  for (const show of [inCell, inPanel]) {
+    const start = async () => {
+      const a = await open(t, { ...at(null), hash: show === inPanel ? address('one') : undefined });
+      if (show === inPanel) a.app.panel.foldBtn.click();
+      const f = show(a);
+      f.tick(true);
+      f.pick(f.time, '10:20');
+      a.delta([row('one', { title: 'One', number: '3', select: null, date: '2030-05-05' }, { ver: '30' })]);
+      assert.deepEqual(f.shows(), ['', '', true, '10:20']);
+      a.focused(f.time);
+      return { a, f };
+    };
+    const { a, f } = await start();
+    f.pick(f.day, '2027-02-03');
+    a.press(f.day, 'Enter');
+    assert.deepEqual(written(a), ['2027-02-03T10:20:00']);
+    const b = await start();
+    b.a.press(b.f.time, 'z', { metaKey: true });
+    assert.deepEqual(b.f.shows(), ['2030-05-05', '2030-05-05', false, null], 'the undo key takes it back');
+    const c = await start();
+    c.a.press(c.f.time, 'Enter');
+    if (show === inPanel) assert.deepEqual(c.f.shows(), ['2030-05-05', '2030-05-05', false, null]);
+    assert.deepEqual([b.a.ops(), c.a.ops(), c.a.notices()], [[], [], []], 'a time alone is no date');
+    if (show === inCell) continue;
+    const d = await start();
+    d.a.delta([row('one', { title: 'One', number: '3', select: null, date: '2031-01-01' }, { inc: '40', ver: '40' })]);
+    assert.deepEqual(d.f.shows(), ['2031-01-01', '2031-01-01', false, null], 'the row was deleted and came back');
+    assert.deepEqual(d.a.notices(), []);
+  }
 });
 
 test('nothing listens for a press after a date was left', async (t) => {

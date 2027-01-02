@@ -909,6 +909,7 @@
                 "a press on the frame of the popover keeps the date open",
                 "the undo keys take back a picked date first, and then the last edit",
                 "an open date follows its cell, and the undo key shows the date of now",
+                "a time that is picked before its day stays when someone else changes the date",
                 "nothing listens for a press after a date was left",
                 "a date cell that was closed does not close what opens after it",
                 "the panel keeps a date that is typed over the changes of others and offers back what is no date",
@@ -1167,6 +1168,7 @@
                 "a new row waits for its place",
                 "a grouping that goes away under a press",
                 "the menu of a row gives the focus back",
+                "the menu and a picker of a row still act when someone makes the table a board",
                 "a line with the focus stays while the table scrolls",
                 "a dropped row gets the focus, and nothing else on the way",
                 "a drop on a line goes before the first row of now"
