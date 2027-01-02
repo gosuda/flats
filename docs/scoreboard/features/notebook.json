@@ -716,6 +716,7 @@
                 "a sort key that someone removed is not moved or written",
                 "the menu of a column sorts by it and keeps the other keys behind it",
                 "the menu of a column that was deleted only closes",
+                "the menu of a column that was deleted only closes for a reader",
                 "the filter form of a column opens at the heading that is there",
                 "the menu of a column filters by it",
                 "a long list of options can be narrowed, and keeps the chosen ones"
