@@ -109,6 +109,28 @@ test('a reconnect asks again for an open row, also before its database is known'
   assert.deepEqual(ws().frames('watch').map((w) => [w.page, w.row]), [[pid('a'), row]]);
 });
 
+test('a page opened between the hello and its answer is asked for', () => {
+  const { net, ws } = setup();
+  const table = 'd_' + 'd'.repeat(26);
+  const greet = (next) => {
+    ws().drop();
+    net.start();
+    const { page, spill } = ws().open();
+    next?.();
+    ws().recv(welcome());
+    return [page, spill, ws().frames('watch').map((w) => [w.page, w.visible_databases])];
+  };
+  net.watch(pid('a'));
+  ws().open();
+  ws().recv(welcome());
+  assert.deepEqual(ws().frames('watch'), [], 'the hello named the page');
+  assert.deepEqual(greet(() => net.watch(pid('b'))), [pid('a'), undefined, [[pid('b'), []]]]);
+  assert.deepEqual(greet(), [pid('b'), undefined, []]);
+  net.watch(pid('a'), [table]);
+  ws().recv({ t: 'snapshot', generation: net.generation, seq: '10', scope: { kind: 'database', id: table }, spill: 'sp', window: 0, spill_part: 0, part: 0, parts: 2, data: { items: [] } });
+  assert.deepEqual(greet(() => net.watch(pid('b'))), [pid('a'), 'sp', [[pid('b'), []]]], 'until then the host sends only the rest of the table');
+});
+
 test('actions are sent one at a time in order, and an ack removes but does not apply', () => {
   const { store, net, ws, events } = setup();
   ws().open();

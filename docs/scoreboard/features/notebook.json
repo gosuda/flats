@@ -2141,6 +2141,7 @@
               "node": "internal/notebook/web/testdata/net.test.mjs",
               "tests": [
                 "hello carries the session, watermark and pending count for a resume",
+                "a page opened between the hello and its answer is asked for",
                 "an expired receipt or unknown session stops editing and keeps the pending text"
               ],
               "via": {

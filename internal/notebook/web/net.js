@@ -96,6 +96,7 @@ export class Net {
     this.snapParts = new Map(); // generation|scope|seq|window -> {parts, got}
     this.deltaParts = null;
     this.watching = { page: null, visible_databases: [], row: null };
+    this.unasked = false;      // watching changed since the last hello
     this.inflight = null;      // n awaiting ack or reject
     this.retryTimer = null;
     this.reconnectTimer = null;
@@ -142,6 +143,7 @@ export class Net {
     if (this.lastSeq != null) m.watermark = this.lastSeq;
     if (this.name) m.name = this.name;
     if (this.watching.page) m.page = this.watching.page;
+    this.unasked = false;
     const scopes = this.store.pendingScopes();
     if (scopes.length) m.pending_scopes = scopes;
     // A host that goes on with a table sends nothing else before the next watch. Only a page with a table sends one.
@@ -157,6 +159,7 @@ export class Net {
   // watch drops what is still on its way.
   watch(page, databases = [], row = null) {
     this.watching = { page, visible_databases: [...databases], row };
+    this.unasked = !this.open;
     if (!this.open) return;
     this.generation++;
     const pending = this.store.pendingScopes();
@@ -255,11 +258,11 @@ export class Net {
     if (m.type === 'welcome') this.generation = Math.max(this.generation, 1);
     this.reconnectDelay = RETRY_MIN;
     this.inflight = null;
-    // hello named the page; visible databases and a row need their own watch.
+    // hello named the page of then; visible databases and a row need their own watch.
     const { page, visible_databases: databases, row } = this.watching;
     this.store.canonical.outdate();
     this.h.welcome?.(m);
-    if (page && (databases.length || row)) this.watch(page, databases, row);
+    if (page && (this.unasked || databases.length || row)) this.watch(page, databases, row);
     this.flush();
     this.h.status?.();
   }

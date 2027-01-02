@@ -2896,8 +2896,9 @@ Snapshot frames identify the connection-owned `spill`. On reconnect, `hello`
 supplies both `spill` and the next uninstalled `next_window`, starting at 0
 if schema is still missing. It does so only while the page shows a database:
 the host then sends the rest of the spill and nothing else until the next
-`watch`, which the client sends at once for such a page. Scope and sequence
-remain those of the spill; new frames use the resumed connection's generation. Partial windows are
+`watch`. The client sends one after `welcome` if the page shows a database or an
+open row, or if the person went on since the `hello`. Scope and sequence remain
+those of the spill; new frames use the resumed connection's generation. Partial windows are
 restarted, not treated as installed. `spill_part` is the stable zero-based
 index across every part of every window in the spill. A fitting spill expires
 60 seconds after any part, including replay, and survives an ordinary
