@@ -378,7 +378,7 @@ test('the shell has no inline script or style and loads only versioned app files
 });
 
 test('no module sets inline styles or HTML', () => {
-  for (const f of ['app.js', 'blocks.js', 'dom.js', 'editor.js', 'menu.js', 'sidebar.js', 'presence.js', 'history.js', 'richtext.js', 'selection.js', 'paste.js', 'a11y.js', 'theme.js', 'actions.js', 'state.js', 'net.js', 'undo.js']) {
+  for (const f of ['app.js', 'blocks.js', 'dom.js', 'editor.js', 'menu.js', 'sidebar.js', 'presence.js', 'history.js', 'richtext.js', 'selection.js', 'paste.js', 'a11y.js', 'theme.js', 'actions.js', 'state.js', 'net.js', 'undo.js', 'rowpanel.js']) {
     const src = readFileSync(new URL('../' + f, import.meta.url), 'utf8');
     assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\.style\s*=|setAttribute\('style'|eval\(|new Function/, f);
   }
@@ -391,21 +391,16 @@ test('at phone width the sidebar is a menu and the page cannot scroll sideways',
   assert.match(phone, /\.menu-btn \{ display: inline-flex; \}/);
   assert.match(css, /\.scroll \{[^}]*overflow-x: hidden/);
   assert.match(css, /\.code pre \{[^}]*overflow-x: auto/);
-  globalThis.__phone = true;
-  try {
-    const { app } = await startApp(twoPages);
-    assert.equal(document.documentElement.dataset.layout, 'phone');
-    assert.equal(app.toggleSide.getAttribute('aria-expanded'), 'false');
-    app.toggleSide.click();
-    assert.ok(app.side.classList.contains('open'));
-    assert.equal(app.toggleSide.getAttribute('aria-expanded'), 'true');
-    const link = app.side.querySelector(`[data-id="${pid('b')}"] a`);
-    fire(link, 'click', {});
-    assert.equal(app.page, pid('b'));
-    assert.ok(!app.side.classList.contains('open'), 'opening a page closes the menu');
-  } finally {
-    globalThis.__phone = false;
-  }
+  const { app } = await startApp({ ...twoPages, width: 400 });
+  assert.equal(document.documentElement.dataset.layout, 'phone');
+  assert.equal(app.toggleSide.getAttribute('aria-expanded'), 'false');
+  app.toggleSide.click();
+  assert.ok(app.side.classList.contains('open'));
+  assert.equal(app.toggleSide.getAttribute('aria-expanded'), 'true');
+  const link = app.side.querySelector(`[data-id="${pid('b')}"] a`);
+  fire(link, 'click', {});
+  assert.equal(app.page, pid('b'));
+  assert.ok(!app.side.classList.contains('open'), 'opening a page closes the menu');
 });
 
 // A page with one inline database: a title and a number property, one
@@ -429,6 +424,7 @@ async function startDatabase({ access = 'private', readOnly = null, rows = [dbRo
   };
   t.el = () => t.app.pageView.entryOf(bid('db')).db;
   t.cell = (n, prop = tid) => t.el().querySelector(`tr[data-row="${rid(n)}"] td[data-prop="${prop}"]`);
+  t.title = (n) => t.cell(n).firstChild.textContent; // without the Open button
   t.window(0, dbItems.slice(1), false);
   if (rows) t.window(1, rows, true);
   return t;
@@ -441,7 +437,7 @@ test('a database block shows its title, and loading ends with the final window',
   assert.match(t.el().querySelector('.db-loading').textContent, /Loading rows/);
   t.window(1, [dbRow(1, 'One')], false);
   assert.ok(t.el().querySelector('.db-loading'), 'a later window is still coming');
-  assert.equal(t.cell(1).textContent, 'One', 'rows already arrived are usable');
+  assert.equal(t.title(1), 'One', 'rows already arrived are usable');
   t.window(2, [dbRow(2, 'Two')], true);
   assert.equal(t.el().querySelector('.db-loading'), null);
   assert.equal(t.el().querySelector('table').getAttribute('aria-rowcount'), '3');
@@ -454,17 +450,17 @@ test('a remote change to another row keeps an open cell editor focused', async (
   const cell = t.cell(1);
   cell.focus();
   fire(cell, 'keydown', { key: 'Enter' });
-  const input = cell.querySelector('input');
+  const input = cell.querySelector('.cell-input');
   assert.equal(document.activeElement, input, 'the cell editor is open');
   input.value = 'Renamed';
   t.socket().recv({ t: 'delta', generation: 0, seq: '11', tree: [], changes: [dbRow(3, 'Remote', { ver: '11' })] });
-  assert.equal(t.cell(3).textContent, 'Remote', 'the remote change is shown');
+  assert.equal(t.title(3), 'Remote', 'the remote change is shown');
   assert.equal(t.el().firstChild, root, 'the view was updated, not mounted again');
   assert.equal(document.activeElement, input, 'the editor kept focus');
   assert.equal(input.value, 'Renamed', 'and what was typed');
   fire(input, 'keydown', { key: 'Enter' });
   assert.deepEqual(lastAction(t.socket).ops, [{ op: 'set_cell', row: { id: rid(1), inc: '5' }, cell: { property: { id: tid, inc: '5' }, value: 'Renamed' } }]);
-  assert.equal(t.cell(1).textContent, 'Renamed', 'the pending edit shows at once');
+  assert.equal(t.title(1), 'Renamed', 'the pending edit shows at once');
   assert.equal(document.activeElement, t.cell(1), 'focus returns to the cell');
 });
 
@@ -527,16 +523,16 @@ test('a persisted view repair arriving after database hydration is displayed', a
 
 test('a Public reader sees the database without editing controls', async () => {
   const t = await startDatabase({ access: 'public' });
-  assert.equal(t.cell(1).textContent, 'One');
+  assert.equal(t.title(1), 'One');
   assert.equal(t.el().querySelectorAll('button').find((b) => b.textContent === 'New row'), undefined);
   assert.equal(t.el().querySelector('.col-resize'), null);
   assert.equal(t.el().querySelector('.row-handle'), null);
 });
 
-test('the stylesheet styles every class the database views use', () => {
+test('the stylesheet styles every class the database views and the row panel use', () => {
   const css = readFileSync(new URL('../app.css', import.meta.url), 'utf8');
   const used = new Set();
-  for (const f of ['table.js', 'kanban.js', 'dbschema.js']) {
+  for (const f of ['table.js', 'kanban.js', 'dbschema.js', 'dbforms.js', 'dbviews.js', 'rowpanel.js']) {
     const src = readFileSync(new URL('../' + f, import.meta.url), 'utf8');
     for (const m of src.matchAll(/class: '([^']+)'/g)) for (const c of m[1].split(/\s+/)) if (c) used.add(c);
     for (const m of src.matchAll(/'(hidden-by-filter|opt)\b/g)) used.add(m[1]);
@@ -546,6 +542,21 @@ test('the stylesheet styles every class the database views use', () => {
   const phone = css.slice(css.indexOf('@media (max-width: 720px)'));
   assert.match(phone, /\.kanban \{[^}]*flex-direction: column/);
   assert.match(css, /\.tablewrap \{[^}]*overflow-x: auto/);
+});
+
+test('the row panel covers the page at the width at which the page behind it is inert', async () => {
+  const css = readFileSync(new URL('../app.css', import.meta.url), 'utf8');
+  const { COVER } = await import('../theme.js');
+  assert.match(css, new RegExp(`@media ${COVER.replace(/[()]/g, '\\$&')} \\{\\s*\\.rowpanel \\{ position: absolute; inset: 0;`));
+});
+
+test('the stylesheet shows the line breaks of a cell, in a table and in its editor', () => {
+  const css = readFileSync(new URL('../app.css', import.meta.url), 'utf8');
+  assert.match(css, /\.dbt td \{[^}]*white-space: pre-wrap/);
+  assert.match(css, /\.history-table td \{[^}]*white-space: pre-wrap/);
+  // The hidden copy that gives the editor its height has to wrap like it.
+  assert.match(css, /\.cell-grow > textarea, \.cell-grow::after \{[^}]*white-space: pre-wrap/);
+  assert.match(css, /\.cell-grow::after \{[^}]*content: attr\(data-text\)/);
 });
 
 test('the stylesheet styles every class of the History panel and shows it at phone width', () => {
@@ -558,7 +569,7 @@ test('the stylesheet styles every class of the History panel and shows it at pho
   assert.deepEqual([...used].filter((c) => !styled.has(c)).sort(), []);
   assert.match(css, /^\.history-body \{[^}]*overflow-y: auto; scrollbar-gutter: stable;/m);
   assert.match(css, /^\.history-table \{[^}]*overflow-x: auto/m);
-  const disabled = css.indexOf('\n.btn:disabled { background: none;');
+  const disabled = css.indexOf('\n.btn:disabled, .btn[aria-disabled="true"] { background: none;');
   assert.ok(disabled > css.indexOf('\n.btn.primary {') && disabled > css.indexOf('\n.btn.danger {'), 'a disabled button of any kind looks disabled');
   // The panel is also a .side, which phone width hides.
   const start = css.indexOf('@media (max-width: 720px)');

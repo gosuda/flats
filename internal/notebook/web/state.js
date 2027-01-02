@@ -168,6 +168,13 @@ export class Canonical {
     this.version++;
   }
 
+  // outdate marks the captured pages and databases stale until their next
+  // capture, because changes to them may have been missed. The host sends the
+  // tree in every case. keep names a scope that it may not send again.
+  outdate(keep = null) {
+    for (const key of this.installed.keys()) if (key !== 'tree' && key !== keep) this.stale.add(key);
+  }
+
   // loading reports a scope whose capture has not completed.
   loading(scope) { const s = this.installed.get(scopeKey(scope)); return !s || !s.complete; }
 
@@ -320,6 +327,16 @@ function resolve(t, tmp) {
   return t.id;
 }
 
+// named gives a definition the ids of what its own action creates.
+const named = (definition, tmp) => JSON.parse(JSON.stringify(definition), (_, v) => (v?.tmp ? { id: tmp.get(v.tmp), inc: '0' } : v));
+
+// newOrder is the order that the host makes of the wanted one: what is gone
+// leaves, and what the writer did not know follows in its order of before.
+function newOrder(wanted, current) {
+  const known = wanted.filter((it) => it).map((it) => it.ref.id);
+  return [...known, ...current.filter((id) => !known.includes(id))];
+}
+
 function placeKey(items, place, tmp, movingIds = new Set()) {
   const page = resolve(place.page, tmp), parent = resolve(place.parent, tmp);
   const sibs = [...items.values()].filter((b) => b.kind === 'block' && b.page === page && (b.parent || null) === (parent || null) && !movingIds.has(b.ref.id)).sort(byPosition);
@@ -340,6 +357,15 @@ function pagePlace(items, parent, before, tmp, moving) {
   let i = sibs.length;
   if (before) { const a = sibs.findIndex((p) => p.ref.id === resolve(before, tmp)); if (a >= 0) i = a; }
   return positionBetween(i > 0 ? sibs[i - 1].position : '', i < sibs.length ? sibs[i].position : '');
+}
+
+// rowGap returns the keys on both sides of the place before a row, or of the
+// end, among the rows of a database that do not move.
+function rowGap(items, database, before, moving = new Set()) {
+  const rows = [...items.values()].filter((r) => r.kind === 'row' && r.database === database && !moving.has(r.ref.id)).sort(byPosition);
+  const at = before ? rows.findIndex((r) => r.ref.id === before.ref.id) : -1;
+  const i = at < 0 ? rows.length : at;
+  return [rows[i - 1]?.position ?? '', rows[i]?.position ?? ''];
 }
 
 function blockSubtree(items, id) {
@@ -399,6 +425,12 @@ export function applyLocal(items, op, tmp) {
       return true;
     }
     case 'set_page_title': { const p = get(op.page); if (!p) return false; items.set(p.ref.id, { ...p, title: op.title }); return true; }
+    case 'set_page_layout': {
+      const p = get(op.page); if (!p) return false;
+      const { narrow: _, ...rest } = p; // kept only if it is true
+      items.set(p.ref.id, op.narrow ? { ...rest, narrow: true } : rest);
+      return true;
+    }
     case 'move_page': {
       const p = get(op.page); if (!p) return false;
       const parent = resolve(op.parent, tmp);
@@ -457,10 +489,6 @@ export function applyLocal(items, op, tmp) {
       const database = get(op.database); if (!database) return false;
       tmp.set(op.ref, op.proposed_id);
       if (items.has(op.proposed_id)) return true;
-      const rows = [...items.values()].filter((r) => r.kind === 'row' && r.database === database.ref.id).sort(byPosition);
-      const before = get(op.before);
-      let i = before ? rows.findIndex((r) => r.ref.id === before.ref.id) : rows.length;
-      if (i < 0) i = rows.length;
       const cells = {};
       for (const cell of op.cells) {
         const property = get(cell.property);
@@ -468,13 +496,54 @@ export function applyLocal(items, op, tmp) {
       }
       items.set(op.proposed_id, {
         kind: 'row', ref: { id: op.proposed_id, inc: '0' }, ver: '0', v: {}, database: database.ref.id,
-        position: positionBetween(i > 0 ? rows[i - 1].position : '', i < rows.length ? rows[i].position : ''), cells,
+        position: positionBetween(...rowGap(items, database.ref.id, get(op.before))), cells,
       });
+      return true;
+    }
+    case 'move_rows': {
+      const list = op.rows.map(get).filter(Boolean);
+      if (!list.length) return false;
+      let [after, before] = rowGap(items, list[0].database, get(op.before), new Set(list.map((r) => r.ref.id)));
+      for (const r of list) {
+        after = positionBetween(after, before);
+        items.set(r.ref.id, { ...r, position: after });
+      }
       return true;
     }
     case 'set_view': {
       const view = get(op.view); if (!view) return false;
-      items.set(view.ref.id, { ...view, definition: clone(op.definition) });
+      items.set(view.ref.id, { ...view, definition: named(op.definition, tmp) });
+      return true;
+    }
+    case 'create_view': case 'create_property': {
+      const db = get(op.database); if (!db) return false;
+      const [kind, order] = op.op === 'create_view' ? ['view', 'view_order'] : ['property', 'property_order'];
+      const id = op.proposed_id;
+      tmp.set(op.ref, id);
+      if (items.has(id)) return true;
+      items.set(id, { kind, ref: { id, inc: '0' }, ver: '0', v: {}, database: db.ref.id, definition: named(op.definition, tmp), ...(kind === 'property' && { option_order: [] }) });
+      items.set(db.ref.id, { ...db, [order]: [...db[order] ?? [], id] });
+      return true;
+    }
+    case 'set_property': {
+      const prop = get(op.property);
+      if (prop?.definition.type !== op.definition.type) return false; // the host converts the cells first
+      items.set(prop.ref.id, { ...prop, definition: named(op.definition, tmp) });
+      return true;
+    }
+    case 'set_option': {
+      const option = get(op.option); if (!option) return false;
+      items.set(option.ref.id, { ...option, name: op.name, color: op.color });
+      return true;
+    }
+    case 'set_view_order': {
+      const db = get(op.database); if (!db) return false;
+      items.set(db.ref.id, { ...db, view_order: newOrder(op.views.map(get), db.view_order) });
+      return true;
+    }
+    case 'set_option_order': {
+      const prop = get(op.property); if (!prop) return false;
+      items.set(prop.ref.id, { ...prop, option_order: newOrder(op.options.map(get), prop.option_order) });
       return true;
     }
     case 'set_cell': {

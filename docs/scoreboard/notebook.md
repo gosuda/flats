@@ -11,10 +11,10 @@ not replace the criterion of a spec that names other conditions.
 
 | Feature | Correctness | Speed | Slowest action | Linked features |
 | --- | ---: | ---: | --- | --- |
-| [Page tree, sidebar and routing](#page-tree-sidebar-and-routing) | 25% (1 of 4) | not measured | | [Block editor](#block-editor), [Theme, phone layout and accessibility](#theme-phone-layout-and-accessibility), [Live editing by several people and agents](#live-editing-by-several-people-and-agents) |
+| [Page tree, sidebar and routing](#page-tree-sidebar-and-routing) | 20% (1 of 5) | not measured | | [Block editor](#block-editor), [Theme, phone layout and accessibility](#theme-phone-layout-and-accessibility), [Live editing by several people and agents](#live-editing-by-several-people-and-agents) |
 | [Block editor](#block-editor) | 0% (0 of 7) | not measured | | [Inline databases](#inline-databases), [Live editing by several people and agents](#live-editing-by-several-people-and-agents), [Markdown conversion and paste](#markdown-conversion-and-paste), [Page tree, sidebar and routing](#page-tree-sidebar-and-routing), [Personal undo and redo](#personal-undo-and-redo) |
 | [Inline databases](#inline-databases) | 25% (1 of 4) | not measured | | [Block editor](#block-editor), [Theme, phone layout and accessibility](#theme-phone-layout-and-accessibility), [Live editing by several people and agents](#live-editing-by-several-people-and-agents), [Markdown conversion and paste](#markdown-conversion-and-paste), [Table and kanban views](#table-and-kanban-views) |
-| [Table and kanban views](#table-and-kanban-views) | 0% (0 of 4) | not measured | | [Inline databases](#inline-databases), [Opening and reading large notebooks](#opening-and-reading-large-notebooks) |
+| [Table and kanban views](#table-and-kanban-views) | 15% (2 of 13) | not measured | | [Inline databases](#inline-databases), [Opening and reading large notebooks](#opening-and-reading-large-notebooks) |
 | [Live editing by several people and agents](#live-editing-by-several-people-and-agents) | 20% (2 of 10) | not measured | | [Atomic writes by agents](#atomic-writes-by-agents), [Block editor](#block-editor), [Inline databases](#inline-databases), [Limits and disk quota](#limits-and-disk-quota), [Page tree, sidebar and routing](#page-tree-sidebar-and-routing), [Saved state, resend and reconnection](#saved-state-resend-and-reconnection), [Personal undo and redo](#personal-undo-and-redo), [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) |
 | [Saved state, resend and reconnection](#saved-state-resend-and-reconnection) | 60% (3 of 5) | not measured | | [Live editing by several people and agents](#live-editing-by-several-people-and-agents), [Opening and reading large notebooks](#opening-and-reading-large-notebooks), [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews), [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) |
 | [Personal undo and redo](#personal-undo-and-redo) | 0% (0 of 1) | not measured | | [Block editor](#block-editor), [History, recovery and rollback](#history-recovery-and-rollback), [Limits and disk quota](#limits-and-disk-quota), [Live editing by several people and agents](#live-editing-by-several-people-and-agents) |
@@ -30,7 +30,7 @@ not replace the criterion of a spec that names other conditions.
 | [Create, run and administer a notebook](#create-run-and-administer-a-notebook) | 50% (3 of 6) | not measured | | [Store guards and backup](#store-guards-and-backup), [Operator console](shared-platform.md#operator-console), [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews), [MCP server, guide and instructions](shared-platform.md#mcp-server-guide-and-instructions), [Host metrics and flat usage](shared-platform.md#host-metrics-and-flat-usage), [Host database and data directory](shared-platform.md#host-database-and-data-directory) |
 | [Opening and reading large notebooks](#opening-and-reading-large-notebooks) | 0% (0 of 1) | not measured | | [Structured reads by agents](#structured-reads-by-agents), [History, recovery and rollback](#history-recovery-and-rollback), [Read-only Public notebook](#read-only-public-notebook), [Saved state, resend and reconnection](#saved-state-resend-and-reconnection), [Table and kanban views](#table-and-kanban-views), [Drafts, versions, deploy, rollback and previews](shared-platform.md#drafts-versions-deploy-rollback-and-previews), [WebSocket connections and closing](shared-platform.md#websocket-connections-and-closing) |
 | [Theme, phone layout and accessibility](#theme-phone-layout-and-accessibility) | 0% (0 of 4) | no speed score | | [Inline databases](#inline-databases), [Page tree, sidebar and routing](#page-tree-sidebar-and-routing) |
-| [Store guards and backup](#store-guards-and-backup) | no requirements listed | no speed score | | [Create, run and administer a notebook](#create-run-and-administer-a-notebook), [Host backup and verify](shared-platform.md#host-backup-and-verify), [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention), [Host database and data directory](shared-platform.md#host-database-and-data-directory) |
+| [Store guards and backup](#store-guards-and-backup) | 71% (5 of 7) | no speed score | | [Create, run and administer a notebook](#create-run-and-administer-a-notebook), [Host backup and verify](shared-platform.md#host-backup-and-verify), [Revision store, pins and retention](shared-platform.md#revision-store-pins-and-retention), [Host database and data directory](shared-platform.md#host-database-and-data-directory) |
 
 ## Page tree, sidebar and routing
 
@@ -45,6 +45,7 @@ Not proven:
 
 - [docs/spec/notebook.md](../spec/notebook.md), rule 2 under "Content", "Pages. A notebook is a tree": No check deletes a page in the browser and sees the inline confirmation that names how many subpages go with it.
 - [docs/spec/notebook.md](../spec/notebook.md), rule 12 under "Viewing", "Layout. A sidebar lists the page": No check shows that the expanded state of the sidebar is personal and not saved.
+- [docs/spec/notebook.md](../spec/notebook.md), rule 12 under "Viewing", "Layout. A sidebar lists the page": No check in the repository runs a browser, so the widths of texts, tables and images on the screen are only checked by hand.
 - [docs/spec/notebook.md](../spec/notebook.md), rule 23 under "Editing in the browser", "Pages. People create a page from": No check covers creating a subpage or a New page link block, renaming, deleting from the page menu, or dragging pages in the sidebar, and sidebar.js has no drag handler.
 
 ## Block editor
@@ -87,11 +88,18 @@ Not proven:
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
 | frame time while scrolling, 5,000 rows | p95 of 16.7 ms | not measured: The scenarios of this area are not written yet. | |
-| sort or filter change to updated table, 5,000 rows | p95 of 200 ms | not measured: The scenarios of this area are not written yet. | |
+| sort, filter, grouping or fold to updated table, 5,000 rows | p95 of 200 ms | not measured: The scenarios of this area are not written yet. | |
 
 Not proven:
 
 - [docs/spec/notebook.md](../spec/notebook.md), rule 10 under "Databases", "Views. Each database has at least": No check asserts that cards and columns follow the visible-property order and the show-empty-columns setting, or that a view change reaches another person and history.
+- [docs/spec/notebook.md](../spec/notebook.md), rule 10 under "Databases", "Views. Each database has at least": No check in the repository runs a browser, so real drags, touch and the place of a row on the screen are only checked by hand.
+- [docs/spec/notebook.md](../spec/notebook.md), rule 10 under "Databases", "Views. Each database has at least": No check in the repository runs a browser, so a second person and a real reload are only checked by hand.
+- [docs/spec/notebook.md](../spec/notebook.md), rule 10 under "Databases", "Views. Each database has at least": No check in the repository runs a browser, so a real input method is not checked.
+- [docs/spec/notebook.md](../spec/notebook.md), rule 10 under "Databases", "Views. Each database has at least": No check in the repository runs a browser, so the height of the rows and the ellipsis are only checked by hand.
+- [docs/spec/notebook.md](../spec/notebook.md), rule 10 under "Databases", "Views. Each database has at least": No check in the repository runs a browser, so the place of the title at each sideways position is only checked by hand.
+- [docs/spec/notebook.md](../spec/notebook.md), rule 12 under "Viewing", "Layout. A sidebar lists the page": No check in the repository runs a browser, so the foot at the bottom of the window is only checked by hand.
+- [docs/spec/notebook.md](../spec/notebook.md), rule 17 under "Viewing", "Phone width. At about 400 px": No check in the repository runs a browser, so the chips at phone width are only checked by hand.
 - [docs/spec/notebook.md](../spec/notebook.md), rule 10a under "Databases", "Views stay valid when the schema": No check shows that a repair notice stays out of revision history.
 - [docs/spec/notebook.md](../spec/notebook.md), rule 11 under "Databases", "Rows that stop matching. A row": No check asserts the default for an is-checked condition, or that the row leaves once the person leaves the view and for other people at once.
 - [docs/spec/notebook.md](../spec/notebook.md), criterion "Database", "On the 5,000-row database, changing a": No check measures sort or filter update time or scroll frame time on the 5,000-row database.
@@ -138,7 +146,7 @@ Not proven:
 
 Not proven:
 
-- [docs/spec/notebook.md](../spec/notebook.md), rule 25 under "Editing in the browser", "Personal undo and redo. As on": No check uses undo in the browser, so the keys, the notice on screen, the caret jump or block leave that ends a typing run, and the empty history after a reload are not covered.
+- [docs/spec/notebook.md](../spec/notebook.md), rule 25 under "Editing in the browser", "Personal undo and redo. As on": No check covers the caret jump or block leave that ends a typing run, or the empty history after a reload.
 
 ## Presence and agent activity
 
@@ -245,7 +253,7 @@ Not proven:
 Not proven:
 
 - [docs/spec/notebook.md](../spec/notebook.md), rule 56 under "Lifecycle and access", "Write access. Only Private routes (Local,": No check writes to a notebook through a Tailscale or NetBird route.
-- [docs/spec/notebook.md](../spec/notebook.md), rule 57 under "Lifecycle and access", "Public boundary. A Public route receives": No check renames or deletes a Public notebook and sees its open connections close, or switches saved views as a Public viewer.
+- [docs/spec/notebook.md](../spec/notebook.md), rule 57 under "Lifecycle and access", "Public boundary. A Public route receives": No check renames or deletes a Public notebook and sees its open connections close.
 
 ## Limits and disk quota
 
@@ -303,3 +311,8 @@ Not proven:
 `notebook.store-safety`: The host refuses to run a notebook whose own database is missing, older than its recorded revisions or from a newer version, and 'flats backup' copies and verifies notebooks.
 
 No speed score: Safety only: it works or it does not.
+
+Not proven:
+
+- [docs/configuration.md](../configuration.md), the statement "An older release that accepts flats.db" under "Versions \> notebook.db": No check runs a program of an older release on a notebook with a number that it does not know.
+- [docs/configuration.md](../configuration.md), the statement "To run an older release after that" under "Versions \> notebook.db": No check restores a backup from before the number went up and serves it with an older release.

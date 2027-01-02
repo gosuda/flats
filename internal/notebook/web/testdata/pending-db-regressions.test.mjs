@@ -80,7 +80,7 @@ test('a new row keeps its open cell editor when creation is confirmed', async (t
   const id = action.ops[0].proposed_id;
   const cell = db.root.querySelector(`tr[data-row="${id}"] td[data-prop="${title}"]`);
   a.fire(cell, 'dblclick');
-  const input = cell.querySelector('input');
+  const input = cell.querySelector('.cell-input');
   input.value = 'Task drafted';
   const confirmed = { ...row(id, ''), ref: target(id, '11'), ver: '11' };
   a.socket().recv({ t: 'delta', seq: '11', tree: [], changes: [confirmed], from: { session_id: 'me', n: action.n } });

@@ -28,7 +28,7 @@ var notebookOpID = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 // NotebookQuery admits management read selectors and returns the core query
 // without its transport-only revision. The CLI uses the same admission rules.
 func NotebookQuery(q url.Values) (int, []byte, error) {
-	allowed := map[string]bool{"page": true, "database": true, "view": true, "sort": true, "filter": true, "format": true, "limit": true, "cursor": true, "op_id": true, "revision": true, "retry_hint": true}
+	allowed := map[string]bool{"page": true, "database": true, "view": true, "sort": true, "filter": true, "today": true, "time_zone": true, "format": true, "limit": true, "cursor": true, "op_id": true, "revision": true, "retry_hint": true}
 	for k, vs := range q {
 		if !allowed[k] || len(vs) != 1 || vs[0] == "" {
 			return 0, nil, fmt.Errorf("invalid or repeated notebook query field %q", k)
@@ -91,6 +91,17 @@ func NotebookQuery(q url.Values) (int, []byte, error) {
 	if q.Has("view") && (q.Has("sort") || q.Has("filter")) {
 		return 0, nil, errors.New("view cannot be combined with sort or filter")
 	}
+	if (q.Has("today") || q.Has("time_zone")) && !q.Has("database") {
+		return 0, nil, errors.New("today and time_zone require database")
+	}
+	if q.Has("today") && q.Has("time_zone") {
+		return 0, nil, errors.New("give today or time_zone, not both")
+	}
+	for _, name := range []string{"today", "time_zone"} {
+		if q.Has(name) {
+			body[name] = q.Get(name)
+		}
+	}
 	if q.Has("format") {
 		f := q.Get("format")
 		if f != "structured" && f != "markdown" || f == "markdown" && !q.Has("page") {
@@ -126,25 +137,13 @@ func NotebookQuery(q url.Values) (int, []byte, error) {
 			return 0, nil, errors.New("filter must be an array of typed filter definitions")
 		}
 		for _, f := range filters {
-			if f.Property.Ref == nil || f.Property.Ref.Inc == 0 {
-				return 0, nil, errors.New("filter requires live property references")
-			}
-			value := bytes.TrimSpace(f.Value)
-			var targets []notebook.Target
-			if len(value) > 0 && value[0] == '{' {
-				var target notebook.Target
-				if err := json.Unmarshal(value, &target); err != nil {
-					return 0, nil, err
-				}
-				targets = append(targets, target)
-			} else if len(value) > 0 && value[0] == '[' {
-				if err := json.Unmarshal(value, &targets); err != nil {
-					return 0, nil, err
-				}
+			targets, err := f.Targets()
+			if err != nil {
+				return 0, nil, err
 			}
 			for _, target := range targets {
 				if target.Ref == nil || target.Ref.Inc == 0 {
-					return 0, nil, errors.New("filter requires live option references")
+					return 0, nil, errors.New("filter requires live property and option references")
 				}
 			}
 		}

@@ -298,7 +298,7 @@ func TestStoreRefusesNewerSchemaWithoutWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(t.Context(), `PRAGMA user_version=2; CREATE TABLE future(value TEXT); INSERT INTO future VALUES('keep')`); err != nil {
+	if _, err := db.ExecContext(t.Context(), fmt.Sprintf(`PRAGMA user_version=%d; CREATE TABLE future(value TEXT); INSERT INTO future VALUES('keep')`, schemaVersion+1)); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -632,7 +632,7 @@ func TestStoreNewerWALContentUnchanged(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if _, err := db.ExecContext(t.Context(), `PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE future(value TEXT); PRAGMA user_version=2; INSERT INTO future VALUES('retained')`); err != nil {
+	if _, err := db.ExecContext(t.Context(), fmt.Sprintf(`PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE future(value TEXT); PRAGMA user_version=%d; INSERT INTO future VALUES('retained')`, schemaVersion+1)); err != nil {
 		t.Fatal(err)
 	}
 	// Shared-memory reader marks are locks, not notebook content.

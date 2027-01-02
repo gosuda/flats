@@ -8,7 +8,7 @@
   --presence: #a0367a;
   --body: -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --pad: 56px; --gap: 4px; --fs: 15px; --lh: 1.6;
+  --pad: 48px; --gap: 4px; --fs: 15px; --lh: 1.6;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -74,12 +74,17 @@ svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
 .people-wrap { position: relative; }
 .faces { display: flex; border: 0; background: none; padding: 0; cursor: pointer; }
 .face { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--presence); color: var(--bg); font-size: 12px; font-weight: 600; border: 2px solid var(--bg); margin-left: -6px; flex: none; }
-.menu.people { right: 0; top: 36px; width: 300px; }
+.menu.people { right: 0; top: 36px; width: 300px; z-index: 27; } /* over a row panel that covers the page */
 .verified { color: var(--ok); }
 .unverified { color: var(--warn); }
 
-.scroll { flex: 1; overflow: auto; overflow-x: hidden; }
-.page { position: relative; max-width: 860px; margin: 0 auto; padding: 36px var(--pad) 120px; }
+.view { position: relative; flex: 1; min-height: 0; display: flex; }
+.scroll { flex: 1; min-width: 0; overflow: auto; overflow-x: hidden; }
+/* The handles of the blocks need the padding at the left. */
+.page { position: relative; margin: 0 auto; padding: 36px 32px 120px var(--pad); }
+.page.narrow { max-width: 828px; }
+/* A last table that fills the window (fill.js) leaves 24px below it. */
+.page.filled { padding-bottom: 24px; }
 .ptitle { font-size: 34px; line-height: 1.2; font-weight: 700; margin: 16px 0 18px; outline: none; white-space: pre-wrap; }
 .ptitle:empty::before { content: attr(data-ph); color: var(--faint); }
 .subs { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
@@ -149,37 +154,81 @@ a.ext { color: var(--accent); }
 /* inline databases (table.js, kanban.js, dbschema.js) */
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 section.db { position: relative; margin: 0; }
+.db-bar { display: flex; flex-wrap: wrap; align-items: flex-start; column-gap: 8px; }
+.db-bar > :first-child { flex: 1 1 360px; min-width: 0; }
 .db-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.db-search { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+/* The number stands before the field, so the field stays where it is. */
+.db-search .note { order: -1; margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.db-find { width: 180px; min-width: 0; border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; background: var(--bg); color: var(--fg); font-size: 14px; }
+.db-find:hover { border-color: var(--faint); }
 .db-title { font-size: 18px; font-weight: 650; margin-right: 6px; min-width: 0; overflow-wrap: anywhere; }
 .db-title:empty::before { content: "Untitled database"; color: var(--faint); }
 .views { display: flex; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.vtab[aria-selected="true"]::after { content: ''; border: 4px solid transparent; border-top-color: currentColor; margin-top: 4px; }
+[data-drop="before"] { box-shadow: inset 3px 0 0 var(--accent) !important; }
+[data-drop="after"] { box-shadow: inset -3px 0 0 var(--accent) !important; }
 .db-tools { display: flex; gap: 2px; }
 .vtab { border: 0; background: none; padding: 4px 10px; border-radius: 6px; cursor: pointer; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; font-size: 14px; white-space: nowrap; }
 .vtab:hover { color: var(--fg); background: var(--panel); }
 .vtab[aria-selected="true"] { color: var(--fg); background: var(--panel); font-weight: 600; box-shadow: inset 0 -2px 0 var(--fg); border-radius: 6px 6px 0 0; }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
-.chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; font-size: 13px; background: var(--bg); cursor: pointer; white-space: nowrap; }
-.chip:hover { border-color: var(--faint); }
+.chip, .chip-fold { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; font-size: 13px; background: var(--bg); cursor: pointer; white-space: nowrap; }
+.chip:hover, .chip-fold:hover { border-color: var(--faint); }
 .chip.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
-.chip:disabled { cursor: default; }
+.chip:disabled, span.chip { cursor: default; }
+.chip-fold { display: none; }
+/* A chip with two buttons: its text opens the form and the x removes it. */
+.chip.pair { gap: 0; padding: 0; max-width: 100%; }
+.chip-edit, .chip-x { border: 0; background: none; color: inherit; font: inherit; line-height: inherit; cursor: pointer; }
+.chip-edit { min-width: 0; padding: 2px 4px 2px 10px; border-radius: 999px 0 0 999px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip-x { flex: none; min-width: 26px; padding: 2px 8px 2px 4px; border-radius: 0 999px 999px 0; }
+.chip-edit:hover, .chip-x:hover { color: var(--fg); }
+/* The line has no height of its own while it says nothing. */
+.db-own { margin: 0 0 8px; }
+.db-own:not(:has(button)) { margin: 0; }
+.db-own > :last-child { display: inline-flex; gap: 6px; }
 .db-loading { color: var(--muted); }
-.db-body { min-width: 0; }
-.tablewrap { overflow-x: auto; overflow-y: auto; max-height: 70vh; border-top: 1px solid var(--line); outline: none; }
-table.dbt { border-collapse: collapse; table-layout: fixed; width: max-content; min-width: 100%; font-size: 14px; }
-.dbt th { position: sticky; top: 0; z-index: 1; background: var(--bg); text-align: left; font-weight: 500; color: var(--muted); padding: 6px 10px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.db-body { min-width: 0; container-type: inline-size; }
+/* --free is set where the box fills the window (fill.js). */
+.tablewrap { --title-most: 60cqw; overflow-x: auto; overflow-y: auto; max-height: var(--free, 70vh); border-top: 1px solid var(--line); outline: none; }
+/* The width is only a start: a table with a fixed layout is as wide as its
+   columns. Collapsed borders would not move with a fixed column. */
+table.dbt { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: 1px; min-width: 100%; font-size: 14px; }
+.dbt th { position: sticky; top: 0; z-index: 2; background: var(--bg); text-align: left; font-weight: 500; color: var(--muted); padding: 6px 10px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dbt th:last-child, .dbt td:last-child { border-right: 0; }
 .th-name { border: 0; background: none; padding: 0; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; color: inherit; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .th-name:hover { color: var(--fg); }
 .col-resize { position: absolute; top: 0; right: -3px; width: 7px; height: 100%; cursor: col-resize; z-index: 2; }
 .col-resize:hover, .col-resize:focus-visible { background: var(--accent); outline: none; border-radius: 0; }
-.dbt td { padding: 6px 10px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); vertical-align: middle; overflow: hidden; text-overflow: ellipsis; outline: none; }
-.dbt td:focus { box-shadow: inset 0 0 0 2px var(--accent); }
+.dbt td { padding: 6px 10px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); vertical-align: middle; overflow: hidden; text-overflow: ellipsis; outline: none; white-space: pre-wrap; }
+/* The handles and the title stay in sight while the other columns scroll. The
+   title stops at the edge of the box that it would leave, with a line at each
+   side. */
+.dbt :is(.handle-col, .title) { position: sticky; left: 0; z-index: 1; background: var(--under, var(--bg)); }
+.dbt th:is(.handle-col, .title) { z-index: 3; background: var(--bg); }
+.dbt .title { left: 32px; right: 0; box-shadow: -1px 0 0 var(--line); }
 .dbt td.title { font-weight: 500; }
+.dbt td:focus { box-shadow: inset 0 0 0 2px var(--accent); }
+.row-open { position: absolute; top: 4px; right: 4px; opacity: 0; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); color: var(--muted); padding: 0 8px; font-size: 12px; line-height: 22px; cursor: pointer; }
+.row-open:hover { border-color: var(--faint); color: var(--fg); }
+.dbt tr:hover .row-open, .dbt tr:focus-within .row-open { opacity: 1; }
 .dbt td.num, .dbt th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .dbt td input[type="checkbox"] { margin: 3px 0 0; accent-color: var(--accent); width: 16px; height: 16px; }
 .dbt td.has-presence { box-shadow: inset 3px 0 0 var(--presence); }
-.dbt tr.hidden-by-filter td { background: var(--warn-soft); }
+.dbt tr.hidden-by-filter { --under: var(--warn-soft); }
+.dbt tr.hidden-by-filter td { background: var(--under); }
+.blk.sel { --under: var(--sel); }
 .dbt tr.spacer td { padding: 0; border: 0; }
+/* The line of a group keeps its content in sight while the columns scroll. */
+.dbt tr.group td { padding: 0; background: var(--panel); overflow: visible; }
+.group-line { position: sticky; left: 0; display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px; }
+.fold, .group-add { border: 0; background: none; color: var(--muted); border-radius: 4px; cursor: pointer; font: inherit; line-height: 24px; }
+.fold { display: inline-flex; align-items: center; gap: 6px; padding: 0 6px 0 2px; }
+.fold:hover, .group-add:hover { background: var(--line); color: var(--fg); }
+.fold[aria-expanded="true"] svg { transform: rotate(90deg); }
+.fold .count { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.group-add { width: 28px; padding: 0; font-size: 16px; }
 .dbt .handle-col { width: 32px; padding: 0; text-align: center; }
 .dbt .add-col { width: 44px; text-align: center; }
 .dbt .add-col button { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 16px; width: 100%; }
@@ -188,49 +237,136 @@ table.dbt { border-collapse: collapse; table-layout: fixed; width: max-content; 
 .row-handle:hover { background: var(--line); color: var(--fg); }
 .row-handle:not([draggable]) { cursor: pointer; }
 .empty { color: var(--faint); }
+/* An empty cell is blank until a person is there. A screen reader reads it. */
+.dbt td:not(:focus, :hover) > .empty { opacity: 0; }
+.cell-end { display: contents; }
+/* Without wrapping, a cell shows one line and the rows are low. What an editor or
+   a filter adds keeps its own rules. */
+.oneline :is(th, td) { padding-block: 3px; }
+.oneline td { white-space: nowrap; }
+.oneline td > .note { white-space: normal; }
+.oneline .opts { display: inline; }
+.oneline .opt { max-width: 100%; margin-right: 4px; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
+.oneline td.has-presence:not(.title) { position: relative; }
+.oneline .cell-end { position: absolute; top: 3px; right: 4px; display: flex; align-items: center; gap: 4px; }
+.oneline .row-open { position: static; }
+.oneline .presence { margin: 0; background: var(--bg); }
 .presence { display: inline-block; margin-left: 6px; font-size: 12px; font-weight: 600; padding: 0 5px; border-radius: 4px; border: 1.5px solid var(--presence); white-space: nowrap; }
 .cell-input { width: 100%; min-width: 0; border: 1px solid var(--accent); border-radius: 4px; padding: 2px 6px; background: var(--bg); }
+/* The copy of the text in ::after gives the textarea its height. */
+.cell-grow { display: grid; grid-template-columns: minmax(0, 1fr); }
+.cell-grow > textarea, .cell-grow::after { grid-area: 1 / 1; font: inherit; white-space: pre-wrap; overflow-wrap: break-word; }
+.cell-grow > textarea { resize: none; overflow: hidden; }
+.cell-grow::after { content: attr(data-text) " "; visibility: hidden; border: 1px solid; padding: 2px 6px; }
 .db-error { color: var(--bad); font-size: 13px; margin: 2px 0 0; }
 .db-error:empty { display: none; }
 .dbt td .db-error { display: block; white-space: normal; }
 .opts { display: inline-flex; flex-wrap: wrap; gap: 2px 4px; }
 .addrow { border: 0; background: none; color: var(--muted); padding: 6px 10px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; font-size: 14px; }
 .addrow:hover { color: var(--fg); }
+/* The foot of a database is one line if it fits. */
+.db-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; }
+.db-foot > div { display: contents; }
+.db-foot .addrow { order: -1; }
+.db-foot .db-count { margin-left: auto; }
+.db-count { padding: 0 10px; }
+.db-count:empty { display: none; }
 .db-sorted { color: var(--muted); }
 .kanban { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 8px; align-items: flex-start; }
 .kanban .col { width: 240px; flex: none; background: var(--panel); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
 .col-h { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); padding: 2px 4px 4px; }
 .col-h .count { color: var(--faint); font-variant-numeric: tabular-nums; }
 .cards { display: flex; flex-direction: column; gap: 6px; min-height: 8px; }
-.card { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; cursor: grab; font-size: 14px; outline: none; }
+.card { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; cursor: pointer; font-size: 14px; outline: none; }
 .card:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
 .card:active { cursor: grabbing; }
 .card.hidden-by-filter { background: var(--warn-soft); }
 .card-title { display: block; font-weight: 500; }
 .card .meta { color: var(--muted); font-size: 12px; margin-top: 4px; display: flex; gap: 4px 10px; flex-wrap: wrap; align-items: center; }
 .card .note { margin: 4px 0 0; font-size: 12px; }
+.card .prop-name { color: var(--faint); }
 .kanban .addrow, .btn.more { align-self: flex-start; }
 .db-pop { position: absolute; z-index: 25; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, .14); width: 300px; max-width: calc(100vw - 24px); padding: 10px; max-height: 420px; overflow: auto; font-size: 14px; }
-.db-pop select, .db-pop input:not([type="checkbox"]) { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; min-width: 0; max-width: 100%; }
+.db-pop-end { position: absolute; width: 1px; height: 1px; visibility: hidden; }
+.db-pop select, .db-pop input:not([type="checkbox"], [type="radio"]), .date-parts input:not([type="checkbox"]) { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; min-width: 0; max-width: 100%; }
 .db-pop label { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
 .db-menu, .db-form { display: flex; flex-direction: column; gap: 8px; align-items: stretch; margin: 0; }
 .db-menu > .btn, .db-form > .btn { align-self: flex-start; }
+.db-form-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.db-form-said { margin: 0; }
+.db-actions { display: flex; flex-direction: column; }
+.opt-find { width: 100%; margin-bottom: 6px; }
+.date-entry { display: flex; flex-direction: column; gap: 6px; outline: none; }
+.date-parts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; }
+.date-parts label { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+.date-parts input[type="checkbox"] { margin: 0; }
 .db-form-head { margin: 0; font-weight: 600; font-size: 13px; color: var(--muted); }
 .db-field { display: flex; flex-direction: column; gap: 2px; }
+.db-parts, .db-cond { display: flex; flex-direction: column; gap: 8px; }
+.db-cond select { width: 100%; }
+.db-part { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+.db-part > .db-cond { width: 100%; }
+/* A form with several parts is longer than its popover, and its buttons stay in sight. */
+.db-pop:has(.db-part) { scroll-padding: 10px 0 64px; }
+.db-pop:has(.db-part) .db-form-row { position: sticky; bottom: -10px; margin: 0 -10px -10px; padding: 10px; background: var(--bg); border-top: 1px solid var(--line); }
+.db-join { margin: -2px 0; font-size: 12px; font-weight: 600; color: var(--muted); }
+.db-slot { display: flex; flex-direction: column; gap: 8px; }
 .db-slot:empty { display: none; }
+.db-bound { display: block; margin-bottom: 2px; font-size: 12px; color: var(--muted); }
+.db-days { width: 64px; }
 .db-value { width: 100%; }
 fieldset.db-value, .db-visible { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin: 0; }
 .db-visible legend { font-size: 12px; color: var(--faint); padding: 0 4px; }
-.db-options { display: flex; flex-direction: column; gap: 6px; }
-.db-option { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; align-items: center; }
-.db-option .db-field { grid-column: 2; }
-.db-option select, .db-option .btn { grid-column: 2; justify-self: start; }
+.db-options, .db-lines { display: flex; flex-direction: column; gap: 6px; }
+.db-visible .db-lines { gap: 2px; margin-bottom: 6px; }
+.db-line { display: flex; align-items: center; gap: 4px; min-height: 30px; }
+.db-line label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.db-option { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto auto auto; gap: 4px 6px; align-items: center; }
+.db-option .db-field { grid-column: 2 / -1; }
+.db-option select { grid-column: 1 / 3; justify-self: start; }
+.db-move { padding: 2px 8px; }
 .db-confirm:empty, .db-status:empty { display: none; }
 .db-confirm { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border-radius: 8px; background: var(--warn-soft); }
 .db-confirm p { flex-basis: 100%; margin: 0; }
 .db-status { margin: 0; color: var(--warn); font-size: 13px; }
 .db-menu .mi.danger, .mi.danger { color: var(--bad); }
 .db .banner.info { margin: 0 0 8px; }
+
+/* row panel (rowpanel.js): a column beside the page, or over it when there is
+   no room for both. */
+.rowpanel { flex: none; width: 400px; min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--bg); }
+.rowpanel:focus-visible { outline-offset: -2px; border-radius: 0; }
+.rowpanel-head { flex: none; display: flex; align-items: center; gap: 2px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.rowpanel-gap { flex: 1; }
+.rowpanel-head .btn:hover { background: var(--panel); }
+.rowpanel-head .btn[aria-disabled="true"] { background: none; color: var(--faint); opacity: .5; cursor: default; }
+.rowpanel-notices { flex: none; max-height: 45%; overflow-y: auto; padding: 0 16px; }
+.rowpanel-body { flex: 1; min-height: 0; overflow-y: auto; }
+.rowpanel-inner { position: relative; max-width: 720px; min-height: 100%; margin: 0 auto; padding: 14px 20px 48px; font-size: 14px; }
+.rowpanel-fields { display: flex; flex-direction: column; gap: 6px; }
+.rowpanel-field { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 2px 12px; align-items: start; }
+.rowpanel-field.title { grid-template-columns: minmax(0, 1fr); margin-bottom: 8px; }
+.rowpanel-field.title .rowpanel-value { font-size: 20px; font-weight: 650; line-height: 1.35; }
+.rowpanel-label { min-width: 0; padding: 4px 0; color: var(--muted); }
+.rowpanel-field.title .rowpanel-label { padding: 0; font-size: 12px; }
+.rowpanel-name { margin-right: 6px; }
+.rowpanel-label .presence { margin: 0; white-space: normal; }
+.rowpanel-value { min-width: 0; padding: 4px 0; white-space: pre-wrap; }
+.rowpanel-value:has(> .cell-input, > .cell-grow, > .rowpanel-pick, > .date-entry) { padding: 0; }
+.rowpanel-value input[type="checkbox"] { width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--accent); }
+.rowpanel .cell-input, .rowpanel .cell-grow::after { padding: 3px 8px; }
+.rowpanel .cell-input:not(:focus) { border-color: var(--line); }
+.rowpanel .cell-input:hover:not(:focus), .rowpanel-pick:hover { border-color: var(--faint); }
+.rowpanel .cell-input[aria-invalid="true"] { border-color: var(--bad); }
+.rowpanel-pick { width: 100%; min-height: 30px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); text-align: left; cursor: pointer; }
+.rowpanel-link { display: block; font-size: 13px; }
+.rowpanel-link:empty { display: none; }
+.rowpanel-fold { display: flex; align-items: center; gap: 4px; margin: 8px 0; padding: 4px 0; border: 0; background: none; color: var(--muted); font-size: 13px; cursor: pointer; }
+.rowpanel-fold:hover { color: var(--fg); }
+.rowpanel-fold[aria-expanded="true"] svg { transform: rotate(90deg); }
+@media (max-width: 1100px) {
+  .rowpanel { position: absolute; inset: 0; z-index: 26; width: auto; border-left: 0; }
+}
 
 /* history panel (history.js): heading and messages stay above the part that
    scrolls. */
@@ -288,7 +424,7 @@ fieldset.db-value, .db-visible { border: 1px solid var(--line); border-radius: 6
 .history-code code { padding: 0; background: none; color: inherit; font-size: 13px; }
 .history-table { overflow-x: auto; }
 .history-table table { border-collapse: collapse; font-size: 13px; }
-.history-table th, .history-table td { padding: 4px 8px; border: 1px solid var(--line); text-align: left; vertical-align: top; min-width: 60px; overflow-wrap: normal; }
+.history-table th, .history-table td { padding: 4px 8px; border: 1px solid var(--line); text-align: left; vertical-align: top; min-width: 60px; overflow-wrap: normal; white-space: pre-wrap; }
 .history-table th { color: var(--muted); font-weight: 500; }
 
 /* menus */
@@ -319,7 +455,7 @@ fieldset.db-value, .db-visible { border: 1px solid var(--line); border-radius: 6
 .btn.icon { padding: 5px; border: 0; background: none; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
 .btn.danger { background: var(--bad); border-color: var(--bad); color: var(--bg); font-weight: 600; }
-.btn:disabled { background: none; border-color: var(--line); color: var(--faint); cursor: default; }
+.btn:disabled, .btn[aria-disabled="true"] { background: none; border-color: var(--line); color: var(--faint); cursor: default; }
 .linkish { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; }
 .toasts { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 40; width: max-content; max-width: calc(100vw - 24px); }
 .toast { background: var(--fg); color: var(--bg); padding: 10px 14px; border-radius: 10px; font-size: 14px; display: flex; gap: 12px; align-items: center; box-shadow: 0 8px 24px rgba(0, 0, 0, .2); }
@@ -328,6 +464,12 @@ fieldset.db-value, .db-visible { border: 1px solid var(--line); border-radius: 6
 
 /* Public and read-only routes hide writer controls. */
 body:not(.editing) .priv-only, body:not(.editing) .blk > .h { display: none; }
+
+/* Without a pointer that hovers, a button that waits for one stays in sight. */
+@media (hover: none) {
+  .row-open { opacity: 1; }
+  .dbt td.title { padding-right: 58px; }
+}
 
 /* phone width (rule 17): the sidebar becomes a menu and the page never
    scrolls sideways; code and table views scroll in their own box. */
@@ -349,7 +491,13 @@ body:not(.editing) .priv-only, body:not(.editing) .blk > .h { display: none; }
   .editing-tag { margin-left: 0; }
   .db-head { gap: 4px; }
   .db-title { flex-basis: 100%; }
+  .db-search { flex: 1 1 100%; }
+  .db-search .note { order: 0; }
+  .db-find { flex: 1; }
   .views { flex: 1 1 0; }
+  .chip-fold { display: inline-flex; }
+  .chips:not(.open) > :not(.chip-fold) { display: none; }
+  .tablewrap { --title-most: 50cqw; }
   .kanban { flex-direction: column; overflow-x: visible; align-items: stretch; }
   .kanban .col { width: auto; }
   .row-handle { opacity: 1; }

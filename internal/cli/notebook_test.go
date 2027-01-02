@@ -15,7 +15,10 @@ import (
 	"testing"
 )
 
-const notebookCLIPageID = "p_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+const (
+	notebookCLIPageID     = "p_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	notebookCLIDatabaseID = "d_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+)
 const notebookCLIUpdate = `{"op_id":"cli-write-1","ops":[{"op":"create_page","ref":"page","parent":null,"before":null,"title":"Notes"}]}`
 
 type notebookFakeClient struct {
@@ -191,6 +194,7 @@ func TestNotebookApplyAdmission(t *testing.T) {
 func TestNotebookCommandRoundTrip(t *testing.T) {
 	t.Parallel()
 	calls := 0
+	wantQuery := []string{"limit=1", "database=" + notebookCLIDatabaseID + "&today=2026-07-05", "database=" + notebookCLIDatabaseID + "&time_zone=Asia%2FSeoul"}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		if r.URL.Path != "/api/flats/notes/notebook" || r.Header.Get("X-Flats-Client") != "cli" {
@@ -205,17 +209,20 @@ func TestNotebookCommandRoundTrip(t *testing.T) {
 			io.WriteString(w, `{"result":{"replay":true,"applied":1},"revision":2,"pending":false}`)
 			return
 		}
+		if got := r.URL.Query().Encode(); got != wantQuery[calls-1] {
+			t.Errorf("query = %s, want %s", got, wantQuery[calls-1])
+		}
 		io.WriteString(w, `{"state":{"store":"s","seq":"1"},"tree":[],"complete":true,"next":null}`)
 	}))
 	defer srv.Close()
-	for _, args := range [][]string{{"--json", "notebook", "get", "notes", "--limit", "1"}, {"--json", "notebook", "apply", "notes", notebookFile(t, notebookCLIUpdate)}} {
+	for _, args := range [][]string{{"--json", "notebook", "get", "notes", "--limit", "1"}, {"--json", "notebook", "get", "notes", "--database", notebookCLIDatabaseID, "--today", "2026-07-05"}, {"--json", "notebook", "get", "notes", "--database", notebookCLIDatabaseID, "--time-zone", "Asia/Seoul"}, {"--json", "notebook", "apply", "notes", notebookFile(t, notebookCLIUpdate)}} {
 		var out, errw bytes.Buffer
 		code := Run(context.Background(), append([]string{"--url", srv.URL}, args...), Env{Stdout: &out, Stderr: &errw, ConfigDir: t.TempDir(), HTTP: srv.Client()})
 		if code != 0 || !json.Valid(out.Bytes()) {
 			t.Fatalf("command = %d %s %s", code, out.String(), errw.String())
 		}
 	}
-	if calls != 2 {
+	if calls != 4 {
 		t.Fatalf("calls=%d", calls)
 	}
 }

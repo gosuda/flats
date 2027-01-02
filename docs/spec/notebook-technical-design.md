@@ -168,7 +168,8 @@ incarnations and zero-incarnation agent references are refused.
 
 ### 4.2 Typed content
 
-Pages store a plain title, parent, and sibling position. Blocks store a page,
+Pages store a plain title, parent, sibling position, and `narrow` only when
+it is true. Blocks store a page,
 optional parent block, sibling position, and a tagged content value.
 The content tags are `paragraph`, `heading1`, `heading2`, `heading3`,
 `bullet`, `numbered`, `todo`, `toggle`, `quote`, `callout`, `code`, `divider`,
@@ -218,6 +219,7 @@ can submit an arbitrary JSON path or change part of a group.
 |---|---|---|
 | Page | `title` | Title |
 | Page | `place` | Parent and position |
+| Page | `layout` | Whether the page is narrow |
 | Block | `content` | Kind and every field of that kind |
 | Block | `place` | Page, parent block, and position |
 | Database | `title` | Database title |
@@ -228,7 +230,7 @@ can submit an arbitrary JSON path or change part of a group.
 | Option | `definition` | Name and color |
 | Row | `cell:<property id>` | One typed cell value |
 | Row | `place` | Manual row position |
-| View | `definition` | Name, layout, visible properties, widths, grouping, sort, and filter |
+| View | `definition` | Name, layout, visible properties, widths, wrapping, grouping, sort, and filter |
 
 `group_versions` stores the last assigned sequence per group. An accepted
 absolute assignment advances its group version even if the value is equal.
@@ -236,6 +238,8 @@ Otherwise an intervening equal write could disappear from undo guards.
 Different groups never share a compare-and-swap requirement. Same-group
 writes follow writer queue order, including text as one whole group
 ([rules 30 and 31](notebook.md#concurrency-rules)).
+The `layout` group is newer than the others. A page has a version for it only
+after the first write. Before that its incarnation counts.
 
 An item's `ver` is the maximum of its incarnation, own group versions, and
 aggregate version. A row aggregate includes its cells. A database aggregate
@@ -363,11 +367,12 @@ another confirmation and cause no content mutation.
 Every schema edit repairs saved views in the same transaction
 ([rule 10a](notebook.md#databases)):
 
-1. Remove sort keys and filter conditions that no longer fit the property type.
+1. Remove sort keys and filter conditions that no longer fit the property type, also conditions in a group.
 2. Remove deleted visible properties and their widths.
-3. Remove filter conditions naming a deleted option, including a whole condition with a deleted member in its option set.
-4. Convert a kanban whose grouping property is gone or no longer select to a table with the same name and still-valid visibility, sort, and filter.
-5. Advance each changed view's definition version and append a runtime adjustment notice.
+3. Take a deleted option out of each option set, and remove a condition that loses its only option. A stored empty option set names no deleted option and stays.
+4. Replace a group with one part left by this part. If this is an `all` in the list, its conditions stand in the list. Remove an empty group, so none is ever evaluated.
+5. Convert a kanban whose grouping property is gone or no longer select to a table with the same name and still-valid visibility, sort, and filter. Take the grouping away from a table in the same case, and keep its widths.
+6. Advance each changed view's definition version and append a runtime adjustment notice.
 
 A property type change does not remove a still-existing visible property
 merely because its type changed. Both layouts can display every N1 type.
@@ -378,31 +383,112 @@ and one table named `Table` showing all properties.
 
 A browser view write is sanitized against the apply-time schema and returns
 `adjusted` with the removed parts. If a new kanban has no usable grouping
-property, it becomes a table. An invalid agent view write aborts the whole
-call. Runtime notices name each removal. A tab shows notices newer than its
-view-open watermark. Reload can show them again. Notices never enter revisions,
-and rollback never manufactures notices attributed to historical editors.
+property, it becomes a table. A new grouped table without one has no groups. An
+invalid agent view write aborts the whole call. Runtime notices name each
+removal. A tab shows notices newer than its view-open watermark. Reload can show
+them again. Notices never enter revisions, and rollback never manufactures
+notices attributed to historical editors.
+
+`removed` names each part as `<kind>:<id of its property>`. For a filter the
+kind is `filter` or `filter-option` if the whole entry of the list went,
+because of its property or of a deleted option. It is `filter-value` if a
+condition lost one of its options, and `filter-part` if a condition went and
+something of its entry stayed. A page skips a kind that it does not know. So a
+tab from before `filter-value` and `filter-part` existed shows no notice for
+those two, and never one that says that a filter went while it stayed.
 
 ### 6.1 Query semantics
 
-All filter conditions are ANDed. The operator applicability table is exactly
-[rule 10](notebook.md#databases). Text uses Unicode simple case folding,
-without locale collation or normalization. Go and JavaScript use the same
-checked-in fold data and comparison vectors, not unrelated lowercase APIs.
-Numbers compare exactly. Dates compare calendar parts, then wall-clock time,
-with a date-only value before timed values on that date. False sorts before
-true. Selects compare option ranks. Multi-selects compare sorted sequences
-of option ranks lexicographically. Text and URLs compare folded code-point
-sequences. Empty values sort last in either direction. Ties use manual row
-order, then row id.
+The entries of a filter are ANDed. An entry is a condition or
+`{any: Part[]}` with at least two parts, and a part is a condition or
+`{all: Condition[]}` with at least two conditions. The host refuses other
+shapes from a page and from an agent. The operator applicability table is
+exactly [rule 10](notebook.md#databases). The operator, not the JSON shape,
+says what a value is, because a list can hold options, numbers or days, and an
+object can be an option or a period. `filter.go` and `query-worker.js` have one
+table each for it.
+
+`is relative to today` is evaluated as `is between` with the first and the last
+day of its period. The browser passes the day of its clock with each query to
+the worker. While the open view has such a condition, the page compares the day
+once a minute and when it becomes visible, and runs the query again after a
+change. A timer to midnight would be late after the computer slept. The host
+evaluates such a condition only in reads (section 16.1). `query_vectors.json`
+and `periods.json` hold the cases that Go and JavaScript share.
+
+Text uses Unicode simple case folding, without locale collation or
+normalization. Go and JavaScript use the same checked-in fold data and
+comparison vectors, not unrelated lowercase APIs. Numbers compare exactly.
+Dates compare calendar parts, then wall-clock time, with a date-only value
+before timed values on that date. False sorts before true. Selects compare
+option ranks. Multi-selects compare sorted sequences of option ranks
+lexicographically. Text and URLs compare folded code-point sequences. Empty
+values sort last in either direction. Ties use manual row order, then row id.
 
 New rows in a filtered view receive defaults from `is` and `is checked`
-conditions before explicit assignments. Contradictory conditions do not
-invent a matching value. The new row remains visible to its creator as
-hidden by the filter. Each tab keeps its own touched, nonmatching row ids
-until leaving that view. Other tabs and Public viewers apply the filter at
-once. This state is not stored in cells or revisions
-([rule 11](notebook.md#databases)).
+conditions of the list, not of a group, before explicit assignments. The host
+has no day for a new row. The browser sends today's day as a value of the row
+if the row then matches every condition of the list on that property.
+Contradictory conditions do not invent a matching value. The new row remains
+visible to its creator as hidden by the filter. Each tab keeps its own
+touched, nonmatching row ids until leaving that view. Other tabs and Public
+viewers apply the filter at once. This state is not stored in cells or
+revisions ([rule 11](notebook.md#databases)).
+
+### 6.2 Own filter and sort, and the quick search
+
+Both live only in the browser ([rule 10](notebook.md#databases)). No operation,
+route or stored form knows them.
+
+`ownviews.js` keeps the own parts, by view and by part (`filter`, `sort`), as
+`{now, from, types}`: the content, the shared content that it took the place of,
+and the type that each of its properties had. They stand in the `sessionStorage`
+of the tab under `flats-notebook-own-views-1`. If the browser refuses the
+storage, they last until a reload. An entry of another form is ignored.
+
+- At each drawing the page repairs a copy of a part by section 6 steps 1 to 3,
+  and changes the stored part only when the person does. While the database
+  loads, nothing counts as deleted.
+- The line under the chips compares a part with the shared one, and `from` with
+  the shared one that the host has confirmed. A part that is the same as the
+  confirmed one ends, but only while no `set_view` of this tab on that view waits
+  for the host.
+- **Save for everyone** is one `set_view` from the shared definition with the
+  own parts. It replaces the whole definition, so it is off from a lost
+  connection or a resync until the database has arrived again. The page can miss
+  a change of someone else in that time. The button keeps the focus and says that
+  it is off with `aria-disabled`. While a save is on its way, the page shows it
+  as any pending edit. If the host applies it, the parts that were sent end, and
+  `from` of a part that the person changed meanwhile becomes what the host
+  stored. If the host refuses it or the tab stops, the parts are in force again.
+  **Reset** leaves a part alone that is on its way.
+- Every other write of a view starts from the shared definition. A `create_row`
+  with an own filter names no view, because the host would fill the row from the
+  shared filter. The browser then sends the values of section 6.1, also the title.
+- The undo keys first go through the changes of the own parts since the last
+  edit of this tab, over all views, and pass over deleted views. A change names
+  only the parts that it changed, so taking back a sort leaves a filter alone
+  that ended meanwhile. An edit, an undo or a redo by the host, or a `reset`
+  clears that list. A **Save for everyone** that is refused brings the list back,
+  if the person did nothing after it.
+- Known gap: after a rollback the host does not pass the `reset` on to open tabs.
+  Such a tab keeps the list. It keeps the old content until it loads the
+  database again, and until then a **Save for everyone** in it writes the old
+  definition of the view back.
+- A form can stay open while a property is deleted, or hidden from a Public
+  visitor. It then sets no filter and no sort by that property. For a hidden
+  property it says so. A filter or a sort that is there can still be removed.
+
+The search runs in the query worker after the filter. The worker returns the row
+order, the hidden properties in which it found a row, and which rows stay only
+because the person edited them since the text changed. Text folds as in section
+6.1. A number is compared as the table shows it, so `formatNumber` stands in the
+worker. On a Public route the request names only the properties that the view
+shows or groups by, and the title. During a composition a single letter from the
+Hangul Compatibility Jamo at the end of the text does not count, because it is on
+the way to a syllable. Nothing is written into the field while a person types.
+Esc clears it, but not during a composition. The page then also stops the browser
+from doing so.
 
 ## 7. Operations and apply results
 
@@ -413,7 +499,7 @@ with unrelated optional fields.
 
 | Family | Operations |
 |---|---|
-| Pages | `create_page`, `set_page_title`, `move_page`, `delete_page`, `duplicate_page` |
+| Pages | `create_page`, `set_page_title`, `set_page_layout`, `move_page`, `delete_page`, `duplicate_page` |
 | Blocks | `create_block`, `set_block`, `turn_blocks`, `move_blocks`, `delete_blocks`, `duplicate_blocks` |
 | Databases | `create_database`, `set_database_title`. Delete and move through the owner block |
 | Properties | `create_property`, `set_property`, `delete_property`, `set_property_order` |
@@ -744,6 +830,25 @@ Eviction says that no earlier undo is available. Undo-held deleted content
 and images remain sweep roots until their entries expire. Reconnect retains
 undo. Reload and whole-notebook rollback clear it for all affected sessions.
 
+The browser sends `undo` and `redo` from one key listener on the document. It
+leaves the keys alone during a composition and in a field with an undo of its
+own: a text input, a textarea, and the page title. The pickers of a date have
+none, so an undo key there first drops what was typed or picked. A database
+deletion carries its notice text when it is queued. The
+notice shows when the acknowledgement reports the action applied or adjusted.
+**Save for everyone** carries a function instead. It says that the filter and
+the sort are saved, or if the action was adjusted and the view does not have them
+as they were sent, what is missing. It does so also when the person has left the
+page by then. The server undoes only the newest entry of the session, so the
+browser drops the notice on the next action, on typing, when it sends a page
+recovery, on a reset, in a new session, and when the tab can no longer write. The
+notice of a change that only this person sees (section 6.2) goes with the next
+such change, edit, undo or redo, and stays in the other cases. Until the
+host answers a page recovery, a deletion gets no notice, because the recovery
+can be the newer entry. A deletion without a notice is announced to screen
+readers instead. Without a connection it is announced at once, and its notice
+comes after the reconnect.
+
 ## 11. Whole-notebook rollback and page recovery
 
 ### 11.1 Whole-notebook rollback
@@ -817,10 +922,29 @@ files outside this root, as specified in section 16.1.
 They are not content files, backups, revisions, or flat-quota usage.
 
 The notebook schema starts at `user_version=1`, independent of the host
-metadata schema. Opening a newer schema fails without writes. Before an
-upgrade, the notebook uses a coherent SQLite backup. Each migration and its
-version change commit together. Connections enable WAL, `synchronous=FULL`,
-foreign keys, and incremental auto-vacuum. One connection owns writes.
+metadata schema. Opening a newer schema fails without writes. The number tells
+what a reader of the content must know:
+
+| `user_version` | A reader must know |
+|---|---|
+| 1 | the first form of every item |
+| 2 | a table that groups its rows |
+| 3 | the width of a page and a table without wrapping |
+| 4 | a group in a filter, and the operators `is none of`, `contains any of`, `contains all of`, `contains none of`, `is between` and `is relative to today` |
+
+It goes up in the transaction that first stores the new form, by whatever way
+that comes: a person, an agent, undo, a rollback or a recovered page. Opening a
+notebook does not raise it. A page that is set to fill the window raises it too,
+because it then has a version for `layout`. The host writes `narrow` only when
+it is true and `wrap` only when it is false, so a notebook that uses neither
+keeps its bytes and revision hashes. So an older release that accepts `flats.db` still
+opens a notebook in which nobody used the form, and refuses the others before it
+writes. The number never goes down, because revisions keep the form.
+
+Before an upgrade that rewrites stored content, the notebook uses a coherent
+SQLite backup. Each migration and its version change commit together.
+Connections enable WAL, `synchronous=FULL`, foreign keys, and incremental
+auto-vacuum. One connection owns writes.
 
 | Table | Key and required data |
 |---|---|
@@ -1003,6 +1127,14 @@ The version-1 JSON protocol uses `wsconn` at `/_notebook/ws`.
 Admission, origin, identities, and projections remain notebook responsibilities.
 Appendix A defines message fields.
 
+`hello.version` is the number of [section 12.1](#121-notebook-database) that the
+page knows. An older page can stay open over an upgrade of the host. If the
+notebook needs a greater number, the host ends the connection with `fatal
+{code: outdated_page}`: after `hello`, or before the first delta that comes after
+the number went up. It checks an action in the transaction that applies it, so
+an older page cannot write over a form that it does not know. In every other
+notebook an older page goes on as before. Only this case has this code.
+
 Each connection receives a consecutive sequence stream, including empty
 projected deltas. Sidebar page headers remain live for every connection.
 A watched page receives canonical block changes. A visible database
@@ -1151,7 +1283,7 @@ the contested group ([rule 31](notebook.md#concurrency-rules)).
 
 | Route | Purpose | Access |
 |---|---|---|
-| `GET /` | Embedded shell and selected hash route `/#/<page id>` | Current content reader |
+| `GET /` | Embedded shell and selected hash route `/#/<page id>`, with an optional `/<row id>` or `/<block id>` and `?view=<view id>,…` | Current content reader |
 | `GET /_notebook/app/<version>/<file>` | Embedded versioned modules and styles | Reader |
 | `GET /_notebook/a/<hash>.<ext>` | Checked notebook image | Current live reference on Public, live or retained leased reference on Private |
 | `GET /_notebook/ws` | Upgrade and scope stream | Current reader, Private actions only |
@@ -1220,11 +1352,19 @@ router ([rule 60](notebook.md#lifecycle-and-access)).
 
 `get_notebook` accepts one selector: tree by default, page, database, an
 opaque content cursor, or `{op_id, cursor}` for a stored write-result mapping.
-Mapping reads use section 16.2, not the snapshot-spill lifetime below.
-A page returns its header, nested blocks, inline database schemas, properties,
+Mapping reads use section 16.2, not the snapshot-spill lifetime below. A page
+returns its header, nested blocks, inline database schemas, properties,
 options, views, and order vectors. Database rows hydrate through a separate
-database query. A query can select a saved view or supply
-ad-hoc sort and filter, never both. Every mutable returned item includes
+database query. A query can select a saved view or supply ad-hoc sort and
+filter, never both. A database query also takes `today`, a day from 1900
+through 2999, or `time_zone`, an IANA name, never both. An unknown zone, an
+empty name and `Local` are refused. Without them the day in UTC counts. If the
+view or the filter has a condition relative to today, every part of the result
+carries the day as `today`. The rows are fixed when the read starts, so a
+cursor keeps its day over midnight. The program embeds Go's time zone data for
+hosts that have none, and data of the system comes first.
+
+Every mutable returned item includes
 `id`, `inc`, and `ver`, with references in exactly the shape accepted by
 `update_notebook`. Cell assignments return property references and option
 references alongside canonical stored ids.
@@ -1560,14 +1700,18 @@ external runtime dependency.
 
 | Modules | Responsibility and required checks |
 |---|---|
-| `boot.js`, `app.js`, `theme.js` | Shell lifecycle, version mismatch, theme, and phone layout |
+| `boot.js`, `app.js`, `theme.js` | Shell lifecycle, version mismatch, theme, phone layout, and the address and focus of the open row |
+| `openviews.js` | The open view of each database on the page, and the views that the address names before they are there |
+| `ownviews.js`, `dbsearch.js` | Filters and sorts that only this person sees, and the field of the quick search |
 | `state.js`, `net.js` | Sparse captured bases plus live-delta overlays, separate pending local overlay, spill resume, exact replay, capture barriers, and reset |
 | `editor.js`, `richtext.js` | Per-block contenteditable, `beforeinput`, safe run rendering, code-point and UTF-16 offset mapping, composition |
 | `selection.js` | Model anchor and focus, cross-block selection, caret preservation, clipboard selection |
 | `sidebar.js`, `blocks.js` | Accessible tree, breadcrumbs, hash routing, semantic headings, lists, toggles, images, and missing-page links |
 | `actions.js`, `menu.js` | Slash filtering, handles, convert, duplicate, move, delete, pointer and keyboard equivalents |
-| `table.js`, `kanban.js` | Typed cells, schema and view controls, conversion confirmation, row and card movement |
-| `query-worker.js`, `virtual.js` | Database evaluation away from the main thread, measured windows, focus pinning, scroll anchoring |
+| `table.js`, `groups.js`, `kanban.js` | Typed cells, schema and view controls, conversion confirmation, groups of a table, row and card movement |
+| `dbschema.js`, `dbforms.js`, `dbviews.js` | Typed value parsing and editors, property, view, filter and sort forms, tabs, lists that can be reordered, and the operations they send |
+| `rowpanel.js` | The fields of one open row, saving and offering back on leaving, and folded empty properties |
+| `query-worker.js`, `virtual.js`, `fill.js` | Database evaluation away from the main thread, measured windows, focus pinning, scroll anchoring, and the height of a last table |
 | `presence.js`, `undo.js`, `history.js` | Private activity, inverse results, historical reads, pins, recovery, rollback |
 | `paste.js`, `a11y.js` | Clipboard discrimination, staged images, focus movement, announcements, and keyboard parity |
 
@@ -1597,6 +1741,85 @@ text offsets, then clamps. A deleted or non-text target moves focus to the
 nearest surviving editable block and announces the change. Composition
 buffers follow section 14 rather than this ordinary reconciliation path.
 
+The app owns one row panel for the notebook. It reads the row and the schema
+from the store, so a row of a database in a closed toggle opens too. A mounted
+database view gives only the order of its rows, the hidden properties, and the
+place where the focus returns. A view in a closed toggle can stay mounted, but
+it is not kept up to date, so it gives none of these. The app works out what the
+panel shows again on every change: the row when the store has it, "Loading…"
+while the page or one of its databases is not complete or is stale, and
+otherwise one of the two texts of [rule 13](notebook.md#viewing). A resync marks
+every page and database that the tab holds as stale until its new capture. A
+reconnect does the same, except for a page that is watched without a database,
+because the host may go on from the watermark and never send that page again.
+
+Opening a row pushes one entry with a mark in `history.state`. Another row
+replaces the address and keeps the mark. Closing takes one step back if the
+entry has the mark, else it replaces the address. The browser takes that step
+later, so the panel closes first and every other address change waits for the
+step. Every entry also gets a mark when it is first shown. When the row closes
+because the address changed to that of a block, the mark tells a step in the
+history, which returns to the row, from a new address, which goes to the block.
+An address that is opened before its page has loaded keeps its row or block until
+the page is there or is known not to have it.
+
+The app also owns which view of each database is open, because the address
+names it and a view can be drawn later than the address is read. The address
+keeps an id that no view has yet until the page and its databases are complete.
+A click on a tab first writes the view of now into the entry, so that a step back
+finds it, and then pushes an entry. A change by someone else, the arrow keys and
+a choice beside an open row replace the address.
+
+Each entry has a number in `history.state`, one more than the entry before it.
+Only the entry with the number just below that of an open row is one step back
+from it. That step keeps the views that were opened beside the row. Every other
+step opens what its entry names. An entry of an earlier release has the mark but
+no number, and is never the one step back. Two entries can have the same address,
+for example after the arrow keys went back to the view before. A step between
+them fires `popstate` and no `hashchange`, so the app takes the number there. A
+person who asks for the open address again gets a new entry in the place of the
+old one, and it keeps the number.
+
+A new view, a new property, an order, the place of a moved row and a new name are
+drawn from the overlay of unconfirmed actions with the rules of the host: an order
+leaves out what is gone and appends what the writer did not know. An item that is not confirmed has
+incarnation `0`. What was drawn for it, such as the handle of a column or an open
+form, still writes to it when the host has given it another one. A refusal drops
+the overlay. The view then opens from which the new one was made. The host
+counts what a change of type would empty, so a property needs its confirmation
+before that.
+
+An open form keeps the elements of its lines when their order or their content
+changes, so typed text and the focus stay. The tab remembers where in a view it
+hid a property, and how wide that was. The view stores only the shown ones. What
+a person drags has a data type of its own table, so no other table, page or
+window offers it a place.
+
+A panel field and a table cell share the editor of a typed value. A field
+remembers the incarnation of the row and the property for which its text was
+typed and writes to no other ([rule 33](notebook.md#concurrency-rules)). Leaving
+the row saves a value that fits and never waits. Any other typed text goes to the
+overwritten-text notice, and so does the text of a `set_cell` that the host did
+not apply. A view that takes an open cell editor away ends it first in the same
+way, because not every browser fires `blur` for an element that is removed.
+While a pointer is down in a view or an open form, the view does not draw
+what others change. It does so right after the release, so a click finds its
+element. An open form can make the page longer. A press beside the form closes
+it, and an empty element keeps that length until the click, because a shorter
+page would move under the pointer.
+A date has a text field and pickers for the day and the time. The text is the
+value, and a picker changes only its own part of it. The group takes the focus
+of a press on its labels, and a focus that goes nowhere does not count as
+leaving, because Safari gives none to a checkbox on a click.
+**Keep my text** splits a text that is longer than one block may be.
+
+An open form of a view reads the view and the schema again on each press. It
+finds its condition by content, and by place among equal ones, and writes
+nothing if that is gone or the new one no longer fits. The chips are drawn again
+after a change, later than the change when the query runs in the worker. So the
+view keeps the role of the chip that gets the focus next, and drops it when the
+person has gone on elsewhere.
+
 A database query worker returns ordered row ids over base windows plus the
 live-delta overlay. Sort and filter remain provisional and the view says
 "loading" until the final window, without delaying canonical deltas.
@@ -1607,7 +1830,38 @@ count and row index to assistive technology. Keyboard controls can navigate
 to and materialize off-screen rows. Kanban uses option order plus a no-value
 column. Sorted views disable reorder but permit grouping-cell changes.
 Column resize writes one whole view definition on commit, not every pointer
-move. Filter-retained own rows remain visibly marked.
+move. Own rows that a filter or a search would hide remain visibly marked.
+
+The list of a grouped table holds the line of each group among the rows, under
+an id of its own, so the renderer measures, windows and counts both in the same
+way. A line is drawn again only when its name, color, number, state or editors
+change. The app keeps the folded groups for each view, and a rollback clears
+them. The rows of a folded group that a person is in stay in the list. They go
+when the focus has left them, which the view looks at after the focus has its new
+place. If the item with the focus leaves the list, the list of before tells which
+one takes its place. The scroll position follows the focused row while that is in
+sight, else the first visible one. Rows that were not measured yet can move it, so
+the list corrects the position by where the row really stands. A moved row is
+drawn at its new place at once, together with its new group. Otherwise it would
+stand elsewhere in the group until the host answers, and take the scroll position
+with it.
+
+The handle and the title are sticky cells. The title sticks at both edges of the
+box, so it is in sight wherever it stands in the order. Its column is the least
+of its stored width and a part of the box. Browsers do not count a sticky cell
+when they scroll to the focus. So the table scrolls sideways itself: before and
+after the work of a key, after a double-click opens a cell, and after a drawing
+with other columns if the focus was in sight. A drawing that shows what a press
+did scrolls nothing. The borders of the table are separate, because collapsed
+ones do not move with a sticky cell. A change of the columns draws the table
+anew and keeps both scroll positions. Only the first sort and a new grouping
+start at the top.
+
+`fill.js` measures how much of the window is free for a last table: the height
+of the scrolled part, less what stands above and below the box. The result does
+not depend on the height that the box has. The app measures again in the frame
+after the page or the window has another size, and when another block is last.
+Each table then draws the rows that fit.
 
 At 400 px the sidebar is a menu, rich text wraps, and the page has no
 horizontal scroll. Code and tables own their overflow. Kanban uses a column
@@ -2150,16 +2404,23 @@ CellInput    = {property: Target<property>, value: typed-value}
 OptionInput  = Target<option> | null
 MultiInput   = Target<option>[]
 Table        = {layout: table, visible: Target<property>[],
-               widths: [{property: Target<property>, px: integer}]}
+               widths: [{property: Target<property>, px: integer}], wrap?: bool,
+               group_by?: Target<property>, show_empty?: bool}
 Kanban       = {layout: kanban, group_by: Target<property>,
                visible: Target<property>[], show_empty: bool}
 Sort         = {property: Target<property>, direction: asc | desc}[]
-Filter       = {property: Target<property>, op: applicable-operator,
-               value?: typed-value-with-option-references}[]
+Condition    = {property: Target<property>, op: applicable-operator,
+               value?: typed-value-with-option-references | Period}
+Period       = today | yesterday | tomorrow | this week | last week | next week
+               | this month | last month | next month
+               | {past_days: integer} | {next_days: integer}
+Filter       = (Condition | {any: (Condition | {all: Condition[]})[]})[]
 ViewDef      = {name: string, display: Table | Kanban, sort: Sort, filter: Filter}
 ```
 
-Irrelevant kind-specific fields are invalid, not silently retained. A cell's
+Irrelevant kind-specific fields are invalid, not silently retained. A `Table` has
+`group_by` and `show_empty` together or neither, and wraps without `wrap`. A
+page is read with `narrow: true` or without the field. A cell's
 property type determines its input union. Select input uses `OptionInput`
 and multi-select uses `MultiInput`, so existing options carry incarnations.
 Content page-link targets remain ids without incarnations by design.
@@ -2174,6 +2435,7 @@ Operation =
   {op: create_page, ref: name, parent: Target<page> | null,
    before: Target<page> | null, title: string}
 | {op: set_page_title, page: Target<page>, title: string}
+| {op: set_page_layout, page: Target<page>, narrow: bool}
 | {op: move_page, page: Target<page>, parent: Target<page> | null,
    before: Target<page> | null}
 | {op: delete_page, page: Target<page>}
@@ -2250,11 +2512,12 @@ instead use guards.
 ```text
 ReadQuery = {slug: string, page?: typed-page-selector, database?: typed-db-selector,
              format?: structured | markdown, view?: typed-view-selector,
-             sort?: Sort, filter?: Filter, limit?: integer, cursor?: string} |
+             sort?: Sort, filter?: Filter, today?: day, time_zone?: string,
+             limit?: integer, cursor?: string} |
             {slug: string, op_id: string, cursor: string}
 MappingResult = {op_id: string, total: integer, entries: MappingEntry[],
                  next: string | null, complete: bool}
-ReadResult = {state: State, revision: integer | null, pending: bool,
+ReadResult = {state: State, revision: integer | null, pending: bool, today?: day,
               tree?: PageHeader[], page?: PageData, rows?: RowData[],
               markdown?: string, references?: ReferenceEntry[],
               next: string | null, complete: bool, warnings: Warning[]}
@@ -2303,7 +2566,7 @@ flat quota. Stored write-result mappings are persistent quota-counted SQL
 rows, not snapshot spills, and do not use this idle lifetime.
 
 ```text
-C -> S hello {version: 1, session?: token, watermark?: decimal,
+C -> S hello {version: 1 | 2 | 3, session?: token, watermark?: decimal,
               pending: {count: integer, first_n?: decimal}, name?: string,
               page?: page-id, pending_scopes?: Scope[],
               spill?: opaque-string, next_window?: integer}

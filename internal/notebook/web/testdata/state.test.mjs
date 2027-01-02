@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Store, Canonical, applyLocal, positionBetween, convertContent } from '../state.js';
+import { Store, Canonical, applyLocal, byPosition, positionBetween, convertContent } from '../state.js';
 import { page, block, para, pid, bid } from './page.mjs';
 
 const rid = (tag) => 'r_' + tag.padEnd(26, 'a');
@@ -248,4 +248,101 @@ test('pending scopes name the pages unconfirmed actions touch', () => {
   s.pending.push({ action_id: 'b', ops: [{ op: 'set_page_title', page: { id: pid('b'), inc: '5' }, title: 'B' }] });
   assert.deepEqual(s.pendingScopes(), [{ kind: 'page', id: pid('a') }, { kind: 'page', id: pid('b') }]);
   assert.deepEqual(s.unsentText(), ['y', 'B']);
+});
+
+// A database with two views, and a select property with two options.
+const dbId = (kind, tag) => `${kind}_${tag}`.padEnd(28, 'a');
+const ref = (kind, tag, inc = '5') => ({ id: dbId(kind, tag), inc });
+const database = (over = {}) => {
+  const at = { ver: '5', v: {} };
+  const def = (name, property) => ({ name, display: { layout: 'table', visible: property ? [property] : [], widths: [] }, sort: [], filter: [] });
+  const list = [
+    { kind: 'database', ref: { id: did, inc: '5' }, ...at, block: bid('db'), title: 'Tasks', property_order: [dbId('pr', 's')], view_order: [dbId('v', 'a'), dbId('v', 'b')], ...over },
+    { kind: 'view', ref: ref('v', 'a'), ...at, database: did, definition: def('A') },
+    { kind: 'view', ref: ref('v', 'b'), ...at, database: did, definition: def('B') },
+    { kind: 'property', ref: ref('pr', 's'), ...at, database: did, definition: { name: 'Status', type: 'select' }, option_order: [dbId('o', 'x'), dbId('o', 'y')] },
+    ...['x', 'y'].map((k) => ({ kind: 'option', ref: ref('o', k), ...at, property: dbId('pr', 's'), name: k, color: 'gray' })),
+  ];
+  return new Map(list.map((it) => [it.ref.id, it]));
+};
+
+test('a new view and a new property are there before the host has confirmed them', () => {
+  const items = database();
+  const tmp = new Map();
+  const db = { id: did, inc: '5' };
+  const definition = { name: 'Copy', display: { layout: 'table', visible: [ref('pr', 's'), { tmp: 'p' }], widths: [{ property: { tmp: 'p' }, px: 200 }] }, sort: [], filter: [] };
+  assert.equal(applyLocal(items, { op: 'create_property', ref: 'p', database: db, proposed_id: dbId('pr', 'n'), definition: { name: 'Cost', type: 'number', format: 'plain' } }, tmp), true);
+  assert.equal(applyLocal(items, { op: 'create_view', ref: 'v', database: db, proposed_id: dbId('v', 'n'), definition }, tmp), true);
+  const view = items.get(dbId('v', 'n'));
+  const property = items.get(dbId('pr', 'n'));
+  assert.deepEqual([view.kind, view.ref, view.database, property.kind, property.ref, property.option_order], ['view', ref('v', 'n', '0'), did, 'property', ref('pr', 'n', '0'), []]);
+  assert.deepEqual(view.definition.display, { layout: 'table', visible: [ref('pr', 's'), ref('pr', 'n', '0')], widths: [{ property: ref('pr', 'n', '0'), px: 200 }] }, 'the property of the same action has its id');
+  assert.deepEqual(definition.display.visible[1], { tmp: 'p' }, 'the operation stays as it is sent');
+  assert.deepEqual(items.get(did).view_order, [dbId('v', 'a'), dbId('v', 'b'), dbId('v', 'n')]);
+  assert.deepEqual(items.get(did).property_order, [dbId('pr', 's'), dbId('pr', 'n')]);
+
+  applyLocal(items, { op: 'set_view', view: ref('v', 'a'), definition: { ...definition, name: 'A2' } }, tmp);
+  assert.deepEqual(items.get(dbId('v', 'a')).definition.display.visible[1], ref('pr', 'n', '0'));
+
+  // The delta of the host can come before its answer.
+  items.set(dbId('v', 'n'), { ...view, ref: ref('v', 'n', '9'), definition: { ...view.definition, name: 'Renamed by someone' } });
+  applyLocal(items, { op: 'create_view', ref: 'v', database: db, proposed_id: dbId('v', 'n'), definition }, new Map());
+  assert.deepEqual([items.get(dbId('v', 'n')).definition.name, items.get(did).view_order.length], ['Renamed by someone', 3]);
+
+  for (const op of ['create_view', 'create_property']) assert.equal(applyLocal(items, { op, ref: 'z', database: { id: did, inc: '4' }, proposed_id: dbId('v', 'z'), definition }, new Map()), false, 'the database is gone');
+  assert.equal(items.has(dbId('v', 'z')), false);
+});
+
+test('an order holds what the writer did not know and leaves out what is gone', () => {
+  const [a, b, c] = ['a', 'b', 'c'].map((k) => dbId('v', k));
+  const items = database({ view_order: [a, b, c] });
+  items.set(c, { ...items.get(b), ref: ref('v', 'c') });
+  const order = (...tags) => { applyLocal(items, { op: 'set_view_order', database: { id: did, inc: '5' }, views: tags.map((k) => ref('v', k)) }, new Map()); return items.get(did).view_order; };
+  assert.deepEqual(order('c', 'a', 'b'), [c, a, b]);
+  assert.deepEqual(order('b', 'a'), [b, a, c], 'c came from someone else and follows');
+  assert.deepEqual(order('gone', 'c', 'b', 'a'), [c, b, a]);
+  assert.deepEqual(order('a', 'b', 'c'), [a, b, c], 'the later order stays');
+  items.set(b, { ...items.get(b), ref: ref('v', 'b', '8') });
+  assert.deepEqual(order('b', 'c', 'a'), [c, a, b], 'another view with the same id is not the one that was moved');
+
+  const [x, y] = ['x', 'y'].map((k) => dbId('o', k));
+  const options = (...tags) => { applyLocal(items, { op: 'set_option_order', property: ref('pr', 's'), options: tags.map((k) => ref('o', k)) }, new Map()); return items.get(dbId('pr', 's')).option_order; };
+  assert.deepEqual(options('y', 'x'), [y, x]);
+  assert.deepEqual(options('x'), [x, y]);
+  assert.equal(applyLocal(items, { op: 'set_view_order', database: { id: did, inc: '4' }, views: [] }, new Map()), false);
+  assert.equal(applyLocal(items, { op: 'set_option_order', property: ref('pr', 's', '4'), options: [] }, new Map()), false);
+});
+
+test('moved rows are at their new place before the host has confirmed it', () => {
+  const rows = () => new Map([...database(), ...[...'abcd'].map((k, i) => [dbId('r', k), { kind: 'row', ref: ref('r', k), ver: '5', v: {}, database: did, position: `B${i}`, cells: {} }]),
+    [dbId('r', 'z'), { kind: 'row', ref: ref('r', 'z'), ver: '5', v: {}, database: dbId('d', 'other'), position: 'B15', cells: {} }]]);
+  const order = (items) => [...items.values()].filter((r) => r.kind === 'row' && r.database === did).sort(byPosition).map((r) => r.ref.id.slice(2, 3)).join('');
+  for (const [what, moved, before, want] of [
+    ['up', 'c', 'b', 'acbd'], ['down', 'a', 'd', 'bcad'], ['to the start', 'd', 'a', 'dabc'], ['to the end', 'b', null, 'acdb'],
+    ['several, in the order of the list', 'da', 'c', 'bdac'], ['before one of them', 'bc', 'c', 'adbc'], ['before a row that is gone', 'a', 'x', 'bcda'],
+  ]) {
+    const items = rows();
+    assert.equal(applyLocal(items, { op: 'move_rows', rows: [...moved].map((k) => ref('r', k)), before: before && ref('r', before) }, new Map()), true);
+    assert.equal(order(items), want, what);
+    assert.equal(items.get(dbId('r', 'z')).position, 'B15', 'another database keeps its order');
+  }
+  const items = rows();
+  assert.equal(applyLocal(items, { op: 'move_rows', rows: [{ id: dbId('r', 'a'), inc: '4' }], before: null }, new Map()), false, 'the row is gone');
+  assert.equal(order(items), 'abcd');
+});
+
+test('a new name, color or format shows at once, and another type after the host has converted the cells', () => {
+  const items = database();
+  const property = (inc = '5') => ref('pr', 's', inc);
+  const apply = (op) => applyLocal(items, op, new Map());
+  const now = () => items.get(dbId('pr', 's')).definition;
+  assert.equal(apply({ op: 'set_property', property: property(), definition: { name: 'State', type: 'select' } }), true);
+  assert.deepEqual(now(), { name: 'State', type: 'select' });
+  assert.equal(items.get(dbId('pr', 's')).option_order.length, 2);
+  assert.equal(apply({ op: 'set_property', property: property(), definition: { name: 'State', type: 'text' } }), false);
+  assert.equal(apply({ op: 'set_property', property: property('4'), definition: { name: 'Old', type: 'select' } }), false);
+  assert.deepEqual(now(), { name: 'State', type: 'select' });
+  assert.equal(apply({ op: 'set_option', option: ref('o', 'x'), name: 'Later', color: 'pink' }), true);
+  assert.equal(apply({ op: 'set_option', option: ref('o', 'y', '4'), name: 'Old', color: 'pink' }), false);
+  assert.deepEqual(['x', 'y'].map((k) => { const { name, color, property: p } = items.get(dbId('o', k)); return [name, color, p]; }), [['Later', 'pink', dbId('pr', 's')], ['y', 'gray', dbId('pr', 's')]]);
 });

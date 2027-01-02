@@ -15,12 +15,19 @@ class El {
     this.dataset = {};
     this.style = {};
     this.listeners = new Map();
-    this.value = '';
+    this._value = '';
     this.checked = false;
     this.disabled = false;
     this.scrollTop = 0;
     this.clientHeight = 0;
     this._text = '';
+  }
+  // A one-line field drops line breaks from its value and a textarea turns
+  // each kind of line break into \n, as in a browser.
+  get value() { return this._value; }
+  set value(v) {
+    const s = String(v);
+    this._value = this.tagName === 'INPUT' ? s.replace(/[\r\n]/g, '') : this.tagName === 'TEXTAREA' ? s.replace(/\r\n?/g, '\n') : s;
   }
   get className() { return this.attrs.get('class') ?? ''; }
   set className(v) { this.attrs.set('class', String(v)); }
@@ -80,13 +87,16 @@ class El {
     return e;
   }
   click() { this.dispatch('click'); }
+  getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
+  select() { [this.selectionStart, this.selectionEnd] = [0, this.value.length]; }
   focus() {
     if (!this.isConnected) return;
     const prev = doc.activeElement;
     if (prev === this) return;
     doc.activeElement = this;
-    if (prev && prev !== doc.body) prev.dispatch('blur');
+    if (prev && prev !== doc.body) { prev.dispatch('blur'); prev.dispatch('focusout', { relatedTarget: this }); }
     this.dispatch('focus');
+    this.dispatch('focusin', { relatedTarget: prev });
   }
   closest(sel) { for (let n = this; n; n = n.parentNode) if (n.tagName && matches(n, sel)) return n; return null; }
   querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }
@@ -131,6 +141,8 @@ export function installDOM() {
   doc.activeElement = doc.body;
   doc.moved = 0;
   doc.createElement = (tag) => new El(tag);
+  doc.elementFromPoint = () => null; // there is no layout
+  doc.createElementNS = (_, tag) => new El(tag);
   doc.createTextNode = (text) => { const t = new El('#text'); t._text = String(text); return t; };
   const listeners = new El('document');
   doc.addEventListener = (t, fn) => listeners.addEventListener(t, fn);
@@ -139,6 +151,7 @@ export function installDOM() {
   doc.querySelector = (s) => doc.root.querySelector(s);
   doc.querySelectorAll = (s) => doc.root.querySelectorAll(s);
   globalThis.document = doc;
+  globalThis.matchMedia = () => ({ matches: false }); // a wide window
   return doc;
 }
 

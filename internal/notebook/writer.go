@@ -23,6 +23,7 @@ type writerWork struct {
 }
 
 type actionRequest struct {
+	page    int
 	session string
 	n       uint64
 	action  Action

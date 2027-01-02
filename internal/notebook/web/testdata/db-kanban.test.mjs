@@ -93,7 +93,7 @@ test('a card moved out of a filtered column stays visible and marked', () => {
   assert.ok(moved, 'this tab keeps the card it moved');
   assert.ok(moved.className.includes('hidden-by-filter'));
   assert.ok(column(el, O.doing).contains(moved));
-  db.selectView(V.table);
-  db.selectView(V.board);
+  ctx.openView(V.table);
+  ctx.openView(V.board);
   assert.equal(card(el, row(0)), null, 'leaving the view lets the filter apply');
 });

@@ -775,7 +775,7 @@ func undoOwnGroups(item Item) []GroupKey {
 		return databaseUndoGroups(item)
 	}
 	if item.Kind() == PageKind {
-		return []GroupKey{TitleGroup, PlaceGroup}
+		return []GroupKey{TitleGroup, PlaceGroup, LayoutGroup}
 	}
 	return []GroupKey{ContentGroup, PlaceGroup}
 }
@@ -936,10 +936,14 @@ func applyUndoComponent(e *edit, component undoComponent) error {
 func undoAssignGroup(current *Item, desired Item, group GroupKey) error {
 	switch data := current.Data.(type) {
 	case Page:
-		if group != TitleGroup {
+		switch group {
+		case TitleGroup:
+			data.Title = desired.Data.(Page).Title
+		case LayoutGroup:
+			data.Narrow = desired.Data.(Page).Narrow
+		default:
 			return fmt.Errorf("unsupported page undo group %s", group)
 		}
-		data.Title = desired.Data.(Page).Title
 		current.Data = data
 	case Block:
 		if group != ContentGroup {

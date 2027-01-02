@@ -106,6 +106,8 @@ A typical flow:
    - Each page has an id unique within the notebook, a title (plain text,
      possibly empty), a parent page or none, a position among its siblings,
      and a list of blocks.
+   - A page fills the width beside the sidebar, or is narrow. This is the same
+     for everyone. A new page is not narrow.
    - Pages without a parent are top-level pages. A new notebook has one
      top-level page.
    - The tree is at most **8 levels** deep: a top-level page is level 1. A
@@ -215,6 +217,9 @@ A typical flow:
      id, a name unique within the property and a color. Rows store option
      ids, so renaming or recoloring an option changes it in every row at
      once. Deleting an option removes it from every row.
+   - Before the browser deletes a property or an option, it says how many
+     rows lose a value and asks. If that number changes before the answer,
+     it asks again.
    - Changing a property's type converts each value where a conversion is
      defined (number to text, text to number when it parses, select to
      multi-select, multi-select to select keeping the first option, text to
@@ -231,28 +236,58 @@ A typical flow:
 10. **Views.** Each database has at least one view. A view has an id, a name,
     a layout and its settings:
     - **Table.** Rows as lines and properties as columns. Settings: visible
-      properties and their order, and column widths.
+      properties and their order, column widths, whether text wraps, and, if the
+      table groups its rows, a select property and whether empty groups are
+      shown.
+    - **Wrap text.** With it off a cell shows one line and the rows are lower. An
+      ellipsis stands for what does not fit, and a space for a line break. The row
+      panel shows the whole value. An open cell still grows, and the note of a row
+      that the filter hides (rule 11) keeps a line of its own. A table wraps
+      unless its view says otherwise.
+    - **Fixed columns.** The handle and the title of a row stay in sight when a
+      table scrolls sideways, wherever the title stands in the order of the
+      columns. In a table that scrolls sideways the title takes at most 60% of
+      the width that shows, and half of it at phone width. This limit does not
+      change the stored width. Columns that do not fill the table are stretched,
+      the title too, also beyond the limit.
+    - **Groups of a table.** Each option of the grouping property has a line
+      above its rows, in option order, and "No value" is the last one. The line
+      has the number of its rows. It counts as the row count below does, so a
+      line above only rows that stay in sight says 0. Inside a group the rows
+      are in the order of the view.
     - **Kanban.** One column per option of a chosen select property, plus a
       "No value" column, in option order. Each card shows the title and the
-      visible properties. Moving a card to another column sets that
+      visible properties with their names. Moving a card to another column sets that
       property's cell of the row. Settings: the grouping property, visible
       properties, and whether empty columns are shown.
     - **Sort.** An ordered list of properties, each ascending or descending.
       Empty values sort last in both directions. Ties keep the manual row
       order.
-    - **Filter.** A list of conditions that all must hold (AND). Each
-      condition names a property, an operator and a value:
+    - **Filter.** A list of entries that all must hold (AND). An entry is a
+      condition, or a group of parts of which at least one must hold (OR). A
+      part is a condition, or several conditions that all must hold. Groups go
+      no deeper. A condition names a property, an operator and a value:
 
       | Property type | Operators |
       |---|---|
       | Title, Text, URL | contains, does not contain, is, is not, is empty, is not empty |
-      | Number | =, ≠, <, ≤, >, ≥, is empty, is not empty |
-      | Select | is, is not, is any of, is empty, is not empty |
-      | Multi-select | contains, does not contain, is empty, is not empty |
-      | Date | is, before, after, on or before, on or after, is empty, is not empty |
+      | Number | =, ≠, <, ≤, >, ≥, is between, is empty, is not empty |
+      | Select | is, is not, is any of, is none of, is empty, is not empty |
+      | Multi-select | contains, does not contain, contains any of, contains all of, contains none of, is empty, is not empty |
+      | Date | is, before, after, on or before, on or after, is between, is relative to today, is empty, is not empty |
       | Checkbox | is checked, is not checked |
 
-      Text comparison ignores letter case.
+      Text comparison ignores letter case. Both ends of "is between" count,
+      and a last day without a time stands for its whole day. An empty cell
+      matches "is none of" and "contains none of", and it matches neither "is
+      between" nor "is relative to today".
+
+      The value of "is relative to today" is today, yesterday, tomorrow, this,
+      last or next week or month, or the past or next 1 to 3,650 days, which
+      include today. A week goes from Monday to Sunday for everyone. Today is
+      the day of the viewer's device. If it changes while such a view is open,
+      the view shows the rows of the new day within a minute. Nothing is
+      written for that.
     - **Manual order.** Each database has one stored row order, shared by all
       its views. Without a sort, a table shows rows in that order and a
       kanban column shows its cards in that order. Dragging a row in a
@@ -262,8 +297,45 @@ A typical flow:
       reorder is unavailable, and the view says why; dragging a card to
       another column still sets the grouping cell, and the card lands at its
       sorted place.
+    - **Moves in a grouped table.** A row that is dropped on another row goes
+      into its group, just before it. A row that is dropped on the line of a
+      group goes just before the first row of that group. Alt with the up or down
+      arrow moves a row past the one beside it, and at an end of its group into
+      the next group that has a line, as its last or its first row. Rows that the
+      view hides stay where they are, and in an empty group the row keeps its
+      place in the stored order. The place and the cell are one step for undo.
+      With a sort only the group changes, and a drop in the own group does
+      nothing and says why.
+    - **Own filter and sort.** A change of the filter or the sort applies to this
+      person only and writes nothing, until the person presses **Save for
+      everyone**. That writes both into the view, as one step for undo. The
+      filter and the sort are two parts: the part that the person did not change
+      still follows the view. **Reset** drops the own parts, and one that is the
+      same as the shared one ends by itself. A line below the chips says which
+      parts only this person sees, that the shared ones have changed since, and
+      that something in an own part was deleted or changed (rule 10a). The own
+      parts stay in this tab, also after another view, another page or a reload.
+      The host, the address and a copied link never have them.
+    - **Quick search.** Each database has a search field, also for readers. The
+      view then shows only rows in which the title, a text, a URL, a number, a
+      date or the name of an option contains the text, after the filter and in
+      the order of the view. Letter case and spaces at both ends do not count. A
+      number matches as it is shown, and without its commas. A checkbox never
+      matches. A row that matches only in properties that the view hides names
+      them, as in "Found in Notes". The text counts while a person types. During
+      a composition a single Korean letter at its end does not count yet. Beside
+      the field stands how many rows match, as in "12 of 357". Other views of the
+      database keep the text. Another page or a reload forgets it, and it is never
+      stored or sent.
+    - **Row count.** Below a table is the number of its rows, or with a filter or
+      a search how many of them match, as in "23 of 357 rows". A row that stays in
+      sight only by rule 11 does not count. While rows load there is no number.
     - View settings are content: changing them changes them for everyone and
-      is part of history. N1 has no personal, unsaved view settings.
+      is part of history, except for an own filter and sort. Which view
+      is open is personal (rule 13). So is which groups of a table are folded: a
+      tab keeps that for each view until a reload. A folded group keeps its line
+      and its number. It still shows a row that this person is in, with the focus,
+      an open cell or an open menu, until the person leaves that row.
 
 10a. **Views stay valid when the schema changes.** Every saved view refers
     only to properties and options that exist, with settings valid for the
@@ -271,24 +343,42 @@ A typical flow:
     - When a property is deleted, or its type changes, the same edit removes
       the sort keys, filter conditions and visible-property entries that no
       longer fit it. A kanban whose grouping property is deleted or stops
-      being a select becomes a table view with the same name and settings.
-    - When an option is deleted, filter conditions that name it are removed.
+      being a select becomes a table view with the same name and settings. A
+      table loses such a grouping and keeps the rest.
+    - When an option is deleted, a condition with several options loses this
+      one, and a condition that names no other option is removed.
+    - Conditions in a group go in the same way. A group with one part or one
+      condition left becomes that one, and an empty group goes. A view whose
+      filter has no entry left shows every row.
     - Each view changed this way shows a notice the next time someone opens
-      it, naming what was removed. The notice is not content and is not
-      saved in history.
+      it, naming what was removed. For a filter it says whether the whole
+      condition went, one of its options, or a condition of a group. The
+      notice is not content and is not saved in history.
     - A view write, from a person or an agent, is checked against the schema
       when it applies, not against what the writer saw. A person's view
       write that names a missing property or option, or a setting that does
       not fit the current type, is applied without those parts and reported
       as adjusted. An agent's call with such a view write is refused whole
       (rule 36).
+    - An own filter or sort (rule 10) shows without the parts that would go, and
+      shows them again if they come back. After a change of a type a condition
+      with a value goes, and one without a value stays if the new type has its
+      operator.
 11. **Rows that stop matching.** A row added in a filtered view gets the
-    values that make it match the view's `is` and `is checked` conditions,
-    so it does not disappear at once. If a row the person added or edited in
-    this view, including a card they moved to another column, no longer
-    matches, the view keeps it visible to that person until they leave the
-    view, marked as hidden by the filter. Other people's views follow the
-    filter at once.
+    values that make it match the `is` and `is checked` conditions of the filter
+    that the person sees, so it does not disappear at once. A person's row also
+    gets the day of today
+    for a condition relative to today, if it then matches every condition on
+    that property. A condition in a group gives no value. If a row the person
+    added or edited in this view, including a card they moved to another
+    column or a row they moved to another group, no longer matches, the view
+    keeps it visible to that person until they leave the view, marked as
+    hidden by the filter. Other people's views follow the filter at once. A
+    row that is added on the line of a group, or above a row of a grouped
+    table, gets the value of that group, whatever the filter says, and its
+    group opens. A row that the person adds or edits during a search stays, with a
+    note, until the text of the search changes. The search gives a new row no
+    value.
 
 ## Viewing
 
@@ -296,10 +386,45 @@ A typical flow:
     its subpages, and the expanded state is personal and not saved. The main
     area shows the selected page: its breadcrumb (ancestors), title and
     blocks.
+    - The title, the texts and the databases use the whole width of the page. On
+      a narrow page they are at most 748 px wide. The number of rows of a
+      database stands beside **New row** if both fit.
+    - If a table is the last block of a page, it ends at the bottom of the
+      window, and only the table scrolls. If other content leaves it less than
+      320 px, the page scrolls as with any other table.
+    - A database row opens in a panel that shows its title and every property
+      with its name. The panel stands beside the page, and over it when the
+      window is at most 1,100 px wide. The top bar stays in reach.
+    - Properties that are empty when the row opens fold into one line. One
+      that gets a value while the line is closed moves above it and stays.
+      Previous and next go through the rows in the order of the open view,
+      and are off while a closed toggle hides that view.
+    - The panel and History take turns: opening one closes the other.
 13. **Routing.** The address of a page is `/#/<page id>`. Opening a notebook
     without a page id shows its first top-level page. An id that does not
     exist shows "This page does not exist" with a link to the first page, and
     for writers a link to History to look for it.
+    - `/#/<page id>/<row id>` also opens a row of that page, and
+      `/#/<page id>/<block id>` goes to a block. Any other second part is
+      ignored.
+    - Opening a row adds one step to the browser's history, so Back closes
+      the panel. Previous, next and another row add none. Previous and next
+      follow the groups of a table, also the folded ones.
+    - `?view=<view id>,…` at the end names the open view of each database on
+      the page that has more than one. A reload and a copied address open these
+      views. A database that is not named keeps its open view if the page was
+      open already, and else shows its first one.
+    - A click on a tab adds one step to the browser's history. The arrow keys
+      on the tabs, and another view beside an open row, add none.
+    - A link to a row or a block names no view, so it leaves the open ones of
+      that page as they are. An id of no view on the page leaves the address.
+    - An open view stays open when people reorder, add or delete others. If it
+      is deleted, the first one opens.
+    - Until the row is there the panel says "Loading…". If the open row is
+      deleted it says "This row was deleted." For any other row that is not
+      on the page it says "This page has no such row. It may have been
+      deleted, or moved to another page with its database." A row that comes
+      later, or comes back, shows in the panel.
 14. **Live.** An open notebook shows every change without a reload, whoever
     made it, including changes to the page tree and to pages other than the
     open one.
@@ -310,11 +435,48 @@ A typical flow:
     option colors and code stay readable in both.
 17. **Phone width.** At about 400 px the sidebar becomes a menu and the page
     never scrolls sideways; only code blocks and table views scroll inside
-    their own box.
+    their own box. The row panel covers the page, and what it covers takes no
+    focus. One button stands for the filters and sorts of a view, tells how many
+    there are, and opens and closes them. A tab keeps that for each view until a
+    reload.
 18. **Accessibility.**
     - With the keyboard alone, people move through the sidebar, open a page,
       move between blocks, edit text, change block kinds, reorder blocks and
       rows, and use every database control.
+    - Ctrl or Cmd+Enter opens the focused row, and Enter opens a card. The
+      focus goes into the panel. Esc closes the panel, and the focus goes back
+      to the row, to the line of its folded group, or to the closed toggle that
+      hides it. On a board without
+      editing the arrow keys move between cards.
+    - While a person presses on a database, the changes of others to it wait
+      for the release, so the click counts. They also do not scroll back to a
+      focused row, chip or heading that is out of sight. A press beside an open
+      form closes the form and counts too, also where the form made the page
+      longer.
+    - When a person closes a form of a view with Esc or one of its buttons, the
+      focus goes back to the chip or the heading that it belongs to, also if
+      that was drawn again. If it is gone, the focus goes to the one beside it,
+      or to **Add filter** or **Add sort**.
+    - What has the focus in a table shows beside the title and not behind it,
+      after every key, after a double-click that opens a cell, and when someone
+      else changes the columns while it is in sight. A single press scrolls
+      nothing.
+    - An empty cell is blank until it has the focus or the pointer. A screen
+      reader hears "Empty".
+    - The arrow keys of a table also stop at the lines of its groups and keep the
+      column. On a line, Left goes to the button that folds and Right to the one
+      that adds a row. A row that a key moves to another group keeps the focus
+      and its height on the screen, as far as the table can scroll. A dropped row
+      gets the focus where it lands. A screen reader hears the new group.
+    - If a row or a line with the focus goes away, the focus goes to the next one
+      below, else to the one above, else to **New row** or the open tab. After a
+      line it goes to another line, if there is one.
+    - The arrow keys open the tab beside the open one. Enter, Space or Down on
+      the open tab opens its menu. After a choice there the focus is on the tab
+      of the view that is open then, and for **Rename** in the field of its name.
+    - Alt with an arrow key moves the column of a focused heading and the option
+      of a focused name. A screen reader hears the new place of a view, a column,
+      a shown property or an option.
     - A screen reader reads the page tree as a tree, headings as headings,
       lists as lists, to-dos as checkboxes and table views as tables.
     - Color is never the only way to convey meaning: option colors always
@@ -355,10 +517,61 @@ Editing is available on Private routes only.
 23. **Pages.** People create a page from the sidebar, as a subpage from a
     page's menu, or as a page link block with "New page". They rename a page
     in its title, drag pages in the sidebar to reorder or nest them, and
-    delete a page from its menu.
+    delete a page or change its width from its menu.
 24. **Databases.** People edit cells in place, add and delete rows,
-    properties, options and views, change a view's sort and filter, drag
-    rows (table, without sort) and cards (kanban), and resize columns.
+    properties, options and views, change a view's sort, filter and grouping,
+    drag rows (table, without sort or into another group) and cards (kanban),
+    and resize columns.
+    - A table that a person adds, with its database or as a new view, starts
+      with **Wrap text** off. A copy keeps the setting of its original. A
+      table that comes in as Markdown or HTML, also by a paste, starts with it
+      on.
+    - A resize of the title starts at its stored width or at the limit of rule
+      10, whichever is less, and stops at that limit. Only a resize saves a
+      width.
+    - Leaving a cell without a change writes nothing.
+    - Title and text cells keep their line breaks, and a table shows them.
+      Enter saves the cell and Shift+Enter adds a line.
+    - The row panel edits every property of the row with the checks of a
+      cell, also a property that the view hides. Leaving the row saves a value
+      that fits its type and offers back one that does not (rule 32).
+    - A filter chip opens its condition or its group. Only its × and **Remove
+      filter** remove it, and **Clear all** removes the whole filter in one step.
+      In the form, **Or…** adds a part and **And…** adds a condition to a part.
+      Each condition then has a × of its own, and nothing changes before
+      **Apply**. A second option turns "is" into "is any of", "is not" into "is
+      none of", "contains" into "contains any of" and "does not contain" into
+      "contains none of". A list of one option is saved with the operator for
+      one.
+    - A condition or a group that someone else changed or removed meanwhile, or
+      whose new property or option is gone, is not saved, and the form says so.
+    - The menu of a column heading sorts by the property, filters by it, moves
+      it and hides it. Sort keys move up and down. The filter and the sort change
+      for this person first (rule 10), and everything else for everyone. A reader
+      who cannot write has the filter, the sort and the search too, and only
+      these.
+    - The menu of the open tab renames, duplicates, moves and deletes the view,
+      and copies a link to it. A copy has every setting that the view has for
+      everyone, takes the next free name and opens. A reader who cannot write has
+      only the link.
+    - Tabs and columns also move by dragging, within their database. The view
+      settings list the shown properties in their order, then the hidden ones,
+      and the property settings list the options. Both have buttons that move a
+      line.
+    - A property that this person hid returns to its place with its width.
+      **Show all** gives it its width too, but puts it where the order of the
+      database puts it, as in every other case.
+    - A new property gets its name and type first. A new view, a new property,
+      and a new order, name, color or format show at once. If the host refuses
+      one, it goes away, and the notebook says why.
+    - The open settings of a view or a property show what others change in them,
+      and keep a text that is typed and not saved. The form of a sort key or a
+      filter keeps what the person has chosen in it, and changes only that one.
+    - A date can be typed or picked, with or without a time, in a filter, a
+      cell and the row panel. One visit to a date is one step for undo. An
+      open cell or panel shows a date that another person changes, until
+      something is entered.
+    - A list of 10 or more options has a field that narrows it.
 25. **Personal undo and redo.** As on a board: undo reverses only the
     person's own edits, never other people's or agents'.
     - The unit is one typing run in one block (closed by a pause, a caret
@@ -369,6 +582,20 @@ Editing is available on Private routes only.
       undone".
     - Undoing a person's own deletion restores the page, block or row with
       its original id.
+    - The undo and redo keys work wherever the focus is. An open text field,
+      such as a cell editor or the page title, keeps the browser's own undo. In
+      the pickers of a date, undo first takes back what was typed or picked in
+      that date and is not saved yet. Redo does not bring it back.
+    - The keys also take back changes of the own filter and sort (rule 10), the
+      newest first, in every view and page. An edit is newer than these, and
+      from then on the keys reverse edits only. If the changed view is not open,
+      the page names it. Readers have the keys for this too.
+    - After a row, property, option or view is deleted, or a filter condition or
+      a sort is removed or reset, a notice names it and offers **Undo**. It stays
+      for 10 seconds, or until Undo would reverse something else. The same notice
+      follows **Save for everyone**. It says if the filter or the sort was not
+      saved, or only in part, because someone deleted the property or option at
+      that moment.
     - Each tab has its own history. A reload or a whole-notebook rollback
       clears it.
 
@@ -376,7 +603,8 @@ Editing is available on Private routes only.
 
 26. **Presence.** Private editors see who else has the notebook open, which
     page each person is on, and the block or cell each person is editing,
-    marked with their name. This mark is not a lock.
+    marked with their name. The line of a folded group names who edits in it.
+    This mark is not a lock.
 27. **Identity.** On Tailscale routes the notebook shows the trusted
     Tailscale identity as verified. On Local and NetBird routes it uses the
     name entered on first opening and shows it as unverified. A value the
@@ -397,6 +625,7 @@ are overwritten together.
     |---|---|
     | Page title | the page's title |
     | Page place | the page's parent and position among its siblings |
+    | Page width | whether the page is narrow |
     | Block content | the block's kind and every field of that kind (rich text, checked, tone, language, asset, alt, caption, target) |
     | Block place | the block's page, parent block and position |
     | Database title | the database's title |
@@ -430,7 +659,10 @@ are overwritten together.
     the person's text from it is offered back. An edit to a block inside a
     deleted page is an edit to a deleted block. Because options are their
     own items, renaming a property never restores an option someone deleted,
-    and setting a cell to a deleted option is ignored.
+    and setting a cell to a deleted option is ignored. Text that a person
+    typed into a cell or the row panel is offered back with the reason when it
+    is not saved: the row or property was deleted, the property got another
+    type, the host did not apply the edit, or the tab stopped taking edits.
 33. **Restored items.** When a page, block or row reappears through undo,
     page recovery or a rollback, edits prepared before that do not apply to
     it.
@@ -492,7 +724,9 @@ ordinary disconnections. These rules match the board's.
       ids kept in a form `markdown_to_blocks` and the agent can refer to.
     - With a database, it returns rows, optionally through one of its views
       or an ad-hoc sort and filter of the same kinds as views, in pages of
-      results.
+      results. For a filter relative to today the read takes a day or the name
+      of a time zone. Without them the day in UTC counts. The result names the
+      day, which stays the same for all pages of the read.
     - Every page of one read comes from the same state, even when people
       edit meanwhile. The host keeps that state for a limited time; when it
       has expired, the read says so and the agent reads again.
@@ -591,11 +825,18 @@ unchanged.
     It accepts browser write requests only from the same origin.
 57. **Public boundary.** A Public route receives only the current notebook
     content.
-    - Viewers navigate pages, open toggles, follow links and switch between
-      a database's saved views. None of this is saved.
-    - There is no editing, undo, presence or History. The revision list,
+    - Viewers navigate pages, open toggles, follow links, switch between
+      a database's saved views, and search, filter and sort for themselves (rule
+      10). None of this is saved or sent.
+    - There is no editing, undo of edits, presence or History. The revision list,
       earlier revisions and assets that exist only in earlier revisions are
       not reachable.
+    - The row panel lists only the properties that the open view shows, and
+      the one that groups its rows or cards. The search covers only these and the
+      title, and a new filter or sort names no other one. This is layout and not
+      protection: the route sends the values of hidden properties too, and the
+      rows that a filter hides. A viewer can remove the filter of a view and then
+      sees these rows.
     - When the notebook returns to Private, its route stops, or it is renamed
       or deleted, open Public connections close at once.
 58. **Disk quota.** A notebook follows the existing

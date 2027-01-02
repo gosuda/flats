@@ -13,6 +13,7 @@ export const ACTION_MAX = 8 * 1024 * 1024;
 export const PARTS_MAX = 32;
 const RETRY_MIN = 1000, RETRY_MAX = 30000;
 const PRESENCE_GAP = 50; // at most 20 presence updates a second
+const CONTENT = 4; // the forms of content that this page knows (TECH 12.1)
 
 export class TooLargeError extends Error {}
 
@@ -134,7 +135,7 @@ export class Net {
 
   hello() {
     const p = this.store.pending;
-    const m = { type: 'hello', version: 1, pending: { count: p.size } };
+    const m = { type: 'hello', version: CONTENT, pending: { count: p.size } };
     if (p.size) m.pending.first_n = p.actions[0].n;
     if (this.session) m.session = this.session;
     if (this.lastSeq != null) m.watermark = this.lastSeq;
@@ -244,9 +245,13 @@ export class Net {
     if (m.type === 'welcome') this.generation = Math.max(this.generation, 1);
     this.reconnectDelay = RETRY_MIN;
     this.inflight = null;
+    // hello named the page; visible databases need their own watch. A watch
+    // makes the host send all its scopes. Without one, the host may go on from
+    // the watermark and never send the page again.
+    const { page, visible_databases: databases } = this.watching;
+    this.store.canonical.outdate(databases.length ? null : page && `page:${page}`);
     this.h.welcome?.(m);
-    // hello named the page; visible databases need their own watch.
-    if (this.watching.page && this.watching.visible_databases.length) this.watch(this.watching.page, this.watching.visible_databases);
+    if (page && databases.length) this.watch(page, databases);
     this.flush();
     this.h.status?.();
   }
@@ -318,6 +323,8 @@ export class Net {
     this.snapParts.clear();
     this.deltaParts = null;
     this.lastSeq = m.seq;
+    this.store.canonical.outdate();
+    this.h.changed?.();
   }
 
   // A sequence gap means a delta was lost; reconnecting resumes from the
@@ -327,6 +334,7 @@ export class Net {
     if (this.ws) { const ws = this.ws; this.ws = null; ws.onclose = null; ws.close(); }
     this.#reset();
     this.start();
+    this.h.status?.();
   }
 
   #confirmCreation(op, seq) {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	_ "time/tzdata" // Windows and small containers have no time zone data
 
 	"github.com/gosuda/flats/internal/cli"
 	"github.com/gosuda/flats/internal/clihooks"

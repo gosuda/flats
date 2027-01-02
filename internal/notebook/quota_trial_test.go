@@ -338,7 +338,7 @@ func TestQuotaTrialEdits(t *testing.T) {
 						}
 						trialBytes = r.log + r.future*(f.in.db.pageSize+24)
 					}
-					ack, err := f.in.applyAction(t.Context(), tx, &actionRequest{session: contentHash([]byte(f.session.Token)), n: 1, action: action, hash: "h"})
+					ack, err := f.in.applyAction(t.Context(), tx, &actionRequest{page: schemaVersion, session: contentHash([]byte(f.session.Token)), n: 1, action: action, hash: "h"})
 					if ok = err == nil && ack.Summary.Applied == tc.texts; !ok && err == nil {
 						reason = ack.Results[0].Reason
 					}

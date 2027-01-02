@@ -1004,7 +1004,10 @@ notebook (`refusal.invalid`); notebook tools refuse other types
      the page as Markdown instead (Markdown, below).
    - `{slug, database}` returns rows, optionally with an ad-hoc `sort` and
      `filter`, or `{slug, database, view}` returns them through a saved view.
-     Give a view or a sort and filter, not both.
+     Give a view or a sort and filter, not both. If the filter is relative
+     to today, send the user's `today` (`"2026-10-30"`) or `time_zone`
+     (`"Asia/Seoul"`), not both. Without them the day in UTC counts. The
+     result has the day that was used as `today`.
    - A selector is an id (`"p_…"`) or a full reference
      (`{"id": "p_…", "inc": "7"}`), so you can follow a page link or a tree
      entry directly.
@@ -1086,11 +1089,11 @@ operations or none, and is one revision.
   is a list item, to-do or toggle block, or `null` for the page level;
   `before: null` means at the end.
 - Items and values you do not name stay as they are. Each write replaces one
-  whole value group: a page's title or place, a block's content or place, a
-  database title, a property's name and type, an option's name and color, an
+  whole value group: a page's title, place or width, a block's content or place,
+  a database title, a property's name and type, an option's name and color, an
   order, one cell, a row's place, or one view's definition.
-- Operations: `create_page`, `set_page_title`, `move_page`, `delete_page`
-  (with its subtree), `duplicate_page`; `create_block`, `set_block`,
+- Operations: `create_page`, `set_page_title`, `set_page_layout`, `move_page`,
+  `delete_page` (with its subtree), `duplicate_page`; `create_block`, `set_block`,
   `turn_blocks`, `move_blocks`, `delete_blocks`, `duplicate_blocks`;
   `create_database`, `set_database_title`; `create_property`,
   `set_property`, `delete_property`, `set_property_order`; `create_option`,
@@ -1130,6 +1133,9 @@ recorded; the call itself applied, so do not resend it with a new `op_id`.
   `bold`, `italic`, `strike` and `code`; a link is `{"url": "https://…"}`
   (`http`, `https` or `mailto`) or `{"page": "p_…"}`. Rich text never holds
   HTML.
+- A page fills the window, its texts too. `set_page_layout {page, narrow: true}`
+  keeps the lines of a page that is mostly text short, for everyone. A page that
+  has it reads with `narrow: true`.
 - Pages nest at most 8 levels; blocks nest at most 6 levels below the page,
   and only under list items, to-dos and toggles.
 - `set_block` replaces the block's whole content and can turn a text kind
@@ -1152,19 +1158,44 @@ recorded; the call itself applied, so do not resend it with a new `op_id`.
   first and check with the user before a change that empties values; the earlier
   values stay in the revision recorded before it. Deleting a property or an
   option also removes the sort keys, filter conditions and columns of views
-  that used it, and a kanban grouped by a deleted property becomes a table.
+  that used it. A list of options in a condition loses only the deleted one,
+  and the condition goes with its last option. A kanban grouped by a deleted
+  property becomes a table, and a table loses that grouping.
 - A view is `{name, display, sort, filter}`. `display` is
-  `{layout: "table", visible, widths}` or
-  `{layout: "kanban", group_by, visible, show_empty}` with a select
-  property. Filter conditions all must hold:
+  `{layout: "table", visible, widths}`,
+  `{layout: "table", visible, widths, group_by, show_empty}` or
+  `{layout: "kanban", group_by, visible, show_empty}`, where `group_by` is a
+  select property. A table also takes `wrap`: with `false` each row is one line
+  and a value that does not fit is cut. That suits many rows with long texts. A
+  write replaces the whole view, so a table without `group_by` loses its groups,
+  and one without `wrap` wraps. Send back `wrap: false` if you read it. A group
+  is not a sort: rows read through the view come in its sort order, else in the
+  manual order.
+- A filter is a list of which every entry must hold. An entry is a condition
+  `{property, op, value}` or a group `{"any": [part, part, …]}`, of which at
+  least one part must hold. A part is a condition or
+  `{"all": [condition, condition, …]}`. Nothing nests deeper. The operators:
   - title, text and URL: `contains`, `does not contain`, `is`, `is not`,
     `is empty`, `is not empty`;
-  - number: `=`, `≠`, `<`, `≤`, `>`, `≥`, `is empty`, `is not empty`;
-  - select: `is`, `is not`, `is any of`, `is empty`, `is not empty`;
-  - multi-select: `contains`, `does not contain`, `is empty`, `is not empty`;
+  - number: `=`, `≠`, `<`, `≤`, `>`, `≥`, `is between` (`["1", "5"]`, both
+    count), `is empty`, `is not empty`;
+  - select: `is`, `is not`, `is any of`, `is none of`, `is empty`,
+    `is not empty`;
+  - multi-select: `contains`, `does not contain`, `contains any of`,
+    `contains all of`, `contains none of`, `is empty`, `is not empty`;
   - date: `is`, `before`, `after`, `on or before`, `on or after`,
-    `is empty`, `is not empty`;
+    `is between` (two days, both count), `is relative to today`, `is empty`,
+    `is not empty`;
   - checkbox: `is checked`, `is not checked`.
+- `any of`, `all of` and `none of` take a list of option references. The value
+  of `is relative to today` is `"today"`, `"yesterday"`, `"tomorrow"`,
+  `"this week"`, `"last week"`, `"next week"`, `"this month"`,
+  `"last month"`, `"next month"`, `{"past_days": 7}` or `{"next_days": 7}`
+  (1 to 3,650, today included). A week starts on Monday. People see such a view
+  for the day of their own device.
+- `create_row` with a `view` fills the values of its `is` and `is checked`
+  conditions, but not those in a group, and no day for a condition relative to
+  today. Send that value yourself.
 - A view write is checked against the current schema when it applies. A
   view naming a deleted property or option, or a setting that does not fit
   the property's current type, refuses the whole call.

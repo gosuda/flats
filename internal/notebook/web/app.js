@@ -9,17 +9,22 @@ import { Net } from './net.js';
 import { PageView } from './blocks.js';
 import { Editor, fieldRuns } from './editor.js';
 import { ModelSelection, readCaret, readEndpoint, placeCaret, selectionText } from './selection.js';
-import { Sidebar, resolveRoute, breadcrumb, routeOf } from './sidebar.js';
+import { Sidebar, parseRoute, resolveRoute, breadcrumb, routeOf } from './sidebar.js';
+import { OpenViews } from './openviews.js';
+import { OwnViews } from './ownviews.js';
 import { SlashMenu, actionMenu, kindLabel } from './menu.js';
 import { Presence, activity } from './presence.js';
-import { undoOp, undoMessage } from './undo.js';
+import { undoOp, undoMessage, undoKey, keepsOwnUndo } from './undo.js';
 import * as paste from './paste.js';
 import { announce, nearestSurvivor } from './a11y.js';
 import { Theme } from './theme.js';
 import { History } from './history.js';
 import * as act from './actions.js';
 import { deleteRange, textLength, plainText } from './richtext.js';
+import { fill } from './fill.js';
 import { renderDatabase } from './table.js';
+import { RowPanel } from './rowpanel.js';
+import { indexSchema, normalizeRows, normalizeSchema, normalizeView } from './query-worker.js';
 
 export const FLUSH_MS = 200;   // typing reaches the server within 200 ms
 export const RUN_IDLE_MS = 750; // a typing run closes after 750 ms idle
@@ -32,6 +37,19 @@ const STOPPED = {
   receipt_expired: 'The server no longer has the receipt of an earlier edit, so your unsaved edits cannot be sent safely.',
   conflict: 'An unsaved edit conflicts with what the server recorded, so editing stopped.',
   too_large: 'An edit is too large to send.',
+  outdated_page: 'This page is from an earlier release of Flats. Reload it.',
+};
+
+// What to say when the host refuses one of these operations.
+const REFUSED = {
+  create_view: 'The view was not added.',
+  create_property: 'The property was not added.',
+  set_view_order: 'The order was not changed.',
+  set_option_order: 'The order was not changed.',
+  set_view: 'The view was not changed.',
+  set_property: 'The property was not changed.',
+  set_option: 'The option was not changed.',
+  set_page_layout: 'The width of the page was not changed.',
 };
 
 const READ_ONLY = 'This notebook is over its disk quota. You can read it, but not edit it. Raise the quota or free space, then reload this page to edit.';
@@ -51,6 +69,21 @@ export class App {
     this.open = new Map();    // toggle id -> personal open state
     this.page = null;         // shown page id, or null
     this.missing = null;      // unknown page id from the address
+    this.row = null;          // row id of the address: the row that the panel shows
+    this.rowBlock = null;     // database block of that row, once the row was seen
+    this.trail = null;        // {order, at}: the last place of that row in the view
+    this.arrival = null;      // {row or block, from}: gets the focus once it is loaded
+    this.leaving = null;      // address changes that wait for the step back of closeRow
+    this.hash = null;         // the address that is shown
+    this.entry = null;        // the number of its entry in the browser's history, if it has one
+    this.views = new OpenViews();
+    this.own = new OwnViews(() => globalThis.sessionStorage); // filters and sorts that only this person sees
+    this.saves = new Map();   // action that saves such a one for everyone -> what to do with the answer
+    this.searches = new Map(); // database id -> the text of its quick search
+    this.places = new Map();  // where hidden properties stood in their views (dbviews.js)
+    this.folds = new Map();   // view id -> its folded groups (table.js)
+    this.chips = new Set();   // views whose chips are unfolded at phone width (table.js)
+    this.filled = null;       // the last block, if its table fills the window (fill.js)
     this.run = null;          // {key, action_id, idle}
     this.flushTimer = null;
     this.focusAfter = null;
@@ -60,6 +93,10 @@ export class App {
     this.databases = new Map(); // block id -> {el, deps, handle} of mounted database views
     this.viewNotices = new Map(); // view id -> removal notice text (rule 10a)
     this.noticeVersion = 0;
+    // {action, text, session, toast}: what Undo would reverse now. A change that
+    // only this person sees has no action.
+    this.offer = null;
+    this.restores = 0; // page restores that the host has not answered
     this.#layout();
     this.theme = new Theme(() => this.#layoutClass());
     this.net = new Net(this.store, {
@@ -68,12 +105,16 @@ export class App {
       confirmCreation: (ref) => { this.pageView.confirmCreation(ref); this.editor.confirmCreation(ref); },
       ack: (a, m) => this.#ack(a, m),
       reject: (a, m) => this.#reject(a, m),
-      stopped: () => this.render(),
+      stopped: () => {
+        for (const a of this.saves.keys()) this.#saved(a, []);
+        this.#dropAction();
+        this.render();
+      },
       presence: (m) => { this.presence.update(m); this.render(); },
       activity: (m) => activity(m, this.pageEl),
       overwrote: (list) => this.#overwrote(list),
       viewAdjustment: (m) => this.#viewAdjustment(m),
-      status: () => this.#status(),
+      status: () => (this.net.open ? this.#status() : this.render()), // a lost connection also changes what can be done
     }, { ...(connect ? { connect } : {}), timers, ...(now ? { now } : {}) });
     this.pageView = new PageView({
       writable: () => this.writable(),
@@ -83,7 +124,7 @@ export class App {
       assetExt: (hash) => this.store.canonical.assets.get(hash),
       renderDatabase: (block, el) => this.#database(block, el),
       toggleOpen: (id) => this.#toggle(id),
-      isOpen: (b) => (this.open.has(b.ref.id) ? this.open.get(b.ref.id) : !!b.content.open_default),
+      isOpen: (b) => this.#isOpen(b),
       selected: (id) => this.#selected().has(id),
       onCheck: (b, checked) => b && this.queue([act.setBlock(b, { ...b.content, checked })]),
       onLanguage: (b, language) => b && this.queue([act.setBlock(b, { ...b.content, language })]),
@@ -98,8 +139,21 @@ export class App {
       session: () => this.net.open && this.writable() ? this.net.session : null,
       overQuota: () => this.net.readOnly === 'disk_quota',
       currentPages: () => new Set([...this.view().map.values()].filter((item) => item.kind === 'page').map((item) => item.ref.id)),
+      onRecovering: (request) => this.#restoring(request),
       onRecovered: ({ root }) => { if (root) this.go(root.id); this.render(); },
       onClose: () => { this.historyBtn.setAttribute('aria-expanded', 'false'); this.render(); },
+    });
+    this.panel = new RowPanel(this.panelEl, {
+      close: () => this.closeRow(),
+      step: (id) => this.openRow(id, { focus: false }),
+      copyLink: () => this.#copyLink(this.row),
+      remove: () => this.#deleteRow(),
+      submit: (ops) => {
+        this.databases.get(this.rowBlock)?.handle.touched(this.row); // rule 11
+        this.queue(ops);
+      },
+      offer: (property, text) => this.#lostValue(text, property, { deleted: this.panel.model.state === 'deleted' }),
+      announce,
     });
     this.sidebar = new Sidebar({
       view: () => this.view(),
@@ -147,23 +201,50 @@ export class App {
     this.pageEl = h('div', { class: 'blocks', tabindex: '-1', 'aria-label': 'Page content' });
     this.article = h('article', { class: 'page' }, this.banners, this.titleEl, this.subpages, this.pageEl);
     this.scroll = h('div', { class: 'scroll' }, this.article);
+    // The next frame, because what fits changes the sizes that are observed.
+    const sizes = new ResizeObserver(() => requestAnimationFrame(() => this.#fit()));
+    for (const el of [this.scroll, this.article]) sizes.observe(el);
+    this.panelEl = h('section', { class: 'rowpanel', tabindex: '-1' });
+    this.panelEl.hidden = true;
     this.main = h('main', { class: 'main' },
       h('div', { class: 'top' }, this.toggleSide, this.crumbs, this.statusEl, this.peopleEl, this.historyBtn),
-      this.scroll);
+      h('div', { class: 'view' }, this.scroll, this.panelEl));
     this.historyEl = h('aside', { id: 'history', class: 'side hist', 'aria-label': 'History' });
     this.historyEl.hidden = true;
     replace(root, this.side, this.main, this.historyEl);
   }
 
+  // #fit gives the last table the rest of the window. Every table draws the rows
+  // that fit now.
+  #fit() {
+    this.last = this.pageEl.lastChild;
+    this.filled = fill({ scroll: this.scroll, article: this.article, last: this.last, before: this.filled });
+    for (const { handle } of this.databases.values()) handle.resized();
+  }
+
   #layoutClass() {
     const root = $('#app');
     if (root) root.classList.toggle('phone', this.theme ? this.theme.phone : false);
+    if (this.panel) this.#renderRow();
   }
 
   #events() {
-    addEventListener('hashchange', () => this.#route());
+    addEventListener('hashchange', () => {
+      const waiting = this.leaving;
+      this.leaving = null;
+      this.#route({ closed: !!waiting });
+      for (const change of waiting || []) change();
+    });
+    // A step to an entry with the same address shows nothing else, and only
+    // this event tells of it. It also comes when a person asks for the open
+    // address again. The browser then replaces the entry, which has no mark.
+    addEventListener('popstate', () => {
+      if (location.hash !== this.hash) return;
+      if (history.state?.seen) this.entry = history.state.n ?? null;
+      else this.#address(history.state, this.hash);
+    });
     addEventListener('beforeunload', (e) => {
-      if (!this.store.pending.size) return;
+      if (!this.store.pending.size && !this.panel.typed) return;
       e.preventDefault();
       e.returnValue = '';
     });
@@ -173,6 +254,7 @@ export class App {
       e.preventDefault();
       this.go(a.getAttribute('href').slice(2));
     });
+    document.addEventListener('keydown', (e) => this.#undoKey(e));
     document.addEventListener('copy', (e) => this.#copy(e));
     document.addEventListener('focusin', (e) => this.#focusin(e));
     document.addEventListener('focusout', (e) => {
@@ -180,7 +262,7 @@ export class App {
     });
     document.addEventListener('mouseup', () => this.#pointerSelection());
     this.toggleSide.addEventListener('click', () => this.#side(!this.side.classList.contains('open')));
-    this.historyBtn.addEventListener('click', () => { this.history.toggle(); this.historyBtn.setAttribute('aria-expanded', String(this.history.open)); });
+    this.historyBtn.addEventListener('click', () => { this.closeRow(); this.#toggleHistory(!this.history.open); });
     this.newPageBtn.addEventListener('click', () => this.newPage(null));
     this.pageEl.addEventListener('keydown', (e) => this.#selectionKey(e));
     this.titleEl.addEventListener('input', (e) => { if (!e.isComposing) this.#titleInput(); });
@@ -201,27 +283,240 @@ export class App {
     if (open) this.side.querySelector('[role="treeitem"][tabindex="0"]')?.focus();
   }
 
-  // ---- routing ----
-
-  #route() {
-    const r = resolveRoute(this.view(), location.hash);
-    this.missing = null;
-    if (r.page) {
-      if (r.redirect && history.replaceState) history.replaceState(null, '', routeOf(r.page));
-      this.#show(r.page);
-      if (r.block) this.focusAfter = { block: r.block, offset: 0 };
-    } else if (r.missing) {
-      // The page may simply not be loaded yet; the tree decides once it is.
-      this.missing = this.store.canonical.hasScope({ kind: 'tree' }) ? r.missing : null;
-      this.#show(this.missing ? null : r.missing);
-    }
-    this.render();
+  #toggleHistory(open) {
+    this.history.toggle(open);
+    this.historyBtn.setAttribute('aria-expanded', String(open));
   }
 
-  go(id) {
+  // ---- routing ----
+
+  // #route shows what the address names. closed tells that the address changed
+  // because the row panel closed, focus is false when an opened row leaves the
+  // focus where it is, and link tells that a person followed a link. Every
+  // entry of the history gets a mark and a number when it is first shown, so a
+  // step in the history is known from a new address, and one step back from
+  // every other step. An entry of an earlier release has only the mark.
+  #route({ closed = false, focus = true, link = false } = {}) {
+    const { seen, n = null } = history.state ?? {};
+    const last = { hash: parseRoute(this.hash), entry: this.entry };
+    this.entry = seen ? n : (last.entry ?? -1) + 1;
+    this.hash = location.hash;
+    const r = resolveRoute(this.view(), location.hash);
+    // The page may simply not be loaded yet; the tree decides once it is.
+    const missing = r.missing && this.store.canonical.hasScope({ kind: 'tree' }) ? r.missing : null;
+    const page = r.page || (missing ? null : r.missing) || null;
+    const row = page && !this.leaving ? r.row || null : null;
+    const was = { row: this.row, block: this.rowBlock };
+    const from = document.activeElement;
+    const shut = !!was.row && !row && page === this.page;
+    // One step back from a row keeps the views that were opened beside it.
+    const stay = closed || (shut && this.entry === last.entry - 1);
+    closed ||= shut && !!seen;
+    const same = seen && !link && last.hash?.page === page && last.hash.block === r.block && row === was.row;
+    if (page !== this.page) { this.views.clear(); this.searches.clear(); }
+    if (!stay) this.views.name(r.views ?? []);
+    if (was.row && row !== was.row) this.panel.leave();
+    if (row !== was.row) { this.row = row; this.rowBlock = null; this.trail = null; }
+    this.missing = missing;
+    if (r.redirect || !seen) this.#address(history.state, r.redirect ? routeOf(page) : location.hash);
+    if (page || missing) this.#show(page);
+    if (row && this.history.open) this.#toggleHistory(false);
+    // Closing the panel to the address of a block returns to the row instead,
+    // and a step that changes only the open views moves nothing.
+    if (same) { /* what is on its way stays so */ } else if (!row) this.arrival = r.block && !closed ? { block: r.block, from } : null;
+    else if (row !== was.row) this.arrival = focus ? { row, from } : null;
+    this.render();
+    if (shut && !this.arrival) this.#returnFocus(was.row, was.block);
+  }
+
+  // #address changes the address without a new entry in the history.
+  #address(state, to) {
+    history.replaceState({ ...state, seen: true, n: this.entry ?? undefined }, '', to);
+    this.hash = location.hash;
+  }
+
+  // go follows a link in the app: a page id, or a page id with '/' and the id
+  // of a block or a row. A link that names no views leaves them as they are.
+  go(to) {
     this.#side(false);
-    if (location.hash !== routeOf(id)) location.hash = routeOf(id);
-    else this.#route();
+    this.#navigate(() => {
+      const [now, next] = [parseRoute(location.hash), parseRoute(routeOf(to))];
+      const here = next && !next.views.length && next.page === now?.page && next.block === now.block && next.row === now.row;
+      if (here || location.hash === routeOf(to)) this.#route({ link: true });
+      else location.hash = routeOf(to);
+    });
+  }
+
+  // ---- the open views ----
+
+  // #settleViews brings the open views and the address in line with what is
+  // there. An address that was typed a moment ago is not shown yet, and stays.
+  #settleViews() {
+    const view = this.view();
+    const ids = this.#databases();
+    const complete = [{ kind: 'page', id: this.page }, ...ids.map((id) => ({ kind: 'database', id }))].every((s) => this.store.canonical.hasScope(s));
+    this.views.settle(view, ids.map((id) => view.get(id)).filter(Boolean), complete);
+    this.#nameViews();
+  }
+
+  // #nameViews writes the open views into the address in place. While the
+  // browser is about to take a step, it leaves the address alone.
+  #nameViews() {
+    if (!this.page || this.leaving || location.hash !== this.hash) return;
+    const to = this.#addressNow();
+    if (to !== this.hash) this.#address(history.state, to);
+  }
+
+  #addressNow() {
+    const r = parseRoute(this.hash);
+    return routeOf(this.page, r.block || r.row, this.views.names());
+  }
+
+  // openView opens a view of a database. It adds an entry to the history,
+  // unless replace is set or a row is open: one step back closes the row. from
+  // is the view that a new one was made from.
+  openView(database, id, { replace = false, from = null } = {}) {
+    this.#navigate(() => {
+      if (this.views.of(database) === id) return;
+      this.views.choose(database, id, from);
+      if (this.row || replace) this.#address(history.state, this.#addressNow());
+      else {
+        this.entry = (this.entry ?? -1) + 1;
+        history.pushState({ seen: true, n: this.entry }, '', this.#addressNow());
+        this.hash = location.hash;
+      }
+      this.render();
+    });
+  }
+
+  // #navigate changes the address now, or after the step back that closes the
+  // row panel. The browser takes that step later and would undo the change.
+  #navigate(change) { if (this.leaving) this.leaving.push(change); else change(); }
+
+  // ---- the open row ----
+
+  // openRow opens a row of this page in the panel. The first one adds an
+  // address, with a mark that says that one step back closes the panel.
+  openRow(id, { focus = true } = {}) {
+    this.#navigate(() => {
+      if (id === this.row) { if (focus) this.panel.focus(); return; }
+      const to = routeOf(this.page, id);
+      if (this.row) this.#address(history.state, to);
+      else history.pushState({ row: true }, '', to);
+      this.#route({ focus });
+    });
+  }
+
+  // closeRow closes the panel at once and then takes the row out of the
+  // address. next is the row that gets the focus in place of the closed one,
+  // and change is what the closed panel gives way to.
+  closeRow(next = null, change = () => this.render()) {
+    if (!this.row) return;
+    const { row, rowBlock } = this;
+    this.panel.leave();
+    this.row = null;
+    this.rowBlock = null;
+    this.arrival = null;
+    if (history.state?.row) { this.leaving = []; history.back(); }
+    else this.#address(null, routeOf(this.page));
+    change();
+    this.#returnFocus(next || row, rowBlock);
+  }
+
+  #deleteRow() {
+    const { next, prev } = this.panel.model;
+    const ops = [{ op: 'delete_rows', rows: [ref(this.view().get(this.row))] }];
+    // The panel saves its text first, so Undo brings back the newest one.
+    this.closeRow(next || prev, () => this.queue(ops, { undoable: 'Row deleted.' }));
+  }
+
+  // #returnFocus moves the focus from the closed panel to its row in the
+  // view, or to the toggle that hides the database. A person who works
+  // elsewhere keeps the focus there.
+  #returnFocus(row, block) {
+    const el = document.activeElement;
+    if (el && el !== document.body && !this.panelEl.contains(el)) return;
+    const toggle = this.pageView.entryOf(this.#closedToggle(block));
+    const mounted = this.databases.get(block);
+    if (toggle) toggle.mark.focus(); else if (mounted) mounted.handle.focusRow(row); else this.titleEl.focus();
+  }
+
+  // #arrive gives the focus to what the address names once it is there,
+  // unless the person went on elsewhere meanwhile.
+  #arrive() {
+    const { row, block, from } = this.arrival;
+    const there = row ? this.panel.model.state === 'row' : this.view().get(block)?.page === this.page;
+    if (!there) {
+      if (block && this.store.canonical.hasScope({ kind: 'page', id: this.page })) this.arrival = null;
+      return;
+    }
+    this.arrival = null;
+    const el = document.activeElement;
+    if (el && el !== document.body && el !== from) return;
+    if (row) this.panel.focus(); else this.focusBlock(block, 0);
+  }
+
+  // #renderRow shows the open row. The banners stand in the open panel, where
+  // they stay in sight, and a page that it covers takes no focus.
+  #renderRow() {
+    const open = !!this.row;
+    if (this.panelEl.hidden === open) {
+      this.panelEl.hidden = !open;
+      (open ? this.panel.notices : this.article).prepend(this.banners);
+    }
+    const covers = open && this.theme.covers;
+    const behind = covers && this.scroll.contains(document.activeElement);
+    this.scroll.inert = covers;
+    if (!open) { this.panel.close(); return; }
+    this.panel.update(this.#rowModel());
+    if (behind) this.panel.focus();
+  }
+
+  #rowModel() {
+    const view = this.view();
+    const item = view.get(this.row);
+    const db = item?.kind === 'row' ? view.get(item.database) : null;
+    const block = db && view.get(db.block);
+    const here = block?.page === this.page;
+    if (here) this.rowBlock = block.ref.id;
+    const handle = this.#closedToggle(this.rowBlock) ? null : this.databases.get(this.rowBlock)?.handle;
+    const shared = { id: this.row, readOnly: !this.writable(), ...this.#beside(handle?.shown) };
+    if (!here) {
+      const scopes = [{ kind: 'page', id: this.page }, ...this.#databases().map((id) => ({ kind: 'database', id }))];
+      const state = !scopes.every((s) => this.store.canonical.hasScope(s)) ? 'loading'
+        : view.get(this.rowBlock)?.page === this.page ? 'deleted' : 'none';
+      return { ...shared, state, row: null };
+    }
+    return {
+      ...shared,
+      state: 'row',
+      row: normalizeRows([item])[0],
+      schema: indexSchema(normalizeSchema(this.#schemaOf(db).schema)),
+      visible: this.net.access === 'public' ? this.#shownProperties(db) : null,
+      presence: this.presence.editors.filter((e) => e.edit?.row?.id === this.row),
+    };
+  }
+
+  // #shownProperties are the ones that the view of a Public visitor shows.
+  // The owner may have hidden the others because they are private.
+  #shownProperties(db) {
+    const { def } = normalizeView(this.view().get(this.views.of(db.ref.id)));
+    return new Set([...def.visible, def.groupBy]);
+  }
+
+  // #beside finds the rows before and after the open one in the view, if it
+  // had a place there. A row that left the view keeps its last place.
+  #beside(shown) {
+    const at = shown ? shown.indexOf(this.row) : -1;
+    if (at >= 0) this.trail = { order: shown, at };
+    if (!shown || !this.trail) return { prev: null, next: null };
+    const { order, at: place } = this.trail;
+    const live = order === shown ? null : new Set(shown);
+    const find = (step) => {
+      for (let i = place + step; i >= 0 && i < order.length; i += step) if (!live || live.has(order[i])) return order[i];
+      return null;
+    };
+    return { prev: find(-1), next: find(1) };
   }
 
   #show(id) {
@@ -252,6 +547,7 @@ export class App {
     // Announced here and not by the banner, which is inserted again whenever any banner changes.
     if (m.read_only) announce(`Read only. ${READ_ONLY}`);
     if (this.page) this.net.presence({ page: this.page, edit: null });
+    if (this.offer?.session !== this.net.sessionId || !this.writable()) this.#dropAction();
     this.render();
   }
 
@@ -261,7 +557,7 @@ export class App {
       const remote = !(d.from && d.from.session_id === this.net.sessionId);
       if (remote && (d.changes || []).some((c) => (c.ref && c.ref.id === this.run.block) || (c.deleted && c.deleted.id === this.run.block))) this.closeRun();
     }
-    if (d && d.reset) { this.open.clear(); this.selection.clear(); }
+    if (d && d.reset) { this.open.clear(); this.folds.clear(); this.chips.clear(); this.selection.clear(); this.#edited(); }
     const tree = this.store.canonical.hasScope({ kind: 'tree' });
     if (!this.store.composing) {
       if (!this.page || (this.missing == null && tree && !this.view().get(this.page))) this.#route();
@@ -288,12 +584,21 @@ export class App {
   // ---- actions ----
 
   // queue sends ops as one action now. Typing held for the flush window is
-  // released first so actions keep their order.
-  queue(ops, { focus, close = true } = {}) {
+  // released first so actions keep their order. undoable is the text of the
+  // notice that offers Undo once the host has applied the action, or a function
+  // that then gives the text, or null for no notice. It gets whether the host
+  // adjusted the action.
+  queue(ops, { focus, close = true, undoable } = {}) {
     if (!this.writable() || !ops.length) return null;
     this.closeRun();
     this.#releaseDraft();
+    this.#edited();
     const a = this.store.pending.push({ action_id: act.newActionId(), ops, close });
+    if (undoable) {
+      const late = typeof undoable === 'function';
+      this.offer = { action: a, text: late ? null : undoable, late: late ? undoable : null, session: this.net.sessionId, toast: null };
+      if (!this.net.open) this.#speakOffer();
+    }
     if (focus) this.focusAfter = focus;
     this.render();
     this.net.flush();
@@ -350,6 +655,7 @@ export class App {
   }
 
   #runFor(key, block) {
+    this.#edited();
     if (this.run && this.run.key !== key) this.closeRun();
     if (!this.run) this.run = { key, block, action_id: act.newActionId(), idle: null };
     this.timers.clearTimeout(this.run.idle);
@@ -384,9 +690,113 @@ export class App {
     if (last && last.held) this.store.pending.release(last, !this.run || this.run.key !== last.draftKey);
   }
 
+  // undo takes the newest change back. What only this person sees is newer than
+  // the edits, or it is forgotten (ownviews.js).
   undo(redo) {
-    if (!this.writable()) return;
-    this.queue([undoOp(redo)]);
+    const id = this.own.back(redo, (view) => !!this.view().get(view));
+    if (!id) { this.queue([undoOp(redo)]); return; }
+    this.#dropOffer();
+    const { database, definition } = this.view().get(id);
+    if (this.views.of(database) !== id) toast(`Your filter or sort of the view “${definition.name}” changed.`);
+    this.render();
+  }
+
+  // #undoKey runs the undo keys wherever the focus is, except in a field
+  // that has its own undo.
+  #undoKey(e) {
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+    const step = undoKey(e);
+    if (!step || keepsOwnUndo(e.target)) return;
+    const redo = step === 'redo';
+    if (!this.writable() && !this.own.can(redo)) return; // the browser can use the key
+    e.preventDefault();
+    this.undo(redo);
+  }
+
+  // #edited runs before an edit, which is newer than what the undo keys and the
+  // notice would take back, and after a rollback, which leaves nothing of it.
+  #edited() {
+    this.#dropOffer();
+    this.own.edited();
+  }
+
+  // #changeOwn runs act, which changes a filter or a sort that only this person
+  // sees, and tells whether it did. text is for the notice with Undo.
+  #changeOwn(act, text) {
+    if (act()) {
+      this.#dropOffer();
+      if (text) this.offer = { text, spoken: true, toast: toast(text, { actions: [['Undo', () => this.undo(false)]] }) };
+    }
+    this.render();
+  }
+
+  // #saveOwn sends op, which saves the filter and the sort of a view for
+  // everyone. unsaved gives what the host left out, by what it stored.
+  #saveOwn({ id }, op, unsaved) {
+    const lost = () => { const def = this.#stored(id); return def && unsaved(def); };
+    const done = this.own.save(id);
+    const a = this.queue([op], { undoable: (adjusted) => (adjusted && lost()) || 'Saved for everyone.' });
+    if (!a) { done(null); return; }
+    this.saves.set(a, (applied, adjusted) => {
+      const newest = this.offer?.action === a;
+      done(applied ? this.#stored(id) : null, newest);
+      const text = adjusted && !newest && lost();
+      if (text) toast(text); // something newer has taken the notice
+    });
+  }
+
+  // #saved tells such a save how the host answered, or that it never will.
+  #saved(a, statuses) {
+    const done = this.saves.get(a);
+    this.saves.delete(a);
+    done?.(['applied', 'adjusted'].includes(statuses[0]), statuses[0] === 'adjusted');
+  }
+
+  // #stored is the definition of a view that the host has.
+  #stored(id) {
+    const v = this.store.canonical.get(id);
+    return v && normalizeView(v).def;
+  }
+
+  // The host undoes only the last entry of this session, so the notice goes
+  // away with anything that puts another entry on top or empties the stack.
+  // The notice speaks the deletion, or speakOffer if no notice comes. Without a
+  // connection both speak: the deletion at once, and the offer when it comes.
+  #showOffer(a, statuses) {
+    if (!this.offer || this.offer.action !== a) return;
+    const done = statuses.every((s) => s === 'applied' || s === 'adjusted');
+    if (done && this.offer.late) this.offer.text = this.offer.late(statuses.includes('adjusted'));
+    if (done && this.offer.text && !this.restores) {
+      this.offer.toast = toast(this.offer.text, { actions: [['Undo', () => this.undo(false)]] });
+      return;
+    }
+    if (done || statuses.every((s) => s === 'ignored')) this.#speakOffer();
+    this.offer = null;
+  }
+
+  // A restored page is an undo entry of its own. Until the host answers, that
+  // entry can be newer than any deletion, so no deletion offers Undo.
+  async #restoring(request) {
+    this.#edited();
+    this.restores++;
+    try { await request; } catch { /* History shows the error. */ }
+    this.restores--;
+    this.#dropOffer();
+  }
+
+  #dropOffer() {
+    if (!this.offer) return;
+    if (this.offer.toast) this.offer.toast.remove(); else this.#speakOffer();
+    this.offer = null;
+  }
+
+  // #dropAction drops the notice of an edit that Undo cannot reverse any more.
+  #dropAction() { if (this.offer?.action) this.#dropOffer(); }
+
+  #speakOffer() {
+    if (!this.offer.text || this.offer.spoken) return;
+    announce(this.offer.text);
+    this.offer.spoken = true;
   }
 
   // ---- results ----
@@ -394,15 +804,21 @@ export class App {
   #ack(a, m) {
     const status = new Map();
     for (const g of m.outcomes || []) for (const i of g.indexes) status.set(i, g);
+    const statuses = a.ops.map((_, i) => status.get(i)?.status);
+    this.#saved(a, statuses);
     const lost = [];
+    const refused = [];
     a.ops.forEach((op, i) => {
       const s = status.get(i);
       if (!s || s.status === 'applied' || s.status === 'adjusted') {
         if (op.op === 'set_block') this.#retain(a.n, op);
         return;
       }
+      if (op.op === 'set_cell') this.#lostCell(op);
       if (op.op === 'set_block' || op.op === 'create_block') lost.push({ op, s });
+      if (s.status !== 'ignored') refused.push([op, s.reason || s.status]);
     });
+    this.#refused(refused);
     // A lost creation is kept next to the block it was placed after.
     const originalOf = (op) => (op.block ? op.block.id : op.place && (op.place.after || op.place.before) ? (op.place.after || op.place.before).id : null);
     if (lost.length) {
@@ -418,16 +834,29 @@ export class App {
       if (msg) toast(msg);
     }
     this.render();
+    this.#showOffer(a, statuses); // it looks at the drawn view
   }
 
   #reject(a, m) {
+    this.#saved(a, []);
+    this.#showOffer(a, ['refused']);
     for (const op of a.ops) {
+      if (op.op === 'set_cell') this.#lostCell(op);
       if ((op.op === 'set_block' || op.op === 'create_block') && op.content && (isText(op.content.kind) || op.content.kind === 'code')) {
         this.notice(`Your edit was refused (${m.code}).`, op.content, op.block ? op.block.id : null);
       }
     }
-    if (!this.notices.length) toast(`Your edit was refused (${m.code}).`, { error: true });
+    if (!this.#refused(a.ops.map((op) => [op, m.code])) && !this.notices.length) toast(`Your edit was refused (${m.code}).`, { error: true });
     this.render();
+  }
+
+  // #refused says that something new or changed did not come to be. What the tab
+  // showed of it is gone then. refused holds [operation, reason], and the first
+  // one speaks for the others of its action.
+  #refused(refused) {
+    const [op, reason] = refused.find(([op]) => REFUSED[op.op]) ?? [];
+    if (op) toast(`${REFUSED[op.op]} ${reason === 'item_limit' ? 'The database has reached a limit.' : `Reason: ${reason}.`}`, { error: true });
+    return !!op;
   }
 
   // #retain remembers this tab's acknowledged content writes, so an
@@ -458,10 +887,31 @@ export class App {
     announce(message);
   }
 
+  // #lostCell offers back what a person typed into a cell when the host did
+  // not apply it. A choice or a checkbox has no text to keep.
+  #lostCell(op) {
+    if (typeof op.cell.value !== 'string') return;
+    const view = this.view();
+    const { id } = op.cell.property;
+    this.#lostValue(op.cell.value, { id, name: view.get(id)?.definition.name }, { row: op.row.id, deleted: !view.get(op.row.id) });
+  }
+
+  #lostValue(text, property, { row = this.row, deleted = false } = {}) {
+    if (!text.trim()) return;
+    const view = this.view();
+    const message = deleted ? 'The row you were editing was deleted.'
+      : view.get(row) && !view.get(property.id) ? 'The property you were editing was deleted.'
+        : `Your edit of ${property.name} was not saved.`;
+    const db = view.get((view.get(property.id) || view.get(row))?.database);
+    this.notice(message, { kind: 'paragraph', text: [{ text, marks: [] }] }, db ? db.block : this.rowBlock);
+    this.#banners();
+  }
+
   #keep(n) {
     const plan = act.keepMyText(this.view(), n.original, n.content, n.page);
     this.notices = this.notices.filter((x) => x !== n);
-    if (plan) this.queue(plan.ops, { focus: { block: plan.id, offset: 0 } });
+    // An open panel keeps the focus, and the page stays where it is.
+    if (plan) this.queue(plan.ops, this.row ? {} : { focus: { block: plan.id, offset: 0 } });
     toast('Your text was added as a new block. Nothing else changed.');
   }
 
@@ -471,7 +921,9 @@ export class App {
     const view = this.view();
     const page = this.page && view.get(this.page);
     const focused = this.#focusedBlock();
+    this.#settleViews();
     document.body.classList.toggle('editing', this.writable());
+    this.article.classList.toggle('narrow', !!page?.narrow);
     this.sidebar.render(view);
     replace(this.crumbs, page ? breadcrumb(view, this.page) : []);
     this.peopleEl.replaceChildren();
@@ -494,6 +946,7 @@ export class App {
         this.titleEl.textContent = 'Loading…';
       }
       this.#sweepDatabases();
+      this.#renderRow();
       this.#status();
       return;
     }
@@ -503,7 +956,7 @@ export class App {
     }
     if (this.writable()) this.titleEl.setAttribute('contenteditable', 'true'); else this.titleEl.removeAttribute('contenteditable');
     this.#subpages(view, page);
-    if (!this.store.composing && !this.store.canonical.hasScope({ kind: 'page', id: page.ref.id }) && !view.order(page.ref.id).length) {
+    if (!this.store.composing && this.store.canonical.loading({ kind: 'page', id: page.ref.id }) && !view.order(page.ref.id).length) {
       this.pageEl.replaceChildren(h('p', { class: 'note loading' }, 'Loading…'));
       this.pageView.page = null;
     } else {
@@ -522,6 +975,9 @@ export class App {
       if (view.get(f.block)) this.focusBlock(f.block, f.offset ?? Infinity, f.field);
     }
     this.#sweepDatabases();
+    this.#renderRow();
+    if (this.pageEl.lastChild !== this.last) this.#fit(); // also if no size changed
+    if (!this.store.composing && this.arrival) this.#arrive();
     this.#status();
   }
 
@@ -576,7 +1032,9 @@ export class App {
     // its nodes, and with them the focus and a selection in the unsaved text.
     const shown = this.banners.children;
     if (out.length === shown.length && out.every((b, i) => b.isEqualNode(shown[i]))) return;
+    const held = this.panelEl.contains(document.activeElement);
     replace(this.banners, out);
+    if (held && !this.panelEl.contains(document.activeElement)) this.panel.focus();
   }
 
   // #unsent offers the unconfirmed text for copying and the edits as a file.
@@ -732,7 +1190,7 @@ export class App {
     if (blk && block && block.content.kind === 'database') { at(this.#cellOf(e.target)); return; }
     if (blk && !e.target.closest('[data-field]')) return;
     if (this.selection.active && e.target !== this.pageEl) { this.selection.clear(); this.render(); }
-    at(block ? { block: ref(block) } : null);
+    at(block ? { block: ref(block) } : this.#cellOf(e.target));
   }
 
   // ---- block handle, menus, drag ----
@@ -811,7 +1269,7 @@ export class App {
       ['Move up', () => { const ops = act.moveBy(view, blocks, -1); if (ops) this.queue(ops); }, { disabled: !act.moveBy(view, blocks, -1) }],
       ['Move down', () => { const ops = act.moveBy(view, blocks, 1); if (ops) this.queue(ops); }, { disabled: !act.moveBy(view, blocks, 1) }],
       ['Move to page…', () => this.#pagePicker(anchor, 'Move to page', (p) => { this.queue(act.moveToPage(view, blocks, p)); toast(`Moved ${plural(blocks.length, 'block')} to ${p.title || 'Untitled'}.`); }, this.page)],
-      ['Copy link', () => this.#copyLink(blocks[0])],
+      ['Copy link', () => this.#copyLink(blocks[0].ref.id)],
       ['Delete', () => { this.selection.clear(); this.queue(act.remove(blocks)); announce(`Deleted ${plural(blocks.length, 'block')}.`); }]);
     this.#popup(actionMenu('Block actions', entries), anchor);
   }
@@ -829,8 +1287,8 @@ export class App {
     this.#popup(actionMenu(label, entries), anchor);
   }
 
-  async #copyLink(block) {
-    const url = location.origin + location.pathname + routeOf(this.page) + '/' + block.ref.id;
+  async #copyLink(id, views = []) {
+    const url = location.origin + location.pathname + routeOf(this.page, id, views);
     try { await navigator.clipboard.writeText(url); toast('Link copied.'); } catch { toast('Copying was blocked.'); }
   }
 
@@ -840,14 +1298,16 @@ export class App {
     this.#popup(actionMenu('Page actions', [
       ['Add subpage', () => this.newPage(page)],
       ['Duplicate page', () => this.queue([{ op: 'duplicate_page', page: ref(page) }])],
+      ['Full width', () => this.queue([{ op: 'set_page_layout', page: ref(page), narrow: !page.narrow }]), { checked: !page.narrow }],
       ['Move page…', () => this.#pagePicker(anchor, 'Move under', (p) => this.queue([{ op: 'move_page', page: ref(page), parent: ref(p), before: null }]), page.ref.id)],
       ['Move to top level', () => this.queue([{ op: 'move_page', page: ref(page), parent: null, before: null }]), { disabled: !page.parent }],
-      ['Delete page', () => { this.confirmDelete = true; this.render(); }, { disabled: !page.parent && this.view().pages(null).length <= 1, hint: !page.parent && this.view().pages(null).length <= 1 ? 'A notebook keeps at least one page.' : null }],
+      ['Delete page', () => { this.closeRow(); this.confirmDelete = true; this.render(); }, { disabled: !page.parent && this.view().pages(null).length <= 1, hint: !page.parent && this.view().pages(null).length <= 1 ? 'A notebook keeps at least one page.' : null }],
     ]), anchor);
   }
 
   newPage(parent) {
     const plan = act.createPage(this.view(), parent);
+    this.closeRow(); // the open panel can cover the title, which gets the focus
     this.queue(plan.ops);
     if (parent) this.sidebar.expanded.add(parent.ref.id);
     this.go(plan.id);
@@ -868,9 +1328,19 @@ export class App {
   #toggle(id) {
     const b = this.view().get(id);
     if (!b) return;
-    const open = this.open.has(id) ? this.open.get(id) : !!b.content.open_default;
-    this.open.set(id, !open);
+    this.open.set(id, !this.#isOpen(b));
     this.render();
+  }
+
+  #isOpen(b) { return this.open.get(b.ref.id) ?? !!b.content.open_default; }
+
+  // #closedToggle is the outermost closed toggle around a block, if any. The
+  // blocks in it can keep their elements, which nobody sees and which are not
+  // brought up to date.
+  #closedToggle(id) {
+    let found = null;
+    for (let b = this.view().get(id); b; b = this.view().get(b.parent)) if (b.content.kind === 'toggle' && !this.#isOpen(b)) found = b.ref.id;
+    return found;
   }
 
   // ---- slash menu ----
@@ -985,7 +1455,8 @@ export class App {
     const mounted = this.databases.get(id);
     // Renders happen on every keystroke; a view needs work only when the
     // display state or what decorates it changed.
-    const at = [this.view(), this.presence.editors, this.noticeVersion, this.writable()];
+    this.#settleOwn(block.content.database);
+    const at = [this.view(), this.views.of(block.content.database), this.own.version, this.presence.editors, this.noticeVersion, this.writable(), this.#outdated(block.content.database)];
     if (mounted && mounted.el === el && sameItems(mounted.at, at)) return;
     const data = this.#databaseData(block);
     if (!data) {
@@ -1011,31 +1482,69 @@ export class App {
     const db = view.get(block.content.database);
     if (!db) return null;
     const id = db.ref.id;
-    const props = (db.property_order || []).map((p) => view.get(p)).filter(Boolean);
-    const options = props.map((p) => (p.option_order || []).map((o) => view.get(o)).filter(Boolean));
+    const { schema, items } = this.#schemaOf(db);
     const views = (db.view_order || []).map((v) => view.get(v)).filter(Boolean);
     const rows = [];
     for (const it of view.map.values()) if (it.kind === 'row' && it.database === id) rows.push(it);
     const loading = this.store.canonical.loading({ kind: 'database', id });
-    const readOnly = !this.writable();
+    const writable = () => this.writable();
     const presence = this.presence.editors.filter((e) => e.edit && e.edit.database && e.edit.database.id === id);
-    const deps = [db, ...props, ...options.flat(), ...views, ...rows, loading, readOnly, JSON.stringify(presence), this.noticeVersion];
+    const open = this.views.of(id);
+    const outdated = this.#outdated(id);
+    const deps = [...items, ...views, ...rows, open, this.own.version, loading, writable(), outdated, JSON.stringify(presence), this.noticeVersion];
     const ctx = {
-      schema: {
-        database: db,
-        title: db.title,
-        properties: props.map((p, i) => ({ ref: p.ref, definition: p.definition, options: options[i] })),
-      },
+      schema,
       views,
+      open,
+      openView: (view, how) => this.openView(id, view, how),
+      copyView: (view) => this.#copyLink(null, [view]),
+      own: this.own,
+      onOwn: (act, text) => this.#changeOwn(act, text),
+      onSave: (view, op, unsaved) => this.#saveOwn(view, op, unsaved),
+      stored: (view) => this.#stored(view),
+      searches: this.searches,
+      isPublic: this.net.access === 'public',
+      places: this.places,
+      folds: this.folds,
+      chips: this.chips,
+      tell: (text) => toast(text),
       rows: () => rows,
       loading,
-      readOnly,
+      outdated,
+      get readOnly() { return !writable(); }, // a view that is taken away asks before it saves
       presence,
       notices: this.viewNotices,
       preview: (property, definition) => this.#conversionPreview(property, definition),
-      onOps: (ops) => this.queue(ops),
+      onOps: (ops, undoable) => this.queue(ops, { undoable }),
+      openRow: (row) => this.openRow(row),
+      offer: (row, property, text) => this.#lostValue(text, property, { row, deleted: !this.view().get(row) }),
+      onShown: () => { if (this.row) this.#renderRow(); },
     };
     return { deps, ctx };
+  }
+
+  // #outdated tells whether the page can miss a change of others to a database:
+  // from a lost connection until the database has arrived again.
+  #outdated(id) { return !this.net.open || !this.store.canonical.hasScope({ kind: 'database', id }); }
+
+  // #settleOwn ends the personal filters and sorts that everyone has now. A
+  // write of this person that is on its way can still be refused.
+  #settleOwn(database) {
+    const waits = new Set(this.store.pending.actions.flatMap((a) => a.ops).filter((op) => op.op === 'set_view').map((op) => op.view.id));
+    for (const id of this.view().get(database)?.view_order ?? []) {
+      const def = !waits.has(id) && this.own.views.has(id) && this.#stored(id);
+      if (def) this.own.settle(id, def);
+    }
+  }
+
+  // #schemaOf gathers the properties and options of a database, with the items
+  // that they came from.
+  #schemaOf(db) {
+    const get = (ids) => (ids || []).map((id) => this.view().get(id)).filter(Boolean);
+    const props = get(db.property_order);
+    const options = props.map((p) => get(p.option_order));
+    const properties = props.map((p, i) => ({ ref: p.ref, definition: p.definition, options: options[i] }));
+    return { schema: { database: db, title: db.title, properties }, items: [db, ...props, ...options.flat()] };
   }
 
   #sweepDatabases() {
@@ -1047,13 +1556,14 @@ export class App {
     }
   }
 
-  // #cellOf names the database cell an element is in, for presence.
+  // #cellOf names the value an element is in, for presence: a cell of a table
+  // or a field of the row panel.
   #cellOf(el) {
-    const td = el.closest && el.closest('td[data-prop]');
-    const tr = td && td.closest('tr[data-row]');
+    const cell = el.closest && el.closest('[data-prop]');
+    const host = cell && cell.closest('[data-row]');
     const view = this.view();
-    const row = tr && view.get(tr.dataset.row);
-    const prop = td && view.get(td.dataset.prop);
+    const row = host && view.get(host.dataset.row);
+    const prop = cell && view.get(cell.dataset.prop);
     const db = row && view.get(row.database);
     return db && prop ? { database: ref(db), row: ref(row), property: ref(prop) } : null;
   }
@@ -1087,9 +1597,12 @@ const REMOVED = {
   sort: (n) => `the sort by ${n}`,
   filter: (n) => `the filter on ${n}`,
   'filter-option': (n) => `the filter on ${n}, which named a deleted option`,
+  'filter-value': (n) => `a deleted option in the filter on ${n}`,
+  'filter-part': (n) => `the condition on ${n} in a filter with several conditions`,
   visible: (n) => `${n} from the shown properties`,
   width: (n) => `the column width of ${n}`,
   group_by: (n) => `grouping by ${n}, so the view is now a table`,
+  row_group: (n) => `the grouping by ${n}`,
   gone: () => 'a reference to a deleted item',
   title_position: () => 'a position other than first for the title column',
   title_visibility: () => 'hiding the title column',
@@ -1099,7 +1612,7 @@ const REMOVED = {
 // that still exist.
 function adjustmentText(view, removed) {
   const parts = [];
-  for (const r of removed) {
+  for (const r of new Set(removed)) {
     const at = r.indexOf(':');
     const kind = at < 0 ? r : r.slice(0, at);
     const target = at < 0 ? null : view.get(r.slice(at + 1));

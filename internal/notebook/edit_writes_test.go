@@ -732,6 +732,8 @@ func (g *editGenerator) operation(name string) Operation {
 		return &CreatePageOp{CreateFields: g.created(), Parent: g.maybe(PageKind, nil), Title: g.word(20)}
 	case "set_page_title":
 		return &SetPageTitleOp{Page: g.target(PageKind), Title: g.word(20)}
+	case "set_page_layout":
+		return &SetPageLayoutOp{Page: g.target(PageKind), Narrow: g.random.IntN(2) == 0}
 	case "move_page":
 		return &MovePageOp{Page: g.target(PageKind), Parent: g.maybe(PageKind, nil)}
 	case "delete_page":

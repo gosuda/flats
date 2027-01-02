@@ -113,7 +113,7 @@ function errorText(data, status) {
 }
 
 export class History {
-  constructor(host, { onClose, fetch = globalThis.fetch, session = () => null, overQuota = () => false, currentPages = () => new Set(), onRecovered, onRolledBack, now = () => Date.now() } = {}) {
+  constructor(host, { onClose, fetch = globalThis.fetch, session = () => null, overQuota = () => false, currentPages = () => new Set(), onRecovering, onRecovered, onRolledBack, now = () => Date.now() } = {}) {
     this.host = host;
     this.open = false;
     this._onClose = onClose;
@@ -122,6 +122,7 @@ export class History {
     this._session = session;
     this._overQuota = overQuota;
     this._currentPages = currentPages;
+    this._onRecovering = onRecovering;
     this._onRecovered = onRecovered;
     this._onRolledBack = onRolledBack;
     this._now = now;
@@ -416,8 +417,10 @@ export class History {
     this._busy = true;
     this.render();
     const req = { revision: view.revision, page: c.page, session: token };
+    const request = this._request('POST', `${API}/recover`, req);
+    this._onRecovering?.(request);
     try {
-      const result = await this._request('POST', `${API}/recover`, req);
+      const result = await request;
       this._onRecovered?.({ revision: req.revision, page: req.page, root: result?.root ?? result?.refs?.root?.ref ?? null, result });
       if (gen !== this._gen) return;
       const title = titleOf(c.title);

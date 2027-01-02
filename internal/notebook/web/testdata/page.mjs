@@ -4,7 +4,7 @@
 'use strict';
 
 
-import { installDOM, fire } from './dom.mjs';
+import { installDOM, fire, resize, task } from './dom.mjs';
 
 export class FakeSocket {
   static all = [];
@@ -12,8 +12,8 @@ export class FakeSocket {
   send(s) { this.sent.push(JSON.parse(s)); }
   close() { this.closed = true; }
   open() { this.onopen(); return this.sent.at(-1); }
-  recv(m) { this.onmessage({ data: JSON.stringify(m) }); }
-  drop() { this.closed = true; this.onclose && this.onclose(); }
+  recv(m) { task(() => this.onmessage({ data: JSON.stringify(m) })); }
+  drop() { this.closed = true; task(() => this.onclose && this.onclose()); }
   frames(t) { return this.sent.filter((m) => (m.type || m.t) === t); }
 }
 
@@ -40,8 +40,8 @@ export class Timers {
 export const pid = (tag) => 'p_' + tag.padEnd(26, 'a');
 export const bid = (tag) => 'b_' + tag.padEnd(26, 'a');
 
-export const page = (tag, { title = 'Page ' + tag, parent = null, position = 'V', inc = '5', ver } = {}) =>
-  ({ kind: 'page', ref: { id: pid(tag), inc }, ver: ver || inc, v: {}, title, parent: parent ? pid(parent) : null, position });
+export const page = (tag, { title = 'Page ' + tag, parent = null, position = 'V', inc = '5', ver, narrow } = {}) =>
+  ({ ...(narrow && { narrow }), kind: 'page', ref: { id: pid(tag), inc }, ver: ver || inc, v: {}, title, parent: parent ? pid(parent) : null, position });
 
 export const run = (text, ...marks) => ({ text, marks });
 
@@ -58,23 +58,34 @@ export const para = (text, kind = 'paragraph') => {
   return c;
 };
 
+// Storage is the sessionStorage of one tab. A test gives the one of an earlier
+// page to startApp for a reload, or null for a browser that refuses it.
+export class Storage {
+  items = new Map();
+  getItem(k) { return this.items.get(k) ?? null; }
+  setItem(k, v) { this.items.set(k, String(v)); }
+}
+
 // startApp loads the app with a fake connection. With welcome and items it
 // also plays the server's welcome and the tree and page snapshots. readOnly is
-// the reason a Private welcome gives for having no session.
-export async function startApp({ hash = '', access = 'private', readOnly = null, pages = [], blocks = [], seq = '10', fetch = async () => { throw new Error('no network in tests'); } } = {}) {
+// the reason a Private welcome gives for having no session. width is the width
+// of the window, and state is what the browser keeps for the first address.
+export async function startApp({ hash = '', state = null, storage = new Storage(), width = 1360, access = 'private', readOnly = null, pages = [], blocks = [], seq = '10', fetch = async () => { throw new Error('no network in tests'); } } = {}) {
   const doc = installDOM();
+  resize(width);
   doc.body.append(doc.createElement('div'));
   doc.body.firstChild.setAttribute('id', 'app');
   const toasts = doc.createElement('div'); toasts.className = 'toasts'; doc.body.append(toasts);
   const live = doc.createElement('div'); live.setAttribute('id', 'announce'); doc.body.append(live);
-  if (hash) location.hash = hash;
+  if (hash) history.replaceState(state, '', hash);
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, get() { if (!storage) throw new Error('refused'); return storage; } });
   globalThis.notebookTest = true;
   FakeSocket.all = [];
   const timers = new Timers();
   const { App } = await import('../app.js');
   const app = new App({ connect: () => new FakeSocket(), timers, now: () => timers.now, fetch });
   const socket = () => FakeSocket.all.at(-1);
-  const t = { app, doc, socket, timers, fire };
+  const t = { app, doc, socket, timers, fire, storage };
   if (access) {
     t.hello = socket().open();
     socket().recv({ t: 'welcome', access, ...(readOnly ? { read_only: readOnly } : { session: 'tok', session_id: 'me' }), me: { label: 'Ann', verified: true } });

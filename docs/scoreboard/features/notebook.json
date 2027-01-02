@@ -54,9 +54,66 @@
                 "go": "./internal/notebook",
                 "test": "TestWebClient"
               }
+            },
+            {
+              "node": "internal/notebook/web/testdata/row-address.test.mjs",
+              "tests": [
+                "previous and next follow the rows of the view and keep the focus",
+                "previous and next go on from the last place of a row that left the view",
+                "a toggle that is closed again hides the view from the open row",
+                "the panel and History take turns"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/rowpanel.test.mjs",
+              "tests": [
+                "the panel lists every property in order and edits one that the view hides",
+                "empty properties fold, and stay where they are while the person fills them in"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ],
           "missing": "No check shows that the expanded state of the sidebar is personal and not saved."
+        },
+        {
+          "id": "page-width",
+          "page": "docs/spec/notebook.md",
+          "under": "Viewing",
+          "rule": "12",
+          "starts": "Layout. A sidebar lists the page",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestPageLayoutForms",
+                "TestPageWidthIsUndoneAlone",
+                "TestWidthOfSomeoneElseKeepsANewPage",
+                "TestEveryReaderTellsTheWidth",
+                "TestLayoutIsKept"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/page-width.test.mjs",
+              "tests": [
+                "Full width in the page menu is on until someone turns it off, for everyone, and shows at once",
+                "a width that the host refuses goes back, and the page says so",
+                "everyone sees the width, and only a writer changes it",
+                "another page has its own width"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check in the repository runs a browser, so the widths of texts, tables and images on the screen are only checked by hand."
         },
         {
           "id": "page-addresses-and-unknown",
@@ -71,6 +128,41 @@
                 "opening without a page id shows the first top-level page",
                 "a hash route opens that page, with breadcrumb and watch",
                 "an unknown page id says so and links to the first page"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/row-address.test.mjs",
+              "tests": [
+                "a row link opens the row when it arrives, in whatever window",
+                "a link to a block waits for its page, and a malformed second part opens the page",
+                "the panel says that a row loads, was deleted or is not on the page",
+                "a row stays in the open panel while its database loads again",
+                "a row link to a page that does not exist shows only the message of the page",
+                "Back, Esc and Close close the panel and leave the history as it was",
+                "closing a row that a link opened stays in the notebook",
+                "an address change right after Close is the one that counts",
+                "a link with a row opens it, and a link without one closes the panel",
+                "Copy link gives the address of the row"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/view-address.test.mjs",
+              "tests": [
+                "a view that is opened beside an open row stays when the row closes",
+                "a step between two entries with the same address counts too",
+                "the open address that is asked for again keeps its place in the history",
+                "every other step opens what its entry names",
+                "a reload keeps the numbers of the entries, and an earlier release has none",
+                "links in the open page leave the views and another page starts with the first ones",
+                "a step to another block or row goes there"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -424,7 +516,10 @@
         "internal/notebook/values.go",
         "internal/notebook/db.go",
         "internal/notebook/copy.go",
+        "internal/notebook/web/dbforms.js",
+        "internal/notebook/web/dbviews.js",
         "internal/notebook/web/dbschema.js",
+        "internal/notebook/web/rowpanel.js",
         "internal/notebook/web/table.js",
         "internal/notebook/web/virtual.js"
       ],
@@ -469,7 +564,24 @@
             {
               "node": "internal/notebook/web/testdata/db-table.test.mjs",
               "tests": [
-                "a type change previews what it empties and re-confirms when that changes"
+                "a type change previews what it empties and re-confirms when that changes",
+                "deleting a property or an option says first how many rows lose a value",
+                "an option of a multi-select counts every row that holds it",
+                "a count that changed while the person was deciding is asked again",
+                "a preview that fails or changes speaks only for the question that is open",
+                "a type change that is made closes its menu and says nothing",
+                "a newer question takes the place of a type change that is not made yet",
+                "a type change goes on when its menu closes, and leaves other menus alone"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/undo-app.test.mjs",
+              "tests": [
+                "the count before a deletion follows the edits of other people"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -507,6 +619,12 @@
               "node": "internal/notebook/web/testdata/db-table.test.mjs",
               "tests": [
                 "typed cell editors refuse invalid input and write canonical values",
+                "a cell that is opened and left without typing is not written",
+                "an edit of a text or title cell keeps its line breaks",
+                "Shift+Enter adds a line to a text cell and Enter saves it",
+                "Escape discards what was typed in a cell and leaving the cell saves it",
+                "one Enter after a composition saves the text and adds no line",
+                "an equal value that is typed differently is not written",
                 "a select cell writes an option reference; a new option and its use are one unit",
                 "rows, properties and views can be added and deleted",
                 "property settings rename, delete and manage options",
@@ -514,6 +632,16 @@
                 "the filter form refuses an empty value",
                 "an unsorted table reorders by drag and by keyboard",
                 "a row created in a filtered view gets matching defaults and stays marked when it stops matching"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/app.test.mjs",
+              "tests": [
+                "the stylesheet shows the line breaks of a cell, in a table and in its editor"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -535,6 +663,158 @@
               "node": "internal/notebook/web/testdata/db-update-regressions.test.mjs",
               "tests": [
                 "an open add-sort form preserves intervening sort keys, filters and widths"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/row-address.test.mjs",
+              "tests": [
+                "Delete row deletes, closes and goes on to the next row, and Undo brings it back"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/rowpanel.test.mjs",
+              "tests": [
+                "every type of property is edited in the panel with the checks of a cell",
+                "one change is one write, however the field is left",
+                "every way to leave the row saves a value that fits and offers back one that does not",
+                "a save does not write into the field, so the caret stays",
+                "a row that this tab made keeps the text of its fields when the host confirms it",
+                "edits of other people show at once and leave unsaved text alone",
+                "a field keeps the focus and its text while other people change what stands around it",
+                "a cell saves its text once when the view takes the editor away"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/db-filter.test.mjs",
+              "tests": [
+                "a click on a filter opens it and writes nothing, and only its × removes it",
+                "a filter of every type and operator opens as it is, and Apply without a change writes nothing",
+                "Apply replaces only its filter, in one write",
+                "Apply writes nothing when it comes to the same condition",
+                "what was wrong with a value goes away with another condition",
+                "the value stays when the property or the condition changes and it still fits",
+                "a new filter on a select starts with a list of its options, and one of them fills a new row",
+                "the form keeps apart the options of two properties",
+                "Esc in the value closes the form and writes nothing",
+                "Clear all removes every filter in one write and keeps the sort",
+                "a filter that someone changed or removed meanwhile is not written",
+                "the place decides between two equal filters",
+                "a filter whose new property or option is gone is not written, and the old one stays",
+                "a filter that the host could not keep says so and offers Undo",
+                "a form closes with its view",
+                "a sort key moves up and down, and nothing is written",
+                "a sort key that someone removed is not moved or written",
+                "the menu of a column sorts by it and keeps the other keys behind it",
+                "the menu of a column that was deleted only closes",
+                "the filter form of a column opens at the heading that is there",
+                "the menu of a column filters by it",
+                "a long list of options can be narrowed, and keeps the chosen ones"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/filter-groups.test.mjs",
+              "tests": [
+                "Or… adds a part and And… a condition, and Apply writes one group in one step",
+                "a new filter can start with several parts or conditions",
+                "a condition of a group goes with its ×, and what is left is written in its simplest form",
+                "what is typed in other conditions stays when one comes or goes",
+                "a value that is wrong in any part stops Apply and gets the focus",
+                "Apply on a filter of any form without a change writes nothing",
+                "a group that someone changed or removed meanwhile is not written",
+                "a group with a new property or option that is gone is not written",
+                "a filter that the host could keep only in part says so"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/date-entry.test.mjs",
+              "tests": [
+                "the pickers show the date of the text and nothing for another text",
+                "a picker changes only its own part of the text",
+                "a date cell opens at the cell and saves or discards with the keyboard",
+                "leaving a date cell saves a changed date once, in every way",
+                "going from one part to another does not leave the field, also over a part that takes no focus",
+                "a press outside leaves the field when the focus is on nothing",
+                "a press on the frame of the popover keeps the date open",
+                "the undo keys take back a picked date first, and then the last edit",
+                "an open date follows its cell, and the undo key shows the date of now",
+                "nothing listens for a press after a date was left",
+                "a date cell that was closed does not close what opens after it",
+                "the panel keeps a date that is typed over the changes of others and offers back what is no date",
+                "a filter takes a date from the pickers",
+                "the undo key in a filter takes back what was typed or picked, and then the last edit"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/view-menu.test.mjs",
+              "tests": [
+                "the menu of the open tab opens with a click, a key and the right button",
+                "the menu of a tab closes when nothing in it works any more",
+                "Rename selects the name in the view settings, and the focus comes back to the tab",
+                "Duplicate copies the whole view in one write and opens the copy",
+                "the name of a copy counts up",
+                "a copy is a view like every other before the host has confirmed it",
+                "what was drawn for a new view before the host confirmed it still writes to it",
+                "a view beside an open row is added without another step back",
+                "a view that the host refuses goes away and says why",
+                "a name that is typed when its view goes away changes no other view",
+                "a button that is pressed when its view goes away changes no other view",
+                "a press beside an open form keeps the length of the page for the click",
+                "at a limit nothing is sent and the tab says so",
+                "a tab moves with its menu and by dragging",
+                "what is dragged stays in its own table",
+                "what goes away while it is dragged is not moved",
+                "a move keeps what others did meanwhile",
+                "a column moves with the keyboard, its menu and by dragging",
+                "a hidden property returns to its place with its width",
+                "an option moves with its buttons and with Alt and an arrow key",
+                "an open list follows the changes of others and keeps what is typed",
+                "the lines of an open form wait for the release of a press",
+                "a new property gets its name and type first, and its column shows at once",
+                "deleting a view gives the focus to the one that opens",
+                "the buttons of the view bar and New row keep the focus when they are drawn again",
+                "the settings of a property follow the changes of others",
+                "the settings of a view follow the changes of others",
+                "an open question has the name of now",
+                "a change of a type keeps the name that someone else gives meanwhile",
+                "a menu that is opened again before a type change ends follows it",
+                "the settings of a property follow a change of its type",
+                "a view that came back is another one for a handle that was pressed before"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/state.test.mjs",
+              "tests": [
+                "a new view and a new property are there before the host has confirmed them",
+                "an order holds what the writer did not know and leaves out what is gone",
+                "a new name, color or format shows at once, and another type after the host has converted the cells"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -580,12 +860,19 @@
       "name": "Table and kanban views",
       "what": "People save table and kanban views of a database with their own sort, filter, visible columns and widths, and schema changes repair the views they break.",
       "paths": [
+        "internal/notebook/day.go",
+        "internal/notebook/filter.go",
         "internal/notebook/query.go",
         "internal/notebook/reader_query.go",
         "internal/notebook/schema.go",
+        "internal/notebook/web/dbsearch.js",
+        "internal/notebook/web/fill.js",
+        "internal/notebook/web/groups.js",
+        "internal/notebook/web/kanban.js",
+        "internal/notebook/web/openviews.js",
+        "internal/notebook/web/ownviews.js",
         "internal/notebook/web/query-worker.js",
         "internal/notebook/web/table.js",
-        "internal/notebook/web/kanban.js",
         "internal/notebook/web/virtual.js"
       ],
       "requirements": [
@@ -644,9 +931,391 @@
                 "go": "./internal/notebook",
                 "test": "TestWebClient"
               }
+            },
+            {
+              "node": "internal/notebook/web/testdata/row-address.test.mjs",
+              "tests": [
+                "cards show the name of each property before its value"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/rowpanel.test.mjs",
+              "tests": [
+                "an edit in the panel keeps the row in a filtered view"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/view-menu.test.mjs",
+              "tests": [
+                "Shown properties lists the shown ones in their order and moves them",
+                "the foot of a table counts the rows that match"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ],
           "missing": "No check asserts that cards and columns follow the visible-property order and the show-empty-columns setting, or that a view change reaches another person and history."
+        },
+        {
+          "id": "grouped-table",
+          "page": "docs/spec/notebook.md",
+          "under": "Databases",
+          "rule": "10",
+          "starts": "Views. Each database has at least",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestGroupedTableForms",
+                "TestGroupedTableNeedsBothFields",
+                "TestGroupedTableRepair",
+                "TestGroupedTableIsCopiedWithItsPage"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/grouped-table.test.mjs",
+              "tests": [
+                "the lines and their counts",
+                "folding is personal, for a view, until a reload",
+                "a move changes the shared order as little as possible",
+                "with a sort only the group changes",
+                "a new row goes where the person asks for it",
+                "a row that a person is in stays in sight in a folded group",
+                "a filter takes a row away also while a person is in it",
+                "the focus goes to what stands beside a thing that is gone",
+                "the keys go through the lines and the rows",
+                "the open row follows the groups",
+                "the texts of a table say what a drag does",
+                "a line tells its name, its state and its number",
+                "a folded line names who edits in it",
+                "a Public visitor folds and changes nothing",
+                "the settings of a table group it",
+                "a new row waits for its place",
+                "a grouping that goes away under a press",
+                "the menu of a row gives the focus back",
+                "a line with the focus stays while the table scrolls",
+                "a dropped row gets the focus, and nothing else on the way",
+                "a drop on a line goes before the first row of now"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/db-table.test.mjs",
+              "tests": [
+                "rows of different heights stay where they are when the order changes"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/state.test.mjs",
+              "tests": [
+                "moved rows are at their new place before the host has confirmed it"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check in the repository runs a browser, so real drags, touch and the place of a row on the screen are only checked by hand."
+        },
+        {
+          "id": "filter-groups-and-relative-dates",
+          "page": "docs/spec/notebook.md",
+          "under": "Databases",
+          "rule": "10",
+          "starts": "Views. Each database has at least",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestDBQueryVectors",
+                "TestDBQueryOperatorCoverage",
+                "TestFilterForms",
+                "TestFilterIsOneForm",
+                "TestFilterAllIsNoEntry",
+                "TestPeriodDays",
+                "TestViewOnADay",
+                "TestFilterIsKept"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestNotebookSchemaFilter"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/db-query.test.mjs",
+              "tests": [
+                "the first and the last day of each period",
+                "the day of this device, not of UTC",
+                "a condition on a property that is gone does not count, also in a group"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/filter-groups.test.mjs",
+              "tests": [
+                "another change of the view keeps filters of every form",
+                "a filter relative to today",
+                "the chip names each period and range"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ]
+        },
+        {
+          "id": "own-filter-and-sort",
+          "page": "docs/spec/notebook.md",
+          "under": "Databases",
+          "rule": "10",
+          "starts": "Views. Each database has at least",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/own-views.test.mjs",
+              "tests": [
+                "a changed filter or sort is for this person until it is saved for everyone",
+                "what is not saved stays with this person",
+                "a change before the answer stays",
+                "a save tells what the host left out",
+                "a personal filter or sort stays when others change the view",
+                "the same filter in another order of its options is no other filter",
+                "a personal filter lives in the storage of the tab",
+                "a browser that refuses the storage keeps the personal parts until a reload",
+                "an entry that cannot be read is ignored",
+                "a new view and a copy have the shared filter and sort",
+                "another change of the view keeps the shared filter and sort",
+                "the notes say whose filter and sort it is",
+                "the line stays in sight at phone width and takes no room without a text",
+                "after a save the own filter compares with what the host stored",
+                "an own filter relative to today follows the day",
+                "a sort form that is open while its key goes changes nothing"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check in the repository runs a browser, so a second person and a real reload are only checked by hand."
+        },
+        {
+          "id": "quick-search",
+          "page": "docs/spec/notebook.md",
+          "under": "Databases",
+          "rule": "10",
+          "starts": "Views. Each database has at least",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/search.test.mjs",
+              "tests": [
+                "a text is looked for in what a row shows",
+                "a number is found as it is shown, and without its commas",
+                "a row that matches only in hidden properties names them",
+                "a search applies after the filter and keeps the order",
+                "the field narrows the rows for everyone who sees the page",
+                "the count is what matches the filter and the search",
+                "the count is empty while rows load",
+                "a composed syllable counts, and a single letter on the way to one does not",
+                "Esc clears the field, but not during a composition",
+                "the field is not touched while others edit",
+                "the text stays with the database on this page",
+                "a text is looked for again when the view or a value changes",
+                "a row found in a hidden property says so",
+                "groups and columns count what matches",
+                "Previous and Next go through the rows that show",
+                "a row is moved among the rows that show",
+                "a new text starts at the first row"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check in the repository runs a browser, so a real input method is not checked."
+        },
+        {
+          "id": "one-line-table",
+          "page": "docs/spec/notebook.md",
+          "under": "Databases",
+          "rule": "10",
+          "starts": "Views. Each database has at least",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestWrapForms",
+                "TestLayoutIsKept",
+                "TestRepairKeepsWrapping",
+                "TestNewTablesOfAgentsWrap"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/wide-table.test.mjs",
+              "tests": [
+                "a view says whether it wraps, and one that says nothing wraps",
+                "a board has no setting for it",
+                "every other change of a view keeps the setting",
+                "a table that a person adds does not wrap",
+                "what stands at the end of a cell is one part, with Open first"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/actions.test.mjs",
+              "tests": [
+                "a new database proposes all four identities, and its table does not wrap"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check in the repository runs a browser, so the height of the rows and the ellipsis are only checked by hand."
+        },
+        {
+          "id": "title-stays-in-sight",
+          "page": "docs/spec/notebook.md",
+          "under": "Databases",
+          "rule": "10",
+          "starts": "Views. Each database has at least",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/wide-table.test.mjs",
+              "tests": [
+                "the focus shows beside the title after every key",
+                "the focus shows beside the title in a table with groups too",
+                "a key shows the focus also if it was scrolled away before",
+                "Tab shows the headings and their edges",
+                "a press and a focus of the page itself scroll nothing, a double-click shows the editor",
+                "a focus on the title does not scroll sideways",
+                "only what a key does and what others do to the columns shows the focus",
+                "after a change of the columns the focus still shows, unless the person scrolled away from it",
+                "the table stays where it was scrolled to when its columns change",
+                "a cell with the focus that is out of sight keeps it when the columns change",
+                "a resize of the title starts at what it can have and stops there",
+                "the limit of the title follows the box, and other columns have none"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check in the repository runs a browser, so the place of the title at each sideways position is only checked by hand."
+        },
+        {
+          "id": "last-table-fills-the-window",
+          "page": "docs/spec/notebook.md",
+          "under": "Viewing",
+          "rule": "12",
+          "starts": "Layout. A sidebar lists the page",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/page-width.test.mjs",
+              "tests": [
+                "the last table takes what the window leaves free",
+                "only a table that is the last block of the page fills the window",
+                "a table draws the rows that fit once its box has another height",
+                "fill leaves a page without blocks alone"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check in the repository runs a browser, so the foot at the bottom of the window is only checked by hand."
+        },
+        {
+          "id": "one-button-for-the-chips",
+          "page": "docs/spec/notebook.md",
+          "under": "Viewing",
+          "rule": "17",
+          "starts": "Phone width. At about 400 px",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/wide-table.test.mjs",
+              "tests": [
+                "one button stands for the chips on a phone",
+                "the chips open when the focus has to go to one",
+                "a filter from the menu of a column that someone else hides opens the chips",
+                "a rollback folds the chips again"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check in the repository runs a browser, so the chips at phone width are only checked by hand."
+        },
+        {
+          "id": "address-names-open-views",
+          "page": "docs/spec/notebook.md",
+          "under": "Viewing",
+          "rule": "13",
+          "starts": "Routing. The address of a page",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/view-address.test.mjs",
+              "tests": [
+                "a link and a reload open the view that the address names",
+                "every database with a choice is named, in the order of the page",
+                "a view is only looked for in its own database",
+                "a view that comes later opens, but not over a later choice",
+                "a tab click and a step back change only the view",
+                "a click on a tab adds an entry and the arrow keys do not",
+                "other people do not change which view is open",
+                "the panel of a Public visitor lists what the named view shows, also when nothing shows the view",
+                "an address holds a page, one part of it and views, and nothing else",
+                "the address is only written when it changes, and not while a step is on its way"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/view-menu.test.mjs",
+              "tests": [
+                "Copy link names the page and this view only",
+                "Back after a second view opens the first one"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ]
         },
         {
           "id": "views-follow-schema-changes",
@@ -662,7 +1331,12 @@
                 "TestDBSchemaBrowserSanitizationAndAgentRefusal",
                 "TestDatabaseAgentViewRepairs",
                 "TestLiveHydratedViewNotices",
-                "TestEditDatabaseAdjustedUnitRollback"
+                "TestEditDatabaseAdjustedUnitRollback",
+                "TestGroupedTableRepair",
+                "TestFilterRepair",
+                "TestFilterRepairAfterATypeChange",
+                "TestFilterRepairOfTwoProperties",
+                "TestFilterRepairInOneCall"
               ]
             },
             {
@@ -670,6 +1344,52 @@
               "tests": [
                 "a view repair notice names what the schema change removed",
                 "a persisted view repair arriving after database hydration is displayed"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/view-menu.test.mjs",
+              "tests": [
+                "a kanban without its grouping property is a table with a title"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/grouped-table.test.mjs",
+              "tests": [
+                "a deletion of the grouping property says what the view lost"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/filter-groups.test.mjs",
+              "tests": [
+                "a view that this page writes before the host repaired it loses the same conditions",
+                "the notice says what went from a filter and what stayed"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/own-views.test.mjs",
+              "tests": [
+                "a personal filter loses what is deleted, and gets it back",
+                "a personal filter or sort names what was deleted from it",
+                "a personal condition on a property with another type",
+                "nothing is deleted while the database loads",
+                "a personal sort stays when a property gets another type",
+                "a change while the database loads keeps what is not there yet"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -689,7 +1409,8 @@
             {
               "go": "./internal/notebook",
               "tests": [
-                "TestDBRowDefaultsAndManualOrder"
+                "TestDBRowDefaultsAndManualOrder",
+                "TestNewRowInAFilteredView"
               ]
             },
             {
@@ -721,6 +1442,50 @@
                 "go": "./internal/notebook",
                 "test": "TestWebClient"
               }
+            },
+            {
+              "node": "internal/notebook/web/testdata/grouped-table.test.mjs",
+              "tests": [
+                "what a kept row says follows the filter of now",
+                "a row that leaves the filter with its group stays for the person who moved it"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/filter-groups.test.mjs",
+              "tests": [
+                "the values that a filter gives a new row",
+                "a row that the next answer takes away is not marked until then"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/own-views.test.mjs",
+              "tests": [
+                "a new row takes its values from the filter that the person sees"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/search.test.mjs",
+              "tests": [
+                "a row that this person edits stays until the text changes",
+                "a new row stays too, and gets no value from the text",
+                "a row kept for the filter and one kept for the search are two things"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ],
           "missing": "No check asserts the default for an is-checked condition, or that the row leaves once the person leaves the view and for other people at once."
@@ -744,7 +1509,7 @@
         },
         {
           "id": "sort-or-filter",
-          "action": "sort or filter change to updated table, 5,000 rows",
+          "action": "sort, filter, grouping or fold to updated table, 5,000 rows",
           "statistic": "p95",
           "target_ms": 200.0,
           "source": "docs/spec/notebook.md",
@@ -916,6 +1681,20 @@
               "node": "internal/notebook/web/testdata/app.test.mjs",
               "tests": [
                 "a failed unit discards its optimistic change and offers Keep my text"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/rowpanel.test.mjs",
+              "tests": [
+                "a value of a row, a property or a type that is gone is offered back once with the reason",
+                "a typed value that the host does not apply is offered back",
+                "a rollback keeps unsaved text in its field until the row is known",
+                "Keep my text puts the text below the database and the focus into the panel",
+                "Keep my text splits a text that is too long for one block"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -1285,9 +2064,44 @@
                 "TestHistoryRollbackClearsUndoAndPreservesSurvivors",
                 "TestUndoBrowserBringsDeletedBlocksBack"
               ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/undo-app.test.mjs",
+              "tests": [
+                "the undo and redo keys work wherever no text field is open",
+                "one undo key in a text block sends one undo",
+                "a field that is being edited keeps its own undo",
+                "undo says when it left later changes of other people alone",
+                "a deletion in a database offers Undo once the host has applied it",
+                "a deletion that the host did not apply offers no Undo",
+                "the Undo notice goes away when it would undo something else or nothing",
+                "a deletion during a restore offers no Undo, because the restore may be the last action",
+                "the answer to an earlier deletion offers no Undo while a later one waits",
+                "the Undo notice stays for ten seconds and over a reconnect of the same session"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/own-views.test.mjs",
+              "tests": [
+                "the undo keys take back a personal change before an edit",
+                "an edit is newer than the personal changes before it",
+                "a change of the redo keys ends with the next personal change",
+                "what went says so and offers Undo",
+                "a notice with Undo stands for the newest change",
+                "the undo keys go over the views and the pages",
+                "a reader has the undo keys for the own filter and sort"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ],
-          "missing": "No check uses undo in the browser, so the keys, the notice on screen, the caret jump or block leave that ends a typing run, and the empty history after a reload are not covered."
+          "missing": "No check covers the caret jump or block leave that ends a typing run, or the empty history after a reload."
         }
       ],
       "speed": [
@@ -1777,7 +2591,29 @@
                 "TestLiveReadPageAndDatabaseQueries",
                 "TestLiveReadAgentCapExpiryAndCancellation",
                 "TestIntegratedNotebookReadMarkdownPage",
-                "TestIntegratedNotebookReadMarkdownSnapshotAndPublic"
+                "TestIntegratedNotebookReadMarkdownSnapshotAndPublic",
+                "TestReadDay",
+                "TestReadOnADay",
+                "TestFilterComesBackAsItWas"
+              ]
+            },
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestNotebookQuery",
+                "TestNotebookReadAdmission"
+              ]
+            },
+            {
+              "go": "./internal/cli",
+              "tests": [
+                "TestNotebookCommandRoundTrip"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestNotebookFilterAdapters"
               ]
             }
           ],
@@ -2114,9 +2950,30 @@
                 "go": "./internal/notebook",
                 "test": "TestWebClient"
               }
+            },
+            {
+              "node": "internal/notebook/web/testdata/row-address.test.mjs",
+              "tests": [
+                "a Public visitor sees only the properties that the view shows"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/search.test.mjs",
+              "tests": [
+                "a visitor searches only what the view shows",
+                "a visitor chooses only among what the view shows"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ],
-          "missing": "No check renames or deletes a Public notebook and sees its open connections close, or switches saved views as a Public viewer."
+          "missing": "No check renames or deletes a Public notebook and sees its open connections close."
         },
         {
           "id": "public-and-quota-refusals",
@@ -2534,8 +3391,18 @@
               "node": "internal/notebook/web/testdata/app.test.mjs",
               "tests": [
                 "at phone width the sidebar is a menu and the page cannot scroll sideways",
-                "the stylesheet styles every class the database views use",
+                "the stylesheet styles every class the database views and the row panel use",
                 "the stylesheet styles every class of the History panel and shows it at phone width"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/row-address.test.mjs",
+              "tests": [
+                "nothing behind a panel that covers the page takes the focus"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -2578,6 +3445,53 @@
               "node": "internal/notebook/web/testdata/db-kanban.test.mjs",
               "tests": [
                 "arrow keys move a card across columns as a cell write"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/row-address.test.mjs",
+              "tests": [
+                "a row opens from the table and from a card with the mouse and the keyboard",
+                "Open on the row that is open moves the focus into the panel",
+                "a click counts when the database changes between the press and the release",
+                "a change by someone else does not scroll back to the focused row",
+                "the keys and gestures of cells and cards keep their meaning",
+                "closing the panel returns the focus to the row in the view",
+                "closing the panel does not go to the block of the address behind it",
+                "a read-only board opens every card with the keyboard alone"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/rowpanel.test.mjs",
+              "tests": [
+                "Enter and Esc in a field belong to the field first",
+                "Esc closes a picker that the focus has left before anything else",
+                "a picker closes when its value can no longer be changed",
+                "the name of a picker tells what is chosen",
+                "the focus stays in the panel when a change takes the focused element away"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/db-filter.test.mjs",
+              "tests": [
+                "closing a form gives the focus to what now stands for its button",
+                "the focus stays on its part of the bar when others change the view",
+                "a change by someone else does not scroll back to a focused chip or heading",
+                "the focus goes to the saved filter also when the view is drawn later",
+                "the heading tells a screen reader the sort of now",
+                "hiding a column gives the focus to the next heading, else to the one before",
+                "the focus stays on a heading, or its resize handle, when the table is drawn again"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -2660,7 +3574,126 @@
         "internal/backup/survey.go",
         "internal/backup/verify.go"
       ],
-      "requirements": [],
+      "requirements": [
+        {
+          "id": "version-goes-up-with-a-new-form",
+          "page": "docs/configuration.md",
+          "under": "Versions > notebook.db",
+          "starts": "A new notebook starts at user_version 1",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestGroupedTableRaisesTheNumber",
+                "TestGroupedTableIsCopiedWithItsPage",
+                "TestLayoutRaisesTheNumber",
+                "TestFilterRaisesTheNumber"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "number-for-grouped-tables",
+          "page": "docs/configuration.md",
+          "under": "Versions > notebook.db",
+          "starts": "2 | A table that groups its rows",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestGroupedTableRaisesTheNumber"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "number-for-widths-and-one-line-tables",
+          "page": "docs/configuration.md",
+          "under": "Versions > notebook.db",
+          "starts": "3 | A page whose width was set",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestLayoutRaisesTheNumber"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "number-for-filter-groups",
+          "page": "docs/configuration.md",
+          "under": "Versions > notebook.db",
+          "starts": "4 | A filter with parts of",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestFilterRaisesTheNumber"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "new-tables-need-it",
+          "page": "docs/configuration.md",
+          "under": "Versions > notebook.db",
+          "starts": "A table that a person adds starts with",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestLayoutRaisesTheNumber"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/wide-table.test.mjs",
+              "tests": [
+                "a table that a person adds does not wrap"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ]
+        },
+        {
+          "id": "older-reader-refused",
+          "page": "docs/configuration.md",
+          "under": "Versions > notebook.db",
+          "starts": "An older release that accepts flats.db",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestStoreOpensAGroupedNotebook",
+                "TestLiveOutdatedPage",
+                "TestLiveOutdatedPageCannotUngroup",
+                "TestLiveActionOfAnOutdatedPageStopsIt"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/grouped-table.test.mjs",
+              "tests": [
+                "a page from an earlier release says so"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check runs a program of an older release on a notebook with a number that it does not know."
+        },
+        {
+          "id": "older-release-needs-a-backup",
+          "page": "docs/configuration.md",
+          "under": "Versions > notebook.db",
+          "starts": "To run an older release after that",
+          "missing": "No check restores a backup from before the number went up and serves it with an older release."
+        }
+      ],
       "no_speed": "Safety only: it works or it does not",
       "links": [
         {

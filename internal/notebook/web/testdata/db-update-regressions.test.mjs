@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setup, schema, V, P, O, row, id, cellOf, renderedRows } from './db-fixture.mjs';
-import { orderRows } from '../query-worker.js';
+import { answer } from '../query-worker.js';
 
 const button = (el, text) => el.querySelectorAll('button').find((b) => b.textContent === text || b.getAttribute('aria-label') === text);
 const labelled = (el, tag, label) => el.querySelectorAll(tag).find((n) => n.getAttribute('aria-label') === label);
@@ -33,6 +33,13 @@ function mounted(t, options) {
 
 function expectWrite(f, expected, view = V.table) {
   assert.deepEqual(f.sent.at(-1), [{ op: 'set_view', view: ref(view), definition: expected }]);
+}
+
+// A filter and a sort are written when the person saves them for everyone.
+function expectSaved(f, expected, view) {
+  assert.equal(f.sent.length, 0);
+  button(f.el, 'Save for everyone').click();
+  expectWrite(f, expected, view);
 }
 
 test('keyboard resize preserves a filter saved after the header was mounted', (t) => {
@@ -147,7 +154,7 @@ test('an open filter form appends to the latest filters without reverting other 
   prop.dispatch('change');
   op.value = 'contains';
   op.dispatch('change');
-  form.querySelector('.db-value').value = 'Task';
+  form.querySelector('.db-value textarea').value = 'Task';
   remote(f, (def) => {
     def.name = 'Remote'; def.filter = [finished]; def.sort = [scoreSort];
     def.display.widths = [width(P.score, 240)];
@@ -155,7 +162,7 @@ test('an open filter form appends to the latest filters without reverting other 
   const expected = structuredClone(definition(f.ctx));
   expected.filter.push({ property: ref(P.title), op: 'contains', value: 'Task' });
   form.dispatch('submit');
-  expectWrite(f, expected);
+  expectSaved(f, expected);
 });
 
 test('an open add-sort form preserves intervening sort keys, filters and widths', (t) => {
@@ -170,7 +177,7 @@ test('an open add-sort form preserves intervening sort keys, filters and widths'
   const expected = structuredClone(definition(f.ctx));
   expected.sort.push({ property: ref(P.due), direction: 'asc' });
   form.dispatch('submit');
-  expectWrite(f, expected);
+  expectSaved(f, expected);
 });
 
 for (const remove of [false, true]) {
@@ -189,7 +196,7 @@ for (const remove of [false, true]) {
       expected.sort[1].direction = 'asc';
       form.dispatch('submit');
     }
-    expectWrite(f, expected, V.sorted);
+    expectSaved(f, expected, V.sorted);
   });
 }
 
@@ -215,13 +222,27 @@ test('a combined row and option deletion repaints only surviving rows and stays 
 class QueryWorker {
   static current;
   constructor() { QueryWorker.current = this; }
-  postMessage(request) { this.request = request; }
+  postMessage(message) { this.message = message; }
   flush() {
-    const { id, schema, view, rows, keep } = this.request;
-    this.onmessage({ data: { id, order: orderRows(schema, view, rows, keep) } });
+    const { id, request } = this.message;
+    this.onmessage({ data: { id, ...answer(request) } });
   }
   terminate() {}
 }
+
+test('two changes before the first answer both show', (t) => {
+  const previous = globalThis.Worker;
+  globalThis.Worker = QueryWorker;
+  t.after(() => { if (previous === undefined) delete globalThis.Worker; else globalThis.Worker = previous; });
+  const f = mounted(t);
+  QueryWorker.current.flush();
+  for (const n of [1, 3]) {
+    f.data.rows = f.data.rows.map((r) => (r.ref.id === row(n) ? { ...r, cells: { ...r.cells, [P.title]: { type: 'title', value: `new ${n}` } } } : r));
+    f.db.update(f.ctx);
+  }
+  QueryWorker.current.flush();
+  assert.deepEqual([1, 3].map((n) => cellOf(f.el, row(n), P.title).textContent), ['new 1', 'new 3']);
+});
 
 for (const blurOnRemoval of [false, true]) {
   test(`deleted rows leave the virtual list before a delayed query or partial repaint${blurOnRemoval ? ', including synchronous blur' : ''}`, (t) => {
@@ -234,7 +255,7 @@ for (const blurOnRemoval of [false, true]) {
     const cell = cellOf(f.el, row(0), P.title);
     cell.focus();
     cell.dispatch('keydown', { key: 'Enter' });
-    const input = cell.querySelector('input');
+    const input = cell.querySelector('.cell-input');
     if (blurOnRemoval) {
       const tr = cell.parentNode;
       const remove = tr.remove.bind(tr);

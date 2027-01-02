@@ -24,9 +24,37 @@ export function windowFor(offsets, scrollTop, viewport, overscan = OVERSCAN) {
   return { start: Math.max(0, lo - overscan), end: Math.min(n, Math.max(end, lo + 1) + overscan) };
 }
 
+// reconcile makes kids the children of body, in this order, without moving the
+// one that holds the focus: moving a focused element blurs it, and a blurred
+// field commits.
+export function reconcile(body, kids) {
+  const want = new Set(kids);
+  for (const c of [...body.children]) if (!want.has(c)) c.remove();
+  const active = document.activeElement;
+  const pivot = kids.find((k) => k.parentNode === body && active && k.contains(active));
+  if (pivot) {
+    const at = kids.indexOf(pivot);
+    for (let i = 0; i < at; i++) body.insertBefore(kids[i], pivot);
+    let prev = pivot;
+    for (let i = at + 1; i < kids.length; i++) {
+      if (prev.nextSibling !== kids[i]) body.insertBefore(kids[i], prev.nextSibling);
+      prev = kids[i];
+    }
+    return;
+  }
+  let cursor = body.firstChild;
+  for (const k of kids) {
+    if (k === cursor) {
+      cursor = cursor.nextSibling;
+      continue;
+    }
+    body.insertBefore(k, cursor);
+  }
+}
+
 // createVirtualRows renders rows into body (a tbody or list element) inside
-// the scrolling element scroller. renderRow(id, index) returns a fresh row
-// element; the list sets its aria-rowindex (header rows come first).
+// the scrolling element scroller. renderRow(id) returns a fresh row element;
+// the list sets its aria-rowindex (header rows come first).
 export function createVirtualRows({ scroller, body, renderRow, spacer, headerRows = 1, estimate = ROW_ESTIMATE, overscan = OVERSCAN, onCount }) {
   let ids = [];
   let index = new Map();
@@ -39,6 +67,7 @@ export function createVirtualRows({ scroller, body, renderRow, spacer, headerRow
   top.setAttribute('aria-hidden', 'true');
   bottom.setAttribute('aria-hidden', 'true');
 
+  const height = () => scroller.clientHeight || estimate * 20;
   const heightOf = (id) => heights.get(id) ?? estimate;
   const relayout = () => {
     offsets = new Array(ids.length + 1);
@@ -47,7 +76,7 @@ export function createVirtualRows({ scroller, body, renderRow, spacer, headerRow
   };
 
   function paint() {
-    const viewport = scroller.clientHeight || estimate * 20;
+    const viewport = height();
     const { start, end } = windowFor(offsets, scroller.scrollTop || 0, viewport, overscan);
     const want = [];
     for (let i = start; i < end; i++) want.push(i);
@@ -67,8 +96,7 @@ export function createVirtualRows({ scroller, body, renderRow, spacer, headerRow
       const id = ids[i];
       let el = rendered.get(id);
       if (!el) {
-        el = renderRow(id, i);
-        el.dataset.row = id;
+        el = renderRow(id);
         rendered.set(id, el);
       }
       el.setAttribute('aria-rowindex', String(i + 1 + headerRows));
@@ -81,36 +109,9 @@ export function createVirtualRows({ scroller, body, renderRow, spacer, headerRow
     if (kids.length === 1) top.style.height = `${offsets[ids.length] ?? 0}px`;
     bottom.style.height = `${Math.max(0, offsets[ids.length] - offsets[prevEnd])}px`;
     kids.push(bottom);
-    reconcile(kids);
+    reconcile(body, kids);
     measure();
-  }
-
-  // reconcile puts body's children in kids order without moving the row
-  // that holds focus: moving a focused element blurs it, and a blurred cell
-  // editor commits.
-  function reconcile(kids) {
-    const want = new Set(kids);
-    for (const c of [...body.children]) if (!want.has(c)) c.remove();
-    const active = document.activeElement;
-    const pivot = kids.find((k) => k.parentNode === body && active && k.contains(active));
-    if (pivot) {
-      const at = kids.indexOf(pivot);
-      for (let i = 0; i < at; i++) body.insertBefore(kids[i], pivot);
-      let prev = pivot;
-      for (let i = at + 1; i < kids.length; i++) {
-        if (prev.nextSibling !== kids[i]) body.insertBefore(kids[i], prev.nextSibling);
-        prev = kids[i];
-      }
-      return;
-    }
-    let cursor = body.firstChild;
-    for (const k of kids) {
-      if (k === cursor) {
-        cursor = cursor.nextSibling;
-        continue;
-      }
-      body.insertBefore(k, cursor);
-    }
+    if (scroller.clientHeight > viewport) paint(); // the rows made the box taller
   }
 
   function gap(px) {
@@ -132,13 +133,32 @@ export function createVirtualRows({ scroller, body, renderRow, spacer, headerRow
     if (changed) relayout();
   }
 
-  // setRows replaces the order. The first visible row keeps its place on
-  // screen, unless the focused row is visible, which then stays put instead.
-  function setRows(next, changed, keepFocused = true) {
+  // place tells which row a person looks at, the focused one if it is visible,
+  // else the first visible one, and where it stands.
+  function place() {
     const scrollTop = scroller.scrollTop || 0;
-    let anchor = focusedId != null && rendered.has(focusedId) ? focusedId : null;
-    if (anchor == null && ids.length) anchor = ids[windowFor(offsets, scrollTop, 1, 0).start];
-    const delta = anchor != null && index.has(anchor) ? offsets[index.get(anchor)] - scrollTop : 0;
+    const at = index.get(focusedId);
+    const seen = offsets[at + 1] > scrollTop && offsets[at] < scrollTop + height();
+    const id = seen ? focusedId : ids[windowFor(offsets, scrollTop, 1, 0).start];
+    return { id, delta: index.has(id) ? offsets[index.get(id)] - scrollTop : 0, stood: heightAt(id) };
+  }
+
+  // scrollTo brings that row back to its place, also in another list.
+  function scrollTo({ id, delta, stood }) {
+    if (index.has(id)) scroller.scrollTop = Math.max(0, offsets[index.get(id)] - delta);
+    paint();
+    // Rows that were not measured before can have another height.
+    const stands = heightAt(id);
+    if (stood != null && stands != null && Math.abs(stands - stood) > 0.5) {
+      scroller.scrollTop += stands - stood;
+      paint();
+    }
+  }
+
+  // setRows replaces the order. The row that a person looks at keeps its place
+  // on screen.
+  function setRows(next, changed, keepFocused = true) {
+    const before = place();
     // Removing a focused row can blur its editor and synchronously repaint.
     ids = [...next];
     index = new Map(ids.map((id, i) => [id, i]));
@@ -149,15 +169,20 @@ export function createVirtualRows({ scroller, body, renderRow, spacer, headerRow
       el.remove();
     }
     if (changed !== undefined) invalidate(changed, keepFocused);
-    if (anchor != null && index.has(anchor)) scroller.scrollTop = Math.max(0, offsets[index.get(anchor)] - delta);
     onCount?.(ids.length);
-    paint();
+    scrollTo(before);
+  }
+
+  // heightAt is where a row stands below the head, which can change its height.
+  function heightAt(id) {
+    const el = rendered.get(id);
+    return el ? el.getBoundingClientRect().top - body.getBoundingClientRect().top - (scroller.scrollTop || 0) : null;
   }
 
   // reveal materializes row i and scrolls just enough to show it.
   function reveal(i) {
     if (i < 0 || i >= ids.length) return null;
-    const viewport = scroller.clientHeight || estimate * 20;
+    const viewport = height();
     const st = scroller.scrollTop || 0;
     if (offsets[i] < st) scroller.scrollTop = offsets[i];
     else if (offsets[i + 1] > st + viewport) scroller.scrollTop = offsets[i + 1] - viewport;
@@ -186,6 +211,8 @@ export function createVirtualRows({ scroller, body, renderRow, spacer, headerRow
 
   return {
     setRows,
+    place,
+    scrollTo,
     reveal,
     rerender,
     paint,

@@ -5,7 +5,7 @@
 
 
 import { h, ops, newUnit, propertyOf, optionsOf, cellDisplay, titleProperty } from './dbschema.js';
-import { matchesView } from './query-worker.js';
+import { plural } from './dom.js';
 
 export const COLUMN_PAGE = 100;
 
@@ -30,21 +30,35 @@ export function columnsOf(schema, view) {
   return [...optionsOf(schema, prop).map((o) => ({ id: o.id, name: o.name, color: o.color })), { id: null, name: 'No value', color: 'gray' }];
 }
 
-// renderKanban fills host. m: {schema, view, rows (Map), order, kept,
-// readOnly, onOps, announce, touched(rowId), limits (Map), focus, setFocus}.
+// byColumn sorts the rows into the columns, in the order of the view.
+export function byColumn(cols, prop, rows, order) {
+  const byCol = new Map(cols.map((c) => [c.id, []]));
+  for (const id of order) {
+    const r = rows.get(id);
+    if (!r) continue;
+    const v = r.cells[prop.id] ?? null;
+    (byCol.get(v) ?? byCol.get(null)).push(r);
+  }
+  return byCol;
+}
+
+// cardOrder lists the row ids of a view with groups, column by column.
+export function cardOrder(schema, def, rows, order) {
+  const cols = columnsOf(schema, def);
+  const byCol = byColumn(cols, propertyOf(schema, def.groupBy), rows, order);
+  return cols.flatMap((c) => byCol.get(c.id).map((r) => r.id));
+}
+
+// renderKanban fills host. m: {schema, view, rows (Map), order, counts(row) and
+// notesOf(row) (table.js), whose (whose sort it is), readOnly, onOps, announce,
+// touched(rowId), limits (Map), focus, setFocus, openRow(rowId)}.
 export function renderKanban(host, m) {
   const { schema, view } = m;
   const def = view.def;
   const prop = propertyOf(schema, def.groupBy);
   const sorted = def.sort.length > 0;
   const cols = columnsOf(schema, def);
-  const byCol = new Map(cols.map((c) => [c.id, []]));
-  for (const id of m.order) {
-    const r = m.rows.get(id);
-    if (!r) continue;
-    const v = r.cells[prop.id] ?? null;
-    (byCol.get(v) ?? byCol.get(null)).push(r);
-  }
+  const byCol = byColumn(cols, prop, m.rows, m.order);
   const title = titleProperty(schema);
   const shown = def.visible.map((id) => propertyOf(schema, id)).filter((p) => p && p.id !== prop.id && p.id !== title.id);
   const emit = (list, row) => {
@@ -59,6 +73,18 @@ export function renderKanban(host, m) {
       m.announce(`Moved “${row.cells[title.id] || 'Untitled'}” to ${cols.find((c) => c.id === column).name}. ${prop.name} changed for everyone.`);
     }
   };
+  // beside is the card that an arrow key leads to on a board that nobody can
+  // edit: up and down in a column, left and right to the next one with cards.
+  const beside = (ci, at, key) => {
+    if (key === 'ArrowUp' || key === 'ArrowDown') return byCol.get(cols[ci].id)[at + (key === 'ArrowUp' ? -1 : 1)];
+    if (key !== 'ArrowLeft' && key !== 'ArrowRight') return null;
+    const d = key === 'ArrowLeft' ? -1 : 1;
+    for (let c = ci + d; cols[c]; c += d) {
+      const list = byCol.get(cols[c].id);
+      if (list.length) return list[Math.min(at, list.length - 1)];
+    }
+    return null;
+  };
   const dragged = (e) => m.rows.get(e.dataTransfer?.getData('text/x-notebook-row'));
 
   // One card is the board's tab stop: the focused one, else the first.
@@ -72,25 +98,42 @@ export function renderKanban(host, m) {
     const visible = cards.slice(0, limit);
     const pinned = cards.findIndex((r) => r.id === m.focus);
     if (pinned >= limit) visible.push(cards[pinned]);
-    const column = h('div', { class: 'col', role: 'listitem', 'data-col': col.id ?? '', 'aria-label': `${col.name}, ${cards.length} ${cards.length === 1 ? 'card' : 'cards'}` },
-      h('div', { class: 'col-h' }, h('span', { class: 'opt ' + col.color }, col.name), h('span', { class: 'count' }, String(cards.length))));
+    const count = cards.filter(m.counts).length;
+    const column = h('div', { class: 'col', role: 'listitem', 'data-col': col.id ?? '', 'aria-label': `${col.name}, ${plural(count, 'card')}` },
+      h('div', { class: 'col-h' }, h('span', { class: 'opt ' + col.color }, col.name), h('span', { class: 'count' }, String(count))));
     const list = h('div', { class: 'cards', role: 'list', 'aria-label': col.name });
     visible.forEach((r) => {
       const at = cards.indexOf(r);
-      const hidden = m.kept.has(r.id) && !matchesView(schema, def, r);
       const card = h('div', {
-        class: 'card' + (hidden ? ' hidden-by-filter' : ''), role: 'listitem', tabindex: r.id === stop ? '0' : '-1', 'data-row': r.id,
+        class: 'card' + (m.counts(r) ? '' : ' hidden-by-filter'), role: 'listitem', tabindex: r.id === stop ? '0' : '-1', 'data-row': r.id,
         draggable: m.readOnly ? null : 'true',
-        'aria-label': `${r.cells[title.id] || 'Untitled'}. ${m.readOnly ? '' : `Left and right arrows change ${prop.name}; ${sorted ? 'the sort sets the order' : 'Alt and up or down arrows reorder'}.`}`,
+        'aria-label': [
+          `${r.cells[title.id] || 'Untitled'}.`,
+          m.openRow ? 'Enter opens it.' : '',
+          m.readOnly ? 'Arrows move between cards.' : `Left and right arrows change ${prop.name}; ${sorted ? 'the sort sets the order' : 'Alt and up or down arrows reorder'}.`,
+        ].filter(Boolean).join(' '),
       },
       h('span', { class: 'card-title' }, r.cells[title.id] || 'Untitled'),
-      hidden ? h('span', { class: 'note' }, 'Hidden by this view’s filter. It stays until you leave the view.') : null,
+      m.notesOf(r).map((text) => h('span', { class: 'note' }, text)),
       h('div', { class: 'meta' }, shown.map((p) => {
         const d = cellDisplay(schema, p, r.cells[p.id]);
-        return d == null ? null : h('span', { 'aria-label': p.name }, d);
+        return d == null ? null : h('span', {}, h('span', { class: 'prop-name' }, p.name), ' ', d);
       })));
       card.addEventListener('focus', () => m.setFocus(r.id));
-      if (!m.readOnly) {
+      if (m.openRow) {
+        card.addEventListener('click', (e) => { if (!e.target.closest('a')) m.openRow(r.id); });
+        card.addEventListener('keydown', (e) => {
+          if (e.key !== 'Enter' || e.target !== card) return;
+          e.preventDefault();
+          m.openRow(r.id);
+        });
+      }
+      if (m.readOnly) {
+        card.addEventListener('keydown', (e) => {
+          const n = beside(ci, at, e.key);
+          if (n) { e.preventDefault(); m.focusCard(n.id); }
+        });
+      } else {
         card.addEventListener('dragstart', (e) => { e.stopPropagation(); e.dataTransfer?.setData('text/x-notebook-row', r.id); });
         card.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); });
         card.addEventListener('drop', (e) => {
@@ -110,7 +153,7 @@ export function renderKanban(host, m) {
             }
           } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.altKey) {
             e.preventDefault();
-            if (sorted) { m.announce('Cards follow this view’s sort, so reordering is off here.'); return; }
+            if (sorted) { m.announce(`Cards follow ${m.whose} sort, so reordering is off here.`); return; }
             if (e.key === 'ArrowUp' && at === 0) return;
             if (e.key === 'ArrowDown' && at === cards.length - 1) return;
             m.setFocus(r.id);

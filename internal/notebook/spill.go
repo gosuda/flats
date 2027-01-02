@@ -99,6 +99,7 @@ type Spill struct {
 	handles                             map[*os.File]bool
 	parts                               int
 	root, schemaNodes, windows          int64
+	today                               CalendarDate // the day of a revision read whose rows depend on one
 	// Sequence is the read transaction's capture barrier, not a later live state.
 	Sequence   Sequence
 	cleanupErr error

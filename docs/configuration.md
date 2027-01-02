@@ -1057,7 +1057,7 @@ These versions are independent:
 | `schema_version` | `config.json` | the format changes incompatibly | automatic at start |
 | `user_version` | `flats.db` | any table, column or data-meaning change | automatic at start, after a backup |
 | a flat's database | `flats/<slug>/data/` | the flat decides | Flats never touches it |
-| a notebook's `user_version` | `flats/<slug>/notebook/notebook.db` | the notebook schema changes | by the notebook when it opens; a newer version is refused without writes |
+| a notebook's `user_version` | `flats/<slug>/notebook/notebook.db` | the notebook stores something that an older release cannot read | by the notebook, with the edit that stores it ([notebook.db](#notebookdb)); a newer version is refused without writes |
 | a sheet's `user_version` | `flats/<slug>/sheet/sheet.db` | the sheet schema changes | by the sheet when it opens; a newer version is refused without writes |
 
 ### config.json schema rules
@@ -1131,6 +1131,35 @@ restore a full backup taken before the upgrade
 `flats.db`. Restored alone, it loses every change recorded there since, and the
 flat directories no longer match it, so use it only if nothing changed since it
 was taken.
+
+### notebook.db
+
+A new notebook starts at `user_version` 1. The number goes up when a person or
+an agent first stores something that an earlier release cannot read. An upgrade
+does not change it.
+
+| Number | What first needs it |
+|---|---|
+| 2 | A table that groups its rows (**Group by** in the view settings) |
+| 3 | A page whose width was set (**Full width** in the page menu), or a table with **Wrap text** off |
+| 4 | A filter with parts of which one must hold (**Or…** in the filter form), or with one of the conditions "is none of", "contains any of", "contains all of", "contains none of", "is between" and "is relative to today" |
+
+A table that a person adds starts with **Wrap text** off, so the first new table
+or database takes the notebook to 3. A table that a person pastes as Markdown or
+HTML starts with it on and does not change the number.
+
+An older release that accepts `flats.db` opens a notebook with a number that it
+knows. It refuses a notebook with a greater one before it writes anything, and
+goes on to serve the other flats. The number stays when the setting is taken
+back, because the revisions keep it.
+
+To run an older release after that, restore a full backup from before the number
+went up ([What to back up](#what-to-back-up)). If the older release also does
+not know the `user_version` of `flats.db`, the backup must be from before that
+upgrade. Restore `flats.db` and the flat directories together, because a
+`notebook.db` alone does not match what `flats.db` records of it. Every change
+since the backup is lost. Notebook pages that are still open from the newer
+release stop taking edits then, so reload them.
 
 ## Starting
 

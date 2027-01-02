@@ -24,9 +24,64 @@ import (
 
 const (
 	dbName        = "notebook.db"
-	schemaVersion = 1
 	busyTimeoutMS = 5000
 )
+
+// The number of a notebook.db, its user_version, says what a reader must know.
+// It goes up in the transaction that first stores what an earlier build cannot
+// read (raiseSchema), and never down, because revisions keep that content.
+const (
+	baseSchema         = 1 // a new notebook.db
+	groupedTableSchema = 2 // a table can group its rows
+	layoutSchema       = 3 // a page can be narrow, and a table can show one line
+	filterSchema       = 4 // a filter can have groups and the operators from IsNoneOf on
+	schemaVersion      = filterSchema
+)
+
+// schemaOf returns the lowest number whose readers know the content of item.
+func schemaOf(item Item) int {
+	switch d := item.Data.(type) {
+	case Page:
+		// An earlier build does not know the group either, also if the page
+		// fills the window again.
+		if _, written := item.V[LayoutGroup]; written || d.Narrow {
+			return layoutSchema
+		}
+	case View:
+		if slices.ContainsFunc(d.Definition.Filter, StoredFilter.isNew) {
+			return filterSchema
+		}
+		display := d.Definition.Display
+		if display.Wrap != nil {
+			return layoutSchema
+		}
+		if display.Layout == "table" && display.GroupBy != nil {
+			return groupedTableSchema
+		}
+	}
+	return baseSchema
+}
+
+func readSchema(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) (n int, err error) {
+	if err := q.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&n); err != nil {
+		return 0, fmt.Errorf("notebook.db version: %w", err)
+	}
+	return n, nil
+}
+
+// raiseSchema makes n the number of the notebook.db if its number is lower.
+func raiseSchema(ctx context.Context, tx *sql.Tx, n int) error {
+	now, err := readSchema(ctx, tx)
+	if err != nil || now >= n {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, n)); err != nil {
+		return fmt.Errorf("notebook.db raise version: %w", err)
+	}
+	return nil
+}
 
 var schema = []string{
 	`CREATE TABLE meta(singleton INTEGER PRIMARY KEY CHECK(singleton = 1), store TEXT NOT NULL,
@@ -148,9 +203,10 @@ func openStore(path string) (*store, bool, error) {
 		return nil, false, errors.Join(err, db.Close())
 	}
 	ctx := context.Background()
-	var version, tables int
-	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
-		return fail(fmt.Errorf("notebook.db version: %w", err))
+	var tables int
+	version, err := readSchema(ctx, db)
+	if err != nil {
+		return fail(err)
 	}
 	if version > schemaVersion {
 		return fail(fmt.Errorf("notebook.db schema %d is newer than supported version %d", version, schemaVersion))
@@ -205,8 +261,7 @@ func openStore(path string) (*store, bool, error) {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO meta(singleton,store,seq,reset_seq,files) VALUES(1,?,'0','0','[]')`, hex.EncodeToString(token[:])); err != nil {
 				return err
 			}
-			_, err := tx.ExecContext(ctx, `PRAGMA user_version = 1`)
-			return err
+			return raiseSchema(ctx, tx, baseSchema)
 		}
 		if err := initialize(); err != nil {
 			return fail(errors.Join(fmt.Errorf("notebook.db schema: %w", err), tx.Rollback()))
@@ -337,6 +392,11 @@ func putRecord(ctx context.Context, tx *sql.Tx, record itemRecord) error {
 	data, err := json.Marshal(fields)
 	if err != nil {
 		return err
+	}
+	if n := schemaOf(item); n > baseSchema {
+		if err := raiseSchema(ctx, tx, n); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO allocated_ids(id,kind) VALUES(?,?) ON CONFLICT(id) DO NOTHING`, item.ID(), item.Kind()); err != nil {
 		return err

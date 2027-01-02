@@ -11,6 +11,16 @@ export const htmlWrites = [];
 
 let doc = null;
 
+// loseFocus takes the focus from what is about to leave its place.
+function loseFocus(n) {
+  if (!doc || doc.activeElement === doc.body || !n.contains(doc.activeElement)) return;
+  if (removals.tell) {
+    const el = doc.activeElement;
+    if (el.typed) fire(el, 'change');
+    el.blur();
+  } else doc.activeElement = doc.body;
+}
+
 class Node {
   constructor(nodeType, nodeName) {
     this.nodeType = nodeType;
@@ -39,9 +49,13 @@ class Node {
   removeChild(c) {
     const i = this.childNodes.indexOf(c);
     if (i < 0) throw new Error('NotFoundError: not a child');
-    this.childNodes.splice(i, 1);
+    // A focused element that is taken out, or only moved, loses the focus. The
+    // handler of its blur can change the tree too, but not take out the same node.
+    loseFocus(c);
+    const at = this.childNodes.indexOf(c);
+    if (at < 0) throw new Error('NotFoundError: moved in a blur event handler');
+    this.childNodes.splice(at, 1);
     c.parentNode = null;
-    if (doc && doc.activeElement && c.contains(doc.activeElement)) doc.activeElement = doc.body;
     return c;
   }
   replaceChild(n, old) { this.insertBefore(n, old); this.removeChild(old); return old; }
@@ -49,7 +63,7 @@ class Node {
   replaceWith(n) { this.parentNode.replaceChild(n, this); }
   append(...kids) { for (const k of kids) this.appendChild(typeof k === 'string' ? doc.createTextNode(k) : k); }
   prepend(...kids) { const f = this.firstChild; for (const k of kids) this.insertBefore(typeof k === 'string' ? doc.createTextNode(k) : k, f); }
-  replaceChildren(...kids) { for (const c of [...this.childNodes]) this.removeChild(c); this.append(...kids); }
+  replaceChildren(...kids) { for (const c of [...this.childNodes]) loseFocus(c); for (const c of [...this.childNodes]) this.removeChild(c); this.append(...kids); }
   get textContent() { return this.childNodes.map((c) => c.textContent).join(''); }
   set textContent(v) { this.replaceChildren(); if (v != null && v !== '') this.appendChild(doc.createTextNode(String(v))); }
 }
@@ -71,8 +85,9 @@ class Element extends Node {
     this.tagName = tag.toUpperCase();
     this.attrs = new Map();
     this.listeners = new Map();
-    this.style = {};
+    this.style = { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } };
     this.value = '';
+    this.validity = { badInput: false }; // true for a day or a time of which a person typed only a part
     this.checked = false;
     this.dataset = new Proxy({}, {
       get: (_, k) => (typeof k === 'string' ? this.getAttribute('data-' + kebab(k)) ?? undefined : undefined),
@@ -112,18 +127,21 @@ class Element extends Node {
   }
   removeEventListener(type, fn) { const l = this.listeners.get(type); if (l) this.listeners.set(type, l.filter((x) => x.fn !== fn)); }
   // Like a browser: blur and focus reach only their target, then focusout
-  // and focusin bubble.
-  focus() {
+  // and focusin bubble. Nothing in an inert or a hidden part takes the focus,
+  // and no button that is off.
+  focus(how) {
     const prev = doc.activeElement;
-    if (prev === this) return;
+    if (prev === this || this.disabled) return;
+    for (let n = this; n; n = n.parentNode) if (n.inert || n.hidden) return;
     doc.activeElement = this;
+    if (!how?.preventScroll) doc.scrolledTo = this;
     if (prev && prev !== doc.body) { fireOwn(prev, 'blur', { relatedTarget: this }); fire(prev, 'focusout', { relatedTarget: this }); }
     fireOwn(this, 'focus', { relatedTarget: prev });
     fire(this, 'focusin', { relatedTarget: prev });
   }
   blur() { if (doc.activeElement === this) { doc.activeElement = doc.body; fireOwn(this, 'blur'); fire(this, 'focusout'); } }
   click() { fire(this, 'click'); }
-  select() {}
+  select() { [this.selectionStart, this.selectionEnd] = [0, this.value.length]; }
   isEqualNode(o) { return equalNodes(this, o); }
   closest(sel) { for (let n = this; n && n.nodeType === 1; n = n.parentNode) if (matches(n, sel)) return n; return null; }
   matches(sel) { return matches(this, sel); }
@@ -190,14 +208,33 @@ function fireOwn(target, type, props = {}) {
   return e;
 }
 
+// task runs fn as a browser runs a task: what is posted meanwhile, such as the
+// answer of a worker, waits until fn and everything that it calls has ended.
+let running = 0;
+const posted = [];
+export function task(fn) {
+  running++;
+  try { return fn(); } finally {
+    if (running === 1) while (posted.length) posted.shift()();
+    running--;
+  }
+}
+export function post(fn) {
+  posted.push(fn);
+  if (!running) queueMicrotask(() => task(() => {}));
+}
+
 // fire dispatches a bubbling event at target and returns it.
-export function fire(target, type, props = {}) {
+export const fire = (target, type, props) => task(() => dispatch(target, type, props));
+function dispatch(target, type, props = {}) {
   const e = {
     type, target, bubbles: true, defaultPrevented: false, propagationStopped: false, isComposing: false,
     preventDefault() { this.defaultPrevented = true; },
     stopPropagation() { this.propagationStopped = true; },
     ...props,
   };
+  if (type === 'input') target.typed = true;
+  if (type === 'change') target.typed = false;
   const path = [];
   for (let n = target; n; n = n.parentNode) path.push(n);
   if (target.isConnected) path.push(globalThis.window);
@@ -239,6 +276,9 @@ class Document extends Node {
     this.body = this.documentElement.appendChild(new Element('body'));
     this.activeElement = this.body;
   }
+  // There is no layout: a test says in under what stands at every point, and
+  // reads in scrolledTo the last element that a focus scrolled to.
+  elementFromPoint() { return this.under ?? null; }
   createElement(tag) { return new Element(tag); }
   createElementNS(_ns, tag) { return new Element(tag); }
   createTextNode(t) { return new Text(t); }
@@ -248,11 +288,30 @@ class Document extends Node {
   removeEventListener(type, fn) { Element.prototype.removeEventListener.call(this, type, fn); }
 }
 
-// installDOM installs a fresh document, window globals and a location whose
-// hash setter fires hashchange like a browser.
+// removals.tell says whether an element that loses the focus because it is taken
+// out gets a blur event, and before it a change event if something was typed.
+// Chrome sends them, Safari and Firefox do not.
+export const removals = { tell: true };
+
+// resize gives the window another width, which media queries look at.
+let width = 1360, queries = [];
+export function resize(px) {
+  const before = queries.map((q) => q.matches);
+  width = px;
+  queries.forEach((q, i) => { if (q.matches !== before[i]) for (const fn of q.listeners) fn({ matches: q.matches }); });
+}
+
+// resized tells what observes el that it has another size.
+export const resized = (el) => { for (const o of observers) if (o.on.has(el)) task(o.fn); };
+let observers = [];
+
+// installDOM installs a fresh document, window globals, a location whose hash
+// setter fires popstate and hashchange like a browser, and a session history. A
+// step in the history takes effect later, also like in a browser.
 export function installDOM() {
   doc = new Document();
   htmlWrites.length = 0;
+  removals.tell = true;
   const g = globalThis;
   const win = { listeners: new Map() };
   win.addEventListener = (t, fn, o) => Element.prototype.addEventListener.call(win, t, fn, o);
@@ -263,16 +322,47 @@ export function installDOM() {
   g.removeEventListener = win.removeEventListener;
   const sel = new Selection();
   g.getSelection = () => sel;
-  let hash = '';
+  let entries = [{ hash: '', state: null }], at = 0;
+  const visit = (i) => {
+    const old = entries[at].hash;
+    at = i;
+    for (const { fn } of win.listeners.get('popstate') || []) task(() => fn({ type: 'popstate', state: entries[at].state }));
+    if (entries[at].hash !== old) for (const { fn } of win.listeners.get('hashchange') || []) task(() => fn({ type: 'hashchange' }));
+  };
+  const add = (hash, state) => { entries = [...entries.slice(0, at + 1), { hash, state }]; };
+  const hashOf = (url) => (url.includes('#') ? url.slice(url.indexOf('#')) : '');
   g.location = {
     protocol: 'https:', host: 'nb.test', origin: 'https://nb.test', pathname: '/',
-    get hash() { return hash; },
-    set hash(v) { const next = v.startsWith('#') ? v : '#' + v; if (next === hash) return; hash = next; for (const { fn } of win.listeners.get('hashchange') || []) fn({ type: 'hashchange' }); },
+    get hash() { return entries[at].hash; },
+    set hash(v) { const next = v.startsWith('#') ? v : '#' + v; if (next === this.hash) return; add(next, null); visit(at + 1); },
+    // The address that is open already takes the place of its entry.
+    assign(v) { if (v !== this.hash) { this.hash = v; return; } entries[at] = { hash: v, state: null }; visit(at); },
     reload() {},
   };
-  g.history = { replaceState: (_s, _t, url) => { hash = url.slice(url.indexOf('#')); } };
+  g.history = {
+    get state() { return entries[at].state; },
+    get length() { return entries.length; },
+    pushState(state, _t, url) { add(hashOf(url), state); at++; },
+    replaceState(state, _t, url) { entries[at] = { hash: hashOf(url), state }; },
+    go(n) { setImmediate(() => { if (entries[at + n]) visit(at + n); }); },
+    back() { this.go(-1); },
+    forward() { this.go(1); },
+  };
   g.requestAnimationFrame = (fn) => { fn(); return 0; };
-  g.matchMedia = (q) => ({ matches: /max-width/.test(q) ? !!g.__phone : false, addEventListener() {} });
+  g.getComputedStyle = (el) => el.style;
+  observers = [];
+  g.ResizeObserver = class {
+    constructor(fn) { this.fn = fn; this.on = new Set(); observers.push(this); }
+    observe(el) { this.on.add(el); }
+  };
+  width = 1360;
+  queries = [];
+  g.matchMedia = (text) => {
+    const max = /max-width: (\d+)px/.exec(text);
+    const q = { listeners: [], get matches() { return !!max && width <= Number(max[1]); }, addEventListener(_, fn) { this.listeners.push(fn); } };
+    queries.push(q);
+    return q;
+  };
   g.HTMLScriptElement = class {};
   g.HTMLLinkElement = class {};
   Object.defineProperty(g, 'navigator', { value: { clipboard: { writeText: async (t) => { g.__clipboard = t; } } }, configurable: true });
