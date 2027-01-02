@@ -774,36 +774,44 @@ export function lineList(host, make, move) {
 
 // optionsEditor gives the editor of the options and what brings it in line with
 // the options of now.
-function optionsEditor(ctx, prop, remove) {
+function optionsEditor(ctx, prop, remove, owner, optionNow) {
   const options = () => ctx.now().schema.options[prop.id] || [];
   const list = h('div', { class: 'db-lines' });
   const el = h('div', { class: 'db-options', role: 'group', 'aria-label': `${prop.name} options` }, list,
     h('button', {
       type: 'button', class: 'btn',
-      onclick: () => ctx.onOps([ops.createOption(prop, uniqueName(options().map((o) => o.name), 'Option'), COLORS[options().length % COLORS.length]).op]),
+      onclick: () => {
+        const p = owner();
+        if (p) ctx.onOps([ops.createOption(p, uniqueName(options().map((o) => o.name), 'Option'), COLORS[options().length % COLORS.length]).op]);
+      },
     }, 'Add option'));
   const move = (id, step) => {
+    const p = owner();
+    if (!p) return;
     const now = options();
     const next = moved(now.map((o) => o.id), id, step);
     if (!next) return;
-    ctx.onOps([ops.setOptionOrder(prop, next.map((x) => now.find((o) => o.id === x)))]);
+    ctx.onOps([ops.setOptionOrder(p, next.map((x) => now.find((o) => o.id === x)))]);
     ctx.announce(`${now.find((o) => o.id === id).name} is now option ${next.indexOf(id) + 1} of ${next.length}.`);
   };
   const line = (id) => {
     let o = null; // the option of now
     const chip = h('span', {});
+    const current = () => owner() && optionNow(o);
     // A new name goes with the color of now, and a new color with the name of now.
     const name = nameInput('', '', (v) => {
       if (options().some((x) => x.name === v)) return 'Another option already has this name.';
-      ctx.onOps([ops.setOption(o, v, o.color)]);
+      const item = current();
+      if (!item) return 'The option was deleted.';
+      ctx.onOps([ops.setOption(item, v, item.color)]);
       return null;
     });
     name.input.addEventListener('keydown', (e) => {
       const step = e.altKey && { ArrowUp: -1, ArrowDown: 1 }[e.key];
       if (step) { e.preventDefault(); move(id, step); }
     });
-    const color = h('select', { onchange: () => ctx.onOps([ops.setOption(o, o.name, color.value)]) }, COLORS.map((c) => h('option', { value: c }, c)));
-    const del = h('button', { type: 'button', class: 'btn', onclick: () => remove(o, del) }, 'Delete');
+    const color = h('select', { onchange: () => { const item = current(); if (item) ctx.onOps([ops.setOption(item, item.name, color.value)]); } }, COLORS.map((c) => h('option', { value: c }, c)));
+    const del = h('button', { type: 'button', class: 'btn', onclick: () => { const item = current(); if (item) remove(item, del); } }, 'Delete');
     return {
       el: h('div', { class: 'db-option' }, chip, name.el, color, del),
       show(now) {
@@ -855,15 +863,27 @@ export function propertyMenu(ctx, prop, ui) {
     if (inc !== '0') ctx.tell(`Property “${named()}” was deleted.`);
   };
   const remove = async (e) => {
+    if (!now()) { gone(); return; }
     if (!(await confirmLoss(named, () => ctx.losing((cells) => holds(cells[prop.id])), question.ask('Delete', e.currentTarget)))) return;
-    ctx.onOps([ops.deleteProperty(prop)], `Property “${named()}” deleted.`);
+    const p = now();
+    if (!p) { gone(); return; }
+    ctx.onOps([ops.deleteProperty(p)], `Property “${named()}” deleted.`);
     close();
+  };
+  const optionNow = (o) => {
+    const found = optionsOf(ctx.now().schema, prop).find((x) => x.id === o?.id);
+    if (!found) return undefined;
+    return String(o?.inc ?? '0') === '0' || String(found.inc ?? '0') === String(o?.inc ?? '0') ? found : undefined;
   };
   const removeOption = async (o, from) => {
     const chosen = (value) => (Array.isArray(value) ? value.includes(o.id) : value === o.id);
     const label = () => (optionsOf(ctx.now().schema, prop).find((x) => x.id === o.id) ?? o).name;
     if (!(await confirmLoss(label, () => ctx.losing((cells) => chosen(cells[prop.id])), question.ask('Delete', from)))) return;
-    ctx.onOps([ops.deleteOption(o)], `Option “${label()}” deleted.`);
+    const p = now();
+    if (!p) { gone(); return; }
+    const item = optionNow(o);
+    if (!item) return;
+    ctx.onOps([ops.deleteOption(item)], `Option “${label()}” deleted.`);
     close();
   };
   const typeSel = isTitle ? null : h('select', { 'aria-label': 'Type' }, TYPES.map((t) => h('option', { value: t }, TYPE_NAMES[t])));
@@ -900,7 +920,7 @@ export function propertyMenu(ctx, prop, ui) {
     set({ name: v });
     return null;
   });
-  const options = optionsEditor(ctx, prop, removeOption);
+  const options = optionsEditor(ctx, prop, removeOption, now, optionNow);
   const update = () => {
     const p = now();
     if (!p) { gone(); return; }
