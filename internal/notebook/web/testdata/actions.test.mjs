@@ -159,7 +159,7 @@ test('Keep my text inserts a new block after the original, or on a surviving pag
   assert.deepEqual(gone.ops[0].place, { page: R(pid('a')), parent: null, before: null });
 });
 
-test('a new database proposes all four identities', () => {
+test('a new database proposes all four identities, and its table does not wrap', () => {
   const v = view(page('a'), block('x', 'a', para('')));
   const { ops, ids } = act.newDatabase(v, v.get(bid('x')));
   assert.equal(new Set(Object.values(ids)).size, 4);
@@ -167,4 +167,5 @@ test('a new database proposes all four identities', () => {
   assert.equal(ops[0].block_proposed_id, ids.block);
   assert.equal(ops[0].title_property_proposed_id, ids.title);
   assert.equal(ops[0].view_proposed_id, ids.view);
+  assert.equal(ops[1].definition.display.wrap, false);
 });

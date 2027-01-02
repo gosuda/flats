@@ -252,69 +252,6 @@ func (d *CalendarDate) UnmarshalJSON(data []byte) error {
 	return err
 }
 
-type Operator string
-
-const (
-	Contains       Operator = "contains"
-	DoesNotContain Operator = "does not contain"
-	Is             Operator = "is"
-	IsNot          Operator = "is not"
-	IsEmpty        Operator = "is empty"
-	IsNotEmpty     Operator = "is not empty"
-	Equal          Operator = "="
-	NotEqual       Operator = "≠"
-	Less           Operator = "<"
-	LessEqual      Operator = "≤"
-	Greater        Operator = ">"
-	GreaterEqual   Operator = "≥"
-	IsAnyOf        Operator = "is any of"
-	Before         Operator = "before"
-	After          Operator = "after"
-	OnOrBefore     Operator = "on or before"
-	OnOrAfter      Operator = "on or after"
-	IsChecked      Operator = "is checked"
-	IsNotChecked   Operator = "is not checked"
-)
-
-func (op Operator) NeedsValue() bool {
-	return op != IsEmpty && op != IsNotEmpty && op != IsChecked && op != IsNotChecked
-}
-func ValidateOperator(t PropertyType, op Operator) error {
-	if err := t.Validate(); err != nil {
-		return err
-	}
-	if t != CheckboxType && (op == IsEmpty || op == IsNotEmpty) {
-		return nil
-	}
-	valid := false
-	switch t {
-	case TitleType, TextType, URLType:
-		valid = op == Contains || op == DoesNotContain || op == Is || op == IsNot
-	case NumberType:
-		valid = op == Equal || op == NotEqual || op == Less || op == LessEqual || op == Greater || op == GreaterEqual
-	case SelectType:
-		valid = op == Is || op == IsNot || op == IsAnyOf
-	case MultiSelectType:
-		valid = op == Contains || op == DoesNotContain
-	case DateType:
-		valid = op == Is || op == Before || op == After || op == OnOrBefore || op == OnOrAfter
-	case CheckboxType:
-		valid = op == IsChecked || op == IsNotChecked
-	}
-	if !valid {
-		return fmt.Errorf("operator %q is invalid for %s", op, t)
-	}
-	return nil
-}
-func validOperator(op Operator) bool {
-	for _, t := range []PropertyType{TitleType, TextType, NumberType, SelectType, MultiSelectType, DateType, CheckboxType, URLType} {
-		if ValidateOperator(t, op) == nil {
-			return true
-		}
-	}
-	return false
-}
-
 type Width struct {
 	Property Target `json:"property"`
 	PX       int    `json:"px"`
@@ -325,6 +262,8 @@ type Display struct {
 	Widths    []Width  `json:"-"`
 	GroupBy   *Target  `json:"-"`
 	ShowEmpty bool     `json:"-"`
+	// Wrap is false for a table whose cells show one line, and nil otherwise.
+	Wrap *bool `json:"-"`
 }
 
 func (d Display) Validate() error {
@@ -342,11 +281,18 @@ func (d Display) Validate() error {
 		}
 		seen[key] = true
 	}
+	if d.GroupBy != nil {
+		if err := d.GroupBy.ValidateKind(PropertyKind); err != nil {
+			return err
+		}
+	} else if d.Layout == "kanban" || d.ShowEmpty {
+		return fmt.Errorf("%s needs group_by", d.Layout)
+	}
+	if d.Wrap != nil && (*d.Wrap || d.Layout != "table") {
+		return fmt.Errorf("wrap is only for a table that does not wrap")
+	}
 	switch d.Layout {
 	case "table":
-		if d.GroupBy != nil || d.ShowEmpty {
-			return fmt.Errorf("kanban fields on table")
-		}
 		if d.Widths == nil {
 			return fmt.Errorf("widths must be an array")
 		}
@@ -368,10 +314,6 @@ func (d Display) Validate() error {
 		if d.Widths != nil {
 			return fmt.Errorf("table widths on kanban")
 		}
-		if d.GroupBy == nil {
-			return fmt.Errorf("kanban needs group_by")
-		}
-		return d.GroupBy.ValidateKind(PropertyKind)
 	default:
 		return fmt.Errorf("unknown layout %q", d.Layout)
 	}
@@ -384,7 +326,11 @@ func (d Display) MarshalJSON() ([]byte, error) {
 	v := map[string]any{"layout": d.Layout, "visible": d.Visible}
 	if d.Layout == "table" {
 		v["widths"] = d.Widths
-	} else {
+	}
+	if d.Wrap != nil {
+		v["wrap"] = d.Wrap
+	}
+	if d.GroupBy != nil {
 		v["group_by"] = d.GroupBy
 		v["show_empty"] = d.ShowEmpty
 	}
@@ -408,7 +354,7 @@ func (d *Display) UnmarshalJSON(data []byte) error {
 	}
 	switch layout {
 	case "table":
-		if err := onlyFields(fields, "layout", "visible", "widths"); err != nil {
+		if err := onlyFields(fields, "layout", "visible", "widths", "wrap", "group_by", "show_empty"); err != nil {
 			return err
 		}
 		if err := requiredFields(data, "widths"); err != nil {
@@ -417,10 +363,19 @@ func (d *Display) UnmarshalJSON(data []byte) error {
 		if err := strictDecode(fields["widths"], &v.Widths); err != nil {
 			return err
 		}
+		wrap, err := wrapOf(data, fields)
+		if err != nil {
+			return err
+		}
+		v.Wrap = wrap
 	case "kanban":
 		if err := onlyFields(fields, "layout", "visible", "group_by", "show_empty"); err != nil {
 			return err
 		}
+	default:
+		return fmt.Errorf("unknown layout %q", layout)
+	}
+	if grouped(layout, fields) {
 		if err := requiredFields(data, "group_by", "show_empty"); err != nil {
 			return err
 		}
@@ -432,14 +387,34 @@ func (d *Display) UnmarshalJSON(data []byte) error {
 		if err := strictDecode(fields["show_empty"], &v.ShowEmpty); err != nil {
 			return err
 		}
-	default:
-		return fmt.Errorf("unknown layout %q", layout)
 	}
 	if err := v.Validate(); err != nil {
 		return err
 	}
 	*d = v
 	return nil
+}
+
+// wrapOf reads the optional wrap of a table. A table without it wraps, so true
+// is not kept.
+func wrapOf(data []byte, fields map[string]json.RawMessage) (*bool, error) {
+	if fields["wrap"] == nil {
+		return nil, nil
+	}
+	if err := requiredFields(data, "wrap"); err != nil {
+		return nil, err
+	}
+	var wrap bool
+	if err := strictDecode(fields["wrap"], &wrap); err != nil || wrap {
+		return nil, err
+	}
+	return &wrap, nil
+}
+
+// grouped tells whether a display needs group_by and show_empty. A kanban
+// always does, and a table that has one of them needs the other.
+func grouped(layout string, fields map[string]json.RawMessage) bool {
+	return layout == "kanban" || fields["group_by"] != nil || fields["show_empty"] != nil
 }
 func (w *Width) UnmarshalJSON(data []byte) error {
 	if err := requiredFields(data, "property", "px"); err != nil {
@@ -487,158 +462,6 @@ func (s Sort) Validate() error {
 	return nil
 }
 
-type Filter struct {
-	Property Target          `json:"property"`
-	Op       Operator        `json:"op"`
-	Value    json.RawMessage `json:"value,omitempty"`
-}
-
-func (f *Filter) UnmarshalJSON(data []byte) error {
-	if err := requiredFields(data, "property", "op"); err != nil {
-		return err
-	}
-	type wire Filter
-	var v wire
-	if err := strictDecode(data, &v); err != nil {
-		return err
-	}
-	if err := Filter(v).Validate(); err != nil {
-		return err
-	}
-	value, err := canonicalFilterValue(v.Op, v.Value)
-	if err != nil {
-		return err
-	}
-	v.Value = value
-	*f = Filter(v)
-	return nil
-}
-func canonicalFilterValue(op Operator, raw json.RawMessage) (json.RawMessage, error) {
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	switch op {
-	case Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual:
-		var d Decimal
-		if err := strictDecode(raw, &d); err != nil {
-			return nil, err
-		}
-		return json.Marshal(d)
-	default:
-		var value any
-		if err := strictDecode(raw, &value); err != nil {
-			return nil, err
-		}
-		return CanonicalJSON(value)
-	}
-}
-func (f Filter) MarshalJSON() ([]byte, error) {
-	if err := f.Validate(); err != nil {
-		return nil, err
-	}
-	raw, err := canonicalFilterValue(f.Op, f.Value)
-	if err != nil {
-		return nil, err
-	}
-	f.Value = raw
-	type wire Filter
-	return json.Marshal(wire(f))
-}
-func (f Filter) Validate() error {
-	if err := f.Property.ValidateKind(PropertyKind); err != nil {
-		return err
-	}
-	if !validOperator(f.Op) {
-		return fmt.Errorf("unknown operator %q", f.Op)
-	}
-	if f.Op.NeedsValue() != (len(f.Value) > 0) {
-		return fmt.Errorf("operator %q value presence mismatch", f.Op)
-	}
-	switch f.Op {
-	case Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual:
-		var d Decimal
-		return strictDecode(f.Value, &d)
-	case Before, After, OnOrBefore, OnOrAfter:
-		var d CalendarDate
-		return strictDecode(f.Value, &d)
-	case IsAnyOf:
-		var values []Target
-		if err := strictDecode(f.Value, &values); err != nil {
-			return err
-		}
-		for _, value := range values {
-			if err := value.ValidateKind(OptionKind); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	if len(f.Value) > 0 {
-		var v any
-		if err := strictDecode(f.Value, &v); err != nil {
-			return err
-		}
-		switch x := v.(type) {
-		case string:
-			if err := validateText(x); err != nil {
-				return err
-			}
-		case map[string]any:
-			var t Target
-			if err := strictDecode(f.Value, &t); err != nil {
-				return err
-			}
-			return t.ValidateKind(OptionKind)
-		case []any:
-			return fmt.Errorf("option sets require is any of")
-		default:
-			return fmt.Errorf("filter value must be text, decimal, date, or option reference")
-		}
-	}
-	return nil
-}
-func (f Filter) ValidateFor(t PropertyType) error {
-	if err := f.Validate(); err != nil {
-		return err
-	}
-	if err := ValidateOperator(t, f.Op); err != nil {
-		return err
-	}
-	if !f.Op.NeedsValue() {
-		return nil
-	}
-	switch t {
-	case TitleType, TextType, URLType:
-		var s string
-		return strictDecode(f.Value, &s)
-	case NumberType:
-		var d Decimal
-		return strictDecode(f.Value, &d)
-	case DateType:
-		var d CalendarDate
-		return strictDecode(f.Value, &d)
-	case SelectType:
-		if f.Op == IsAnyOf {
-			var ts []Target
-			if err := strictDecode(f.Value, &ts); err != nil {
-				return err
-			}
-			if ts == nil {
-				return fmt.Errorf("expected option array")
-			}
-			return nil
-		}
-		fallthrough
-	case MultiSelectType:
-		var target Target
-		if err := strictDecode(f.Value, &target); err != nil {
-			return err
-		}
-		return target.ValidateKind(OptionKind)
-	}
-	return fmt.Errorf("invalid filter operand")
-}
-
 type ViewDef struct {
 	Name    string   `json:"name"`
 	Display Display  `json:"display"`
@@ -673,6 +496,9 @@ func (v ViewDef) Validate() error {
 		seen[key] = true
 	}
 	for _, f := range v.Filter {
+		if f.All != nil {
+			return fmt.Errorf("the conditions of a filter must all hold without an all")
+		}
 		if err := f.Validate(); err != nil {
 			return err
 		}
@@ -718,7 +544,7 @@ func (v ViewDef) ValidateSchema(properties map[ID]PropertyDef) error {
 			return err
 		}
 		if p.Type != SelectType {
-			return fmt.Errorf("kanban group must be select")
+			return fmt.Errorf("view group must be select")
 		}
 	}
 	for _, s := range v.Sort {
@@ -726,7 +552,7 @@ func (v ViewDef) ValidateSchema(properties map[ID]PropertyDef) error {
 			return err
 		}
 	}
-	for _, f := range v.Filter {
+	for f := range conditions(v.Filter) {
 		p, err := lookup(f.Property)
 		if err != nil {
 			return err

@@ -34,6 +34,7 @@ var (
 type Scope struct {
 	Tree     bool
 	Page     ID
+	Row      ID // the row and its body
 	Database ID
 	View     *ViewDef
 	Public   bool
@@ -99,6 +100,8 @@ type Spill struct {
 	handles                             map[*os.File]bool
 	parts                               int
 	root, schemaNodes, windows          int64
+	marked                              map[ID]bool  // the rows of a revision read that have text
+	today                               CalendarDate // the day of a revision read whose rows depend on one
 	// Sequence is the read transaction's capture barrier, not a later live state.
 	Sequence   Sequence
 	cleanupErr error

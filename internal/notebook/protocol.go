@@ -28,6 +28,19 @@ type liveScope struct {
 	ID   ID     `json:"id,omitempty"`
 }
 
+// wire is the scope as the browser names it.
+func (s Scope) wire() liveScope {
+	switch {
+	case s.Page != "":
+		return liveScope{Kind: "page", ID: s.Page}
+	case s.Row != "":
+		return liveScope{Kind: "row", ID: s.Row}
+	case s.Database != "":
+		return liveScope{Kind: "database", ID: s.Database}
+	}
+	return liveScope{Kind: "tree"}
+}
+
 func (s liveScope) selection(public bool) (Scope, error) {
 	scope := Scope{Public: public}
 	switch s.Kind {
@@ -41,6 +54,11 @@ func (s liveScope) selection(public bool) (Scope, error) {
 			return scope, err
 		}
 		scope.Page = s.ID
+	case "row":
+		if err := s.ID.ValidateKind(RowKind); err != nil {
+			return scope, err
+		}
+		scope.Row = s.ID
 	case "database":
 		if err := s.ID.ValidateKind(DatabaseKind); err != nil {
 			return scope, err
@@ -72,8 +90,38 @@ type liveWatch struct {
 	Type       string      `json:"type"`
 	Generation int         `json:"generation"`
 	Page       ID          `json:"page"`
+	Row        ID          `json:"row,omitempty"`
 	Databases  []ID        `json:"visible_databases"`
 	Pending    []liveScope `json:"pending_scopes"`
+	// Have names the scopes that the tab holds completely.
+	Have []liveHeld `json:"have,omitempty"`
+}
+
+// liveHeld is a scope as the tab got it from the capture at Seq, with every
+// change that this connection sent since.
+type liveHeld struct {
+	Kind string   `json:"kind"`
+	ID   ID       `json:"id,omitempty"`
+	Seq  Sequence `json:"seq"`
+}
+
+// held returns the scopes that the tab holds, and the capture of each.
+func (w liveWatch) held(public bool) (map[Scope]Sequence, error) {
+	if len(w.Have) > 128+3 {
+		return nil, invalidRead("watch")
+	}
+	held := make(map[Scope]Sequence, len(w.Have))
+	for _, s := range w.Have {
+		scope, err := liveScope{Kind: s.Kind, ID: s.ID}.selection(public)
+		if err != nil {
+			return nil, err
+		}
+		if s.Seq == 0 { // a notebook starts at 1
+			return nil, invalidRead("watch")
+		}
+		held[scope] = s.Seq
+	}
+	return held, nil
 }
 
 func (w liveWatch) scopes(public bool) ([]Scope, error) {
@@ -86,6 +134,12 @@ func (w liveWatch) scopes(public bool) ([]Scope, error) {
 			return nil, err
 		}
 		scopes = append(scopes, Scope{Page: w.Page, Public: public})
+	}
+	if w.Row != "" {
+		if err := w.Row.ValidateKind(RowKind); err != nil {
+			return nil, err
+		}
+		scopes = append(scopes, Scope{Row: w.Row, Public: public})
 	}
 	for _, id := range w.Databases {
 		if err := id.ValidateKind(DatabaseKind); err != nil {

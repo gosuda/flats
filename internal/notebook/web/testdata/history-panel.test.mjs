@@ -545,6 +545,29 @@ test('a superseded page preview cannot overwrite the newer page or follow an old
   assert.match(host.querySelector('.history-preview').textContent, /The newer preview/);
 });
 
+test('the text of a row that comes late does not speak for the row that is open', async () => {
+  const pending = deferred();
+  const at = (id, text) => ({ kind: 'block', ref: { id, inc: '1' }, page: 'r_two', parent: null, position: 'a', content: { kind: 'paragraph', text: [{ text, marks: [] }] } });
+  const { host, fetch, history } = setup([
+    { json: { revisions: [REV2] } }, { json: TREE }, { json: DATABASE_PAGE },
+    { json: { revision: 2, schema: DATABASE_SCHEMA, rows: [{ ...oldRow('r_one', 'First', 'a'), body: true }, { ...oldRow('r_two', 'Second', 'b'), body: true }], complete: true } },
+    () => pending.promise,
+    { json: { revision: 2, row: { items: [at('b_1', 'The second text')] }, complete: true } },
+  ]);
+  await openDatabasePage(history, host);
+  button(host, 'Open database Tasks').click();
+  await settle();
+  button(host, 'Open the text of First').click();
+  button(host, 'Open the text of Second').click();
+  await settle();
+  pending.resolve({ status: 404, json: { code: 'not_found', reason: 'revision' } });
+  await settle();
+  assert.equal(fetch.calls.length, 6);
+  assert.equal(host.querySelector('[role=alert]')?.textContent ?? '', '');
+  const box = host.querySelectorAll('section').find((s) => s.getAttribute('aria-label') === 'Text of Second');
+  assert.match(box.textContent, /The second text/);
+});
+
 test('a repeated content cursor reports a failed read rather than an empty page', async () => {
   const { host, fetch, history } = setup([
     { json: { revisions: [REV2] } }, { json: TREE },
@@ -627,6 +650,36 @@ test('historical database inspection reads every schema and row page without cur
   assert.equal(db.querySelectorAll('input').length + db.querySelectorAll('textarea').length + db.querySelectorAll('[contenteditable]').length, 0);
   assert.ok(fetch.calls.every((c) => c.init.method === 'GET'));
   assert.equal(fetch.queue.length, 0);
+});
+
+test('the text of a row in a revision is shown below its table', async () => {
+  const block = (id, position, content, parent = null) => ({ kind: 'block', ref: { id, inc: '1' }, page: 'r_one', parent, position, content });
+  const texts = [block('b_1', 'a', { kind: 'paragraph', text: [{ text: 'Old <b>text</b>', marks: [] }] }), block('b_2', 'b', { kind: 'bullet', text: [{ text: 'A point', marks: [] }] })];
+  const { host, fetch, history } = setup([
+    { json: { revisions: [REV2] } }, { json: TREE }, { json: DATABASE_PAGE },
+    { json: { revision: 2, schema: DATABASE_SCHEMA, rows: [{ ...oldRow('r_one', 'With text', 'a'), body: true }, oldRow('r_two', 'Without', 'b')], complete: true } },
+    { json: { revision: 2, row: { items: [oldRow('r_one', 'With text', 'a'), texts[0]] }, complete: false, next: 'more' } },
+    { json: { revision: 2, row: { items: [texts[1]] }, complete: true, warnings: [{ code: 'x', message: 'A warning.' }] } },
+    { status: 404, json: { code: 'not_found', reason: 'revision' } },
+  ]);
+  await openDatabasePage(history, host);
+  button(host, 'Open database Tasks').click();
+  await settle();
+  const buttons = host.querySelectorAll('.history-table button');
+  assert.deepEqual(buttons.map((b) => b.getAttribute('aria-label')), ['Open the text of With text'], 'only a row with text has a button');
+  buttons[0].click();
+  assert.equal(document.activeElement.getAttribute('data-key'), 'row-preview');
+  await settle();
+  assert.deepEqual(fetch.calls.slice(4).map((c) => c.url), ['/_notebook/api/revisions/2?row=r_one', '/_notebook/api/revisions/2?cursor=more']);
+  const box = host.querySelectorAll('section').find((s) => s.getAttribute('aria-label') === 'Text of With text');
+  assert.deepEqual(box.querySelectorAll('.history-block').map((n) => n.textContent), ['Old <b>text</b>', 'A point']);
+  assert.match(box.textContent, /As of revision 2, read-only.*A warning\./);
+  assert.ok(host.querySelector('.history-table'), 'the table stays above it');
+
+  button(host, 'Open the text of With text').click();
+  await settle();
+  assert.match(host.querySelector('[role=alert]').textContent, /no longer retained/);
+  assert.equal(host.querySelectorAll('.history-empty').length, 0, 'a failed read is not shown as an empty row');
 });
 
 test('an expired recovery session is explained without reporting a restored page', async () => {

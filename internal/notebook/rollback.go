@@ -20,6 +20,7 @@ func (in *Instance) Rollback(ctx context.Context, src RevisionSource, label stri
 	defer source.close()
 	var result WriteResult
 	err = in.write(ctx, func(tx *sql.Tx) error {
+		in.filesCurrent = false
 		if err := in.closeGroups(ctx, tx, true); err != nil {
 			return err
 		}
@@ -88,8 +89,7 @@ func (in *Instance) Rollback(ctx context.Context, src RevisionSource, label stri
 				return err
 			}
 		}
-		changedPages := map[ID]bool{}
-		changedDatabases := map[ID]bool{}
+		changed := historyOwners{pages: map[ID]bool{}, databases: map[ID]bool{}, rows: map[ID]bool{}}
 		err = visitHistoryRecords(ctx, source.store.db, func(target itemRecord) error {
 			old, err := loadBefore(target.Item.ID())
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -121,8 +121,8 @@ func (in *Instance) Rollback(ctx context.Context, src RevisionSource, label stri
 				target.Item.Ver = max(target.Item.Ver, v)
 			}
 			if err != nil || !old.Alive || !reflect.DeepEqual(old.Item.Data, target.Item.Data) {
-				historyChangedOwners(old.Item, changedPages, changedDatabases)
-				historyChangedOwners(target.Item, changedPages, changedDatabases)
+				changed.add(old.Item)
+				changed.add(target.Item)
 			}
 			return putRecord(ctx, tx, target)
 		})
@@ -151,7 +151,7 @@ func (in *Instance) Rollback(ctx context.Context, src RevisionSource, label stri
 					return err
 				}
 				if !alive {
-					historyChangedOwners(old.Item, changedPages, changedDatabases)
+					changed.add(old.Item)
 				}
 			}
 		}
@@ -164,12 +164,34 @@ func (in *Instance) Rollback(ctx context.Context, src RevisionSource, label stri
 			if err := options.Scan(&id); err != nil {
 				return errors.Join(err, options.Close())
 			}
-			changedDatabases[id] = true
+			changed.databases[id] = true
 		}
 		if err := errors.Join(options.Err(), options.Close()); err != nil {
 			return err
 		}
-		for id := range changedDatabases {
+		// What went with a row that lives again is not in the revision.
+		if _, err := tx.ExecContext(ctx, `UPDATE items SET deleted_seq=? WHERE alive=0 AND deleted_seq='0' AND id IN (SELECT b.id FROM blocks b JOIN items r ON r.id=b.page WHERE r.alive=1)`, sequenceString(seq)); err != nil {
+			return err
+		}
+		for id := range changed.rows {
+			r, err := loadRecord(ctx, tx, id)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			changed.add(r.Item)
+			if !r.Alive {
+				continue
+			}
+			r.Aggregate = Version(seq)
+			r.Item.Ver = Version(seq)
+			if err := putRecord(ctx, tx, r); err != nil {
+				return err
+			}
+		}
+		for id := range changed.databases {
 			r, err := loadRecord(ctx, tx, id)
 			if errors.Is(err, sql.ErrNoRows) {
 				continue
@@ -189,9 +211,9 @@ func (in *Instance) Rollback(ctx context.Context, src RevisionSource, label stri
 			if err != nil {
 				return err
 			}
-			changedPages[block.Item.Data.(Block).Page] = true
+			changed.pages[block.Item.Data.(Block).Page] = true
 		}
-		for id := range changedPages {
+		for id := range changed.pages {
 			r, err := loadRecord(ctx, tx, id)
 			if errors.Is(err, sql.ErrNoRows) {
 				continue
@@ -282,28 +304,38 @@ func visitHistoryRecords(ctx context.Context, q dbReader, fn func(itemRecord) er
 	}
 }
 
-func historyChangedOwners(item Item, pages, databases map[ID]bool) {
+// historyOwners are the items whose version covers what a rollback changed.
+type historyOwners struct{ pages, databases, rows map[ID]bool }
+
+func (o historyOwners) add(item Item) {
 	switch d := item.Data.(type) {
 	case Page:
-		pages[item.ID()] = true
+		o.pages[item.ID()] = true
 	case Block:
-		pages[d.Page] = true
+		if d.Page.Kind() == RowKind {
+			o.rows[d.Page] = true
+		} else {
+			o.pages[d.Page] = true
+		}
 	case Database:
-		databases[item.ID()] = true
+		o.databases[item.ID()] = true
 	case Property:
-		databases[d.Database] = true
+		o.databases[d.Database] = true
 	case Row:
-		databases[d.Database] = true
+		o.databases[d.Database] = true
 	case View:
-		databases[d.Database] = true
+		o.databases[d.Database] = true
 	}
 }
 
 func historyGroup(item Item, g GroupKey) any {
 	switch d := item.Data.(type) {
 	case Page:
-		if g == TitleGroup {
+		switch g {
+		case TitleGroup:
 			return d.Title
+		case LayoutGroup:
+			return PageLayout{d.Narrow}
 		}
 		return PagePlace{d.Parent, d.Position}
 	case Block:

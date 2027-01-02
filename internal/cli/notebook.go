@@ -32,16 +32,23 @@ func (a *app) notebook(args []string) error {
 	switch sub {
 	case "get":
 		q := url.Values{}
-		for _, name := range []string{"page", "database", "view", "sort", "filter", "format", "limit", "revision", "cursor", "op-id", "retry-hint"} {
+		for _, name := range []string{"page", "row", "database", "view", "sort", "filter", "today", "time-zone", "format", "limit", "revision", "cursor", "op-id", "retry-hint"} {
 			key := name
 			switch name {
 			case "op-id":
 				key = "op_id"
+			case "time-zone":
+				key = "time_zone"
 			case "retry-hint":
 				key = "retry_hint"
 			}
 			help := "notebook read selector (sort and filter are JSON arrays)"
-			if name == "retry-hint" {
+			switch name {
+			case "today":
+				help = "day (YYYY-MM-DD) that relative dates of a view or filter count from; default: today in UTC"
+			case "time-zone":
+				help = "IANA time zone whose current day is today, instead of --today"
+			case "retry-hint":
 				help = "admission ticket from an unavailable read; repeat the original selectors before expiry"
 			}
 			fs.Func(name, help, func(v string) error {

@@ -12,6 +12,9 @@ type PagePlace struct {
 	Parent   *ID    `json:"parent"`
 	Position string `json:"position"`
 }
+type PageLayout struct {
+	Narrow bool `json:"narrow"`
+}
 type BlockPlace struct {
 	Page     ID     `json:"page"`
 	Parent   *ID    `json:"parent"`
@@ -30,6 +33,7 @@ type ViewOrder []ID
 
 func (TitleValue) notebookGroupValue()       {}
 func (PagePlace) notebookGroupValue()        {}
+func (PageLayout) notebookGroupValue()       {}
 func (BlockPlace) notebookGroupValue()       {}
 func (RowPlace) notebookGroupValue()         {}
 func (OptionDefinition) notebookGroupValue() {}
@@ -55,6 +59,15 @@ func DecodeGroup(kind Kind, key GroupKey, data []byte) (GroupValue, error) {
 			return nil, err
 		}
 		return TitleValue(title), nil
+	case LayoutGroup:
+		var layout PageLayout
+		if err := requiredFields(data, "narrow"); err != nil {
+			return nil, err
+		}
+		if err := strictDecode(data, &layout); err != nil {
+			return nil, err
+		}
+		return layout, nil
 	case ContentGroup:
 		return DecodeContent(data)
 	case DefinitionGroup:
@@ -140,6 +153,8 @@ func EncodeGroup(kind Kind, key GroupKey, value GroupValue) ([]byte, error) {
 		valid = key == TitleGroup
 	case PagePlace:
 		valid = kind == PageKind && key == PlaceGroup
+	case PageLayout:
+		valid = key == LayoutGroup
 	case BlockPlace:
 		valid = kind == BlockKind && key == PlaceGroup
 	case RowPlace:

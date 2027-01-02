@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -122,6 +123,8 @@ func parseRevisionPath(path string) (revisionPath, error) {
 		out.kind, out.database = "schema", ID(p[3])
 	case len(p) == 6 && p[2] == "databases" && p[4] == "rows":
 		out.kind, out.database, out.bucket = "row", ID(p[3]), strings.TrimSuffix(p[5], ".json")
+	case len(p) == 6 && p[2] == "databases" && p[4] == "bodies":
+		out.kind, out.database, out.bucket = "body", ID(p[3]), strings.TrimSuffix(p[5], ".json")
 	default:
 		return out, fmt.Errorf("invalid revision content path")
 	}
@@ -133,10 +136,99 @@ func parseRevisionPath(path string) (revisionPath, error) {
 	if out.bucket != "" && (len(out.bucket) != 2 || !strings.HasSuffix(path, ".json") || strings.Trim(out.bucket, "0123456789abcdef") != "") {
 		return out, fmt.Errorf("invalid revision bucket")
 	}
-	if (out.kind == "block" || out.kind == "row") && len(out.bucket) != 2 {
+	if (out.kind == "block" || out.kind == "row" || out.kind == "body") && len(out.bucket) != 2 {
 		return out, fmt.Errorf("invalid revision bucket")
 	}
 	return out, nil
+}
+
+// loadingOrder sorts the files of a revision so that each item comes after what
+// its checks look at. A body comes after its row.
+func loadingOrder(files []File) []File {
+	order := []string{"notebook", "page", "block", "schema", "row", "body", "asset"}
+	rank := func(f File) int {
+		p, _ := parseRevisionPath(f.Path)
+		return slices.Index(order, p.kind)
+	}
+	ordered := slices.Clone(files)
+	slices.SortStableFunc(ordered, func(a, b File) int { return rank(a) - rank(b) })
+	return ordered
+}
+
+// revisionSelection says what a read takes from a revision. The zero one takes
+// everything.
+type revisionSelection struct {
+	files func(revisionPath) bool
+	// row takes only this row and its body from the files that hold many.
+	row ID
+	// marks takes from the bodies only which rows have text.
+	marks bool
+	rows  map[ID]*revisionRow // the rows read so far
+}
+
+type revisionRow struct {
+	database ID
+	text     bool
+}
+
+func (s *revisionSelection) file(p revisionPath) bool {
+	return s.files == nil || s.files(p)
+}
+
+// takes reports whether the read stores an item, and refuses a block of a body
+// whose row is not there. content is nil if it is a long one.
+func (s *revisionSelection) takes(p revisionPath, id, page ID, content []byte) (bool, error) {
+	switch p.kind {
+	case "row":
+		if s.row != "" && s.row != id {
+			return false, nil
+		}
+		if s.rows == nil {
+			s.rows = map[ID]*revisionRow{}
+		}
+		s.rows[id] = &revisionRow{database: p.database}
+	case "body":
+		if s.row != "" && s.row != page {
+			return false, nil
+		}
+		row := s.rows[page]
+		if row == nil || row.database != p.database || bodyBucket(page, id) != p.bucket {
+			return false, fmt.Errorf("revision body ownership mismatch")
+		}
+		if row.text || content == nil {
+			row.text = true
+			return !s.marks, nil
+		}
+		var block struct {
+			Kind ContentKind     `json:"kind"`
+			Text json.RawMessage `json:"text"` // no list if it is code
+		}
+		if err := json.Unmarshal(content, &block); err != nil {
+			return false, err
+		}
+		if block.Kind == Paragraph {
+			var runs []json.RawMessage
+			if err := json.Unmarshal(block.Text, &runs); err != nil {
+				return false, err
+			}
+			row.text = len(runs) > 0
+		} else {
+			row.text = true
+		}
+		return !s.marks, nil
+	}
+	return true, nil
+}
+
+// rowsWithText names the rows with a block that is not an empty paragraph.
+func (s *revisionSelection) rowsWithText() map[ID]bool {
+	marked := map[ID]bool{}
+	for id, row := range s.rows {
+		if row.text {
+			marked[id] = true
+		}
+	}
+	return marked
 }
 
 func checkedRevisionFiles(src RevisionSource) ([]File, error) {
@@ -229,10 +321,13 @@ func readRevisionFile(ctx context.Context, src RevisionSource, f File) ([]byte, 
 // Materialized stores are used for mutations and Markdown export. Structured
 // captures use disk-backed source ranges instead.
 func openRevisionStore(ctx context.Context, src RevisionSource, selectFile func(revisionPath) bool) (*revisionStore, error) {
-	return streamRevisionStore(ctx, src, selectFile, nil, nil)
+	return streamRevisionStore(ctx, src, &revisionSelection{files: selectFile}, nil, nil)
 }
 
-func streamRevisionStore(ctx context.Context, src RevisionSource, selectFile func(revisionPath) bool, consume func(*sql.Tx, Item) error, charge func(string) error) (*revisionStore, error) {
+func streamRevisionStore(ctx context.Context, src RevisionSource, selection *revisionSelection, consume func(*sql.Tx, Item) error, charge func(string) error) (*revisionStore, error) {
+	if selection == nil {
+		selection = &revisionSelection{}
+	}
 	files, err := checkedRevisionFiles(src)
 	if err != nil {
 		return nil, err
@@ -261,26 +356,8 @@ func streamRevisionStore(ctx context.Context, src RevisionSource, selectFile fun
 		}
 		return ctx.Err()
 	}
-	ordered := slices.Clone(files)
-	rank := func(f File) int {
-		p, _ := parseRevisionPath(f.Path)
-		switch p.kind {
-		case "notebook":
-			return 0
-		case "page":
-			return 1
-		case "block":
-			return 2
-		case "schema":
-			return 3
-		case "row":
-			return 4
-		}
-		return 5
-	}
-	slices.SortStableFunc(ordered, func(a, b File) int { return rank(a) - rank(b) })
 	err = s.transaction(ctx, func(tx *sql.Tx) error {
-		for _, f := range ordered {
+		for _, f := range loadingOrder(files) {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -291,7 +368,7 @@ func streamRevisionStore(ctx context.Context, src RevisionSource, selectFile fun
 				}
 				continue
 			}
-			if p.kind != "notebook" && selectFile != nil && !selectFile(p) {
+			if p.kind != "notebook" && !selection.file(p) {
 				continue
 			}
 			data, err := readRevisionFile(ctx, src, f)
@@ -307,7 +384,7 @@ func streamRevisionStore(ctx context.Context, src RevisionSource, selectFile fun
 				}
 				continue
 			}
-			if err := importRevisionFile(ctx, tx, p, data, consumeItem); err != nil {
+			if err := importRevisionFile(ctx, tx, p, data, selection, consumeItem); err != nil {
 				return fmt.Errorf("revision %s: %w", f.Path, err)
 			}
 			if charge != nil {
@@ -460,7 +537,7 @@ func revisionFields(ctx context.Context, data []byte, allowed ...string) (map[st
 	return fields, err
 }
 
-func importRevisionFile(ctx context.Context, tx *sql.Tx, p revisionPath, data []byte, consume func(*sql.Tx, Item) error) error {
+func importRevisionFile(ctx context.Context, tx *sql.Tx, p revisionPath, data []byte, selection *revisionSelection, consume func(*sql.Tx, Item) error) error {
 	if p.kind == "page" {
 		return importRevisionItem(ctx, tx, p, PageKind, data, consume)
 	}
@@ -504,6 +581,15 @@ func importRevisionFile(ctx context.Context, tx *sql.Tx, p revisionPath, data []
 			return fmt.Errorf("revision bucket not in id order")
 		}
 		previous = id
+		var page ID
+		if kind == BlockKind {
+			if err := strictDecode(fields["page"], &page); err != nil {
+				return err
+			}
+		}
+		if takes, err := selection.takes(p, id, page, fields["content"]); err != nil || !takes {
+			return err
+		}
 		return importRevisionItem(ctx, tx, p, kind, raw, consume)
 	})
 }
@@ -514,7 +600,7 @@ func importRevisionItem(ctx context.Context, tx *sql.Tx, p revisionPath, kind Ki
 	switch kind {
 	case PageKind:
 		d := &Page{}
-		data, targets = d, map[string]any{"title": &d.Title, "parent": &d.Parent, "position": &d.Position}
+		data, targets = d, map[string]any{"title": &d.Title, "parent": &d.Parent, "position": &d.Position, "narrow": &d.Narrow}
 	case BlockKind:
 		d := &Block{}
 		data, targets = d, map[string]any{"page": &d.Page, "parent": &d.Parent, "position": &d.Position, "content": &d.Content}
@@ -556,6 +642,9 @@ func importRevisionItem(ctx context.Context, tx *sql.Tx, p revisionPath, kind Ki
 			return err
 		}
 		value, exists := fields[key]
+		if !exists && optionalField(kind, key) {
+			continue
+		}
 		if !exists || key != "parent" && bytes.Equal(value, []byte("null")) {
 			return fmt.Errorf("missing %s", key)
 		}
@@ -589,7 +678,12 @@ func importRevisionItem(ctx context.Context, tx *sql.Tx, p revisionPath, kind Ki
 			return fmt.Errorf("revision page path mismatch")
 		}
 	case Block:
-		if d.Page != p.page || contentBucket(id) != p.bucket {
+		if p.kind == "body" {
+			// The selection has checked the owner.
+			if d.Content.Kind == InlineDatabase {
+				return fmt.Errorf("revision body holds a database")
+			}
+		} else if d.Page != p.page || contentBucket(id) != p.bucket {
 			return fmt.Errorf("revision block ownership mismatch")
 		}
 	case Database:
@@ -851,13 +945,17 @@ type historyRead struct {
 
 type historyQuery struct {
 	Page     json.RawMessage `json:"page,omitempty"`
+	Row      json.RawMessage `json:"row,omitempty"`
 	Database json.RawMessage `json:"database,omitempty"`
 	View     json.RawMessage `json:"view,omitempty"`
 	Sort     []Sort          `json:"sort,omitempty"`
 	Filter   []Filter        `json:"filter,omitempty"`
+	Today    *string         `json:"today,omitempty"`
+	TimeZone *string         `json:"time_zone,omitempty"`
 	Format   string          `json:"format,omitempty"`
 	Limit    int             `json:"limit,omitempty"`
 	Cursor   string          `json:"cursor,omitempty"`
+	day      CalendarDate    // the day that today is in this read
 }
 
 // useHistorySpillManager is called during instance setup, before admission.
@@ -905,7 +1003,7 @@ func historySelector(raw json.RawMessage, kind Kind) (ID, error) {
 	return id, id.ValidateKind(kind)
 }
 
-func (runtime *historyRuntime) captureRevision(ctx context.Context, src RevisionSource, q historyQuery, scope Scope, selectFile func(revisionPath) bool) (spill *Spill, source *revisionStore, resultErr error) {
+func (runtime *historyRuntime) captureRevision(ctx context.Context, src RevisionSource, q historyQuery, scope Scope, selection *revisionSelection) (spill *Spill, source *revisionStore, resultErr error) {
 	files, err := checkedRevisionFiles(src)
 	if err != nil {
 		return nil, nil, err
@@ -913,7 +1011,7 @@ func (runtime *historyRuntime) captureRevision(ctx context.Context, src Revision
 	var reservation int64
 	for _, f := range files {
 		p, _ := parseRevisionPath(f.Path)
-		if p.kind == "notebook" || selectFile(p) {
+		if p.kind == "notebook" || selection.file(p) {
 			n, err := quotaAdd(reservation, f.Size)
 			if err != nil {
 				return nil, nil, err
@@ -1030,17 +1128,7 @@ func (runtime *historyRuntime) captureRevision(ctx context.Context, src Revision
 		} else {
 			c.view = ViewDef{Name: "History", Display: Display{Layout: "table", Visible: []Target{{Ref: &Ref{ID: d.PropertyOrder[0], Inc: 1}}}, Widths: []Width{}}, Sort: append([]Sort{}, q.Sort...), Filter: append([]Filter{}, q.Filter...)}
 		}
-		wanted := map[ID]bool{}
-		for _, key := range c.view.Sort {
-			if key.Property.Ref != nil {
-				wanted[key.Property.Ref.ID] = true
-			}
-		}
-		for _, key := range c.view.Filter {
-			if key.Property.Ref != nil {
-				wanted[key.Property.Ref.ID] = true
-			}
-		}
+		wanted := c.view.queried()
 		for id := range wanted {
 			p, err := loadRecord(ctx, tx, id)
 			if err != nil {
@@ -1050,7 +1138,13 @@ func (runtime *historyRuntime) captureRevision(ctx context.Context, src Revision
 			c.schema.Properties = append(c.schema.Properties, p.Item.Data.(Property))
 		}
 		e := &edit{ctx: ctx, tx: tx}
-		_, _, err = e.schemaView(scope.Database, c.view, false, false)
+		if _, _, err = e.schemaView(scope.Database, c.view, false, false); err != nil {
+			return err
+		}
+		if c.view.relative() {
+			s.today = q.day
+		}
+		c.view, err = c.view.On(q.day)
 		return err
 	}
 	var sourceBytes int64
@@ -1080,6 +1174,8 @@ func (runtime *historyRuntime) captureRevision(ctx context.Context, src Revision
 		switch {
 		case scope.Tree:
 			include = item.Kind() == PageKind
+		case scope.Row != "":
+			include = true // the selection left out the other rows
 		case scope.Page != "":
 			switch d := item.Data.(type) {
 			case Page:
@@ -1136,9 +1232,9 @@ func (runtime *historyRuntime) captureRevision(ctx context.Context, src Revision
 		return nil
 	}
 	if q.Format == "markdown" {
-		source, err = streamRevisionStore(ctx, src, selectFile, func(tx *sql.Tx, item Item) error { return consumeRange(tx, item, nil) }, charge)
+		source, err = streamRevisionStore(ctx, src, selection, func(tx *sql.Tx, item Item) error { return consumeRange(tx, item, nil) }, charge)
 	} else {
-		source, err = streamRevisionCaptureStore(ctx, src, selectFile, c, consumeRange, charge)
+		source, err = streamRevisionCaptureStore(ctx, src, selection, c, consumeRange, charge)
 	}
 	if err != nil {
 		return nil, nil, err
@@ -1151,6 +1247,7 @@ func (runtime *historyRuntime) captureRevision(ctx context.Context, src Revision
 	if scope.Database == "" || c.rowCount == 0 {
 		c.schemaNodes = c.nodes
 	}
+	s.marked = selection.rowsWithText()
 	s.Sequence = 1
 	if err := charge(source.dir); err != nil {
 		return nil, source, err
@@ -1167,7 +1264,9 @@ func (runtime *historyRuntime) captureRevision(ctx context.Context, src Revision
 			return nil, source, err
 		}
 		warningsWriter := &captureWriter{s: s, out: warnings}
-		err = source.store.transaction(ctx, func(tx *sql.Tx) error { return writeHistoryMarkdown(ctx, tx, scope.Page, writer, warningsWriter) })
+		err = source.store.transaction(ctx, func(tx *sql.Tx) error {
+			return writeHistoryMarkdown(ctx, tx, scope.wire().ID, s.marked, writer, warningsWriter)
+		})
 		err = errors.Join(err, warnings.Close())
 		err = errors.Join(err, out.Close())
 		if err != nil {
@@ -1180,11 +1279,7 @@ func (runtime *historyRuntime) captureRevision(ctx context.Context, src Revision
 	if err := ctx.Err(); err != nil {
 		return nil, source, err
 	}
-	selected := scope.Page
-	if selected == "" {
-		selected = scope.Database
-	}
-	if selected != "" {
+	if selected := scope.wire().ID; selected != "" {
 		if _, err := source.store.loadItem(ctx, selected); err != nil {
 			return nil, source, &WriteError{Code: "not_found", Reason: "item"}
 		}
@@ -1274,25 +1369,41 @@ func (in *Instance) ReadRevision(ctx context.Context, src RevisionSource, req []
 	if err != nil {
 		return nil, &WriteError{Code: "invalid", Reason: "page"}
 	}
+	row, err := historySelector(q.Row, RowKind)
+	if err != nil {
+		return nil, &WriteError{Code: "invalid", Reason: "row"}
+	}
 	database, err := historySelector(q.Database, DatabaseKind)
 	if err != nil {
 		return nil, &WriteError{Code: "invalid", Reason: "database"}
 	}
-	if page != "" && database != "" || q.Format == "markdown" && page == "" || database == "" && (len(q.View) > 0 || q.Sort != nil || q.Filter != nil) || len(q.View) > 0 && (q.Sort != nil || q.Filter != nil) {
+	holder := page != "" || row != ""
+	if page != "" && row != "" || holder && database != "" || q.Format == "markdown" && !holder || database == "" && (len(q.View) > 0 || q.Sort != nil || q.Filter != nil) || len(q.View) > 0 && (q.Sort != nil || q.Filter != nil) {
 		return nil, &WriteError{Code: "invalid", Reason: "selector"}
 	}
-	scope := Scope{Tree: page == "" && database == "", Page: page, Database: database}
+	if database == "" && (q.Today != nil || q.TimeZone != nil) {
+		return nil, &WriteError{Code: "invalid", Reason: "selector"}
+	}
+	if q.day, err = readDay(q.Today, q.TimeZone, in.now()); err != nil {
+		return nil, err
+	}
+	scope := Scope{Tree: !holder && database == "", Page: page, Row: row, Database: database}
 	if database != "" {
 		scope.View = &ViewDef{}
 	}
-	selectFile := func(p revisionPath) bool {
-		if scope.Tree {
+	selection := &revisionSelection{row: row, marks: row == ""}
+	selection.files = func(p revisionPath) bool {
+		switch {
+		case scope.Tree:
 			return p.kind == "page"
-		}
-		if database != "" {
+		case database != "":
 			return p.database == database
+		case row != "":
+			// The path of a row is not known, but the numbers of its files are.
+			return p.kind == "row" && p.bucket == contentBucket(row) ||
+				p.kind == "body" && (selection.rows[row] == nil || selection.rows[row].database == p.database) && slices.Contains(bodyBuckets(row), p.bucket)
 		}
-		return p.page == page && (p.kind != "row" || q.Format == "markdown")
+		return p.page == page && (p.kind != "row" && p.kind != "body" || q.Format == "markdown")
 	}
 	runtime.mu.Lock()
 	if runtime.closed || runtime.captures >= 4 {
@@ -1330,7 +1441,7 @@ func (in *Instance) ReadRevision(ctx context.Context, src RevisionSource, req []
 			release()
 		}
 	}()
-	spill, source, err := runtime.captureRevision(ctx, src, q, scope, selectFile)
+	spill, source, err := runtime.captureRevision(ctx, src, q, scope, selection)
 	if err != nil {
 		return nil, permanentWriteError(err)
 	}
@@ -1398,8 +1509,10 @@ func (in *Instance) historyAsset(hash string) (string, bool) {
 	return "", false
 }
 
-func writeHistoryMarkdown(ctx context.Context, tx *sql.Tx, page ID, out io.Writer, warnings io.Writer) error {
-	root, err := loadRecord(ctx, tx, page)
+// writeHistoryMarkdown writes the blocks of a page or a row. marked names the
+// rows with text of their own.
+func writeHistoryMarkdown(ctx context.Context, tx *sql.Tx, holder ID, marked map[ID]bool, out io.Writer, warnings io.Writer) error {
+	root, err := loadRecord(ctx, tx, holder)
 	if err != nil {
 		return err
 	}
@@ -1412,7 +1525,7 @@ func writeHistoryMarkdown(ctx context.Context, tx *sql.Tx, page ID, out io.Write
 		var after ID
 		for {
 			var id ID
-			err := tx.QueryRowContext(ctx, `SELECT id FROM blocks WHERE page=? AND parent IS ? AND (position>? OR (position=? AND id>?)) ORDER BY position,id LIMIT 1`, page, parent, position, position, after).Scan(&id)
+			err := tx.QueryRowContext(ctx, `SELECT id FROM blocks WHERE page=? AND parent IS ? AND (position>? OR (position=? AND id>?)) ORDER BY position,id LIMIT 1`, holder, parent, position, position, after).Scan(&id)
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil
 			}
@@ -1435,6 +1548,15 @@ func writeHistoryMarkdown(ctx context.Context, tx *sql.Tx, page ID, out io.Write
 				}
 				if lossy {
 					if err := json.NewEncoder(warnings).Encode(Warning{Code: "database_display_text", Path: string(id), Message: "Non-text database cells become display text in a Markdown table."}); err != nil {
+						return err
+					}
+				}
+				bodies, err := markedRows(ctx, tx, block.Content.Database, marked)
+				if err != nil {
+					return err
+				}
+				if bodies > 0 {
+					if err := json.NewEncoder(warnings).Encode(rowBodies(block.Content.Database, bodies)); err != nil {
 						return err
 					}
 				}
@@ -1477,6 +1599,16 @@ func writeHistoryMarkdown(ctx context.Context, tx *sql.Tx, page ID, out io.Write
 		}
 	}
 	return forest(nil, "", 1)
+}
+
+// markedRows counts the marked rows of a database.
+func markedRows(ctx context.Context, tx *sql.Tx, database ID, marked map[ID]bool) (count int, err error) {
+	list, err := idList(slices.Collect(maps.Keys(marked)))
+	if err != nil {
+		return 0, err
+	}
+	err = tx.QueryRowContext(ctx, `SELECT count(*) FROM rows WHERE database_id=? AND id IN (SELECT value FROM json_each(?))`, database, list).Scan(&count)
+	return count, err
 }
 
 func writeHistoryTable(ctx context.Context, tx *sql.Tx, database ID, indent string, out io.Writer) error {
@@ -1605,6 +1737,23 @@ func historyNodeID(s *Spill, c *spillCapture, node spillNode, total int64) (ID, 
 	}
 	id := ID(bytes.TrimRight(slot[:], "\x00"))
 	return id, id.Validate()
+}
+
+// withBody adds the mark of a row with text to the record of the row, which was
+// written before its body was read.
+func withBody(record io.ReaderAt, length int64) (io.ReaderAt, int64, error) {
+	var last [1]byte
+	for length > 0 {
+		length--
+		if _, err := record.ReadAt(last[:], length); err != nil {
+			return nil, 0, err
+		}
+		if last[0] == '}' {
+			tail := []byte(`,"body":true}`)
+			return readAppendAt{base: record, length: length, tail: bytes.NewReader(tail)}, length + int64(len(tail)), nil
+		}
+	}
+	return nil, 0, fmt.Errorf("invalid snapshot object")
 }
 
 func (in *Instance) historyPage(ctx context.Context, runtime *historyRuntime, read *historyRead, record, offset int64) ([]byte, error) {
@@ -1744,13 +1893,25 @@ func (in *Instance) historyPage(ctx context.Context, runtime *historyRuntime, re
 			if err != nil {
 				return nil, err
 			}
+			var source io.ReaderAt = io.NewSectionReader(f, node.start, node.length)
+			if len(s.marked) > 0 && (row || read.scope.Row != "" && nextRecord == 0) {
+				id, err := historyNodeID(s, c, node, total)
+				if err != nil {
+					return nil, err
+				}
+				if s.marked[id] {
+					if source, node.length, err = withBody(source, node.length); err != nil {
+						return nil, err
+					}
+				}
+			}
 			if node.length > (1<<20)-4096 {
 				if len(items)+len(schema)+len(rows) > 0 {
 					break
 				}
 				end := min(nextOffset+partBytes, node.length)
 				data := make([]byte, end-nextOffset+min(int64(4), node.length-end))
-				if _, err := f.ReadAt(data, node.start+nextOffset); err != nil {
+				if _, err := source.ReadAt(data, nextOffset); err != nil {
 					return nil, err
 				}
 				n := int(end - nextOffset)
@@ -1773,7 +1934,7 @@ func (in *Instance) historyPage(ctx context.Context, runtime *historyRuntime, re
 				break
 			}
 			data := make([]byte, node.length)
-			if _, err := f.ReadAt(data, node.start); err != nil {
+			if _, err := source.ReadAt(data, 0); err != nil {
 				return nil, err
 			}
 			if read.scope.Database != "" {
@@ -1809,9 +1970,14 @@ func (in *Instance) historyPage(ctx context.Context, runtime *historyRuntime, re
 			result["tree"] = items
 		} else if read.scope.Page != "" {
 			result["page"] = map[string]any{"items": items}
+		} else if read.scope.Row != "" {
+			result["row"] = map[string]any{"items": items}
 		} else {
 			result["schema"] = schema
 			result["rows"] = rows
+			if s.today != "" {
+				result["today"] = s.today
+			}
 		}
 	}
 	complete := nextRecord >= total && markdownComplete

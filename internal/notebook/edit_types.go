@@ -39,17 +39,16 @@ type editResult struct {
 }
 
 type editOptions struct {
-	Browser         bool
-	Session         string
-	Seq             Sequence
-	ActionID        string
-	TypingBlock     *Ref
-	Close           bool
-	Now             time.Time
-	Guards          *Guards
-	UndoBudget      int64
-	Limits          *editLimits
-	admissionBefore editUsage
+	Browser     bool
+	Session     string
+	Seq         Sequence
+	ActionID    string
+	TypingBlock *Ref
+	Close       bool
+	Now         time.Time
+	Guards      *Guards
+	UndoBudget  int64
+	Limits      *editLimits
 }
 
 type itemChange struct {
@@ -76,6 +75,16 @@ type edit struct {
 	component      ID
 	markdown       markdownEditState
 	deferAdmission bool
+
+	marks    map[ID]bool      // rows whose body the action wrote, with their mark before it
+	dropped  map[ID]int64     // size of the bodies that went with their rows
+	entries  *undoEntries     // undo entries of the person, during an undo
+	returned bodyReturn       // blocks that the current undo component brought back with their rows
+	first    itemStates       // written items at the start of the action
+	held     itemStates       // written items at the start of the current step
+	files    contentSet       // content files to bring up to date
+	sizes    map[string]int64 // former sizes of the files replaced in this action
+	recorded map[string]File  // files of the newest revision
 }
 
 type editFailure struct {
@@ -87,4 +96,5 @@ type editFailure struct {
 func (f *editFailure) Error() string { return f.Status + ":" + f.Reason }
 func gone() error                    { return &editFailure{Status: "ignored", Reason: "gone"} }
 func invalidStructure() error        { return &editFailure{Status: "refused", Reason: "structure"} }
+func databaseInRow() error           { return &editFailure{Status: "refused", Reason: "database_in_row"} }
 func invalidKind() error             { return &editFailure{Status: "ignored", Reason: "kind"} }

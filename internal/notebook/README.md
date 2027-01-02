@@ -60,9 +60,13 @@ only open entries or the last typing entry; pruning reads metadata and maintains
 one byte total for its eviction pass. Inverse neighbors share one reconstructed
 pre-unit sibling list per namespace rather than rebuilding it for every part.
 
-Current admission and structural validation use streaming SQL recounts. They
-have no second mutable server content model, but they have not established the
-release latency targets. Measure and optimize these scans and undo lookup work
-before release; passing the package's correctness tests is not performance
-evidence. Database copying must extend the same two-pass remapper, and page
-recovery will supply its identity-collision map to that remapper.
+Admission and structural validation look only at the items that an edit
+changed. The store stays the only server content model: an edit keeps the items
+that it writes as they were before, and counts and sums the rest in SQL. The
+blocks of a page and the rows of a database are counted by an index. The other
+counts are made only when such an item is added, and they have none: the count
+of pages or databases reads the kind of every item, and the count of properties,
+options or views reads all of them in the notebook. The whole schema of a
+database is still checked after each operation that changes it, and undo lookup
+work is not measured. Database copying and page recovery use the same two-pass
+remapper.

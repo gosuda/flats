@@ -24,15 +24,16 @@ func (RedoOp) OperationName() string { return "redo" }
 
 type StructureCheck struct {
 	Block  Target  `json:"block" kind:"block"`
-	Page   Target  `json:"page" kind:"page"`
+	Page   Target  `json:"page" kind:"owner"` // see Placement
 	Parent *Target `json:"parent" kind:"block" wire:"null"`
 	After  *Target `json:"after,omitempty" kind:"block"`
 }
 
 // Placement distinguishes explicit append (Before == nil) from an after anchor.
-// Its codec always emits before:null when neither anchor is set.
+// Its codec always emits before:null when neither anchor is set. Page is the
+// page or the row that holds the block.
 type Placement struct {
-	Page   Target  `json:"page" kind:"page"`
+	Page   Target  `json:"page" kind:"owner"`
 	Parent *Target `json:"parent" kind:"block" wire:"null"`
 	Before *Target `json:"before" kind:"block" wire:"null"`
 	After  *Target `json:"after,omitempty" kind:"block"`
@@ -61,6 +62,14 @@ type SetPageTitleOp struct {
 
 func (SetPageTitleOp) OperationName() string { return "set_page_title" }
 
+type SetPageLayoutOp struct {
+	OperationMeta
+	Page   Target `json:"page" kind:"page"`
+	Narrow bool   `json:"narrow"`
+}
+
+func (SetPageLayoutOp) OperationName() string { return "set_page_layout" }
+
 type MovePageOp struct {
 	OperationMeta
 	Page   Target  `json:"page" kind:"page"`
@@ -76,6 +85,16 @@ type DeletePageOp struct {
 }
 
 func (DeletePageOp) OperationName() string { return "delete_page" }
+
+// MovePageIntoRowOp turns a page into the body of a row. It is one operation,
+// so a block that someone else has just added to the page is not lost.
+type MovePageIntoRowOp struct {
+	OperationMeta
+	Page Target `json:"page" kind:"page"`
+	Row  Target `json:"row" kind:"row"`
+}
+
+func (MovePageIntoRowOp) OperationName() string { return "move_page_into_row" }
 
 type DuplicatePageOp struct {
 	OperationMeta

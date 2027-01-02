@@ -36,15 +36,12 @@ func addContentBytes(total *int64, size int64) error {
 
 func measureContent(ctx context.Context, tx *sql.Tx) (contentMeasure, error) {
 	m := contentMeasure{DirtySizes: []int64{}}
-	files, err := currentContentFiles(ctx, tx)
-	if err != nil {
+	// Paths and hashes are ASCII without escapes, so the length of the list
+	// that writeContentFileList writes is a sum of lengths.
+	entry := len(`{"hash":"","path":"","size":},`)
+	if err := tx.QueryRowContext(ctx, `SELECT max(2,1+coalesce(sum(?+length(path)+length(hash)+length(bytes)),0)) FROM files`, entry).Scan(&m.FullListBytes); err != nil {
 		return m, err
 	}
-	var count contentByteCounter
-	if err := writeContentFileList(&count, files); err != nil {
-		return m, err
-	}
-	m.FullListBytes = int64(count)
 	newest, err := newestContentFiles(ctx, tx)
 	if err != nil {
 		return m, err

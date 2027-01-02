@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,9 +24,80 @@ import (
 
 const (
 	dbName        = "notebook.db"
-	schemaVersion = 1
 	busyTimeoutMS = 5000
 )
+
+// The number of a notebook.db, its user_version, says what a reader must know.
+// It goes up in the transaction that first stores what an earlier build cannot
+// read (raiseSchema), and never down, because revisions keep that content.
+const (
+	baseSchema         = 1 // a new notebook.db
+	groupedTableSchema = 2 // a table can group its rows
+	layoutSchema       = 3 // a page can be narrow, and a table can show one line
+	filterSchema       = 4 // a filter can have groups and the operators from IsNoneOf on
+	bodySchema         = 5 // a row can hold blocks
+	schemaVersion      = bodySchema
+)
+
+// schemaOf returns the lowest number whose readers know the content of item.
+func schemaOf(item Item) int {
+	switch d := item.Data.(type) {
+	case Page:
+		// An earlier build does not know the group either, also if the page
+		// fills the window again.
+		if _, written := item.V[LayoutGroup]; written || d.Narrow {
+			return layoutSchema
+		}
+	case Block:
+		if d.Page.Kind() == RowKind {
+			return bodySchema
+		}
+	case View:
+		if slices.ContainsFunc(d.Definition.Filter, StoredFilter.isNew) {
+			return filterSchema
+		}
+		display := d.Definition.Display
+		if display.Wrap != nil {
+			return layoutSchema
+		}
+		if display.Layout == "table" && display.GroupBy != nil {
+			return groupedTableSchema
+		}
+	}
+	return baseSchema
+}
+
+func readSchema(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}) (n int, err error) {
+	if err := q.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&n); err != nil {
+		return 0, fmt.Errorf("notebook.db version: %w", err)
+	}
+	return n, nil
+}
+
+// raiseSchema makes n the number of the notebook.db if its number is lower.
+func raiseSchema(ctx context.Context, tx *sql.Tx, n int) error {
+	now, err := readSchema(ctx, tx)
+	if err != nil || now >= n {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, n)); err != nil {
+		return fmt.Errorf("notebook.db raise version: %w", err)
+	}
+	if n < bodySchema {
+		return nil
+	}
+	// The maintenance looks for dead items every few seconds. The index leaves
+	// out the blocks that went with their row, which can be very many.
+	if _, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS items_dead ON items(deleted_seq,id) WHERE `+deadItem); err != nil {
+		return fmt.Errorf("notebook.db index of dead items: %w", err)
+	}
+	return nil
+}
+
+// deadItem selects the dead items that have a deletion stamp.
+const deadItem = `alive=0 AND deleted_seq<>'0'`
 
 var schema = []string{
 	`CREATE TABLE meta(singleton INTEGER PRIMARY KEY CHECK(singleton = 1), store TEXT NOT NULL,
@@ -147,9 +219,10 @@ func openStore(path string) (*store, bool, error) {
 		return nil, false, errors.Join(err, db.Close())
 	}
 	ctx := context.Background()
-	var version, tables int
-	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
-		return fail(fmt.Errorf("notebook.db version: %w", err))
+	var tables int
+	version, err := readSchema(ctx, db)
+	if err != nil {
+		return fail(err)
 	}
 	if version > schemaVersion {
 		return fail(fmt.Errorf("notebook.db schema %d is newer than supported version %d", version, schemaVersion))
@@ -204,8 +277,7 @@ func openStore(path string) (*store, bool, error) {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO meta(singleton,store,seq,reset_seq,files) VALUES(1,?,'0','0','[]')`, hex.EncodeToString(token[:])); err != nil {
 				return err
 			}
-			_, err := tx.ExecContext(ctx, `PRAGMA user_version = 1`)
-			return err
+			return raiseSchema(ctx, tx, baseSchema)
 		}
 		if err := initialize(); err != nil {
 			return fail(errors.Join(fmt.Errorf("notebook.db schema: %w", err), tx.Rollback()))
@@ -293,8 +365,31 @@ func (s *store) transaction(ctx context.Context, fn func(*sql.Tx) error) error {
 type itemRecord struct {
 	Item      Item
 	Alive     bool
-	DeletedAt Sequence
+	DeletedAt Sequence // the step that deleted it; see checkDeletion
 	Aggregate Version
+}
+
+// checkDeletion refuses a wrong deletion stamp. A living item has none, and a
+// dead one has the sequence of its deletion. Only a block that went with its
+// row has none either, so that the row can bring back what went with it.
+func (r itemRecord) checkDeletion() error {
+	stamped := r.DeletedAt != 0
+	if !r.Alive && !stamped && r.inBody() {
+		return nil
+	}
+	if r.Alive == stamped {
+		return fmt.Errorf("notebook.db inconsistent deletion stamp")
+	}
+	if stamped && r.DeletedAt < Sequence(r.Item.Ref.Inc) {
+		return fmt.Errorf("notebook.db deletion precedes incarnation")
+	}
+	return nil
+}
+
+// inBody reports a block that a row holds.
+func (r itemRecord) inBody() bool {
+	block, ok := r.Item.Data.(Block)
+	return ok && block.Page.Kind() == RowKind
 }
 
 func putItem(ctx context.Context, tx *sql.Tx, item Item) error {
@@ -310,8 +405,11 @@ func putRecord(ctx context.Context, tx *sql.Tx, record itemRecord) error {
 	if err != nil {
 		return err
 	}
-	if record.Alive != (record.DeletedAt == 0) {
-		return fmt.Errorf("notebook.db inconsistent deletion stamp")
+	if err := (itemRecord{Item: item, Alive: record.Alive, DeletedAt: record.DeletedAt}).checkDeletion(); err != nil {
+		return err
+	}
+	if row, ok := item.Data.(Row); ok && row.Body {
+		return fmt.Errorf("notebook.db cannot store the mark of a body")
 	}
 	if record.Aggregate > item.Ver {
 		return fmt.Errorf("notebook.db aggregate exceeds item version")
@@ -323,9 +421,6 @@ func putRecord(ctx context.Context, tx *sql.Tx, record itemRecord) error {
 	if item.Ver != max(own, record.Aggregate) {
 		return fmt.Errorf("notebook.db inconsistent item version")
 	}
-	if !record.Alive && record.DeletedAt < Sequence(item.Ref.Inc) {
-		return fmt.Errorf("notebook.db deletion precedes incarnation")
-	}
 	var fields map[string]json.RawMessage
 	if err := strictDecode(encoded, &fields); err != nil {
 		return err
@@ -336,6 +431,11 @@ func putRecord(ctx context.Context, tx *sql.Tx, record itemRecord) error {
 	data, err := json.Marshal(fields)
 	if err != nil {
 		return err
+	}
+	if n := schemaOf(item); n > baseSchema {
+		if err := raiseSchema(ctx, tx, n); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO allocated_ids(id,kind) VALUES(?,?) ON CONFLICT(id) DO NOTHING`, item.ID(), item.Kind()); err != nil {
 		return err
@@ -501,6 +601,10 @@ func loadReadSelection(ctx context.Context, q dbReader, id ID) (Item, bool, erro
 		item.Data = data
 	case BlockKind:
 		item.Data = Block{}
+	case RowKind:
+		var data Row
+		err = q.QueryRowContext(ctx, `SELECT database_id FROM rows WHERE id=?`, id).Scan(&data.Database)
+		item.Data = data
 	default:
 		err = fmt.Errorf("unsupported read selection")
 	}
@@ -508,104 +612,247 @@ func loadReadSelection(ctx context.Context, q dbReader, id ID) (Item, bool, erro
 }
 
 func loadRecord(ctx context.Context, q dbReader, id ID) (itemRecord, error) {
-	var record itemRecord
 	if err := id.Validate(); err != nil {
-		return record, err
+		return itemRecord{}, err
 	}
-	var kind Kind
-	var inc, deleted, own, aggregate, raw string
-	if err := q.QueryRowContext(ctx, `SELECT kind,inc,alive,deleted_seq,own_version,aggregate_version,data FROM items WHERE id=?`, id).
-		Scan(&kind, &inc, &record.Alive, &deleted, &own, &aggregate, &raw); err != nil {
-		return record, err
-	}
-	if kind != id.Kind() {
-		return record, fmt.Errorf("notebook.db stored kind mismatch")
-	}
-	var fields map[string]json.RawMessage
-	if err := strictDecode([]byte(raw), &fields); err != nil {
-		return record, err
-	}
-	incarnation, err := parseDBDecimal(inc)
+	records, err := loadRecords(ctx, q, []ID{id})
 	if err != nil {
-		return record, err
+		return itemRecord{}, err
 	}
-	delSeq, err := parseDBDecimal(deleted)
+	record, ok := records[id]
+	if !ok {
+		return itemRecord{}, sql.ErrNoRows
+	}
+	return record, nil
+}
+
+// storedRecord is an item as its tables hold it.
+type storedRecord struct {
+	kind                         Kind
+	inc, deleted, own, aggregate string
+	alive                        bool
+	data                         string
+	versions                     map[GroupKey]Version
+	cells                        map[ID]CellValue
+	orders                       map[GroupKey]json.RawMessage
+	subtype                      []sql.NullString
+}
+
+// loadRecords reads items with a few queries for all of them. An item that
+// does not exist is missing in the result.
+func loadRecords(ctx context.Context, q dbReader, ids []ID) (map[ID]itemRecord, error) {
+	stored := make(map[ID]*storedRecord, len(ids))
+	kinds := map[Kind][]ID{}
+	list, err := idList(ids)
 	if err != nil {
-		return record, err
+		return nil, err
 	}
-	ownVersion, err := parseDBDecimal(own)
-	if err != nil {
-		return record, err
-	}
-	aggregateVersion, err := parseDBDecimal(aggregate)
-	if err != nil {
-		return record, err
-	}
-	record.DeletedAt = Sequence(delSeq)
-	record.Aggregate = Version(aggregateVersion)
-	if record.Alive != (record.DeletedAt == 0) || (!record.Alive && delSeq < incarnation) {
-		return record, fmt.Errorf("notebook.db invalid deletion stamp")
-	}
-	versions, err := loadVersions(ctx, q, id)
-	if err != nil {
-		return record, err
-	}
-	computedOwn := Version(incarnation)
-	for _, v := range versions {
-		computedOwn = max(computedOwn, v)
-	}
-	if computedOwn != Version(ownVersion) {
-		return record, fmt.Errorf("notebook.db own version mismatch")
-	}
-	add := func(key string, value any) error {
-		encoded, err := json.Marshal(value)
-		if err == nil {
-			fields[key] = encoded
+	err = eachRow(ctx, q, `SELECT id,kind,inc,alive,deleted_seq,own_version,aggregate_version,data FROM items WHERE id IN (SELECT value FROM json_each(?))`, func(rows *sql.Rows) error {
+		var id ID
+		s := &storedRecord{versions: map[GroupKey]Version{}}
+		if err := rows.Scan(&id, &s.kind, &s.inc, &s.alive, &s.deleted, &s.own, &s.aggregate, &s.data); err != nil {
+			return err
 		}
+		if err := id.Validate(); err != nil {
+			return err
+		}
+		if s.kind != id.Kind() {
+			return fmt.Errorf("notebook.db stored kind mismatch")
+		}
+		stored[id] = s
+		kinds[s.kind] = append(kinds[s.kind], id)
+		return nil
+	}, list)
+	if err != nil {
+		return nil, err
+	}
+	err = eachRow(ctx, q, `SELECT item_id,group_key,property_id,version FROM group_versions WHERE item_id IN (SELECT value FROM json_each(?))`, func(rows *sql.Rows) error {
+		var id ID
+		var group, property, raw string
+		if err := rows.Scan(&id, &group, &property, &raw); err != nil {
+			return err
+		}
+		key := GroupKey(group)
+		if group == "cell" {
+			key = CellGroup(ID(property))
+		}
+		if err := ValidateGroup(id.Kind(), key); err != nil {
+			return err
+		}
+		version, err := parseDBDecimal(raw)
+		if err != nil {
+			return err
+		}
+		s := stored[id]
+		if s == nil {
+			return fmt.Errorf("notebook.db version of missing item %s", id)
+		}
+		s.versions[key] = Version(version)
+		return nil
+	}, list)
+	if err != nil {
+		return nil, err
+	}
+	for kind, ids := range kinds {
+		if err := loadSubtypes(ctx, q, kind, ids, stored); err != nil {
+			return nil, err
+		}
+	}
+	records := make(map[ID]itemRecord, len(stored))
+	for id, s := range stored {
+		if records[id], err = s.record(id); err != nil {
+			return nil, err
+		}
+	}
+	return records, nil
+}
+
+func eachRow(ctx context.Context, q dbReader, query string, fn func(*sql.Rows) error, args ...any) error {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
 		return err
 	}
-	for key, value := range map[string]any{"kind": kind, "ref": Ref{ID: id, Inc: Incarnation(incarnation)}, "ver": max(computedOwn, record.Aggregate), "v": versions} {
-		if err := add(key, value); err != nil {
-			return record, err
+	defer rows.Close()
+	for rows.Next() {
+		if err := fn(rows); err != nil {
+			return err
 		}
 	}
-	var orderKinds []GroupKey
+	return rows.Err()
+}
+
+// subtypeColumns names the columns that repeat what the item says.
+var subtypeColumns = map[Kind]struct {
+	table   string
+	columns []string
+}{
+	PageKind:     {"pages", []string{"parent", "position"}},
+	BlockKind:    {"blocks", []string{"page", "parent", "position"}},
+	DatabaseKind: {"databases", []string{"block"}},
+	PropertyKind: {"properties", []string{"database_id", "name_key", "alive"}},
+	OptionKind:   {"options", []string{"property_id", "name_key", "alive"}},
+	RowKind:      {"rows", []string{"database_id", "position"}},
+	ViewKind:     {"views", []string{"database_id"}},
+}
+
+func loadSubtypes(ctx context.Context, q dbReader, kind Kind, ids []ID, stored map[ID]*storedRecord) error {
+	list, err := idList(ids)
+	if err != nil {
+		return err
+	}
+	among := ` IN (SELECT value FROM json_each(?))`
+	subtype := subtypeColumns[kind]
+	err = eachRow(ctx, q, `SELECT id,`+strings.Join(subtype.columns, ",")+` FROM `+subtype.table+` WHERE id`+among, func(rows *sql.Rows) error {
+		var id ID
+		values := make([]sql.NullString, len(subtype.columns))
+		targets := []any{&id}
+		for i := range values {
+			targets = append(targets, &values[i])
+		}
+		if err := rows.Scan(targets...); err != nil {
+			return err
+		}
+		stored[id].subtype = values
+		return nil
+	}, list)
+	if err != nil {
+		return err
+	}
 	switch kind {
-	case DatabaseKind:
-		orderKinds = []GroupKey{PropertyOrderGroup, ViewOrderGroup}
-	case PropertyKind:
-		orderKinds = []GroupKey{OptionOrderGroup}
 	case RowKind:
-		cells, err := loadCells(ctx, q, id)
+		for _, id := range ids {
+			stored[id].cells = map[ID]CellValue{}
+		}
+		return eachRow(ctx, q, `SELECT row_id,property_id,value FROM cells WHERE row_id`+among, func(rows *sql.Rows) error {
+			var row, property ID
+			var raw string
+			if err := rows.Scan(&row, &property, &raw); err != nil {
+				return err
+			}
+			if err := property.ValidateKind(PropertyKind); err != nil {
+				return err
+			}
+			value, err := DecodeCellValue([]byte(raw))
+			if err != nil {
+				return err
+			}
+			stored[row].cells[property] = value
+			return nil
+		}, list)
+	case DatabaseKind, PropertyKind:
+		for _, id := range ids {
+			stored[id].orders = map[GroupKey]json.RawMessage{}
+		}
+		return eachRow(ctx, q, `SELECT owner_id,kind,ids FROM orders WHERE owner_id`+among, func(rows *sql.Rows) error {
+			var owner ID
+			var key GroupKey
+			var raw string
+			if err := rows.Scan(&owner, &key, &raw); err != nil {
+				return err
+			}
+			stored[owner].orders[key] = json.RawMessage(raw)
+			return nil
+		}, list)
+	}
+	return nil
+}
+
+// record joins what the tables say about an item and refuses a contradiction.
+func (s *storedRecord) record(id ID) (itemRecord, error) {
+	record := itemRecord{Alive: s.alive}
+	var numbers [4]uint64
+	for i, raw := range []string{s.inc, s.deleted, s.own, s.aggregate} {
+		n, err := parseDBDecimal(raw)
 		if err != nil {
 			return record, err
 		}
-		if err := add("cells", cells); err != nil {
-			return record, err
-		}
+		numbers[i] = n
 	}
-	for _, key := range orderKinds {
-		var data string
-		if err := q.QueryRowContext(ctx, `SELECT ids FROM orders WHERE owner_id=? AND kind=?`, id, key).Scan(&data); err != nil {
+	incarnation, ownVersion := numbers[0], Version(numbers[2])
+	record.DeletedAt, record.Aggregate = Sequence(numbers[1]), Version(numbers[3])
+	computedOwn := Version(incarnation)
+	for _, v := range s.versions {
+		computedOwn = max(computedOwn, v)
+	}
+	if computedOwn != ownVersion {
+		return record, fmt.Errorf("notebook.db own version mismatch")
+	}
+	var fields map[string]json.RawMessage
+	if err := strictDecode([]byte(s.data), &fields); err != nil {
+		return record, err
+	}
+	parts := map[string]any{"kind": s.kind, "ref": Ref{ID: id, Inc: Incarnation(incarnation)}, "ver": max(computedOwn, record.Aggregate), "v": s.versions}
+	switch s.kind {
+	case RowKind:
+		parts["cells"] = s.cells
+	case DatabaseKind:
+		parts[string(PropertyOrderGroup)], parts[string(ViewOrderGroup)] = s.orders[PropertyOrderGroup], s.orders[ViewOrderGroup]
+	case PropertyKind:
+		parts[string(OptionOrderGroup)] = s.orders[OptionOrderGroup]
+	}
+	for key, value := range parts {
+		encoded, err := json.Marshal(value)
+		if err != nil {
 			return record, err
 		}
-		fields[string(key)] = json.RawMessage(data)
+		fields[key] = encoded
 	}
 	encoded, err := json.Marshal(fields)
 	if err != nil {
 		return record, err
 	}
-	record.Item, err = DecodeItem(encoded)
-	if err != nil {
+	if record.Item, err = DecodeItem(encoded); err != nil {
 		return record, err
 	}
-	if err := checkSubtype(ctx, q, record.Item, record.Alive); err != nil {
+	if err := record.checkDeletion(); err != nil {
 		return record, err
 	}
-	return record, nil
+	return record, s.checkSubtype(record.Item)
 }
 
-func loadSpillRecord(ctx context.Context, q dbReader, id ID, out io.Writer, public bool) error {
+// loadSpillRecord writes an item as a reader gets it. marked is for a row with
+// text in its body.
+func loadSpillRecord(ctx context.Context, q dbReader, id ID, out io.Writer, public, marked bool) error {
 	if err := id.Validate(); err != nil {
 		return err
 	}
@@ -729,6 +976,11 @@ func loadSpillRecord(ctx context.Context, q dbReader, id ID, out io.Writer, publ
 		if err := w.WriteByte('}'); err != nil {
 			return err
 		}
+		if marked {
+			if err := field("body", true); err != nil {
+				return err
+			}
+		}
 	}
 	for _, order := range orders {
 		if _, err := fmt.Fprintf(w, ",%q:", order); err != nil {
@@ -745,7 +997,7 @@ func loadSpillRecord(ctx context.Context, q dbReader, id ID, out io.Writer, publ
 	return w.Flush()
 }
 
-func checkSubtype(ctx context.Context, q dbReader, item Item, alive bool) error {
+func (s *storedRecord) checkSubtype(item Item) error {
 	text := func(s string) sql.NullString { return sql.NullString{String: s, Valid: true} }
 	parent := func(id *ID) sql.NullString {
 		if id == nil {
@@ -753,47 +1005,32 @@ func checkSubtype(ctx context.Context, q dbReader, item Item, alive bool) error 
 		}
 		return text(string(*id))
 	}
-	aliveText := "0"
-	if alive {
-		aliveText = "1"
+	alive := "0"
+	if s.alive {
+		alive = "1"
 	}
-	var query string
 	var want []sql.NullString
 	switch data := item.Data.(type) {
 	case Page:
-		query = `SELECT parent,position FROM pages WHERE id=?`
 		want = []sql.NullString{parent(data.Parent), text(data.Position)}
 	case Block:
-		query = `SELECT page,parent,position FROM blocks WHERE id=?`
 		want = []sql.NullString{text(string(data.Page)), parent(data.Parent), text(data.Position)}
 	case Database:
-		query = `SELECT block FROM databases WHERE id=?`
 		want = []sql.NullString{text(string(data.Block))}
 	case Property:
-		query = `SELECT database_id,name_key,alive FROM properties WHERE id=?`
-		want = []sql.NullString{text(string(data.Database)), text(data.Definition.Name), text(aliveText)}
+		want = []sql.NullString{text(string(data.Database)), text(data.Definition.Name), text(alive)}
 	case Option:
-		query = `SELECT property_id,name_key,alive FROM options WHERE id=?`
-		want = []sql.NullString{text(string(data.Property)), text(data.Name), text(aliveText)}
+		want = []sql.NullString{text(string(data.Property)), text(data.Name), text(alive)}
 	case Row:
-		query = `SELECT database_id,position FROM rows WHERE id=?`
 		want = []sql.NullString{text(string(data.Database)), text(data.Position)}
 	case View:
-		query = `SELECT database_id FROM views WHERE id=?`
 		want = []sql.NullString{text(string(data.Database))}
 	}
-	got := make([]sql.NullString, len(want))
-	dest := make([]any, len(want))
-	for i := range dest {
-		dest[i] = &got[i]
+	if s.subtype == nil {
+		return fmt.Errorf("notebook.db subtype %s: %w", item.ID(), sql.ErrNoRows)
 	}
-	if err := q.QueryRowContext(ctx, query, item.ID()).Scan(dest...); err != nil {
-		return fmt.Errorf("notebook.db subtype %s: %w", item.ID(), err)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			return fmt.Errorf("notebook.db subtype disagrees with item %s", item.ID())
-		}
+	if !slices.Equal(s.subtype, want) {
+		return fmt.Errorf("notebook.db subtype disagrees with item %s", item.ID())
 	}
 	return nil
 }

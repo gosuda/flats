@@ -6,13 +6,14 @@
 'use strict';
 
 
-import { Store } from './state.js';
+import { Store, scopeKey } from './state.js';
 
 export const FRAME_MAX = 256 * 1024; // client frame, encoded UTF-8 bytes
 export const ACTION_MAX = 8 * 1024 * 1024;
 export const PARTS_MAX = 32;
 const RETRY_MIN = 1000, RETRY_MAX = 30000;
 const PRESENCE_GAP = 50; // at most 20 presence updates a second
+const CONTENT = 5; // the forms of content that this page knows (TECH 12.1)
 
 export class TooLargeError extends Error {}
 
@@ -89,11 +90,13 @@ export class Net {
     this.sessionId = null;
     this.name = null;
     this.generation = 0;       // watch and snapshot generation of this socket
+    this.arrived = new Map();  // key of each scope that came whole on this connection -> seq of its last capture
     this.deltaFloor = 0;       // delta_part generations below this are stale
     this.lastSeq = null;       // last delta sequence applied on any socket
     this.snapParts = new Map(); // generation|scope|seq|window -> {parts, got}
     this.deltaParts = null;
-    this.watching = { page: null, visible_databases: [] };
+    this.watching = { page: null, visible_databases: [], row: null };
+    this.unasked = false;      // watching changed since the last hello
     this.inflight = null;      // n awaiting ack or reject
     this.retryTimer = null;
     this.reconnectTimer = null;
@@ -134,26 +137,37 @@ export class Net {
 
   hello() {
     const p = this.store.pending;
-    const m = { type: 'hello', version: 1, pending: { count: p.size } };
+    const m = { type: 'hello', version: CONTENT, pending: { count: p.size } };
     if (p.size) m.pending.first_n = p.actions[0].n;
     if (this.session) m.session = this.session;
     if (this.lastSeq != null) m.watermark = this.lastSeq;
     if (this.name) m.name = this.name;
     if (this.watching.page) m.page = this.watching.page;
+    this.unasked = false;
     const scopes = this.store.pendingScopes();
     if (scopes.length) m.pending_scopes = scopes;
-    if (this.spill) { m.spill = this.spill.spill; m.next_window = this.spill.next_window; }
+    // A host that goes on with a table sends nothing else before the next watch. Only a page with a table sends one.
+    if (this.spill && this.watching.visible_databases.length) { m.spill = this.spill.spill; m.next_window = this.spill.next_window; }
     return m;
   }
 
-  // watch selects the page and visible databases. A new generation makes
-  // older snapshot parts stale; scopes touched by pending actions stay
-  // subscribed until those actions settle.
-  watch(page, databases = []) {
-    this.watching = { page, visible_databases: [...databases] };
+  // watch selects the page, its visible databases and the open row. A new
+  // generation makes older snapshot parts stale; scopes touched by pending
+  // actions stay subscribed until those actions settle. have names what came
+  // whole on this connection, so the host need not send it again. It says from
+  // which capture that is: the host may have sent a newer one since, and this
+  // watch drops what is still on its way.
+  watch(page, databases = [], row = null) {
+    this.watching = { page, visible_databases: [...databases], row };
+    this.unasked = !this.open;
     if (!this.open) return;
     this.generation++;
-    this.#send({ type: 'watch', generation: this.generation, page, visible_databases: this.watching.visible_databases, pending_scopes: this.store.pendingScopes() });
+    const pending = this.store.pendingScopes();
+    const shown = [{ kind: 'tree' }, page && { kind: 'page', id: page }, row && { kind: 'row', id: row }, ...databases.map((id) => ({ kind: 'database', id }))].filter(Boolean);
+    const have = [...new Map([...shown, ...pending].map((s) => [scopeKey(s), s])).values()]
+      .filter((s) => this.arrived.has(scopeKey(s)) && this.store.canonical.hasScope(s))
+      .map((s) => ({ ...s, seq: this.arrived.get(scopeKey(s)) }));
+    this.#send({ type: 'watch', generation: this.generation, page, ...(row && { row }), visible_databases: this.watching.visible_databases, pending_scopes: pending, have });
   }
 
   // flush sends the oldest unsent action when nothing is in flight. One
@@ -244,9 +258,11 @@ export class Net {
     if (m.type === 'welcome') this.generation = Math.max(this.generation, 1);
     this.reconnectDelay = RETRY_MIN;
     this.inflight = null;
+    // hello named the page of then; visible databases and a row need their own watch.
+    const { page, visible_databases: databases, row } = this.watching;
+    this.store.canonical.outdate();
     this.h.welcome?.(m);
-    // hello named the page; visible databases need their own watch.
-    if (this.watching.page && this.watching.visible_databases.length) this.watch(this.watching.page, this.watching.visible_databases);
+    if (page && (this.unasked || databases.length || row)) this.watch(page, databases, row);
     this.flush();
     this.h.status?.();
   }
@@ -272,6 +288,7 @@ export class Net {
     }
     const final = m.window == null || !!m.final_window;
     this.store.canonical.install(m.scope, m.seq, items, { window: m.window ?? null, final, assets });
+    if (final) this.arrived.set(scopeKey(m.scope), m.seq);
     if (m.scope.kind === 'database') this.spill = final ? null : { spill: m.spill, next_window: m.window + 1 };
     if (this.lastSeq == null) this.lastSeq = m.seq;
     this.h.changed?.();
@@ -313,11 +330,16 @@ export class Net {
   }
 
   #resync(m) {
+    // A watch that crossed this message has the number of this message, and the host ignores it.
+    const crossed = this.generation === m.generation;
     this.generation = Math.max(this.generation, m.generation);
     this.deltaFloor = m.generation;
     this.snapParts.clear();
     this.deltaParts = null;
     this.lastSeq = m.seq;
+    this.store.canonical.outdate();
+    if (crossed) this.watch(this.watching.page, this.watching.visible_databases, this.watching.row);
+    this.h.changed?.();
   }
 
   // A sequence gap means a delta was lost; reconnecting resumes from the
@@ -327,6 +349,7 @@ export class Net {
     if (this.ws) { const ws = this.ws; this.ws = null; ws.onclose = null; ws.close(); }
     this.#reset();
     this.start();
+    this.h.status?.();
   }
 
   #confirmCreation(op, seq) {
@@ -389,6 +412,7 @@ export class Net {
     this.deltaFloor = 0;
     this.snapParts.clear();
     this.deltaParts = null;
+    this.arrived.clear();
     this.timers.clearTimeout(this.retryTimer);
     this.retryTimer = null;
   }

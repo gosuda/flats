@@ -10,6 +10,7 @@ type GroupKey string
 const (
 	TitleGroup         GroupKey = "title"
 	PlaceGroup         GroupKey = "place"
+	LayoutGroup        GroupKey = "layout"
 	ContentGroup       GroupKey = "content"
 	PropertyOrderGroup GroupKey = "property_order"
 	ViewOrderGroup     GroupKey = "view_order"
@@ -22,7 +23,7 @@ func ValidateGroup(kind Kind, key GroupKey) error {
 	valid := false
 	switch kind {
 	case PageKind:
-		valid = key == TitleGroup || key == PlaceGroup
+		valid = key == TitleGroup || key == PlaceGroup || key == LayoutGroup
 	case BlockKind:
 		valid = key == ContentGroup || key == PlaceGroup
 	case DatabaseKind:

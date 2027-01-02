@@ -93,7 +93,17 @@ test('a card moved out of a filtered column stays visible and marked', () => {
   assert.ok(moved, 'this tab keeps the card it moved');
   assert.ok(moved.className.includes('hidden-by-filter'));
   assert.ok(column(el, O.doing).contains(moved));
-  db.selectView(V.table);
-  db.selectView(V.board);
+  ctx.openView(V.table);
+  ctx.openView(V.board);
   assert.equal(card(el, row(0)), null, 'leaving the view lets the filter apply');
+});
+
+test('a card of a row with text of its own has a mark and says so', () => {
+  const { el, ctx, db, data } = setup({ view: V.board });
+  data.rows = data.rows.map((r, i) => (i === 0 ? { ...r, body: true } : r));
+  db.update(ctx);
+  assert.ok(card(el, row(0)).querySelector('.card-title .has-text'));
+  assert.match(card(el, row(0)).getAttribute('aria-label'), /^Task 0\. Has text\. /);
+  assert.equal(card(el, row(1)).querySelector('.has-text'), null);
+  assert.doesNotMatch(card(el, row(1)).getAttribute('aria-label'), /Has text/);
 });
