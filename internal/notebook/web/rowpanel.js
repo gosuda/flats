@@ -199,9 +199,9 @@ export class RowPanel {
 
   #show(f) {
     const { schema, row, presence } = this.model;
-    // The text was typed for a row that left. Rule 33 keeps it out of the one
-    // that came back.
-    if (f.entry?.typed && !sameInc(f.row, row.inc)) this.#offer(f);
+    // What was typed or picked for a row that left stays out of the one that
+    // came back (rule 33).
+    if (!sameInc(f.row, row.inc)) this.#offer(f);
     f.row = row.inc;
     f.name.textContent = f.prop.name;
     f.el.setAttribute('aria-label', f.prop.name);
@@ -218,14 +218,14 @@ export class RowPanel {
     if (f.sig !== sig) { f.sig = sig; f.set(f.value); }
   }
 
-  // #refresh shows the newest value unless something is typed over it.
-  #refresh(f) { if (!f.entry.typed) f.entry.show(f.value); }
+  // #refresh shows the newest value unless something is typed or picked over it.
+  #refresh(f) { if (!f.entry.begun) f.entry.show(f.value); }
 
   // #save writes what was typed in f. It returns false when that is not
   // possible now, and the text stays in the field.
   #save(f) {
     if (!f.entry) return true;
-    if (!f.entry.typed) { this.#refresh(f); return true; }
+    if (!f.entry.typed) { f.entry.show(f.value); return true; }
     if (this.model.state !== 'row' || this.model.readOnly) return false;
     const got = f.entry.take();
     if (got.error) return false;
@@ -245,12 +245,12 @@ export class RowPanel {
   }
 
   // #offer hands typed text back that cannot be saved, and takes it out of
-  // the field, so it is offered once.
+  // the field, so it is offered once. A picked part is no text, and only goes.
   #offer(f) {
-    if (!f.entry?.typed) return;
-    const text = f.entry.input.value;
+    if (!f.entry?.begun) return;
+    const { typed, input: { value: text } } = f.entry;
     f.entry.show(f.value);
-    this.app.offer(f.prop, text);
+    if (typed) this.app.offer(f.prop, text);
   }
 }
 
