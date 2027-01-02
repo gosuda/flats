@@ -93,8 +93,9 @@ class El {
     const prev = doc.activeElement;
     if (prev === this) return;
     doc.activeElement = this;
-    if (prev && prev !== doc.body) prev.dispatch('blur');
+    if (prev && prev !== doc.body) { prev.dispatch('blur'); prev.dispatch('focusout', { relatedTarget: this }); }
     this.dispatch('focus');
+    this.dispatch('focusin', { relatedTarget: prev });
   }
   closest(sel) { for (let n = this; n; n = n.parentNode) if (n.tagName && matches(n, sel)) return n; return null; }
   querySelector(sel) { return this.querySelectorAll(sel)[0] ?? null; }

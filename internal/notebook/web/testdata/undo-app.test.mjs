@@ -84,7 +84,7 @@ const targets = {
   'a table cell': (a) => a.cell(NAME),
   'a cell checkbox': (a) => a.cell(DONE).querySelector('input'),
   'a kanban card': (a) => { a.db().querySelectorAll('[role=tab]')[1].click(); return a.db().querySelector('.card'); },
-  'a filter chip': (a) => a.db().querySelector('.chip.on'),
+  'a filter chip': (a) => a.db().querySelector('.chip-edit'),
   'a view tab': (a) => a.db().querySelector('[role=tab]'),
   'the sidebar': (a) => a.app.side.querySelector('a'),
   'the page body': () => document.body,
@@ -167,10 +167,10 @@ const confirmed = async (a, open, ask) => {
 const deletions = [
   ['a row with the keyboard', deleteRow, 'delete_rows', 'Row deleted.'],
   ['a row from its menu', (a) => { a.db().querySelector('.row-handle').click(); a.button('Delete row').click(); }, 'delete_rows', 'Row deleted.'],
-  ['a property', (a) => confirmed(a, 'Status, Select. Property settings', 'Delete property'), 'delete_property', 'Property “Status” deleted.', 'adjusted'],
-  ['an option', (a) => confirmed(a, 'Status, Select. Property settings', 'Delete option Todo'), 'delete_option', 'Option “Todo” deleted.', 'adjusted'],
+  ['a property', (a) => confirmed(a, 'Status, Select. Sort, filter and settings', 'Delete property'), 'delete_property', 'Property “Status” deleted.', 'adjusted'],
+  ['an option', (a) => confirmed(a, 'Status, Select. Sort, filter and settings', 'Delete option Todo'), 'delete_option', 'Option “Todo” deleted.', 'adjusted'],
   ['a view', (a) => { a.button('View settings').click(); a.button('Delete view').click(); }, 'delete_view', 'View “Table” deleted.'],
-  ['a filter', (a) => a.db().querySelector('.chip.on').click(), 'set_view', 'Filter “Status is Todo” removed.'],
+  ['a filter', (a) => a.db().querySelector('.chip-x').click(), 'set_view', 'Filter “Status is Todo” removed.'],
 ];
 
 test('a deletion in a database offers Undo once the host has applied it', async (t) => {
@@ -278,6 +278,14 @@ test('a deletion without a notice is spoken once', async (t) => {
     a.ack();
     assert.ok(a.notice(), 'the offer comes with the connection');
   });
+  await t.test('without a connection, and then another action', async (t) => {
+    const a = await open(t);
+    a.socket().drop();
+    deleteRow(a);
+    document.querySelector('#announce').textContent = '';
+    a.app.queue([{ op: 'set_page_title', page: { id: pid('a'), inc: '5' }, title: 'Later' }]);
+    assert.equal(spoken(), '');
+  });
   await t.test('when someone else had deleted it', async (t) => {
     const a = await open(t);
     deleteRow(a);
@@ -308,7 +316,7 @@ test('a deletion without a notice is spoken once', async (t) => {
 
 test('the count before a deletion follows the edits of other people', async (t) => {
   const a = await open(t);
-  a.button('Done, Checkbox. Property settings').click();
+  a.button('Done, Checkbox. Sort, filter and settings').click();
   a.button('Delete property').click();
   const question = () => a.db().querySelector('.db-confirm p').textContent;
   assert.equal(question(), 'Delete “Done”? No rows lose a value.');

@@ -5,22 +5,25 @@
 //   ctx.schema   database schema: {database, properties, options}
 //   ctx.views    saved views in view order
 //   ctx.rows()   current rows (captured windows plus overlays)
-//   ctx.onOps    submits browser operations as one action
+//   ctx.onOps    submits browser operations as one action, with the notice
+//                that offers Undo (App.queue)
 //   ctx.presence other editors: [{label, edit: {database, row, property}}]
 // and optionally ctx.loading (rows still streaming), ctx.readOnly,
 // ctx.notices (view id -> removal notice), ctx.preview (conversion preview
 // request), ctx.openRow (opens a row in the row panel), ctx.offer (offers back
-// the typed text of a cell that cannot be saved) and ctx.onShown (the shown
-// rows, their order or the view may have changed). It returns
+// the typed text of a cell that cannot be saved), ctx.definitionOf (what a view
+// is now, also after the page was left) and ctx.onShown (the shown rows, their
+// order or the view may have changed). It returns
 // {update(ctx), stop()} and what the row panel asks of the view.
 'use strict';
 
 
 import {
-  h, ops, propertyOf, titleProperty, cellDisplay, textEntry, optionPicker, filterForm, sortForm,
-  filterLabel, propertyMenu, viewMenu, addViewMenu, addProperty, openPopover, closePopover, defaultPreview,
-  filterDefaults, defaultWidth, clampWidth, MIN_WIDTH, MAX_WIDTH, TYPE_NAMES, TYPED,
+  h, ops, propertyOf, titleProperty, cellDisplay, valueEntry, optionPicker, propertyMenu, viewMenu, addViewMenu,
+  addProperty, openPopover, closePopover, defaultPreview, filterDefaults, defaultWidth, clampWidth,
+  MIN_WIDTH, MAX_WIDTH, TYPE_NAMES, TYPED,
 } from './dbschema.js';
+import { filterForm, sortForm, filterLabel, placeOf, removeFilter, clearFilters } from './dbforms.js';
 import { createQuery, indexSchema, matchesView, normalizeRows, normalizeSchema, normalizeView } from './query-worker.js';
 import { createVirtualRows } from './virtual.js';
 import { renderKanban, cardOrder } from './kanban.js';
@@ -65,14 +68,13 @@ function createDatabaseView(block, el, initial) {
   const readOnly = () => !!ctx.readOnly;
   const view = () => views.find((v) => v.id === viewId) || views[0];
   const announce = (text) => { live.textContent = ''; live.textContent = text; };
-  // undoable is the notice text of a deletion that can be undone.
   const submit = (list, undoable) => { if (list.length && !readOnly()) ctx.onOps(list, undoable); };
   // Open controls may outlive a view update; apply only their change at commit.
-  const writeView = (target, change, undoable) => {
+  const writeView = (target, change) => {
     const current = views.find((v) => v.id === target.id && v.inc === target.inc);
     if (!current) return;
     const next = change(current.def);
-    if (next) submit([ops.setView(schema, current, next)], undoable);
+    if (next) submit([ops.setView(schema, current, next)]);
   };
   const touched = (id) => { kept.add(id); };
   const columns = () => {
@@ -95,6 +97,7 @@ function createDatabaseView(block, el, initial) {
     if (!views.some((v) => v.id === viewId)) {
       viewId = views[0]?.id ?? null;
       kept = new Set();
+      closePopover(root); // a form of the view that is gone
     }
     const fresh = normalizeRows(ctx.rows());
     rows = new Map(fresh.map((r) => [r.id, r]));
@@ -104,6 +107,7 @@ function createDatabaseView(block, el, initial) {
       if (!held) virtual?.setRows(order);
     }
     for (const id of kept) if (!rows.has(id)) kept.delete(id);
+    editing?.follow?.();
     if (!views.length) {
       for (const slot of Object.values(slots)) slot.replaceChildren();
       slots.body.append(h('p', { class: 'note' }, 'This database has no views.'));
@@ -131,6 +135,7 @@ function createDatabaseView(block, el, initial) {
 
   function selectView(id) {
     if (id === viewId) return;
+    closePopover(root);
     viewId = id;
     kept = new Set();
     focus = { row: null, col: 0 };
@@ -157,36 +162,77 @@ function createDatabaseView(block, el, initial) {
     return h('div', { class: 'db-head' }, h('span', { class: 'db-title' }, ctx.schema.title ?? ''), tabs, tools);
   }
 
+  // The buttons in the bar of chips, each with the role that it has: the part
+  // of the chip of a condition and its place, the property of a sort key, or
+  // the button that adds one. The bar is drawn again after a change, often
+  // later than the change, and arrival is the role that then gets the focus.
+  let chipOf = new Map();
+  let arrival = null;
+
+  const ADD_FILTER = { kind: 'filter', part: 'add' };
+
+  // focusChip focuses the button that has a role now: the chip of the same
+  // condition or sort key, else of the condition at its place, else the button
+  // that adds one.
+  function focusChip({ kind, cond, at, part = 'edit', property }, how) {
+    const find = (want) => chipFor({ kind, ...want });
+    const chip = kind === 'sort' ? find({ property })
+      : find({ part, at: cond ? placeOf(view().def.filter, cond, at) : at }) ?? find({ part: 'edit', at });
+    (chip ?? find({ part: 'add' }))?.focus(how);
+  }
+
+  const chipFor = (want) => [...chipOf].find(([, r]) => Object.keys(want).every((k) => r[k] === want[k]))?.[0];
+
+  // What the forms need of the open view (dbforms.js).
+  const form = {
+    now: () => ({ schema, def: view().def }),
+    close: () => closePopover(root, true),
+    write: (def) => submit([ops.setView(schema, view(), def)]),
+    save(def, role, undoable) {
+      closePopover(root, true);
+      arrival = { role, from: document.activeElement };
+      const { id } = view(); // the answer of the host can come after the person opened another view or page
+      const late = (adjusted) => undoable(adjusted, ctx.definitionOf(id));
+      submit([ops.setView(schema, view(), def)], typeof undoable === 'function' ? late : undoable);
+    },
+  };
+
   function chips() {
-    const v = view();
-    const def = v.def;
-    const write = (change, undoable) => { closePopover(root); writeView(v, change, undoable); };
+    const { sort, filter } = view().def;
     const bar = h('div', { class: 'chips' });
-    def.sort.forEach((s, i) => {
+    chipOf = new Map();
+    const button = (role, attrs, ...kids) => {
+      const el = h('button', { type: 'button', ...attrs }, kids);
+      chipOf.set(el, role);
+      return el;
+    };
+    const opens = (role, label, content) => ({
+      'aria-haspopup': 'dialog', onclick: (e) => openPopover(root, e.currentTarget, label, content(), { back: () => focusChip(role) }),
+    });
+    for (const s of sort) {
       const p = propertyOf(schema, s.property);
-      if (!p) return;
-      bar.append(h('button', {
-        type: 'button', class: 'chip on', disabled: readOnly(), 'aria-haspopup': 'dialog',
+      if (!p) continue;
+      const role = { kind: 'sort', property: p.id };
+      bar.append(button(role, {
+        class: 'chip on', disabled: readOnly(),
         'aria-label': `Sorted by ${p.name}, ${s.direction === 'asc' ? 'ascending' : 'descending'}${readOnly() ? '' : '. Edit'}`,
-        onclick: (e) => openPopover(root, e.currentTarget, 'Sort', sortForm(schema, def, i, write)),
+        ...opens(role, 'Sort', () => sortForm(form, p.id)),
       }, `${p.name} ${s.direction === 'asc' ? '↑' : '↓'}`));
-    });
-    def.filter.forEach((f) => {
-      const label = filterLabel(schema, f);
-      bar.append(h('button', {
-        type: 'button', class: 'chip on', disabled: readOnly(), 'aria-label': `Filter ${label}${readOnly() ? '' : ', remove'}`,
-        onclick: () => write((current) => {
-          const at = current.filter.findIndex((x) => JSON.stringify(x) === JSON.stringify(f));
-          if (at < 0) return null;
-          return { ...current, filter: current.filter.filter((_, j) => j !== at) };
-        }, `Filter “${label}” removed.`),
-      }, label));
-    });
-    if (!readOnly()) {
-      bar.append(
-        h('button', { type: 'button', class: 'chip', 'aria-haspopup': 'dialog', onclick: (e) => openPopover(root, e.currentTarget, 'Add filter', filterForm(schema, write)) }, 'Add filter'),
-        h('button', { type: 'button', class: 'chip', 'aria-haspopup': 'dialog', onclick: (e) => openPopover(root, e.currentTarget, 'Sort', sortForm(schema, def, -1, write)) }, def.sort.length ? 'Add sort' : 'Sort'));
     }
+    filter.forEach((f, at) => {
+      const label = filterLabel(schema, f);
+      if (readOnly()) { bar.append(h('span', { class: 'chip on' }, label)); return; }
+      const role = { kind: 'filter', cond: f, at, part: 'edit' };
+      bar.append(h('span', { class: 'chip on pair' },
+        button(role, { class: 'chip-edit', title: label, 'aria-label': `Filter ${label}. Edit`, ...opens(role, 'Edit filter', () => filterForm(form, { cond: f, at })) }, label),
+        button({ ...role, part: 'remove' }, { class: 'chip-x', 'aria-label': `Remove filter ${label}`, onclick: () => removeFilter(form, f, at) }, '×')));
+    });
+    if (readOnly()) return bar;
+    if (filter.length > 1) bar.append(button({ kind: 'filter', part: 'clear' }, { class: 'chip', onclick: () => clearFilters(form) }, 'Clear all'));
+    const addSort = { kind: 'sort', part: 'add' };
+    bar.append(
+      button(ADD_FILTER, { class: 'chip', ...opens(ADD_FILTER, 'Add filter', () => filterForm(form)) }, 'Add filter'),
+      button(addSort, { class: 'chip', ...opens(addSort, 'Sort', () => sortForm(form)) }, sort.length ? 'Add sort' : 'Sort'));
     return bar;
   }
 
@@ -219,6 +265,8 @@ function createDatabaseView(block, el, initial) {
     for (const type of RELEASE) document.addEventListener(type, letGo, true);
   });
 
+  // The focus stays with what stands for the drawn-over element, unless a form
+  // that was saved sends it to a chip and the person has not gone on elsewhere.
   function paint(changed = null) {
     if (held) {
       held.late = true;
@@ -226,6 +274,15 @@ function createDatabaseView(block, el, initial) {
       return;
     }
     if (!views.length) return;
+    const at = document.activeElement;
+    const role = at === arrival?.from ? arrival.role : chipOf.get(at);
+    const how = role && scrollFor(at);
+    arrival = null;
+    draw(changed);
+    if (role) focusChip(role, how);
+  }
+
+  function draw(changed) {
     const v = view();
     const sig = JSON.stringify([v.id, v.inc, views.map((x) => [x.id, x.def.name]), v.def, readOnly(), ctx.schema.title ?? '', schema.properties, schema.options]);
     const rebuild = sig !== chrome;
@@ -259,20 +316,40 @@ function createDatabaseView(block, el, initial) {
     }
     if (!readOnly()) foot.push(h('button', { type: 'button', class: 'addrow', onclick: () => createRow({}) }, 'New row'));
     if (rebuild) slots.foot.replaceChildren(...foot);
+    const at = document.activeElement;
     const before = focusInside();
+    const cols = laidOut?.cols;
     if (laidOut?.shape !== shape) slots.body.replaceChildren(tableView(v, shape));
+    for (const th of laidOut.wrap.querySelectorAll('th[data-prop]')) {
+      const s = v.def.sort.find((x) => x.property === th.dataset.prop);
+      if (s) th.setAttribute('aria-sort', s.direction === 'asc' ? 'ascending' : 'descending'); else th.removeAttribute('aria-sort');
+    }
     virtual.setRows(order, changed, editing != null);
-    if (before && !slots.body.contains(document.activeElement)) restoreFocus(before);
+    if (!before || slots.body.contains(document.activeElement)) return;
+    const heading = at.closest('th')?.dataset.prop;
+    if (heading) focusHeading(heading, cols, { part: at.className, how: before }); else restoreFocus(before);
   }
 
-  // focusInside tells how to give the focus back after a repaint, if it is in
-  // the rows: without a scroll when the person scrolled away from it.
-  function focusInside() {
-    const el = document.activeElement;
-    if (!slots.body.contains(el)) return null;
+  // scrollFor tells how to focus what takes the place of el: without a scroll
+  // when the person scrolled away from el.
+  function scrollFor(el) {
     const r = el.getBoundingClientRect();
     return { preventScroll: !el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) };
   }
+
+  const focusInside = () => (slots.body.contains(document.activeElement) ? scrollFor(document.activeElement) : null);
+
+  // focusHeading focuses a part of the heading of a column. If the column is
+  // gone from cols, the next one takes its place, else the one before.
+  function focusHeading(id, cols, { part, how } = {}) {
+    const i = cols.indexOf(id);
+    for (const x of [...cols.slice(i), ...cols.slice(0, i).reverse()]) {
+      const el = heading(x, part);
+      if (el) { el.focus(how); return; }
+    }
+  }
+
+  const heading = (id, part = 'th-name') => laidOut?.wrap.querySelector(`th[data-prop=${id}] .${part}`);
 
   const isBoard = (v) => v.def.layout === 'kanban' && !!propertyOf(schema, v.def.groupBy);
 
@@ -314,19 +391,47 @@ function createDatabaseView(block, el, initial) {
       spacer: () => h('tr', { class: 'spacer' }, h('td', { colspan: String(cols.length + 2) })),
       onCount: (n) => table.setAttribute('aria-rowcount', String(n + 1)),
     });
-    laidOut = { shape, wrap };
+    laidOut = { shape, wrap, cols: cols.map((p) => p.id) };
     return wrap;
   }
 
   function headerCell(v, p, ci) {
-    const s = v.def.sort.find((x) => x.property === p.id);
     const width = v.def.widths[p.id] ?? defaultWidth(p);
-    const th = h('th', { scope: 'col', 'data-prop': p.id, 'aria-colindex': String(ci + 2), 'aria-sort': s ? (s.direction === 'asc' ? 'ascending' : 'descending') : null },
+    return h('th', { scope: 'col', 'data-prop': p.id, 'aria-colindex': String(ci + 2) },
       readOnly()
         ? h('span', {}, p.name)
-        : h('button', { type: 'button', class: 'th-name', 'aria-haspopup': 'dialog', 'aria-label': `${p.name}, ${TYPE_NAMES[p.type]}. Property settings`, onclick: (e) => openPopover(root, e.currentTarget, `${p.name} settings`, propertyMenu({ ...ctx, preview: ctx.preview || defaultPreview, losing }, schema, p, { close: () => closePopover(root, true) })) }, p.name),
+        : h('button', { type: 'button', class: 'th-name', 'aria-haspopup': 'dialog', 'aria-label': `${p.name}, ${TYPE_NAMES[p.type]}. Sort, filter and settings`, onclick: (e) => columnMenu(p, e.currentTarget) }, p.name),
       readOnly() ? null : resizeHandle(v, p, width));
-    return th;
+  }
+
+  // columnMenu holds what the open view does with a property, above the
+  // settings of the property. At the press of an item the property can be gone,
+  // and the heading can be another element, or none if the view hides the column.
+  function columnMenu(p, button) {
+    const { cols } = laidOut;
+    const back = { back: () => focusHeading(p.id, cols) };
+    const items = [
+      ['Sort ascending', () => sortBy(p.id, 'asc')],
+      ['Sort descending', () => sortBy(p.id, 'desc')],
+      ['Filter by this property', () => {
+        const at = heading(p.id);
+        openPopover(root, at ?? chipFor(ADD_FILTER), 'Add filter', filterForm(form, { property: p.id }), at ? back : { back: () => focusChip(ADD_FILTER) });
+      }],
+      p.type === 'title' ? null : ['Hide in this view', () => {
+        const { def } = form.now();
+        form.close();
+        form.write({ ...def, visible: def.visible.filter((id) => id !== p.id) });
+      }],
+    ].filter(Boolean).map(([label, act]) => [label, () => (propertyOf(schema, p.id) ? act() : form.close())]);
+    openPopover(root, button, `${p.name} settings`, propertyMenu({ ...ctx, preview: ctx.preview || defaultPreview, losing }, schema, p, { items, close: form.close }), back);
+  }
+
+  // sortBy makes a property the first sort key and keeps the others behind it.
+  function sortBy(property, direction) {
+    const { def } = form.now();
+    form.close();
+    if (def.sort[0]?.property === property && def.sort[0].direction === direction) return;
+    form.write({ ...def, sort: [{ property, direction }, ...def.sort.filter((s) => s.property !== property)] });
   }
 
   // Resizing changes the column locally while the pointer moves and writes
@@ -465,6 +570,17 @@ function createDatabaseView(block, el, initial) {
     submit([ops.setCell(schema, r, p, value)]);
   }
 
+  // ending reads what was typed in a cell and returns what is left to do with
+  // it, or null for a text that does not fit. Where the host would refuse the
+  // text, it is offered back at once.
+  function ending(r, p, entry) {
+    if (readOnly() || !rows.has(r.id) || propertyOf(schema, p.id)?.type !== p.type) {
+      return () => { if (entry.typed) ctx.offer?.(r.id, p, entry.input.value); };
+    }
+    const got = entry.take();
+    return got.error ? null : () => { if (!got.same) setCell(r, p, got.value); };
+  }
+
   function startEdit(r, p, td) {
     if (readOnly()) return;
     // Updates rebuild the schema, so p may be an older copy: match by id.
@@ -476,18 +592,16 @@ function createDatabaseView(block, el, initial) {
       return;
     }
     if (!TYPED.has(p.type)) return;
+    if (p.type === 'date') { editDate(r, p, td); return; }
     editing = { row: r.id, prop: p.id };
     let done = false;
-    // Where the host would refuse the text, it is offered back at once.
-    const editable = () => !readOnly() && rows.has(r.id) && propertyOf(schema, p.id)?.type === p.type;
     const finish = (save) => {
       if (done) return true;
-      const got = save && editable() ? entry.take() : { same: true };
-      if (got.error) return false;
+      const end = save ? ending(r, p, entry) : () => {};
+      if (!end) return false;
       done = true; // what follows can draw the view and get here again
       leaveCell = null;
-      if (!got.same) setCell(r, p, got.value);
-      else if (save && entry.typed) ctx.offer?.(r.id, p, entry.input.value);
+      end();
       editing = null;
       if (rows.has(r.id)) {
         virtual?.rerender(new Set([r.id]), false);
@@ -495,11 +609,42 @@ function createDatabaseView(block, el, initial) {
       }
       return true;
     };
-    const entry = textEntry(p, r.cells[p.id], { save: () => finish(true), cancel: () => finish(false) });
     leaveCell = () => { if (!finish(true)) finish(false); };
-    entry.input.addEventListener('blur', leaveCell);
+    const entry = valueEntry(p, r.cells[p.id], { save: () => finish(true), cancel: () => finish(false), leave: () => leaveCell?.() });
     td.replaceChildren(...entry.nodes);
     entry.input.focus();
+  }
+
+  // A date opens at its cell, because a cell can be too narrow for the
+  // pickers. Whatever closes it saves a date that fits, as leaving a cell does.
+  // Until something is entered it follows the cell, which the undo keys and
+  // other people change. An update without a change of the cell leaves a picker
+  // alone, because a new value would clear a half typed one.
+  function editDate(r, p, td) {
+    let open = true;
+    const now = () => rows.get(r.id)?.cells[p.id] ?? null;
+    const follow = () => { if (!entry.typed && now() !== entry.stored) entry.show(now()); };
+    const finish = (save) => {
+      if (!open) return true;
+      const end = save ? ending(r, p, entry) : () => {};
+      if (!end) return false;
+      open = false;
+      editing = leaveCell = null;
+      end();
+      return true;
+    };
+    const entry = valueEntry(p, r.cells[p.id], {
+      save: () => { if (finish(true)) closePopover(root, true); },
+      cancel: () => { finish(false); closePopover(root, true); },
+      leave: () => closePopover(root),
+      now,
+    });
+    // The names of the row and the property tell others what is edited.
+    const pop = openPopover(root, td, p.name, h('div', { 'data-row': r.id, 'data-prop': p.id }, entry.nodes), { back: restoreFocus, closed: () => finish(true) || finish(false) });
+    // A press on the frame leaves the focus where it is, so it is no leaving.
+    pop.addEventListener('mousedown', (e) => { if (e.target === pop) e.preventDefault(); });
+    editing = { row: r.id, prop: p.id, follow };
+    leaveCell = () => closePopover(root, true);
   }
 
   function cellKey(e, r, p, ci, td) {

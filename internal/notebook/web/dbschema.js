@@ -4,8 +4,9 @@
 'use strict';
 
 
-import { OPERATORS, needsValue, parseDecimal, isEmpty } from './query-worker.js';
+import { needsValue, parseDecimal, isEmpty, fold } from './query-worker.js';
 import { SAFE_URL } from './richtext.js';
+import { undoKey } from './undo.js';
 import { toast } from './dom.js';
 
 export const TYPES = ['text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'url'];
@@ -75,7 +76,7 @@ export const ref = (x) => ({ id: x.id, inc: String(x.inc ?? '0') });
 
 // ---- Values ----
 
-const codePoints = (s) => [...s].length;
+export const codePoints = (s) => [...s].length;
 
 function validDate(s) {
   const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2}))?$/.exec(s);
@@ -142,7 +143,7 @@ export function optionsOf(schema, prop) {
   return schema.options[prop.id] || [];
 }
 
-function chip(o) {
+export function optionChip(o) {
   return h('span', { class: 'opt ' + (o?.color || 'gray') }, o ? o.name : 'Deleted option');
 }
 
@@ -152,10 +153,10 @@ export function cellDisplay(schema, prop, value) {
   if (prop.type !== 'checkbox' && isEmpty(prop.type, value)) return null;
   const opts = optionsOf(schema, prop);
   switch (prop.type) {
-    case 'select': return chip(opts.find((o) => o.id === value));
+    case 'select': return optionChip(opts.find((o) => o.id === value));
     case 'multi_select': {
       const set = new Set(value);
-      return h('span', { class: 'opts' }, opts.filter((o) => set.has(o.id)).map(chip));
+      return h('span', { class: 'opts' }, opts.filter((o) => set.has(o.id)).map(optionChip));
     }
     case 'number': return formatNumber(value, prop.format);
     case 'checkbox': return value === true ? 'Checked' : 'Not checked';
@@ -164,11 +165,17 @@ export function cellDisplay(schema, prop, value) {
   }
 }
 
-// textEntry is the field of a value that a person types: a title, a text, a
-// number, a date or a URL. A table cell and the row panel use it. save and
-// cancel answer Enter and Escape. A field can show a value other than the
-// stored one, so typed compares with what the field showed, not with the value.
-export function textEntry(prop, value, { save, cancel }) {
+// valueEntry is the field of a value that a person types: a title, a text, a
+// number, a date or a URL. A table cell, the row panel and the filter form use
+// it. save and cancel answer Enter and Escape, leave runs when the person goes on
+// elsewhere, and now gives the stored value of now, if that can change.
+export function valueEntry(prop, value, on) {
+  return (prop.type === 'date' ? dateEntry : textEntry)(prop, value, on);
+}
+
+// A field can show a value other than the stored one, so typed compares with
+// what the field showed, not with the value.
+function textEntry(prop, value, { save, cancel, leave, now }) {
   // A one-line input would drop the line breaks of a title or a text.
   const lines = prop.type === 'title' || prop.type === 'text';
   const input = lines
@@ -194,6 +201,7 @@ export function textEntry(prop, value, { save, cancel }) {
     fault('');
   };
   input.addEventListener('input', grow);
+  if (leave) input.addEventListener('blur', () => leave());
   let shift = false;
   input.addEventListener('keydown', (e) => {
     e.stopPropagation();
@@ -214,6 +222,11 @@ export function textEntry(prop, value, { save, cancel }) {
     nodes: [box, error],
     input,
     show,
+    fault,
+    // put changes the typed text for the person, and back drops it.
+    put(text) { input.value = text; fault(''); },
+    back() { show(now ? now() : stored); },
+    get stored() { return stored; },
     get typed() { return input.value !== shown; },
     // take reads what was typed as {error}, {same: true} or {value}. A text
     // that it accepts counts as shown and stored, so a second call writes
@@ -231,6 +244,102 @@ export function textEntry(prop, value, { save, cancel }) {
   };
 }
 
+// parts splits a date into its day and its time. A text that is no date has
+// neither.
+function parts(text) {
+  const s = text.trim();
+  return validDate(s) ? [s.slice(0, 10), s.slice(11)] : ['', ''];
+}
+
+// dateEntry is a text field with pickers for the day and the time. The text is
+// the value, and a picker only changes its own part of the text. The group is
+// one field: going from one part to another does not leave it.
+function dateEntry(prop, value, { save, cancel, leave, now }) {
+  const text = textEntry(prop, value, { save, cancel, now });
+  const { input } = text;
+  const day = h('input', { type: 'date', 'aria-label': 'Day', max: '9999-12-31' });
+  const timed = h('input', { type: 'checkbox' });
+  const time = h('input', { type: 'time', 'aria-label': 'Time of day' });
+  // A press on a part that takes no focus, such as the word Time, gives it to
+  // the nearest element around that does. That has to be the box.
+  const box = h('div', { class: 'date-entry', tabindex: '-1' }, text.nodes, h('div', { class: 'date-parts' }, day, h('label', {}, timed, 'Time'), time));
+  // A browser reports 0002, 0020 and 0202 while a person types the year 2026.
+  const picked = () => (day.value.length === 10 && day.value >= '1000' ? day.value : '');
+  const clock = () => time.value + (time.value.length === 5 ? ':00' : '');
+  const put = (d, t) => text.put(d + (t && 'T' + t));
+  const look = () => {
+    const [d, t] = parts(input.value);
+    if (d) timed.checked = t !== '';
+    time.hidden = !timed.checked;
+    time.setAttribute('step', t && !t.endsWith(':00') ? '1' : '60');
+    day.value = d;
+    time.value = t;
+  };
+  input.addEventListener('input', look);
+  day.addEventListener('input', () => { if (picked()) put(picked(), clock()); });
+  time.addEventListener('input', () => {
+    const [d] = parts(input.value);
+    if (d && time.value) put(d, clock());
+  });
+  timed.addEventListener('change', () => {
+    time.hidden = !timed.checked;
+    if (timed.checked) return;
+    time.value = '';
+    const [d] = parts(input.value);
+    if (d) put(d, '');
+  });
+  // ahead tells whether a picker holds what the text does not have, such as a
+  // time without a day, or a part of a year. The Time box holds nothing: it
+  // stays ticked when the date goes.
+  const ahead = () => {
+    const [d, t] = parts(input.value);
+    return day.value !== d || clock() !== t || day.validity.badInput || time.validity.badInput;
+  };
+  // The text field answers its own keys and stops them. The undo key on another
+  // part first takes back what was typed or picked and not saved.
+  box.addEventListener('keydown', (e) => {
+    const act = e.key === 'Enter' ? save
+      : e.key === 'Escape' ? () => { if (!e.repeat) cancel(); }
+        : undoKey(e) === 'undo' && (text.typed || ahead()) ? () => { text.back(); timed.checked = false; look(); } : null;
+    if (!act) return;
+    e.preventDefault();
+    act();
+  });
+  if (leave) {
+    const left = () => { document.removeEventListener('pointerdown', outside, true); if (box.isConnected) leave(); };
+    // The frame of its popover belongs to the field too.
+    const outside = (e) => { if (!(box.closest('.db-pop') ?? box).contains(e.target)) left(); };
+    box.addEventListener('focusin', () => document.addEventListener('pointerdown', outside, true));
+    // Safari, and Firefox on macOS, give no focus to a checkbox or a button on a
+    // click, so a focus that goes nowhere is no sign of leaving.
+    box.addEventListener('focusout', (e) => { if (e.relatedTarget && !box.contains(e.relatedTarget)) left(); });
+  }
+  look();
+  return {
+    nodes: [box],
+    input,
+    show(next) { text.show(next); look(); },
+    fault: text.fault,
+    get stored() { return text.stored; },
+    get typed() { return text.typed; },
+    take: text.take,
+  };
+}
+
+// optionFinder is a field that narrows a long list of options, or null for a
+// short one. rows maps the id of an option to its row. A chosen option stays.
+export function optionFinder(opts, rows, chosen) {
+  if (opts.length < 10) return null;
+  return h('input', {
+    type: 'text', class: 'opt-find', 'aria-label': 'Find an option', placeholder: 'Find an option',
+    oninput: (e) => {
+      const want = fold(e.target.value.trim());
+      for (const o of opts) rows.get(o.id).hidden = !chosen(o.id) && !fold(o.name).includes(want);
+    },
+    onkeydown: (e) => { if (e.key === 'Enter') e.preventDefault(); },
+  });
+}
+
 // optionPicker edits a select or multi-select cell. A new option and the
 // cell that uses it are one unit.
 export function optionPicker(ctx, schema, prop, row, value, done) {
@@ -238,16 +347,16 @@ export function optionPicker(ctx, schema, prop, row, value, done) {
   const multi = prop.type === 'multi_select';
   const chosen = new Set(multi ? value || [] : value == null ? [] : [value]);
   const set = (next) => ctx.onOps([ops.setCell(schema, row, prop, next)]);
-  const list = h('div', { class: 'db-menu', role: multi ? 'group' : 'menu', 'aria-label': prop.name },
-    opts.map((o) => (multi
-      ? h('label', { class: 'mi' }, h('input', {
-        type: 'checkbox', checked: chosen.has(o.id),
-        onchange: (e) => {
-          if (e.target.checked) chosen.add(o.id); else chosen.delete(o.id);
-          set(opts.filter((x) => chosen.has(x.id)).map((x) => x.id));
-        },
-      }), chip(o))
-      : h('button', { type: 'button', class: 'mi', role: 'menuitemradio', 'aria-checked': String(chosen.has(o.id)), onclick: () => { set(o.id); done?.(); } }, chip(o)))),
+  const rows = new Map(opts.map((o) => [o.id, multi
+    ? h('label', { class: 'mi' }, h('input', {
+      type: 'checkbox', checked: chosen.has(o.id),
+      onchange: (e) => {
+        if (e.target.checked) chosen.add(o.id); else chosen.delete(o.id);
+        set(opts.filter((x) => chosen.has(x.id)).map((x) => x.id));
+      },
+    }), optionChip(o))
+    : h('button', { type: 'button', class: 'mi', role: 'menuitemradio', 'aria-checked': String(chosen.has(o.id)), onclick: () => { set(o.id); done?.(); } }, optionChip(o))]));
+  const list = h('div', { class: 'db-menu', role: multi ? 'group' : 'menu', 'aria-label': prop.name }, [...rows.values()],
     multi ? null : h('button', { type: 'button', class: 'mi', role: 'menuitemradio', 'aria-checked': String(value == null), onclick: () => { set(null); done?.(); } }, 'No value'));
   const input = h('input', { type: 'text', 'aria-label': `New ${prop.name} option`, placeholder: 'New option' });
   const error = h('p', { class: 'db-error', role: 'alert' });
@@ -265,7 +374,7 @@ export function optionPicker(ctx, schema, prop, row, value, done) {
     ctx.onOps([{ ...op, unit_id: unit }, { op: 'set_cell', row: ref(row), cell: { property: ref(prop), value: cellValue }, unit_id: unit }]);
     done?.();
   });
-  return h('div', {}, list, h('div', { class: 'db-field' }, input, error));
+  return h('div', {}, optionFinder(opts, rows, (id) => chosen.has(id)), list, h('div', { class: 'db-field' }, input, error));
 }
 
 // ---- Wire conversion ----
@@ -396,8 +505,10 @@ export function filterDefaults(schema, view) {
 // ---- Popovers ----
 
 // openPopover shows content below anchor inside host; Escape and a press
-// outside close it, Escape returning focus to the anchor.
-export function openPopover(host, anchor, label, content) {
+// outside close it, Escape returning focus to the anchor. back gives the focus
+// to what stands for an anchor that can be drawn again meanwhile, and closed
+// runs when the popover goes away, for whatever reason.
+export function openPopover(host, anchor, label, content, { back, closed } = {}) {
   closePopover(host);
   const pop = h('div', { class: 'db-pop', role: 'dialog', 'aria-label': label }, content);
   const close = () => closePopover(host, true);
@@ -406,7 +517,7 @@ export function openPopover(host, anchor, label, content) {
   placePopover(pop, host, anchor);
   const outside = (e) => { if (!pop.contains(e.target) && !anchor.contains?.(e.target)) closePopover(host); };
   document.addEventListener('pointerdown', outside, true);
-  host._dbPop = { pop, anchor, outside };
+  host._dbPop = { pop, anchor, outside, back, closed };
   const first = pop.querySelector('input, select, button');
   if (first) first.focus();
   return pop;
@@ -418,7 +529,9 @@ export function closePopover(host, refocus = false) {
   cur.pop.remove();
   document.removeEventListener('pointerdown', cur.outside, true);
   host._dbPop = null;
-  if (refocus && cur.anchor?.isConnected) cur.anchor.focus();
+  cur.closed?.();
+  if (!refocus) return;
+  if (cur.back) cur.back(); else if (cur.anchor?.isConnected) cur.anchor.focus();
 }
 
 // popoverAnchor is the element whose popover is open in host, if any.
@@ -433,135 +546,11 @@ function placePopover(pop, host, anchor) {
   pop.style.top = `${a.bottom - r.top + 4}px`;
 }
 
-function fieldError(field, message) {
+export function fieldError(field, message) {
   field.setAttribute('aria-invalid', 'true');
   const box = field.parentNode?.querySelector('.db-error');
   if (box) box.textContent = message;
   field.focus();
-}
-
-// ---- Filter and sort forms ----
-
-function valueField(schema, prop, op) {
-  if (!needsValue(op)) return null;
-  const options = schema.options[prop.id] || [];
-  if (prop.type === 'select' && op === 'is any of') {
-    return h('fieldset', { class: 'db-value', 'aria-label': 'Values' },
-      options.map((o) => h('label', {}, h('input', { type: 'checkbox', value: o.id }), h('span', { class: 'opt ' + o.color }, o.name))));
-  }
-  if (prop.type === 'select' || prop.type === 'multi_select') {
-    return h('select', { class: 'db-value', 'aria-label': 'Value' },
-      h('option', { value: '' }, 'Choose an option'),
-      options.map((o) => h('option', { value: o.id }, o.name)));
-  }
-  const hint = { number: 'Number', date: 'YYYY-MM-DD' }[prop.type] || 'Text';
-  return h('input', { class: 'db-value', type: 'text', 'aria-label': 'Value', placeholder: hint, inputmode: prop.type === 'number' ? 'decimal' : null });
-}
-
-// readFilterValue validates the value field. Empty values are refused for
-// every operator that needs one.
-export function readFilterValue(prop, op, field) {
-  if (!needsValue(op)) return { ok: true };
-  if (field.tagName === 'FIELDSET') {
-    const ids = [...field.querySelectorAll('input')].filter((i) => i.checked).map((i) => i.value);
-    return ids.length ? { ok: true, value: ids } : { error: 'Choose at least one option.' };
-  }
-  const raw = field.value;
-  if (raw === '' || (prop.type !== 'select' && prop.type !== 'multi_select' && raw.trim() === '')) {
-    return { error: 'Enter a value, or choose “is empty”.' };
-  }
-  if (prop.type === 'select' || prop.type === 'multi_select') return { ok: true, value: raw };
-  if (prop.type === 'title' || prop.type === 'text' || prop.type === 'url') {
-    return codePoints(raw) > MAX_TEXT ? { error: `Use at most ${MAX_TEXT} characters.` } : { ok: true, value: raw };
-  }
-  const parsed = parseInput(prop.type, raw);
-  return parsed.error ? { error: parsed.error } : { ok: true, value: parsed.value };
-}
-
-export function filterForm(schema, onSubmit) {
-  const usable = schema.properties.filter((p) => OPERATORS[p.type]);
-  const propSel = h('select', { 'aria-label': 'Property' }, usable.map((p) => h('option', { value: p.id }, p.name)));
-  const opSel = h('select', { 'aria-label': 'Condition' });
-  const slot = h('div', { class: 'db-slot' });
-  const error = h('p', { class: 'db-error', role: 'alert' });
-  let field = null;
-  const syncValue = () => {
-    slot.replaceChildren();
-    error.textContent = '';
-    field = valueField(schema, propertyOf(schema, propSel.value), opSel.value);
-    if (field) slot.append(field);
-  };
-  const syncOps = () => {
-    const p = propertyOf(schema, propSel.value);
-    opSel.replaceChildren(...OPERATORS[p.type].map((o) => h('option', { value: o }, o)));
-    opSel.value = OPERATORS[p.type][0];
-    syncValue();
-  };
-  propSel.addEventListener('change', syncOps);
-  opSel.addEventListener('change', syncValue);
-  const form = h('form', { class: 'db-form', 'aria-label': 'Add filter' },
-    h('p', { class: 'db-form-head' }, 'Show rows where'), propSel, opSel, slot, error,
-    h('p', { class: 'note' }, 'All conditions must hold. Everyone sees this view’s filter.'),
-    h('button', { type: 'submit', class: 'btn primary' }, 'Add filter'));
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const p = propertyOf(schema, propSel.value);
-    const op = opSel.value;
-    const got = field ? readFilterValue(p, op, field) : { ok: true };
-    if (got.error) {
-      error.textContent = got.error;
-      if (field) fieldError(field, got.error);
-      return;
-    }
-    const cond = { property: p.id, op };
-    if (needsValue(op)) cond.value = got.value;
-    onSubmit((current) => ({ ...current, filter: [...current.filter, cond] }));
-  });
-  if (usable.length) {
-    propSel.value = usable[0].id;
-    syncOps();
-  }
-  return form;
-}
-
-export function sortForm(schema, view, index, onSubmit) {
-  const cur = view.sort[index] || { property: schema.properties.find((p) => !view.sort.some((s) => s.property === p.id))?.id, direction: 'asc' };
-  const propSel = h('select', { 'aria-label': 'Sort by' }, schema.properties.map((p) => h('option', { value: p.id, selected: p.id === cur.property }, p.name)));
-  const dirSel = h('select', { 'aria-label': 'Direction' },
-    h('option', { value: 'asc', selected: cur.direction === 'asc' }, 'Ascending'),
-    h('option', { value: 'desc', selected: cur.direction === 'desc' }, 'Descending'));
-  propSel.value = cur.property;
-  dirSel.value = cur.direction;
-  const replace = (replacement) => onSubmit((current) => {
-    const at = index < 0 ? -1 : current.sort.findIndex((s) => s.property === cur.property);
-    if (index >= 0 && at < 0) return null;
-    const sort = current.sort.filter((s, i) => i !== at && s.property !== replacement?.property);
-    if (replacement) {
-      if (at >= 0) sort.splice(Math.min(at, sort.length), 0, replacement);
-      else sort.push(replacement);
-    }
-    return { ...current, sort };
-  });
-  const form = h('form', { class: 'db-form', 'aria-label': 'Sort' },
-    h('p', { class: 'db-form-head' }, index >= 0 ? `Sort ${index + 1} of ${view.sort.length}` : 'Add a sort'), propSel, dirSel,
-    h('p', { class: 'note' }, 'Empty values sort last. Ties keep the shared row order. Everyone sees this view’s sort.'),
-    h('button', { type: 'submit', class: 'btn primary' }, index >= 0 ? 'Apply' : 'Add sort'),
-    index >= 0 ? h('button', { type: 'button', class: 'btn', onclick: () => replace(null) }, 'Remove sort') : null);
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const s = { property: propSel.value, direction: dirSel.value };
-    replace(s);
-  });
-  return form;
-}
-
-export function filterLabel(schema, f) {
-  const p = propertyOf(schema, f.property);
-  if (!p) return f.op;
-  const name = (id) => (schema.options[p.id] || []).find((o) => o.id === id)?.name ?? 'deleted option';
-  let value = '';
-  if (needsValue(f.op)) value = ' ' + (Array.isArray(f.value) ? f.value.map(name).join(', ') : p.type === 'select' || p.type === 'multi_select' ? name(f.value) : f.value);
-  return `${p.name} ${f.op}${value}`;
 }
 
 // ---- Property controls ----
@@ -716,7 +705,8 @@ function optionsEditor(ctx, schema, prop, remove) {
     }, 'Add option'));
 }
 
-// propertyMenu holds rename, type and format, options and deletion.
+// propertyMenu holds what a view does with the property, as ui.items of
+// [label, action], and rename, type and format, options and deletion.
 export function propertyMenu(ctx, schema, prop, ui) {
   const isTitle = prop.type === 'title';
   const names = schema.properties.filter((p) => p !== prop).map((p) => p.name);
@@ -762,6 +752,10 @@ export function propertyMenu(ctx, schema, prop, ui) {
     : null;
   const menu = h('div', { class: 'db-menu' },
     h('p', { class: 'db-form-head' }, prop.name),
+    ui?.items ? [
+      h('div', { class: 'db-actions' }, ui.items.map(([label, action]) => h('button', { type: 'button', class: 'mi', onclick: action }, label))),
+      h('p', { class: 'note' }, 'Everyone sees this view’s sort and filter.'),
+    ] : null,
     nameInput('Property name', prop.name, (v) => (names.includes(v) ? 'Another property already has this name.' : (ctx.onOps([ops.setProperty(prop, definitionOf(prop, { name: v }))]), null))),
     isTitle ? h('p', { class: 'note' }, 'The title property is always first. Its type cannot change and it cannot be deleted.') : typeSel,
     question.box, formatSel,

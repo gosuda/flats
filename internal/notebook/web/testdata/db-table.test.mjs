@@ -80,10 +80,11 @@ test('typed cell editors refuse invalid input and write canonical values', () =>
     const cell = cellOf(el, row(0), prop);
     cell.focus();
     cell.dispatch('keydown', { key: 'Enter' });
-    const input = cell.querySelector('input');
+    const host = prop === P.due ? el.querySelector('.db-pop') : cell; // a date opens at its cell
+    const input = host.querySelector('.cell-input');
     input.value = text;
     input.dispatch('keydown', { key: 'Enter' });
-    return cell;
+    return host;
   };
   const bad = edit(P.score, '12abc');
   assert.equal(bad.querySelector('input').getAttribute('aria-invalid'), 'true');
@@ -92,9 +93,9 @@ test('typed cell editors refuse invalid input and write canonical values', () =>
   bad.querySelector('input').dispatch('keydown', { key: 'Escape' });
   edit(P.score, '+001.50e1');
   assert.equal(sent.at(-1)[0].cell.value, '15');
-  edit(P.due, '2023-02-29');
+  const impossible = edit(P.due, '2023-02-29');
   assert.equal(sent.length, 1, 'an impossible date is refused');
-  cellOf(el, row(0), P.due).querySelector('input').dispatch('keydown', { key: 'Escape' });
+  impossible.querySelector('.cell-input').dispatch('keydown', { key: 'Escape' });
   edit(P.due, '2024-02-29T23:59:59');
   assert.equal(sent.at(-1)[0].cell.value, '2024-02-29T23:59:59');
   cellOf(el, row(0), P.done).querySelector('input').dispatch('change', { target: { checked: true } });
@@ -259,7 +260,7 @@ test('the filter form refuses an empty value', () => {
   prop.dispatch('change');
   op.value = 'contains';
   op.dispatch('change');
-  const value = form.querySelector('.db-value');
+  const value = form.querySelector('.db-value textarea');
   value.value = '   ';
   form.dispatch('submit');
   assert.equal(sent.length, 0, 'nothing is written');
@@ -282,18 +283,16 @@ test('the filter form offers only the operators of the property type', () => {
   prop.value = P.status;
   prop.dispatch('change');
   assert.deepEqual(op.children.map((o) => o.textContent), ['is', 'is not', 'is any of', 'is empty', 'is not empty']);
-  op.value = 'is any of';
-  op.dispatch('change');
+  assert.equal(op.value, 'is any of');
   form.dispatch('submit');
   assert.equal(sent.length, 0, 'an empty option set is refused');
-  const boxes = form.querySelectorAll('.db-value input');
-  boxes[0].checked = true;
+  for (const box of form.querySelectorAll('.db-value input').slice(0, 2)) { box.checked = true; box.dispatch('change'); }
   form.dispatch('submit');
-  assert.deepEqual(sent[0][0].definition.filter[0], { property: { id: P.status, inc: '7' }, op: 'is any of', value: [{ id: O.todo, inc: '7' }] });
+  assert.deepEqual(sent[0][0].definition.filter[0], { property: { id: P.status, inc: '7' }, op: 'is any of', value: [O.todo, O.doing].map((id) => ({ id, inc: '7' })) });
   prop.value = P.score;
   prop.dispatch('change');
   assert.deepEqual(op.children.map((o) => o.textContent), ['=', '≠', '<', '≤', '>', '≥', 'is empty', 'is not empty']);
-  form.querySelector('.db-value').value = 'ten';
+  form.querySelector('.db-value input').value = 'ten';
   form.dispatch('submit');
   assert.equal(sent.length, 1, 'a non-number is refused');
 });

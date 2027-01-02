@@ -83,6 +83,7 @@ class Element extends Node {
     this.listeners = new Map();
     this.style = {};
     this.value = '';
+    this.validity = { badInput: false }; // true for a day or a time of which a person typed only a part
     this.checked = false;
     this.dataset = new Proxy({}, {
       get: (_, k) => (typeof k === 'string' ? this.getAttribute('data-' + kebab(k)) ?? undefined : undefined),
@@ -122,10 +123,11 @@ class Element extends Node {
   }
   removeEventListener(type, fn) { const l = this.listeners.get(type); if (l) this.listeners.set(type, l.filter((x) => x.fn !== fn)); }
   // Like a browser: blur and focus reach only their target, then focusout
-  // and focusin bubble. Nothing in an inert or a hidden part takes the focus.
+  // and focusin bubble. Nothing in an inert or a hidden part takes the focus,
+  // and no button that is off.
   focus(how) {
     const prev = doc.activeElement;
-    if (prev === this) return;
+    if (prev === this || this.disabled) return;
     for (let n = this; n; n = n.parentNode) if (n.inert || n.hidden) return;
     doc.activeElement = this;
     if (!how?.preventScroll) doc.scrolledTo = this;

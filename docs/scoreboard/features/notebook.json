@@ -465,6 +465,7 @@
         "internal/notebook/values.go",
         "internal/notebook/db.go",
         "internal/notebook/copy.go",
+        "internal/notebook/web/dbforms.js",
         "internal/notebook/web/dbschema.js",
         "internal/notebook/web/rowpanel.js",
         "internal/notebook/web/table.js",
@@ -637,6 +638,60 @@
                 "edits of other people show at once and leave unsaved text alone",
                 "a field keeps the focus and its text while other people change what stands around it",
                 "a cell saves its text once when the view takes the editor away"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/db-filter.test.mjs",
+              "tests": [
+                "a click on a filter opens it and writes nothing, and only its × removes it",
+                "a filter of every type and operator opens as it is, and Apply without a change writes nothing",
+                "Apply replaces only its filter, in one write",
+                "Apply writes nothing when it comes to the same condition",
+                "what was wrong with a value goes away with another condition",
+                "the value stays when the property or the condition changes and it still fits",
+                "a new filter on a select starts with a list of its options, and one of them fills a new row",
+                "the form keeps apart the options of two properties",
+                "Esc in the value closes the form and writes nothing",
+                "Clear all removes every filter in one write and keeps the sort",
+                "a filter that someone changed or removed meanwhile is not written",
+                "the place decides between two equal filters",
+                "a filter whose new property or option is gone is not written, and the old one stays",
+                "a filter that the host could not keep says so and offers Undo",
+                "a form closes with its view",
+                "a sort key moves up and down, one write for each step",
+                "a sort key that someone removed is not moved or written",
+                "the menu of a column sorts by it and keeps the other keys behind it",
+                "the menu of a column that was deleted only closes",
+                "the filter form of a column opens at the heading that is there",
+                "the menu of a column filters by it",
+                "a long list of options can be narrowed, and keeps the chosen ones"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/date-entry.test.mjs",
+              "tests": [
+                "the pickers show the date of the text and nothing for another text",
+                "a picker changes only its own part of the text",
+                "a date cell opens at the cell and saves or discards with the keyboard",
+                "leaving a date cell saves a changed date once, in every way",
+                "going from one part to another does not leave the field, also over a part that takes no focus",
+                "a press outside leaves the field when the focus is on nothing",
+                "a press on the frame of the popover keeps the date open",
+                "the undo keys take back a picked date first, and then the last edit",
+                "an open date follows its cell, and the undo key shows the date of now",
+                "nothing listens for a press after a date was left",
+                "a date cell that was closed does not close what opens after it",
+                "the panel keeps a date that is typed over the changes of others and offers back what is no date",
+                "a filter takes a date from the pickers",
+                "the undo key in a filter takes back what was typed or picked, and then the last edit"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -2764,6 +2819,22 @@
                 "a picker closes when its value can no longer be changed",
                 "the name of a picker tells what is chosen",
                 "the focus stays in the panel when a change takes the focused element away"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/db-filter.test.mjs",
+              "tests": [
+                "closing a form gives the focus to what now stands for its button",
+                "the focus stays on its part of the bar when others change the view",
+                "a change by someone else does not scroll back to a focused chip or heading",
+                "the focus goes to the saved filter also when the view is drawn later",
+                "the heading tells a screen reader the sort of now",
+                "hiding a column gives the focus to the next heading, else to the one before",
+                "the focus stays on a heading, or its resize handle, when the table is drawn again"
               ],
               "via": {
                 "go": "./internal/notebook",
