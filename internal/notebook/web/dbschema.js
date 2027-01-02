@@ -260,7 +260,8 @@ function dateEntry(prop, value, { save, cancel, leave, now }) {
   const box = h('div', { class: 'date-entry', tabindex: '-1' }, text.nodes, h('div', { class: 'date-parts' }, day, h('label', {}, timed, 'Time'), time));
   // A browser reports 0002, 0020 and 0202 while a person types the year 2026.
   const picked = () => (day.value.length === 10 && day.value >= '1000' ? day.value : '');
-  const put = (d, t) => text.put(d + (t && 'T' + t + (t.length === 5 ? ':00' : '')));
+  const clock = () => time.value + (time.value.length === 5 ? ':00' : '');
+  const put = (d, t) => text.put(d + (t && 'T' + t));
   const look = () => {
     const [d, t] = parts(input.value);
     if (d) timed.checked = t !== '';
@@ -270,10 +271,10 @@ function dateEntry(prop, value, { save, cancel, leave, now }) {
     time.value = t;
   };
   input.addEventListener('input', look);
-  day.addEventListener('input', () => { if (picked()) put(picked(), time.value); });
+  day.addEventListener('input', () => { if (picked()) put(picked(), clock()); });
   time.addEventListener('input', () => {
     const [d] = parts(input.value);
-    if (d && time.value) put(d, time.value);
+    if (d && time.value) put(d, clock());
   });
   timed.addEventListener('change', () => {
     time.hidden = !timed.checked;
@@ -282,12 +283,19 @@ function dateEntry(prop, value, { save, cancel, leave, now }) {
     const [d] = parts(input.value);
     if (d) put(d, '');
   });
+  // ahead tells whether a picker holds what the text does not have, such as a
+  // time without a day, or a part of a year. The Time box holds nothing: it
+  // stays ticked when the date goes.
+  const ahead = () => {
+    const [d, t] = parts(input.value);
+    return day.value !== d || clock() !== t || day.validity.badInput || time.validity.badInput;
+  };
   // The text field answers its own keys and stops them. The undo key on another
   // part first takes back what was typed or picked and not saved.
   box.addEventListener('keydown', (e) => {
     const act = e.key === 'Enter' ? save
       : e.key === 'Escape' ? () => { if (!e.repeat) cancel(); }
-        : undoKey(e) === 'undo' && text.typed ? () => { text.back(); look(); } : null;
+        : undoKey(e) === 'undo' && (text.typed || ahead()) ? () => { text.back(); timed.checked = false; look(); } : null;
     if (!act) return;
     e.preventDefault();
     act();
