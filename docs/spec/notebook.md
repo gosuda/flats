@@ -729,8 +729,8 @@ unchanged.
       earlier revisions and assets that exist only in earlier revisions are
       not reachable.
     - The row panel lists only the properties that the open view shows, and
-      the one that groups its cards. This is layout and not protection: the
-      route sends the values of hidden properties too.
+      the one that groups its rows or cards. This is layout and not
+      protection: the route sends the values of hidden properties too.
     - When the notebook returns to Private, its route stops, or it is renamed
       or deleted, open Public connections close at once.
 58. **Disk quota.** A notebook follows the existing
