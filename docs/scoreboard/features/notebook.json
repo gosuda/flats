@@ -2279,7 +2279,8 @@
                 "TestUndoStillSeesWhoWasThere",
                 "TestOwnNewBlockKeepsItsName",
                 "TestBodiesAreLikePages",
-                "TestBodiesAboveTheUndoBudgetLeaveInParts"
+                "TestBodiesAboveTheUndoBudgetLeaveInParts",
+                "TestUndoPruneTooLargeEntryIsTheCostOfItsSession"
               ]
             },
             {

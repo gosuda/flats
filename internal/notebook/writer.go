@@ -91,12 +91,16 @@ func (in *Instance) repairFiles() error {
 	return nil
 }
 
+// maintenanceDelay is how long edits that keep coming can hold up the maintenance.
+const maintenanceDelay = 15 * time.Second
+
 func (in *Instance) runWriter() {
 	defer in.workers.Done()
 	defer close(in.done)
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
 	var again <-chan time.Time // the maintenance has more to remove
+	maintained := in.now()
 	var next *writerWork
 	for {
 		if in.ctx.Err() != nil {
@@ -113,6 +117,9 @@ func (in *Instance) runWriter() {
 				}
 			}
 		}
+		if past := in.now().Sub(maintained); past >= maintenanceDelay || past < 0 { // the clock can be set back
+			again, maintained = in.maintain(), in.now()
+		}
 		work := next
 		next = nil
 		if work == nil {
@@ -126,10 +133,10 @@ func (in *Instance) runWriter() {
 			select {
 			case work = <-in.queue:
 			case <-tick.C:
-				again = in.maintain()
+				again, maintained = in.maintain(), in.now()
 				continue
 			case <-again:
-				again = in.maintain()
+				again, maintained = in.maintain(), in.now()
 				continue
 			case <-in.ctx.Done():
 				continue

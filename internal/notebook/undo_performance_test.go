@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -193,6 +194,58 @@ func TestUndoCloseFiltersSessionAndAction(t *testing.T) {
 		}
 		if invalidBytes != 0 {
 			t.Fatalf("incorrect byte charges in %d rows", invalidBytes)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An entry that has no room even alone takes the older ones of its stack with it,
+// and leaves the other stack and every other session alone.
+func TestUndoPruneTooLargeEntryIsTheCostOfItsSession(t *testing.T) {
+	t.Parallel()
+	f := newUndoTestStore(t)
+	const budget = 20_000
+	err := f.s.transaction(t.Context(), func(tx *sql.Tx) error {
+		for _, row := range []struct {
+			session, stack string
+			order          int64
+			size           int
+		}{
+			{"b", "undo", 1, 100},
+			{"a", "undo", 1, 100},
+			{"c", "undo", 1, 100},
+			{"c", "redo", 1, 100},
+			{"c", "redo", 2, budget},
+			{"a", "redo", 1, 100},
+			{"a", "undo", 2, budget},
+			{"b", "undo", 2, 100},
+			{"a", "undo", 3, 100},
+		} {
+			if err := saveUndoEntry(t.Context(), tx, row.session, row.stack, row.order, undoEntry{ActionID: strings.Repeat("x", row.size)}); err != nil {
+				return err
+			}
+		}
+		if err := pruneUndo(t.Context(), tx, budget); err != nil {
+			return err
+		}
+		rows, err := readUndoRows(t.Context(), tx, "")
+		if err != nil {
+			return err
+		}
+		var left []string
+		for _, row := range rows {
+			left = append(left, fmt.Sprintf("%s-%s-%d", row.Session, row.Stack, row.Order))
+		}
+		if got := strings.Join(left, " "); got != "b-undo-1 c-undo-1 a-redo-1 b-undo-2 a-undo-3" {
+			t.Errorf("entries left: %s", got)
+		}
+		for session, want := range map[string]bool{"a": true, "b": false, "c": true} {
+			if state, err := loadUndoState(t.Context(), tx, session); err != nil || state.Evicted != want {
+				t.Errorf("session %s: evicted %t, %v", session, state.Evicted, err)
+			}
 		}
 		return nil
 	})

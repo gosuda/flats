@@ -650,6 +650,7 @@ it without changing user content.
 
 The five-second maintenance tick closes groups idle for 30 seconds or open
 for five minutes, prunes bounded runtime state, and attempts WAL truncation.
+Edits that wait go before it, until its last run is 15 seconds ago.
 A revision records the whole current notebook. A due boundary credits all
 editors whose changes enter that snapshot. It clears their recorded dirty
 state and closes due groups. A still-open group keeps its original clocks
@@ -885,8 +886,9 @@ budget of `min(32 MiB, disk quota / 16)`, or 32 MiB with unlimited quota.
 Eviction says that no earlier undo is available. The size of an entry counts
 the bodies that only this entry holds: the data of each block plus 128 bytes,
 counted once, when the row goes. A block of 40 characters counts about 300 bytes,
-so a deletion of about 100,000 such blocks can be undone. A larger one empties the
-list, as the deletion of a page with that much text does. Undo-held deleted content
+so a deletion of about 100,000 such blocks can be undone. A larger one, or the
+deletion of a page with that much text, leaves at once and takes the older entries
+of its stack with it. The entries of other sessions stay. Undo-held deleted content
 and images remain sweep roots until their entries expire. Reconnect retains
 undo. Reload and whole-notebook rollback clear it for all affected sessions.
 
