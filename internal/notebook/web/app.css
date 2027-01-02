@@ -172,7 +172,7 @@ table.dbt { border-collapse: collapse; table-layout: fixed; width: max-content; 
 .th-name:hover { color: var(--fg); }
 .col-resize { position: absolute; top: 0; right: -3px; width: 7px; height: 100%; cursor: col-resize; z-index: 2; }
 .col-resize:hover, .col-resize:focus-visible { background: var(--accent); outline: none; border-radius: 0; }
-.dbt td { padding: 6px 10px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); vertical-align: middle; overflow: hidden; text-overflow: ellipsis; outline: none; }
+.dbt td { padding: 6px 10px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); vertical-align: middle; overflow: hidden; text-overflow: ellipsis; outline: none; white-space: pre-wrap; }
 .dbt td:focus { box-shadow: inset 0 0 0 2px var(--accent); }
 .dbt td.title { font-weight: 500; }
 .dbt td.num, .dbt th.num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -190,6 +190,11 @@ table.dbt { border-collapse: collapse; table-layout: fixed; width: max-content; 
 .empty { color: var(--faint); }
 .presence { display: inline-block; margin-left: 6px; font-size: 12px; font-weight: 600; padding: 0 5px; border-radius: 4px; border: 1.5px solid var(--presence); white-space: nowrap; }
 .cell-input { width: 100%; min-width: 0; border: 1px solid var(--accent); border-radius: 4px; padding: 2px 6px; background: var(--bg); }
+/* The copy of the text in ::after gives the textarea its height. */
+.cell-grow { display: grid; grid-template-columns: minmax(0, 1fr); }
+.cell-grow > textarea, .cell-grow::after { grid-area: 1 / 1; font: inherit; white-space: pre-wrap; overflow-wrap: break-word; }
+.cell-grow > textarea { resize: none; overflow: hidden; }
+.cell-grow::after { content: attr(data-text) " "; visibility: hidden; border: 1px solid; padding: 2px 6px; }
 .db-error { color: var(--bad); font-size: 13px; margin: 2px 0 0; }
 .db-error:empty { display: none; }
 .dbt td .db-error { display: block; white-space: normal; }
@@ -288,7 +293,7 @@ fieldset.db-value, .db-visible { border: 1px solid var(--line); border-radius: 6
 .history-code code { padding: 0; background: none; color: inherit; font-size: 13px; }
 .history-table { overflow-x: auto; }
 .history-table table { border-collapse: collapse; font-size: 13px; }
-.history-table th, .history-table td { padding: 4px 8px; border: 1px solid var(--line); text-align: left; vertical-align: top; min-width: 60px; overflow-wrap: normal; }
+.history-table th, .history-table td { padding: 4px 8px; border: 1px solid var(--line); text-align: left; vertical-align: top; min-width: 60px; overflow-wrap: normal; white-space: pre-wrap; }
 .history-table th { color: var(--muted); font-weight: 500; }
 
 /* menus */

@@ -359,6 +359,9 @@ Editing is available on Private routes only.
 24. **Databases.** People edit cells in place, add and delete rows,
     properties, options and views, change a view's sort and filter, drag
     rows (table, without sort) and cards (kanban), and resize columns.
+    - Leaving a cell without a change writes nothing.
+    - Title and text cells keep their line breaks, and a table shows them.
+      Enter saves the cell and Shift+Enter adds a line.
 25. **Personal undo and redo.** As on a board: undo reverses only the
     person's own edits, never other people's or agents'.
     - The unit is one typing run in one block (closed by a pause, a caret

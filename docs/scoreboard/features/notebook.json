@@ -505,6 +505,12 @@
               "node": "internal/notebook/web/testdata/db-table.test.mjs",
               "tests": [
                 "typed cell editors refuse invalid input and write canonical values",
+                "a cell that is opened and left without typing is not written",
+                "an edit of a text or title cell keeps its line breaks",
+                "Shift+Enter adds a line to a text cell and Enter saves it",
+                "Escape discards what was typed in a cell and leaving the cell saves it",
+                "one Enter after a composition saves the text and adds no line",
+                "an equal value that is typed differently is not written",
                 "a select cell writes an option reference; a new option and its use are one unit",
                 "rows, properties and views can be added and deleted",
                 "property settings rename, delete and manage options",
@@ -512,6 +518,16 @@
                 "the filter form refuses an empty value",
                 "an unsorted table reorders by drag and by keyboard",
                 "a row created in a filtered view gets matching defaults and stays marked when it stops matching"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/app.test.mjs",
+              "tests": [
+                "the stylesheet shows the line breaks of a cell, in a table and in its editor"
               ],
               "via": {
                 "go": "./internal/notebook",

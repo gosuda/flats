@@ -411,20 +411,28 @@ function createDatabaseView(block, el, initial) {
     }
     if (!EDITABLE.has(p.type)) return;
     const value = r.cells[p.id];
-    const input = h('input', { type: 'text', class: 'cell-input', 'aria-label': p.name, value: value == null ? '' : String(value), inputmode: p.type === 'number' ? 'decimal' : null });
+    const shown = value == null ? '' : String(value);
+    // A one-line input would drop the line breaks of a title or a text.
+    const lines = p.type === 'title' || p.type === 'text';
+    const input = lines
+      ? h('textarea', { class: 'cell-input', rows: '1', 'aria-label': p.name, value: shown })
+      : h('input', { type: 'text', class: 'cell-input', 'aria-label': p.name, value: shown, inputmode: p.type === 'number' ? 'decimal' : null });
+    // A field can show a value other than the stored one, so what it showed
+    // when it opened decides whether the person changed anything.
+    const opened = input.value;
     const error = h('span', { class: 'db-error', role: 'alert' });
     editing = { row: r.id, prop: p.id };
     let done = false;
     const finish = (save) => {
       if (done) return true;
-      if (save) {
+      if (save && input.value !== opened) {
         const got = parseInput(p.type, input.value);
         if (got.error) {
           input.setAttribute('aria-invalid', 'true');
           error.textContent = got.error;
           return false;
         }
-        const same = (got.value ?? null) === (value ?? (p.type === 'title' || p.type === 'text' ? '' : null));
+        const same = (got.value ?? null) === (value ?? (lines ? '' : null));
         if (!same) setCell(r, p, got.value);
       }
       done = true;
@@ -433,14 +441,33 @@ function createDatabaseView(block, el, initial) {
       restoreFocus();
       return true;
     };
+    let shift = false;
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      shift = e.shiftKey;
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Enter' && !(lines && e.shiftKey)) { e.preventDefault(); finish(true); }
       else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
     });
+    // The Enter that ends a composition belongs to the input method. Some
+    // browsers send a second Enter after it and others only its line break.
+    input.addEventListener('beforeinput', (e) => {
+      if (shift || (e.inputType !== 'insertLineBreak' && e.inputType !== 'insertParagraph')) return;
+      e.preventDefault();
+      finish(true);
+    });
     input.addEventListener('blur', () => { if (!finish(true)) finish(false); });
-    td.replaceChildren(input, error);
+    td.replaceChildren(lines ? growing(input) : input, error);
     input.focus();
+  }
+
+  // growing wraps a textarea so that it is as tall as its text: the style
+  // sheet draws a hidden copy of the text behind it in the same grid cell.
+  function growing(input) {
+    const box = h('div', { class: 'cell-grow', 'data-text': input.value });
+    input.addEventListener('input', () => { box.dataset.text = input.value; });
+    box.append(input);
+    return box;
   }
 
   function cellKey(e, r, p, ci, td) {

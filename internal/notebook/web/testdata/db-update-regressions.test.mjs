@@ -234,7 +234,7 @@ for (const blurOnRemoval of [false, true]) {
     const cell = cellOf(f.el, row(0), P.title);
     cell.focus();
     cell.dispatch('keydown', { key: 'Enter' });
-    const input = cell.querySelector('input');
+    const input = cell.querySelector('.cell-input');
     if (blurOnRemoval) {
       const tr = cell.parentNode;
       const remove = tr.remove.bind(tr);
