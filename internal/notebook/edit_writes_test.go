@@ -711,24 +711,80 @@ func (g *editGenerator) cell(database ID) (CellInput, bool) {
 	return input, true
 }
 
-func (g *editGenerator) view(database ID) ViewDef {
-	view := ViewDef{Name: g.word(6), Display: Display{Layout: "table", Visible: g.some(PropertyKind, inDatabase(database)), Widths: []Width{}}, Sort: []Sort{}, Filter: []Filter{}}
-	if len(view.Display.Visible) > 0 && g.random.IntN(2) == 0 {
-		view.Sort = append(view.Sort, Sort{Property: view.Display.Visible[0], Direction: "asc"})
+// condition is a filter on a property, with an operator of its type.
+func (g *editGenerator) condition(property itemRecord) Filter {
+	filter := Filter{Property: editTarget(property.Item.Ref), Op: IsEmpty}
+	pick := func(value any, ops ...Operator) {
+		filter.Op, filter.Value = ops[g.random.IntN(len(ops))], schemaRaw(value)
 	}
-	if property, ok := g.one(PropertyKind, inDatabase(database)); ok && g.random.IntN(2) == 0 {
-		filter := Filter{Property: editTarget(property.Item.Ref), Op: IsEmpty}
-		switch property.Item.Data.(Property).Definition.Type {
-		case SelectType:
-			if option, ok := g.one(OptionKind, func(r itemRecord) bool { return r.Item.Data.(Option).Property == property.Item.ID() }); ok {
-				filter.Op, filter.Value = Is, schemaRaw(editTarget(option.Item.Ref))
-			}
-		case TitleType, TextType:
-			filter.Op, filter.Value = Is, schemaRaw(g.word(6))
-		case CheckboxType:
-			filter.Op = IsChecked
+	options := g.some(OptionKind, func(r itemRecord) bool { return r.Item.Data.(Option).Property == property.Item.ID() })
+	several := g.random.IntN(2) == 0
+	switch typ := property.Item.Data.(Property).Definition.Type; typ {
+	case TitleType, TextType, URLType:
+		pick(g.word(6), Is, IsNot, Contains)
+	case NumberType:
+		pick([]string{"1", "50000"}, IsBetween)
+	case DateType:
+		pick(map[string]int{"past_days": 1 + g.random.IntN(30)}, IsRelative)
+	case CheckboxType:
+		filter.Op = IsChecked
+	case SelectType, MultiSelectType:
+		switch {
+		case len(options) == 0:
+		case typ == SelectType && several:
+			pick(options, IsAnyOf, IsNoneOf)
+		case typ == SelectType:
+			pick(options[0], Is, IsNot)
+		case several:
+			pick(options, ContainsAnyOf, ContainsAllOf, ContainsNoneOf)
+		default:
+			pick(options[0], Contains, DoesNotContain)
 		}
-		view.Filter = append(view.Filter, filter)
+	}
+	return filter
+}
+
+func (g *editGenerator) view(database ID) ViewDef {
+	view := ViewDef{Name: g.word(6), Display: Display{Layout: "table", Visible: []Target{}, Widths: []Width{}}, Sort: []Sort{}, Filter: []Filter{}}
+	ofType := func(typ PropertyType) func(itemRecord) bool {
+		return func(r itemRecord) bool {
+			return inDatabase(database)(r) && r.Item.Data.(Property).Definition.Type == typ
+		}
+	}
+	if title, ok := g.one(PropertyKind, ofType(TitleType)); ok {
+		view.Display.Visible = append(view.Display.Visible, editTarget(title.Item.Ref))
+	}
+	view.Display.Visible = append(view.Display.Visible, g.some(PropertyKind, func(r itemRecord) bool { return inDatabase(database)(r) && !ofType(TitleType)(r) })...)
+	for _, property := range g.some(PropertyKind, inDatabase(database)) {
+		if g.random.IntN(2) == 0 {
+			view.Sort = append(view.Sort, Sort{Property: property, Direction: "asc"})
+		}
+		if g.random.IntN(3) == 0 {
+			view.Display.Widths = append(view.Display.Widths, Width{Property: property, PX: 80 + g.random.IntN(1000)})
+		}
+	}
+	if view.Display.GroupBy = g.maybe(PropertyKind, ofType(SelectType)); view.Display.GroupBy != nil {
+		view.Display.ShowEmpty = g.random.IntN(2) == 0
+	}
+	if view.Display.GroupBy != nil && g.random.IntN(2) == 0 {
+		view.Display.Layout, view.Display.Widths = "kanban", nil
+	} else if g.random.IntN(2) == 0 {
+		view.Display.Wrap = new(false)
+	}
+	conditions := func(count int) (list []Filter) {
+		for range count {
+			if property, ok := g.one(PropertyKind, inDatabase(database)); ok {
+				list = append(list, g.condition(property))
+			}
+		}
+		return list
+	}
+	view.Filter = append(view.Filter, conditions(g.random.IntN(3))...)
+	if group := conditions(2); g.random.IntN(2) == 0 && len(group) == 2 {
+		if g.random.IntN(2) == 0 {
+			group[1] = Filter{All: conditions(2)}
+		}
+		view.Filter = append(view.Filter, Filter{Any: group})
 	}
 	return view
 }

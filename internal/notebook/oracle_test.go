@@ -430,20 +430,8 @@ func (e *edit) validateDatabases() error {
 			if err := wire.ValidateSchema(defs); err != nil {
 				return invalidStructure()
 			}
-			for filter := range conditions(wire.Filter) {
-				typ := defs[filter.Property.Ref.ID].Type
-				if !filter.Op.NeedsValue() || typ != SelectType && typ != MultiSelectType {
-					continue
-				}
-				targets, err := filter.options()
-				if err != nil {
-					return err
-				}
-				for _, target := range targets {
-					if !options[filter.Property.Ref.ID][target.Ref.ID] {
-						return invalidStructure()
-					}
-				}
+			if err := validateFilterOptions(wire.Filter, defs, options); err != nil {
+				return err
 			}
 		}
 		rows, err := e.dbRows(record.Item.ID())
@@ -468,6 +456,37 @@ func (e *edit) validateDatabases() error {
 						}
 					}
 				}
+			}
+		}
+	}
+	return nil
+}
+
+// validateFilterOptions requires that the conditions, also those in groups,
+// name only options of their property. The form of a value tells what it names.
+func validateFilterOptions(filters []Filter, defs map[ID]PropertyDef, options map[ID]map[ID]bool) error {
+	for _, filter := range filters {
+		if parts := slices.Concat(filter.Any, filter.All); len(parts) > 0 {
+			if err := validateFilterOptions(parts, defs, options); err != nil {
+				return err
+			}
+			continue
+		}
+		property := filter.Property.Ref.ID
+		if typ := defs[property].Type; len(filter.Value) == 0 || typ != SelectType && typ != MultiSelectType {
+			continue
+		}
+		value := string(filter.Value)
+		if !strings.HasPrefix(value, "[") {
+			value = "[" + value + "]"
+		}
+		var targets []Target
+		if err := json.Unmarshal([]byte(value), &targets); err != nil {
+			return err
+		}
+		for _, target := range targets {
+			if !options[property][target.Ref.ID] {
+				return invalidStructure()
 			}
 		}
 	}
