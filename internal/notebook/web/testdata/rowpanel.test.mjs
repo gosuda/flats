@@ -101,7 +101,7 @@ test('one change is one write, however the field is left', async (t) => {
     ['leaving the field', (a) => a.panel.focus()],
     ['Close', (a) => a.button('Close').click()],
     ['Next row, then Previous row', (a) => { a.button('Next row').click(); a.button('Previous row').click(); }],
-    ['the line break of an input method', (a, i) => fire(i, 'beforeinput', { inputType: 'insertLineBreak' })],
+    ['the line break of an input method', (a, i) => { a.press(i, 'Process', { keyCode: 229 }); fire(i, 'beforeinput', { inputType: 'insertLineBreak' }); }],
   ], async (t, leave) => {
     for (const k of ['title', 'number']) {
       const a = await open(t, { hash: address('one') });

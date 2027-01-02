@@ -192,13 +192,13 @@ test('after a save the own filter compares with what the host stored', async (t)
 });
 
 test('a save tells what the host left out', async (t) => {
-  const PART = (what, why) => `A part of the ${what} was not saved, because its ${why} was deleted.`;
-  const ALL = (what, why) => `The ${what} was not saved, because its ${why} was deleted.`;
+  const PART = (what, why) => `A part of the ${what} was not saved, because its ${why}.`;
+  const ALL = (what, why) => `The ${what} was not saved, because its ${why}.`;
   await each(t, [
-    ['the sort', [HIGH], [], { sort: [] }, ALL('sort', 'property')],
-    ['a part of the sort', [HIGH], [], { sort: by(['title']) }, PART('sort', 'property')],
-    ['a part of the filter', [], [], { filter: [TODO], sort: by(['title'], ['number']) }, PART('filter', 'property or option')],
-    ['of both', [], [], { filter: [], sort: [] }, `${ALL('filter', 'property or option')} ${ALL('sort', 'property')}`],
+    ['the sort', [HIGH], [], { sort: [] }, ALL('sort', 'property was deleted')],
+    ['a part of the sort', [HIGH], [], { sort: by(['title']) }, PART('sort', 'property was deleted')],
+    ['a part of the filter', [], [], { filter: [TODO], sort: by(['title'], ['number']) }, PART('filter', 'property or option was deleted or changed')],
+    ['of both', [], [], { filter: [], sort: [] }, `${ALL('filter', 'property or option was deleted or changed')} ${ALL('sort', 'property was deleted')}`],
     ['nothing', [], [], { filter: [TODO, HIGH], sort: by(['title'], ['number']) }, SAVED],
   ], async (t, before, none, stored, text) => {
     const a = await open(t, both(before));
@@ -224,7 +224,7 @@ test('a save tells what the host left out', async (t) => {
     cut(a, 'Score > 2');
     theirs(a, { filter: [TODO, HIGH], sort: [] });
     a.ack('adjusted');
-    assert.deepEqual(offers(), ['Filter “Score > 2” removed.', ALL('sort', 'property')]);
+    assert.deepEqual(offers(), ['Filter “Score > 2” removed.', ALL('sort', 'property was deleted')]);
     undoIn(a, 'Filter “Score > 2” removed.');
     assert.equal(cross(a, 'Score > 2') != null, true);
   });
@@ -509,10 +509,58 @@ test('the undo keys take back a personal change before an edit', async (t) => {
   key(a, 'z', { shiftKey: true });
   assert.deepEqual(chips(a)[0], 'Add filter', 'both ways to redo');
   redo(a);
-  assert.deepEqual(steps(a), ['redo'], 'then the edits, as without a personal change');
+  assert.deepEqual([steps(a), offers()], [[], ['Nothing to redo.']]);
   key(a);
-  assert.deepEqual(steps(a), ['redo', 'undo'], 'which are newer now');
-  assert.deepEqual(chips(a)[0], 'Add filter');
+  key(a);
+  key(a);
+  assert.deepEqual([steps(a), chips(a)], [['undo'], TWO], 'then the edits, as without a personal change');
+  redo(a);
+  assert.deepEqual([steps(a), chips(a)], [['undo', 'redo'], TWO]);
+});
+
+test('the redo keys bring back no edit that is older than the last change', async (t) => {
+  const reversed = (a, answer) => { key(a); answer(a); };
+  await each(t, [
+    ['nothing', () => {}, ['redo']],
+    ['a personal change', (a) => cut(a, 'Status is Todo'), []],
+    ['a rollback', (a) => { a.resync(); a.all(); }, ['redo']], // the host has none then
+    ['an edit that the host refused', (a) => { menu(a, 'url', 'Hide in this view'); a.reject(); }, ['redo']],
+    ['a redo that the host refused', (a) => { redo(a); a.reject(); }, ['redo', 'redo']],
+    ['an undo that left nothing to redo', (a) => reversed(a, () => a.ack('ignored')), ['undo', 'redo']],
+    ['an undo that the host refused', (a) => reversed(a, () => a.reject()), ['undo', 'redo']],
+    ['a personal change, and nothing more to undo', (a) => { cut(a, 'Status is Todo'); key(a); reversed(a, () => a.ack('ignored')); }, ['undo']],
+  ], async (t, act, want) => {
+    const a = await open(t, both([TODO, HIGH]));
+    cut(a, 'Score > 2');
+    change(a);
+    a.ack();
+    key(a);
+    a.ack();
+    act(a);
+    redo(a);
+    assert.deepEqual(steps(a), ['undo', ...want]);
+    redo(a);
+    assert.deepEqual(steps(a), ['undo', ...want], 'there was one');
+    assert.equal(offers().at(-1), 'Nothing to redo.');
+  });
+  await t.test('and the next one also after keys that came before an answer', async (t) => {
+    const a = await open(t, both([TODO, HIGH]));
+    cut(a, 'Score > 2');
+    change(a);
+    key(a);
+    key(a);
+    redo(a);
+    a.ack();
+    a.ack();
+    a.ack('ignored');
+    a.ack();
+    change(a);
+    a.ack();
+    key(a);
+    a.ack();
+    redo(a);
+    assert.equal(steps(a).at(-1), 'redo');
+  });
 });
 
 test('an edit is newer than the personal changes before it', async (t) => {
@@ -537,7 +585,7 @@ test('an edit is newer than the personal changes before it', async (t) => {
 test('a rollback clears the personal changes before it', async (t) => {
   await each(t, [
     ['the undo keys', () => {}, key, ['undo']],
-    ['the redo keys', key, redo, ['redo']],
+    ['the redo keys', key, redo, []],
   ], async (t, before, act, want) => {
     const a = await open(t, both([TODO, HIGH]));
     cut(a, 'Score > 2');
@@ -547,7 +595,7 @@ test('a rollback clears the personal changes before it', async (t) => {
     assert.deepEqual(offers(), [], 'the notice would take back something else');
     a.all();
     act(a);
-    assert.deepEqual(steps(a), want, 'the keys ask the host');
+    assert.deepEqual(steps(a), want, 'the keys ask the host for an edit');
     assert.deepEqual([chips(a), ownLine(a)], last, 'the personal filter is as it was');
   });
   await t.test('and those before a save that the host refuses', async (t) => {
@@ -569,14 +617,14 @@ test('a change of the redo keys ends with the next personal change', async (t) =
   key(a);
   menu(a, 'title', 'Sort ascending');
   redo(a);
-  assert.deepEqual(steps(a), ['redo']);
+  assert.deepEqual(steps(a), []);
   assert.deepEqual(chips(a).slice(0, 3), ['Name ↑', 'Status is Todo', 'Score > 2']);
   const b = await open(t, both([TODO, HIGH]));
   cut(b, 'Score > 2');
   key(b);
   change(b);
   redo(b);
-  assert.deepEqual([steps(b), chips(b)], [['redo'], TWO], 'and with the next edit');
+  assert.deepEqual([steps(b), chips(b)], [[], TWO], 'and with the next edit');
 });
 
 test('the undo keys leave a part alone that ended meanwhile', async (t) => {

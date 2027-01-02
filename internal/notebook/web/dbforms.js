@@ -75,9 +75,9 @@ export function filterLabel(schema, f) {
 // them for everyone, or gives null. stored is what it saved.
 export function unsavedText(sent, stored) {
   const lost = [];
-  const say = (what, why, left) => lost.push(`${left.length ? `A part of the ${what}` : `The ${what}`} was not saved, because its ${why} was deleted.`);
-  if (sent.filter.some((f) => placeOf(stored.filter, f, 0) < 0)) say('filter', 'property or option', stored.filter);
-  if (sent.sort.length > stored.sort.length) say('sort', 'property', stored.sort);
+  const say = (what, why, left) => lost.push(`${left.length ? `A part of the ${what}` : `The ${what}`} was not saved, because its ${why}.`);
+  if (sent.filter.some((f) => placeOf(stored.filter, f, 0) < 0)) say('filter', 'property or option was deleted or changed', stored.filter);
+  if (sent.sort.length > stored.sort.length) say('sort', 'property was deleted', stored.sort);
   return lost.join(' ') || null;
 }
 
@@ -93,7 +93,7 @@ export function removeFilter(ctx, entry, at) {
 
 export function removeSort(ctx, key) {
   const { schema, def } = ctx.now();
-  ctx.change({ sort: def.sort.filter((s) => s.property !== key) }, [], { kind: 'sort' }, `Sort by ${propertyOf(schema, key).name} removed.`);
+  ctx.change({ sort: def.sort.filter((s) => s.property !== key) }, [], { kind: 'sort', at: def.sort.findIndex((s) => s.property === key) }, `Sort by ${propertyOf(schema, key).name} removed.`);
 }
 
 export function clearFilters(ctx) {

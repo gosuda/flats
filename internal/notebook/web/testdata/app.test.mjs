@@ -520,7 +520,7 @@ test('a database view stops when its block leaves the page', async () => {
   t.socket().recv({ t: 'delta', generation: 0, seq: '11', tree: [], changes: [{ deleted: { id: bid('db'), inc: '5' } }] });
   assert.equal(t.app.pageView.entryOf(bid('db')), null);
   assert.equal(t.app.databases.size, 0);
-  assert.equal(listeners(), before, 'stopping closed the open form');
+  assert.equal(listeners(), before - 1, 'stopping closed the open form and ended the listener of the table');
 });
 
 test('focusing a database cell sends cell presence, and others show by name', async () => {

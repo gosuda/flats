@@ -38,9 +38,10 @@ const follower = (all, r) => all[all.findIndex((x) => x.id === r.id) + 1] ?? nul
 
 // arrowMove is the move of r by one step up (-1) or down (1), if there is one.
 // all are the rows in their manual order. With a sort only the group changes.
-export function arrowMove(groups, all, r, step, sorted) {
+// drawn tells whether a row shows: in a folded group r passes no hidden one.
+export function arrowMove(groups, all, r, step, sorted, drawn = () => true) {
   const at = groups.findIndex((g) => g.rows.some((x) => x.id === r.id));
-  const list = groups[at]?.rows ?? [];
+  const list = groups[at]?.rows.filter(drawn) ?? [];
   const beside = list[list.findIndex((x) => x.id === r.id) + step];
   if (beside && !sorted) return { to: groups[at].id, before: step < 0 ? beside : follower(all, beside) };
   const next = groups[at + step];

@@ -490,3 +490,18 @@ test('the browser warns before a reload while a cell has unsaved text', async (t
     assert.equal(warns(), false);
   }
 });
+
+test('Esc in the panel first takes back what was only picked', async (t) => {
+  const a = await open(t, { ...at(null), hash: address('one') });
+  a.unfold();
+  const f = inPanel(a);
+  f.tick(true);
+  f.pick(f.time, '10:20');
+  a.press(f.time, 'Escape');
+  a.isOpen('one');
+  assert.deepEqual(f.shows(), ['', '', false, null]);
+  a.focused(f.text, 'the time does not show any more');
+  a.press(f.text, 'Escape');
+  a.isClosed();
+  assert.deepEqual(written(a), []);
+});

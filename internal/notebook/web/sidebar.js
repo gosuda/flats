@@ -7,14 +7,18 @@
 
 import { h, icon } from './dom.js';
 
+// isId tells whether id is an id of one of the kinds. The host refuses one whose
+// last character holds more than the last 3 of the 128 bits.
+const isId = (kinds, id) => new RegExp(`^[${kinds}]_[a-z2-7]{25}[aeimquy4]$`).test(id);
+
 // parseRoute reads a location hash: '#/<page id>', optionally followed by
 // '/<block id>' or '/<row id>' for a link to one block or database row, and by
 // '?view=<view id>,…' for the open views. A part that is no such id is ignored.
 export function parseRoute(hash) {
-  const m = /^#\/(p_[a-z2-7]{26})(?:\/([^?]*))?(?:\?(.*))?$/.exec(hash || '');
-  if (!m) return null;
-  const second = /^[br]_[a-z2-7]{26}$/.test(m[2]) ? m[2] : '';
-  const views = (new URLSearchParams(m[3]).get('view') ?? '').split(',').filter((id) => /^v_[a-z2-7]{26}$/.test(id));
+  const m = /^#\/([^/?]*)(?:\/([^?]*))?(?:\?(.*))?$/.exec(hash || '');
+  if (!m || !isId('p', m[1])) return null;
+  const second = isId('br', m[2]) ? m[2] : '';
+  const views = (new URLSearchParams(m[3]).get('view') ?? '').split(',').filter((id) => isId('v', id));
   return { page: m[1], block: second.startsWith('b') ? second : null, row: second.startsWith('r') ? second : null, views };
 }
 

@@ -110,6 +110,9 @@ export class App {
     // only this person sees has no action.
     this.offer = null;
     this.restores = 0; // page restores that the host has not answered
+    // left is how many edits the redo keys can bring back. Only a change of an
+    // own filter or sort needs a count: the host forgets its list at an edit.
+    this.redoable = { left: Infinity };
     this.watched = { databases: '', row: null }; // what the last watch asked for besides the page
     this.rowTimer = null;     // runs for ROW_MS after a request for the text of a row
     this.rowDue = false;      // the next one waits for it
@@ -348,7 +351,6 @@ export class App {
     const { seen, n = null } = history.state ?? {};
     const last = { hash: parseRoute(this.hash), entry: this.entry };
     this.entry = seen ? n : (last.entry ?? -1) + 1;
-    this.hash = location.hash;
     const r = resolveRoute(this.view(), location.hash);
     // The page may simply not be loaded yet; the tree decides once it is.
     const missing = r.missing && this.store.canonical.hasScope({ kind: 'tree' }) ? r.missing : null;
@@ -362,9 +364,14 @@ export class App {
     closed ||= shut && !!seen;
     const turned = page !== this.page;
     const same = seen && !link && last.hash?.page === page && last.hash.block === r.block && row === was.row;
-    if (turned) { this.views.clear(); this.searches.clear(); }
+    if (turned) {
+      if (this.page) this.editor.finish(this.page);
+      this.views.clear();
+      this.searches.clear();
+    }
     if (!stay) this.views.name(r.views ?? []);
     if (was.row && row !== was.row) this.#leaveRow();
+    this.hash = location.hash; // what ends before this draws the page that was open
     if (row !== was.row) { this.row = row; this.rowBlock = null; this.trail = null; }
     this.missing = missing;
     if (r.redirect || !seen) this.#address(history.state, r.redirect ? routeOf(page) : location.hash);
@@ -634,6 +641,14 @@ export class App {
     }, ROW_MS);
   }
 
+  // #askRow sends a request that waits. An edit needs it first: the host tells
+  // only about the text of the row that it was asked for.
+  #askRow() {
+    if (!this.rowDue || !this.row) return;
+    this.rowDue = false;
+    this.#watch();
+  }
+
   #databases() {
     if (!this.page) return [];
     return this.view().order(this.page).filter((b) => b.content.kind === 'database').map((b) => b.content.database);
@@ -693,6 +708,7 @@ export class App {
     this.closeRun();
     this.#releaseDraft();
     this.#edited();
+    this.#askRow();
     const a = this.store.pending.push({ action_id: act.newActionId(), ops, close });
     if (undoable) {
       const late = typeof undoable === 'function';
@@ -718,6 +734,7 @@ export class App {
     if (!this.writable()) return;
     const key = 'block:' + block.ref.id;
     this.#runFor(key, block.ref.id);
+    this.#askRow();
     const draft = this.store.pending.draft(key);
     const canonical = this.store.canonical.get(block.ref.id);
     const op = { op: 'set_block', block: ref(block), content, base_v: baseV || (draft ? draft.ops[0].base_v : groupVersion(canonical || block, 'content')) };
@@ -794,11 +811,23 @@ export class App {
   // the edits, or it is forgotten (ownviews.js).
   undo(redo) {
     const id = this.own.back(redo, (view) => !!this.view().get(view));
-    if (!id) { this.queue([undoOp(redo)]); return; }
+    if (!id) {
+      const { redoable } = this;
+      if (redo && !redoable.left) { toast(undoMessage({}, redo)); return; }
+      const a = this.queue([undoOp(redo)]);
+      if (a) { a.redoable = redoable; redoable.left += redo ? -1 : 1; }
+      return;
+    }
     this.#dropOffer();
     const { database, definition } = this.view().get(id);
     if (this.views.of(database) !== id) toast(`Your filter or sort of the view “${definition.name}” changed.`);
     this.render();
+  }
+
+  // #uncount corrects the count for an undo that left nothing to redo, or for a
+  // redo that the host refused.
+  #uncount({ redoable, ops: [{ op }] }) {
+    redoable.left = Math.max(0, redoable.left + (op === 'redo' ? 1 : -1));
   }
 
   // #undoKey runs the undo keys wherever the focus is, except in a field
@@ -824,6 +853,7 @@ export class App {
   // sees, and tells whether it did. text is for the notice with Undo.
   #changeOwn(act, text) {
     if (act()) {
+      this.redoable = { left: 0 };
       this.#dropOffer();
       if (text) this.offer = { text, spoken: true, toast: toast(text, { actions: [['Undo', () => this.undo(false)]] }) };
     }
@@ -891,7 +921,12 @@ export class App {
   }
 
   // #dropAction drops the notice of an edit that Undo cannot reverse any more.
-  #dropAction() { if (this.offer?.action) this.#dropOffer(); }
+  // Before the answer of the host nobody knows whether it was done.
+  #dropAction() {
+    if (!this.offer?.action) return;
+    this.offer.toast?.remove();
+    this.offer = null;
+  }
 
   #speakOffer() {
     if (!this.offer.text || this.offer.spoken) return;
@@ -932,7 +967,8 @@ export class App {
       for (const { op } of lost) if (op.content && (isText(op.content.kind) || op.content.kind === 'code') && plainText(fieldRuns({ content: op.content }, 'text'))) this.notice(message, op.content, originalOf(op), row);
     }
     if (a.ops.length === 1 && (a.ops[0].op === 'undo' || a.ops[0].op === 'redo')) {
-      const msg = undoMessage(m.undo, a.ops[0].op === 'redo');
+      if (a.ops[0].op === 'undo' && !['applied', 'adjusted'].includes(statuses[0])) this.#uncount(a);
+      const msg = undoMessage(m.undo, a.ops[0].op === 'redo', status.get(0)?.reason);
       if (msg) toast(msg);
     }
     this.render();
@@ -943,6 +979,7 @@ export class App {
     this.#saved(a, []);
     this.#showOffer(a, ['refused']);
     for (const op of a.ops) {
+      if (op.op === 'undo' || op.op === 'redo') this.#uncount(a);
       if (op.op === 'set_cell') this.#lostCell(op);
       if ((op.op === 'set_block' || op.op === 'create_block') && op.content && (isText(op.content.kind) || op.content.kind === 'code')) {
         this.notice(`Your edit was refused (${m.code}).`, op.content, op.block ? op.block.id : null, this.store.bodyOf(a));

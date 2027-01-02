@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { open, address, settled, row, text, ROWS, R, P, V, DB } from './rows.mjs';
 import { page, block, para, pid, bid, run, editable, caretAt, queued, Storage } from './page.mjs';
 import { fire, resize } from './dom.mjs';
+import { each } from './filters.mjs';
 
 const WRITTEN = ROWS.map((r) => (r.ref.id === R.one ? { ...r, body: true } : r));
 const TEXT = [
@@ -270,6 +271,28 @@ test('a person who goes through the rows asks for one text in 300 ms', async (t)
   a.app.closeRow();
   a.timers.advance(5000);
   assert.deepEqual(asked().slice(before), [R.two, R.four, R.three], 'a closed panel asks for nothing');
+});
+
+test('what a person writes in a row is there for the host, also right after a step to it', async (t) => {
+  const write = (a) => { const el = caretAt(a.app, 'first', 10); fire(el, 'beforeinput', { inputType: 'insertText', data: '!' }); a.timers.advance(200); };
+  await each(t, [
+    ['a first block', [], (a) => a.button('Write something').click()],
+    ['typing into its text', TEXT, write],
+  ], async (t, list, act) => {
+    const a = await open(t, { hash: address('three') });
+    a.body('three', list.map((b) => ({ ...b, page: R.three })));
+    a.timers.advance(1000);
+    a.button('Previous row').click();
+    a.button('Next row').click();
+    a.isOpen('three');
+    assert.equal(a.watches().at(-1).row, R.two, 'the last one waits');
+    act(a);
+    const sent = a.socket().sent.filter((m) => ['watch', 'action'].includes(m.type));
+    assert.deepEqual(sent.slice(-2).map((m) => [m.type, m.row]), [['watch', R.three], ['action', undefined]]);
+    const before = a.watches().length;
+    a.timers.advance(5000);
+    assert.equal(a.watches().length, before, 'once');
+  });
 });
 
 test('the row of another page is asked for once, with its page', async (t) => {
@@ -574,10 +597,21 @@ test('what an input method composes is kept when the row is left or goes', async
       assert.notEqual(editable(a.app, 'first'), typed.el, 'the page draws the block anew');
       await leave(a);
       assert.equal(a.app.store.composing, null);
+      assert.notEqual(document.activeElement, a.app.editableOf(bid('first'), 'text') ?? null, 'the person has gone on');
       a.timers.advance(1000);
       assert.deepEqual(written1(a), [[bid('first'), '한First line']]);
     });
   }
+  await t.test('another page, from the text of the page', async (t) => {
+    const a = await open(t, { hash: address() });
+    compose(a, 'x', '글changed');
+    a.app.go(pid('b'));
+    await settled();
+    assert.deepEqual([a.app.page, location.hash], [pid('b'), address(null, 'b')]);
+    assert.equal(a.app.store.composing, null);
+    a.timers.advance(1000);
+    assert.deepEqual(written1(a), [[bid('x'), '글changed']]);
+  });
   await t.test('someone deletes the row', async (t) => {
     const a = await written(t);
     const typed = compose(a, 'first', '한First line');

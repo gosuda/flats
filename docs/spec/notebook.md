@@ -199,8 +199,9 @@ A typical flow:
    the database with it. Moving the block moves it. A database is not shared
    between pages in N1.
 8. **Properties.** Each property has an id, a name unique within the
-   database, and a type. Exactly one property has the type title, and it is
-   always first; it cannot be deleted or change type.
+   database, and a type. Exactly one property has the type title. It cannot
+   be deleted or change type. An open row shows it first, and a table can show
+   its column at another place.
 
    | Type | Value | Empty value |
    |---|---|---|
@@ -557,7 +558,8 @@ Editing is available on Private routes only.
       width.
     - Leaving a cell without a change writes nothing.
     - Title and text cells keep their line breaks, and a table shows them.
-      Enter saves the cell and Shift+Enter adds a line.
+      Enter saves the cell and Shift+Enter adds a line. So does a line break that
+      comes without the Enter key, for example from dictation.
     - The row panel edits every property of the row with the checks of a
       cell, also a property that the view hides. Leaving the row saves a value
       that fits its type and offers back one that does not (rule 32).
@@ -622,14 +624,15 @@ Editing is available on Private routes only.
       that date and is not saved yet. Redo does not bring it back.
     - The keys also take back changes of the own filter and sort (rule 10), the
       newest first, in every view and page. An edit is newer than these, and
-      from then on the keys reverse edits only. If the changed view is not open,
-      the page names it. Readers have the keys for this too.
+      from then on the keys reverse edits only. What was undone before the last
+      such change or the last saved edit cannot be redone. If the changed view
+      is not open, the page names it. Readers have the keys for this too.
     - After a row, property, option or view is deleted, or a filter condition or
       a sort is removed or reset, a notice names it and offers **Undo**. It stays
       for 10 seconds, or until Undo would reverse something else. The same notice
       follows **Save for everyone**. It says if the filter or the sort was not
-      saved, or only in part, because someone deleted the property or option at
-      that moment.
+      saved, or only in part, because someone deleted or changed the property or
+      option at that moment.
     - Each tab has its own history. A reload or a whole-notebook rollback
       clears it. A tab that cannot keep up gets everything again. It then loses
       the notice, and the keys no longer take back its changes of the own filter
@@ -747,7 +750,8 @@ ordinary disconnections. These rules match the board's.
     [concurrency rules](#concurrency-rules). If the server can no longer
     accept them, editing stops and the notebook explains why; the person can
     copy their unconfirmed text out of the notice. Closing or reloading a tab
-    with unconfirmed edits warns first.
+    with unconfirmed edits, or with typed text in an open cell or panel, warns
+    first.
 
 ## Agents
 

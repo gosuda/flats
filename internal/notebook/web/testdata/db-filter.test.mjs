@@ -247,7 +247,7 @@ test('a filter that someone changed or removed meanwhile is not written', async 
     ['Remove filter', (a) => press(a, 'Remove filter')],
   ];
   const others = [
-    ['removed', [TODO], (a) => inBar(a, 'Add filter')],
+    ['removed', [TODO], (a) => chip(a, 'Status is Todo')],
     ['changed', [TODO, on('number', '>', '3')], (a) => chip(a, 'Score > 3')],
   ];
   for (const [what, act] of acts) for (const [how, filter, next] of others) {
@@ -333,7 +333,7 @@ test('a filter whose new property or option is gone is not written, and the old 
 });
 
 test('a filter that the host could not keep says so and offers Undo', async (t) => {
-  const UNSAVED = 'The filter was not saved, because its property or option was deleted.';
+  const UNSAVED = 'The filter was not saved, because its property or option was deleted or changed.';
   const start = async (t) => {
     const a = await open(t, filtered(HIGH));
     chip(a, 'Score > 2').click();
@@ -541,7 +541,7 @@ test('a sort key moves up and down, and nothing is written', async (t) => {
   press(a, 'Remove sort');
   assert.equal(order(), 'Due ↓, Score ↓');
   assert.deepEqual(offers(), ['Sort by Name removed.']);
-  a.focused(inBar(a, 'Add sort'));
+  a.focused(inBar(a, 'Due ↓'), 'the key at its place');
 
   inBar(a, 'Add sort').click();
   assert.equal(up(), undefined, 'a new key has no place yet');
@@ -568,7 +568,7 @@ test('a sort key that someone removed is not moved or written', async (t) => {
     act(a);
     unwritten(a);
     assert.equal(pop(a), null);
-    a.focused(inBar(a, 'Add sort'));
+    a.focused(inBar(a, 'Name ↑'), 'the key before it');
   }
   const a = await open(t, sorted(['number', 'desc']));
   inBar(a, 'Score ↓').click();
@@ -581,6 +581,46 @@ test('a sort key that someone removed is not moved or written', async (t) => {
   unwritten(b);
   b.focused(field(b, 'Sort by'));
   assert.deepEqual(['Move up', 'Move down'].map((x) => b.button(x, pop(b)).disabled), [true, true], 'the other keys are gone');
+});
+
+test('the focus goes to what is beside a removed condition or key', async (t) => {
+  await each(t, [
+    ['the last filter', filtered(TODO, HIGH, on('checkbox', 'is checked')), 'Done is checked', 'Remove filter', 'Score > 2'],
+    ['the only filter', filtered(TODO), 'Status is Todo', 'Remove filter', 'Add filter'],
+    ['the last key', sorted(['title', 'asc'], ['number', 'desc']), 'Score ↓', 'Remove sort', 'Name ↑'],
+    ['the only key', sorted(['number', 'desc']), 'Score ↓', 'Remove sort', 'Sort'],
+  ], async (t, items, label, remove, next) => {
+    const a = await open(t, items);
+    (chip(a, label) ?? inBar(a, label)).click();
+    press(a, remove);
+    a.focused(chip(a, next) ?? inBar(a, next));
+  });
+  await t.test('for a visitor, who can only remove the next one', async (t) => {
+    const a = await open(t, { ...filtered(TODO, HIGH, on('text', 'contains', 'F')), access: 'public' });
+    assert.equal(chip(a, 'Notes contains F').tagName, 'SPAN', 'its property is not shown');
+    cross(a, 'Score > 2').click();
+    a.focused(cross(a, 'Notes contains F'));
+  });
+});
+
+test('no sort is offered when every property has one', async (t) => {
+  const all = Object.keys(P).map((k) => [k, 'asc']);
+  const a = await open(t, sorted(...all.slice(1)));
+  const offered = () => ['Sort', 'Add sort'].map((label) => inBar(a, label)).find(Boolean);
+  offered().click();
+  apply(a);
+  assert.equal(a.db().querySelectorAll('.chips .chip.on').length, all.length);
+  assert.equal(offered(), undefined);
+  a.focused(a.db().querySelectorAll('.chips .chip.on').at(-1), 'the new key');
+  a.press(a.active(), 'Enter');
+  a.active().click();
+  press(a, 'Remove sort');
+  assert.ok(offered());
+  const b = await open(t);
+  inBar(b, 'Sort').click();
+  theirs(b, { sort: Object.keys(P).map((k) => ({ property: P[k], direction: 'asc' })) });
+  b.press(b.active(), 'Escape');
+  b.focused(inBar(b, 'Add filter'), 'the button of the form is gone');
 });
 
 const directions = (a) => a.db().querySelectorAll('th[data-prop]').filter((th) => th.getAttribute('aria-sort')).map((th) => `${th.querySelector('.th-name').textContent} ${th.getAttribute('aria-sort')}`);

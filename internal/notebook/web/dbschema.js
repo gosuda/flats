@@ -296,12 +296,19 @@ function dateEntry(prop, value, { save, cancel, leave, now }) {
     return day.value !== d || clock() !== t || day.validity.badInput || time.validity.badInput;
   };
   const begun = () => text.typed || ahead();
+  const back = () => {
+    const inTime = document.activeElement === time;
+    text.back();
+    timed.checked = false;
+    look();
+    if (inTime && time.hidden) input.focus();
+  };
   // The text field answers its own keys and stops them. The undo key on another
   // part first takes back what was typed or picked and not saved.
   box.addEventListener('keydown', (e) => {
     const act = e.key === 'Enter' ? save
       : e.key === 'Escape' ? () => { if (!e.repeat) cancel(); }
-        : undoKey(e) === 'undo' && begun() ? () => { text.back(); timed.checked = false; look(); } : null;
+        : undoKey(e) === 'undo' && begun() ? back : null;
     if (!act) return;
     e.preventDefault();
     act();
@@ -321,6 +328,7 @@ function dateEntry(prop, value, { save, cancel, leave, now }) {
     input,
     show(next) { text.show(next); look(); },
     fault: text.fault,
+    back,
     get stored() { return text.stored; },
     get typed() { return text.typed; },
     get begun() { return begun(); },

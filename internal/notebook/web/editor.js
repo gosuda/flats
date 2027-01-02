@@ -38,7 +38,7 @@ export function withField(block, field, runs) {
 export class Composition {
   // el is where the person types. The same block can be drawn elsewhere
   // meanwhile, if someone moves it between the page and a row.
-  constructor(block, field, caret, el = null) {
+  constructor(block, field, caret, el) {
     this.el = el;
     this.block = block.ref.id;
     this.page = block.page;
@@ -76,6 +76,7 @@ export class Editor {
     this.app = app;
     this.composition = null;
     this.suppress = null; // {el, text}: the duplicate input after compositionend
+    this.leaving = false; // finish is at work
   }
 
   // attach takes the edits of a list of blocks: those of the page, or of a row.
@@ -340,11 +341,13 @@ export class Editor {
   }
 
   // finish ends the composition in a list of blocks that is about to go. A
-  // browser ends it with the focus.
+  // browser ends it with the focus, which then does not come back.
   finish(page) {
     if (this.app.store.composing?.page !== page) return;
+    this.leaving = true;
     document.activeElement?.blur?.();
     if (this.composition) this.compositionend({ target: this.composition.el });
+    this.leaving = false;
   }
 
   compositionend(e) {
@@ -352,9 +355,9 @@ export class Editor {
     if (!c) return;
     this.composition = null;
     this.app.store.composing = null;
-    const el = (e.target && e.target.closest && e.target.closest('[data-field]')) || c.el;
-    const text = el ? domText(el) : '';
-    const caret = el ? readCaret(el) : null;
+    const el = e.target?.closest?.('[data-field]') ?? c.el;
+    const text = domText(el);
+    const caret = this.leaving ? null : readCaret(el);
     const r = c.end(this.app.view(), text);
     if (r.orphan) {
       this.app.notice('The block you were writing in was removed, so your text was not saved there.', r.orphan.content, null, c.page);
@@ -367,7 +370,7 @@ export class Editor {
       return;
     }
     if (r.op) {
-      this.suppress = el ? { el, text } : null;
+      this.suppress = { el, text };
       this.app.typing(this.app.view().get(c.block), r.op.content, { baseV: c.baseV, composed: true });
     }
     this.app.render();

@@ -372,6 +372,18 @@ test('a long table shows what is left when someone deletes rows and takes the gr
   assert.equal(a.db().querySelector('tr.group'), null);
 });
 
+test('a row in a folded group moves past no row that is hidden', async (t) => {
+  const a = await start(t, { fold: ['todo'] });
+  a.at('b').focus();
+  a.moves('b', 'todo');
+  a.focused(a.at('b'));
+  up('b')(a);
+  assert.deepEqual(a.ops(), [], 'no group is above, and the row above is hidden');
+  down('b')(a);
+  const [move, cell] = a.ops();
+  assert.deepEqual([move.op, move.before.id, cell.op, cell.cell.value.id], ['move_rows', rid('y'), 'set_cell', O.doing], 'it goes to the next group');
+});
+
 test('a row that a person is in stays in sight in a folded group', async (t) => {
   const visible = [P.title, P.number, P.select, P.date];
   const popover = (a) => a.db().querySelector('.db-pop');

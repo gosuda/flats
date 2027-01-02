@@ -737,7 +737,8 @@
                 "no table gets into a row by a drop, and text does",
                 "blocks can be dropped on a row without text",
                 "a page moves into a row that has no text",
-                "the page says why a page did not move into a row"
+                "the page says why a page did not move into a row",
+                "what a person writes in a row is there for the host, also right after a step to it"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -914,7 +915,10 @@
                 "a date cell that was closed does not close what opens after it",
                 "the panel keeps a date that is typed over the changes of others and offers back what is no date",
                 "a filter takes a date from the pickers",
-                "the undo key in a filter takes back what was typed or picked, and then the last edit"
+                "the undo key in a filter takes back what was typed or picked, and then the last edit",
+                "a date cell stays open when someone else changes the table around it",
+                "a press that saves a date moves no row before the release",
+                "Esc in the panel first takes back what was only picked"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -1127,6 +1131,16 @@
                 "go": "./internal/notebook",
                 "test": "TestWebClient"
               }
+            },
+            {
+              "node": "internal/notebook/web/testdata/db-filter.test.mjs",
+              "tests": [
+                "no sort is offered when every property has one"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ],
           "missing": "No check asserts that cards and columns follow the visible-property order and the show-empty-columns setting, or that a view change reaches another person and history."
@@ -1171,7 +1185,8 @@
                 "the menu and a picker of a row still act when someone makes the table a board",
                 "a line with the focus stays while the table scrolls",
                 "a dropped row gets the focus, and nothing else on the way",
-                "a drop on a line goes before the first row of now"
+                "a drop on a line goes before the first row of now",
+                "a row in a folded group moves past no row that is hidden"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -2172,6 +2187,16 @@
                 "go": "./internal/notebook",
                 "test": "TestWebClient"
               }
+            },
+            {
+              "node": "internal/notebook/web/testdata/date-entry.test.mjs",
+              "tests": [
+                "the browser warns before a reload while a cell has unsaved text"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ],
           "missing": "No check reconnects a tab with unconfirmed edits to a notebook that other people changed meanwhile and compares the merged result."
@@ -2203,7 +2228,8 @@
             {
               "node": "internal/notebook/web/testdata/net.test.mjs",
               "tests": [
-                "reconnect resends the exact unconfirmed action under its original number"
+                "reconnect resends the exact unconfirmed action under its original number",
+                "changes missed while away need no second reconnect"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -2294,7 +2320,8 @@
                 "the Undo notice goes away when it would undo something else or nothing",
                 "a deletion during a restore offers no Undo, because the restore may be the last action",
                 "the answer to an earlier deletion offers no Undo while a later one waits",
-                "the Undo notice stays for ten seconds and over a reconnect of the same session"
+                "the Undo notice stays for ten seconds and over a reconnect of the same session",
+                "undo says when the history has no more room for older edits"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -2310,7 +2337,8 @@
                 "what went says so and offers Undo",
                 "a notice with Undo stands for the newest change",
                 "the undo keys go over the views and the pages",
-                "a reader has the undo keys for the own filter and sort"
+                "a reader has the undo keys for the own filter and sort",
+                "the redo keys bring back no edit that is older than the last change"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -3758,7 +3786,8 @@
                 "the focus goes to the saved filter also when the view is drawn later",
                 "the heading tells a screen reader the sort of now",
                 "hiding a column gives the focus to the next heading, else to the one before",
-                "the focus stays on a heading, or its resize handle, when the table is drawn again"
+                "the focus stays on a heading, or its resize handle, when the table is drawn again",
+                "the focus goes to what is beside a removed condition or key"
               ],
               "via": {
                 "go": "./internal/notebook",
