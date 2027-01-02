@@ -905,6 +905,30 @@ test('the settings of a property follow the changes of others', async (t) => {
 
 const restored = (over) => ({ ...property('number', over), ref: { id: P.number, inc: '8' }, ver: '30' });
 
+test('the options of a property write nothing to one that came back', async (t) => {
+  const yes = (a) => pop(a).querySelector('.db-confirm button')?.click();
+  await each(t, [
+    ['adding', (a) => a.button('Add option', pop(a)).click()],
+    ['renaming', (a) => set(labelled(pop(a), 'Rename option Todo'), 'Mine')],
+    ['recoloring', (a) => set(labelled(pop(a), 'Color of Todo'), 'red')],
+    ['reordering', (a) => labelled(pop(a), 'Move Doing up').click()],
+    ['deleting', async (a) => { labelled(pop(a), 'Delete option Todo').click(); yes(a); await settled(); }],
+  ], async (t, act) => {
+    const a = await open(t);
+    heading(a, 'select').click();
+    fire(pop(a), 'pointerdown');
+    a.gone(P.select);
+    a.delta([{ ...property('select', { name: 'Back' }), ref: { id: P.select, inc: '8' }, ver: '30' }, database()]);
+    await act(a);
+    await settled();
+    assert.deepEqual(a.ops(), []);
+    fire(document.body, 'pointerup');
+    t.mock.timers.tick(1);
+    await settled();
+    assert.equal(pop(a), null);
+  });
+});
+
 test('the settings of a property close and say so when it is deleted', async (t) => {
   const TOLD = ['Property “Points” was deleted.'];
   const typed = (a, text) => { const el = labelled(pop(a), 'Property name'); el.value = text; return el; };
@@ -984,6 +1008,31 @@ test('the settings of a new property write to it after the host has confirmed it
   confirm(a);
   set(labelled(pop(a), 'Property name'), 'Mine');
   assert.deepEqual(ops(a, 'set_property').map((o) => [o.property.id, o.property.inc, o.definition.name]), [[id, '9', 'Mine']]);
+});
+
+test('the options of a new property write to it after the host has confirmed it', async (t) => {
+  const a = await open(t);
+  a.button('Add property', a.db()).click();
+  set(labelled(pop(a), 'Type'), 'select');
+  fire(pop(a).querySelector('form'), 'submit');
+  const { proposed_id: id } = ops(a, 'create_property')[0];
+  heading(a, id).click();
+  confirm(a);
+  a.button('Add option', pop(a)).click();
+  assert.deepEqual(ops(a, 'create_option').map((o) => o.property), [{ id, inc: '9' }]);
+});
+
+test('deleting a new property writes to it after the host has confirmed it', async (t) => {
+  const a = await open(t);
+  a.button('Add property', a.db()).click();
+  fire(pop(a).querySelector('form'), 'submit');
+  const { proposed_id: id } = ops(a, 'create_property')[0];
+  heading(a, id).click();
+  confirm(a);
+  a.button('Delete property', pop(a)).click();
+  pop(a).querySelector('.db-confirm button').click();
+  await settled();
+  assert.deepEqual(ops(a, 'delete_property').map((o) => o.property), [{ id, inc: '9' }]);
 });
 
 test('the settings of a property follow a change of its type', async (t) => {
