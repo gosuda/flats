@@ -529,8 +529,8 @@ function createDatabaseView(block, el, initial) {
   }
 
   // columnMenu holds what the open view does with a property, above the
-  // settings of the property. At the press of an item the property can be gone,
-  // and the heading can be another element, or none if the view hides the column.
+  // settings of the property. At the press of an item the heading can be another
+  // element, or none if the view hides the column.
   // A heading stays when its property goes and comes back between two drawings.
   function columnMenu({ id }, button) {
     const p = propertyOf(schema, id);
@@ -547,8 +547,8 @@ function createDatabaseView(block, el, initial) {
       ...[['Move left', -1], ['Move right', 1]].map(([label, step]) => (moved(form.now().order, p.id, step)
         ? [label, () => { form.close(); orderColumns(moved(form.now().order, p.id, step), p.id); }] : null)),
       p.type === 'title' ? null : ['Hide in this view', () => { form.close(); hideProperties(form, [p.id]); }],
-    ].filter(Boolean).map(([label, act]) => [label, () => (propertyOf(schema, p.id) ? act() : form.close())]);
-    const { el, update } = propertyMenu({ now: form.now, onOps: submit, announce, tell: form.tell, preview: ctx.preview || defaultPreview, losing }, p, { items, close: form.close });
+    ].filter(Boolean);
+    const { el, update } = propertyMenu({ now: form.now, onOps: submit, announce, tell: form.tell, preview: ctx.preview || defaultPreview, losing }, p, { items, close: (refocus) => closePopover(root, refocus) });
     openPopover(root, button, `${p.name} settings`, el, { ...back, update });
   }
 

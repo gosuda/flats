@@ -839,18 +839,17 @@ export function propertyMenu(ctx, prop, ui) {
   // The type can have changed since the menu opened, so only the value counts.
   const holds = (value) => value != null && value !== '' && value !== false && !(Array.isArray(value) && !value.length);
   // An answer can come after the menu closed, and then another one may be open.
-  const close = () => { if (el.isConnected) ui?.close?.(); };
+  const close = (refocus = true) => { if (el.isConnected) ui?.close?.(refocus); };
   // Nothing in the menu works without its property. What the host refused has its own message.
   let over = false;
   const gone = () => {
     if (over) return;
     over = true;
-    close();
+    close(el.contains(document.activeElement));
     if (inc !== '0') ctx.tell(`Property “${named()}” was deleted.`);
   };
   const remove = async (e) => {
     if (!(await confirmLoss(named, () => ctx.losing((cells) => holds(cells[prop.id])), question.ask('Delete', e.currentTarget)))) return;
-    over = true;
     ctx.onOps([ops.deleteProperty(prop)], `Property “${named()}” deleted.`);
     close();
   };
@@ -915,7 +914,7 @@ export function propertyMenu(ctx, prop, ui) {
   const el = h('div', { class: 'db-menu' },
     head,
     ui?.items ? [
-      h('div', { class: 'db-actions' }, ui.items.map(([label, action]) => h('button', { type: 'button', class: 'mi', onclick: action }, label))),
+      h('div', { class: 'db-actions' }, ui.items.map(([label, action]) => h('button', { type: 'button', class: 'mi', onclick: () => (now() ? action() : gone()) }, label))),
       h('p', { class: 'note' }, 'Everyone sees this view’s sort and filter.'),
     ] : null,
     name.el,

@@ -928,6 +928,13 @@ test('the settings of a property close and say so when it is deleted', async (t)
     a.delta([restored({ name: 'Back' })]);
     assert.deepEqual([a.ops(), toasts()], [[], TOLD]);
   });
+  await t.test('and leave the focus where the person has it', async (t) => {
+    const a = await opened(t);
+    openTab(a).focus();
+    a.gone(P.number);
+    assert.deepEqual([pop(a), toasts()], [null, TOLD]);
+    a.focused(openTab(a));
+  });
   // A change of others is drawn after the release of a press. Until then the menu is still there.
   await each(t, [
     ['a name', (a) => fire(typed(a, 'Mine'), 'change')],
@@ -940,11 +947,12 @@ test('the settings of a property close and say so when it is deleted', async (t)
     a.gone(P.number);
     a.delta([restored({ name: 'Back' }), database()]);
     act(a);
+    const told = toasts();
     fire(document.body, 'pointerup');
-    t.mock.timers.tick(1);
+    t.mock.timers.tick(told.length ? 5000 : 1); // the text goes, and the table is drawn
     await settled();
     assert.equal(pop(a), null);
-    assert.deepEqual([a.ops(), toasts()], [[], TOLD]);
+    assert.deepEqual([a.ops(), [...told, ...toasts()]], [[], TOLD]);
   });
 });
 
