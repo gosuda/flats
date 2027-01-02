@@ -965,7 +965,11 @@ func TestLiveRollbackOfWhatATabShows(t *testing.T) {
 					}
 					tab.settle()
 					for _, scope := range tab.watched {
-						if err := tab.check(scope); err != nil {
+						if scope.ID == database.ID && !stays { // the store has no table to compare with
+							if item := tab.items[database.ID]; item != nil {
+								t.Errorf("the tab still has the table: %v", item)
+							}
+						} else if err := tab.check(scope); err != nil {
 							t.Error(err)
 						}
 					}
@@ -1012,10 +1016,16 @@ func TestLiveRollbackBesideAnEdit(t *testing.T) {
 			t.Fatal(err)
 		}
 		frame["type"] = "action"
-		liveSend(t, tab.ws, frame)
-		time.Sleep(time.Duration(n%10) * 200 * time.Microsecond)
+		first := n%2 == 0 // the edit, or the rollback, which the tab has not heard of
+		if first {
+			liveSend(t, tab.ws, frame)
+			time.Sleep(time.Duration(n%10) * 200 * time.Microsecond)
+		}
 		if _, err := f.in.Rollback(t.Context(), source, "Person"); err != nil {
 			t.Fatal(err)
+		}
+		if !first {
+			liveSend(t, tab.ws, frame)
 		}
 		for resynced, answered := false, false; !resynced || !answered; {
 			switch tab.receive() {
@@ -1032,11 +1042,15 @@ func TestLiveRollbackBesideAnEdit(t *testing.T) {
 				t.Fatalf("round %d: %v", n, err)
 			}
 		}
-		if len(tab.bodyText(f.rows[0].ID)) == 0 {
+		got := tab.bodyText(f.rows[0].ID)
+		if !first && !slices.Equal(got, []string{fmt.Sprint(n)}) {
+			t.Fatalf("round %d: the edit after the rollback left %q", n, got)
+		}
+		if first && len(got) == 0 {
 			before++
 		}
 	}
-	t.Logf("%d of 30 edits came before their rollback", before)
+	t.Logf("%d of 15 edits that were sent first were saved before the rollback", before)
 }
 
 // A tab can watch a row that is gone, and hears when it comes back.
