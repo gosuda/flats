@@ -400,7 +400,8 @@ test('a rollback keeps unsaved text in its field until the row is known', async 
   ], async (t, back, check) => {
     const a = await open(t, { hash: address('one') });
     const input = a.type('text', 'draft');
-    a.delta([], { reset: true, tree: [page('a', { title: 'Home', position: 'A' }), page('b', { title: 'Plans', position: 'B' })] });
+    a.resync();
+    a.gone(R.one);
     assert.equal(a.note(), 'Loading…');
     assert.equal(input.value, 'draft');
     a.press(input, 'Enter');

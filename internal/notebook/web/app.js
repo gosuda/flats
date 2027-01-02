@@ -656,7 +656,7 @@ export class App {
       const remote = !(d.from && d.from.session_id === this.net.sessionId);
       if (remote && (d.changes || []).some((c) => (c.ref && c.ref.id === this.run.block) || (c.deleted && c.deleted.id === this.run.block))) this.closeRun();
     }
-    if (d && d.reset) { this.open.clear(); this.folds.clear(); this.chips.clear(); this.selection.clear(); this.#edited(); }
+    if (d?.resync) this.#edited(); // after a rollback the host has no undo history
     const tree = this.store.canonical.hasScope({ kind: 'tree' });
     if (!this.store.composing) {
       if (!this.page || (this.missing == null && tree && !this.view().get(this.page))) this.#route();

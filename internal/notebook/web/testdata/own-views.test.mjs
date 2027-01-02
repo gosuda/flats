@@ -543,7 +543,7 @@ test('a rollback clears the personal changes before it', async (t) => {
     cut(a, 'Score > 2');
     before(a);
     const last = [chips(a), ownLine(a)];
-    a.delta([], { reset: true });
+    a.resync();
     assert.deepEqual(offers(), [], 'the notice would take back something else');
     a.all();
     act(a);
@@ -554,7 +554,7 @@ test('a rollback clears the personal changes before it', async (t) => {
     const a = await open(t, both([TODO, HIGH]));
     cut(a, 'Score > 2');
     share(a);
-    a.delta([], { reset: true });
+    a.resync();
     a.all();
     a.ack('refused');
     says(a, FILTER);

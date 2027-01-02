@@ -481,13 +481,9 @@ storage, they last until a reload. An entry of another form is ignored.
 - The undo keys first go through the changes of the own parts since the last
   edit of this tab, over all views, and pass over deleted views. A change names
   only the parts that it changed, so taking back a sort leaves a filter alone
-  that ended meanwhile. An edit, an undo or a redo by the host, or a `reset`
+  that ended meanwhile. An edit, an undo or a redo by the host, or a `resync`
   clears that list. A **Save for everyone** that is refused brings the list back,
   if the person did nothing after it.
-- Known gap: after a rollback the host does not pass the `reset` on to open tabs.
-  Such a tab keeps the list. It keeps the old content until it loads the
-  database again, and until then a **Save for everyone** in it writes the old
-  definition of the view back.
 - A form can stay open while a property is deleted, or hidden from a Public
   visitor. It then sets no filter and no sort by that property. For a hidden
   property it says so. A filter or a sort that is there can still be removed.
@@ -905,7 +901,7 @@ the sort are saved, or if the action was adjusted and the view does not have the
 as they were sent, what is missing. It does so also when the person has left the
 page by then. The server undoes only the newest entry of the session, so the
 browser drops the notice on the next action, on typing, when it sends a page
-recovery, on a reset, in a new session, and when the tab can no longer write. The
+recovery, on a `resync`, in a new session, and when the tab can no longer write. The
 notice of a change that only this person sees (section 6.2) goes with the next
 such change, edit, undo or redo, and stays in the other cases. Until the
 host answers a page recovery, a deletion gets no notice, because the recovery
@@ -921,7 +917,7 @@ Core holds the retained target revision before selecting its files and
 leases every hash while reading. It passes a whole-notebook reader, not a
 page-only result, to the writer. In one transaction the writer closes dirty
 person state, installs target content, updates runtime stamps, clears all
-undo, emits a reset, and appends a forced rollback outbox entry
+undo, raises the reset sequence, and appends a forced rollback outbox entry
 ([rules 35](notebook.md#concurrency-rules) and [51](notebook.md#revisions)).
 
 A surviving id of the same item type keeps its incarnation. Its differing
@@ -937,8 +933,8 @@ It creates no content blobs, bypasses item limits and disk quota, and can
 leave the notebook over quota. Runtime SQL and bookkeeping may grow under
 the existing rollback exemption. The hold releases only after import or
 positive proof that the operation never committed. A lookup failure retains
-it. Open tabs resync, preserve unconfirmed text until its outcome is known,
-and clear personal undo.
+it. Connected tabs resync as in section 13. Every tab preserves unconfirmed
+text until its outcome is known.
 
 ### 11.2 Page recovery
 
@@ -1292,7 +1288,7 @@ provisional while rows are missing. On completion, base plus overlay equals
 a fresh snapshot at the latest applied sequence. Pending local actions use
 their separate overlay and cannot settle before their canonical effects
 arrive. Navigation keeps pending scopes subscribed until their actions settle.
-Reset invalidates all hydrated scopes, spills, and old-generation parts.
+A resync invalidates all hydrated scopes, spills, and old-generation parts.
 A stale window never replaces newer content.
 
 Frames are bounded by encoded UTF-8 bytes. Client frames are at most
@@ -1331,6 +1327,16 @@ A `watch` can cross a `resync`. The first one has the generation of that
 `resync`, so the server ignores it, and the client sends the watch again. A
 later one counts, and what it names in `have` is from before the captures of the
 `resync`.
+
+A whole-notebook rollback starts the same `resync` at its own sequence, on
+Private and Public. It takes the place of every change before it that the
+connection has not sent, and it is not the one attempt of a lagging
+connection. Changes after the rollback follow as deltas. The page cannot tell
+the two apart, so after each `resync` it takes back its notice with **Undo** and
+clears the list of changes that only this person sees (section 6.2). A tab
+without a connection at the time of the rollback gets no `resync` later, because
+it reads everything again when it connects. It keeps the notice and the list,
+and the host then answers that there is nothing to undo.
 
 Private send queues are 4 MiB and Public queues are 1 MiB, including in-flight bytes, acks, snapshots, and presence.
 A lagging connection gets one resync attempt, then ends with `fatal`
@@ -1382,7 +1388,7 @@ checks conversion from the current kind to that captured kind. A permitted
 write wins whole and moves children when required. An `ignored:kind` result
 keeps the composed text in the overwritten-text notice with **Keep my text**.
 The editor then reconciles the remote tree. It suppresses duplicate final
-`input` submission. If deletion, revival, or reset removed that target, the
+`input` submission. If deletion, revival, or a rollback removed that target, the
 composed text remains copyable and can be inserted as a new paragraph in a
 surviving page. No stale write reaches the revived item
 ([rule 19](notebook.md#editing-in-the-browser)). If the page became read-only
@@ -1844,7 +1850,7 @@ external runtime dependency.
 | `boot.js`, `app.js`, `theme.js` | Shell lifecycle, version mismatch, theme, phone layout, and the address and focus of the open row |
 | `openviews.js` | The open view of each database on the page, and the views that the address names before they are there |
 | `ownviews.js`, `dbsearch.js` | Filters and sorts that only this person sees, and the field of the quick search |
-| `state.js`, `net.js` | Sparse captured bases plus live-delta overlays, separate pending local overlay, spill resume, exact replay, capture barriers, and reset |
+| `state.js`, `net.js` | Sparse captured bases plus live-delta overlays, separate pending local overlay, spill resume, exact replay, capture barriers, and resync |
 | `editor.js`, `richtext.js` | Per-block contenteditable, `beforeinput`, safe run rendering, code-point and UTF-16 offset mapping, composition |
 | `selection.js` | Model anchor and focus, cross-block selection, caret preservation, clipboard selection |
 | `sidebar.js`, `blocks.js` | Accessible tree, breadcrumbs, hash routing, semantic headings, lists, toggles, images, and missing-page links |
@@ -2330,11 +2336,11 @@ not establish Safari, iPhone, or screen-reader behavior.
 
 Run Chrome and Safari on desktop and Safari on a recent physical iPhone.
 Korean composition tests receive remote content replacement, move, deletion,
-revival, reset, and kind conversion during composition. For paragraph and
+revival, rollback, and kind conversion during composition. For paragraph and
 heading 1, test the remote conversion both before and after completion. Assert the final kind, submitted text, child
 placement, and incarnation, not only screenshots. A forbidden conversion
 preserves the composed text in **Keep my text**, without submitting it twice.
-Deletion, revival, and reset tests also assert copyable unsent buffers.
+Deletion, revival, and rollback tests also assert copyable unsent buffers.
 Keyboard-only and screen-reader checks cover every database and block action
 at desktop and approximately 400 px.
 
@@ -2497,7 +2503,7 @@ recorded prerequisites and correctness oracle.
 | Database | `database.mjs`: after 5,000-row hydration, 100 sort and filter changes with result hashes. Request to matching visible rows painted at most 200 ms. Thirty seconds of real scroll, p95 frame time at most 16.7 ms, focus retained |
 | Remote display | `remote.mjs`: five independent editor sessions, two actions per second each for 60 seconds after warm-up. Server receive to remote canonical paint p95 at most 200 ms. Minimum-RTT clock calibration reports uncertainty |
 | Concurrent editing | `convergence.mjs`: distinct groups, same groups, deletion and moves, schema and views during the same load. After drain, every hydrated scope equals server content and the serial-order oracle. Count applied, adjusted, ignored, and refused actions |
-| Reconnection | E2E cuts before and after commit, delta, and ack. Replay each pending batch, navigate while disconnected, expire receipts, and reset while absent. One effect per admitted action, exact receipt replay, copyable rejected text |
+| Reconnection | E2E cuts before and after commit, delta, and ack. Replay each pending batch, navigate while disconnected, expire receipts, and roll back while absent. One effect per admitted action, exact receipt replay, copyable rejected text |
 | Recovery | Historical all-kind subtree and assets, edits and collisions, restart and sweep. Recover, undo, and rollback. Compare complete content and exact target file list at full quota |
 | Refusal | Raw access and quota suite plus hostile paste corpus. No Public private-field, history, presence, or historical-asset leak. No fanout before quota admission |
 | Agent | Fixed Markdown corpora and real MCP suite in section 22.4. Exact normalized output, warnings, references, guards, paging, and replay |
@@ -2785,7 +2791,7 @@ C -> S action {n: decimal, action_id: string, typing_block?: Ref<block>,
 C -> S action_part {n: decimal, part: integer, parts: integer, data: string}
 S -> C delta {generation: integer, seq: decimal, tree: object[], scopes: object[],
               changes: object[], from?: {session_id: opaque-string, n: decimal},
-              overwrote?: object[], reset?: bool}
+              overwrote?: object[]}
 S -> C delta_part {generation: integer, seq: decimal, part: integer,
                    parts: integer, data: string}
 S -> C resync {generation: integer, seq: decimal}

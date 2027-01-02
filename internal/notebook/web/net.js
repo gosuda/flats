@@ -318,12 +318,11 @@ export class Net {
     }
     this.lastSeq = d.seq;
     const c = this.store.canonical;
-    if (d.reset) c.reset();
     c.applyDelta(d);
     if (d.from && d.from.session_id === this.sessionId) {
       const action = this.store.pending.get(d.from.n);
       this.store.pending.markApplied(d.from.n);
-      if (!d.reset && action) for (const op of action.ops) this.#confirmCreation(op, d.seq);
+      if (action) for (const op of action.ops) this.#confirmCreation(op, d.seq);
     }
     if (d.overwrote && d.overwrote.length) this.h.overwrote?.(d.overwrote, d);
     this.h.changed?.(d);
@@ -337,9 +336,10 @@ export class Net {
     this.snapParts.clear();
     this.deltaParts = null;
     this.lastSeq = m.seq;
+    this.spill = null;
     this.store.canonical.outdate();
     if (crossed) this.watch(this.watching.page, this.watching.visible_databases, this.watching.row);
-    this.h.changed?.();
+    this.h.changed?.({ resync: true });
   }
 
   // A sequence gap means a delta was lost; reconnecting resumes from the

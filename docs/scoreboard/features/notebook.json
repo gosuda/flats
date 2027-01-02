@@ -1433,8 +1433,7 @@
               "tests": [
                 "one button stands for the chips on a phone",
                 "the chips open when the focus has to go to one",
-                "a filter from the menu of a column that someone else hides opens the chips",
-                "a rollback folds the chips again"
+                "a filter from the menu of a column that someone else hides opens the chips"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -2598,11 +2597,34 @@
                 "TestHistoryRollbackClearsUndoAndPreservesSurvivors",
                 "TestHistoryRollbackRevivalRejectsOldIncarnation",
                 "TestReturnedRowHasTheBodyOfTheRevision",
-                "TestRollbackOfABodyRaisesItsOwners"
+                "TestRollbackOfABodyRaisesItsOwners",
+                "TestLiveRollbackSendsEverythingAgain",
+                "TestLiveRollbackIsNoLag"
               ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/editor-update-regressions.test.mjs",
+              "tests": [
+                "a rollback replaces the open page and leaves the person in a block that stays",
+                "a rollback leaves a composition attached and offers its text when its block is gone"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/net.test.mjs",
+              "tests": [
+                "a watch that crossed a resync and has its number is sent again, because the host ignores it",
+                "a resync ends an unfinished database capture"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
-          ],
-          "missing": "No check shows open tabs resyncing after a rollback."
+          ]
         },
         {
           "id": "agent-revision-tools",

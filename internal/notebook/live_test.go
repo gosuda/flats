@@ -589,6 +589,194 @@ func TestLiveQueueOverflowResyncThenClose(t *testing.T) {
 	}
 }
 
+// liveTitle is the title of the page id in a snapshot of the tree, and "" for
+// any other frame.
+func liveTitle(t *testing.T, frame map[string]json.RawMessage, id ID) string {
+	t.Helper()
+	var scope liveScope
+	if liveType(frame) != "snapshot" || json.Unmarshal(frame["scope"], &scope) != nil || scope.Kind != "tree" {
+		return ""
+	}
+	var data string
+	if err := json.Unmarshal(frame["data"], &data); err != nil {
+		t.Fatal(err)
+	}
+	var unit struct {
+		Items []struct {
+			ID    ID     `json:"id"`
+			Ref   Ref    `json:"ref"`
+			Title string `json:"title"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(data), &unit); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range unit.Items {
+		if item.ID == id || item.Ref.ID == id {
+			return item.Title
+		}
+	}
+	return ""
+}
+
+func TestLiveRollbackSendsEverythingAgain(t *testing.T) {
+	for _, access := range []string{"private", "public"} {
+		t.Run(access, func(t *testing.T) {
+			f := newWriterFixture(t)
+			target := historySource(t, f.in, 1)
+			ws, _ := liveDial(t, f.in, access, nil)
+			liveHelloSend(t, ws, "", f.page.ID)
+			snapshots := func() {
+				t.Helper()
+				if got := liveTitle(t, liveUntil(t, ws, "snapshot"), f.page.ID); got != "First" {
+					t.Fatalf("the tree has the title %q, want First", got)
+				}
+				liveUntil(t, ws, "snapshot") // the page
+			}
+			snapshots()
+			for n := 1; n <= 2; n++ {
+				a := writerAction(f.page, "Changed")
+				a.N, a.ActionID = Sequence(n), fmt.Sprint(n)
+				if _, err := f.in.SubmitAction(t.Context(), f.session.Token, uint64(n), a); err != nil {
+					t.Fatal(err)
+				}
+				liveUntil(t, ws, "delta")
+				result, err := f.in.Rollback(t.Context(), target, "Person")
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := fmt.Sprintf(`{"generation":%d,"seq":"%d","type":"resync"}`, n+1, result.State.Seq)
+				if got := string(mustLiveEnvelope("resync", liveUntil(t, ws, "resync"))); got != want {
+					t.Fatalf("the tab was told %s, want %s", got, want)
+				}
+				snapshots()
+			}
+		})
+	}
+}
+
+// A tab that lags gets one resync. A rollback is no lag, and it takes the
+// place of the changes before it that the tab has not seen.
+func TestLiveRollbackIsNoLag(t *testing.T) {
+	f := newWriterFixture(t)
+	target := historySource(t, f.in, 1)
+	ws, _ := liveDial(t, f.in, "private", nil)
+	liveHelloSend(t, ws, f.session.Token, f.page.ID)
+	liveUntil(t, ws, "snapshot")
+	jump := func(seq, reset, bytes Sequence) {
+		t.Helper()
+		if err := f.in.write(t.Context(), func(tx *sql.Tx) error {
+			for _, q := range []struct {
+				query string
+				args  []any
+			}{
+				{`DELETE FROM deltas`, nil},
+				{`INSERT INTO deltas(seq,effects,source,bytes,at) VALUES(?,'{"changes":[]}','',?,0)`, []any{sequenceString(seq), int64(bytes)}},
+				{`UPDATE meta SET seq=?,reset_seq=?`, []any{sequenceString(seq), sequenceString(reset)}},
+			} {
+				if _, err := tx.ExecContext(t.Context(), q.query, q.args...); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resync := func(generation string) {
+		t.Helper()
+		if got := liveUntil(t, ws, "resync"); string(got["generation"]) != generation {
+			t.Fatalf("resync %s, want generation %s", mustLiveEnvelope("frame", got), generation)
+		}
+		liveUntil(t, ws, "snapshot")
+	}
+	jump(20, 19, 1) // a rollback and then a change, none of which the tab has seen
+	if got := liveUntil(t, ws, "resync"); string(got["generation"]) != "2" || string(got["seq"]) != `"19"` {
+		t.Fatalf("resync %s, want the one of the rollback", mustLiveEnvelope("frame", got))
+	}
+	if got := liveUntil(t, ws, "delta"); string(got["seq"]) != `"20"` {
+		t.Fatalf("delta %s after the rollback, want 20", got["seq"])
+	}
+	liveUntil(t, ws, "snapshot")
+	jump(21, 20, livePrivateQueue+1) // more than the tab can take
+	resync("3")
+	if _, err := f.in.Rollback(t.Context(), target, "Person"); err != nil {
+		t.Fatal(err)
+	}
+	resync("4")
+	jump(30, 22, livePrivateQueue+1)
+	if fatal := liveUntil(t, ws, "fatal"); string(fatal["code"]) != `"unavailable"` {
+		t.Fatalf("the second lag ended with %s", fatal)
+	}
+}
+
+// hookedContext calls a function when somebody asks for its error, as send
+// does before each frame.
+type hookedContext struct {
+	context.Context
+	hook func()
+}
+
+func (c hookedContext) Err() error { c.hook(); return c.Context.Err() }
+
+// A rollback can also come while the connection sends the changes before it,
+// which are then gone.
+func TestLiveRollbackDuringTheChangesIsNoLag(t *testing.T) {
+	f := newWriterFixture(t)
+	target := historySource(t, f.in, 1)
+	before := f.sequence(t)
+	for n := 1; n <= 2; n++ {
+		a := writerAction(f.page, fmt.Sprint("Changed ", n))
+		a.N, a.ActionID = Sequence(n), fmt.Sprint(n)
+		if _, err := f.in.SubmitAction(t.Context(), f.session.Token, uint64(n), a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sockets := make(chan *wsconn.Conn, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := wsconn.Upgrade(w, r, wsconn.Options{QueuedBytes: livePrivateQueue})
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		sockets <- ws
+		<-ws.Done()
+	}))
+	defer server.Close()
+	tab, err := liveConnect(t.Context(), server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tab.Close(1000, "")
+	ctx, cancel := context.WithCancel(t.Context())
+	var c *liveConn
+	var rolledBack Sequence
+	hook := func() {
+		if c.seq != before || rolledBack != 0 {
+			return
+		}
+		result, err := f.in.Rollback(t.Context(), target, "Person")
+		if err != nil {
+			t.Error(err)
+		}
+		rolledBack = result.State.Seq
+	}
+	c = &liveConn{in: f.in, ws: <-sockets, ctx: hookedContext{ctx, hook}, cancel: cancel, seq: before, snapshots: make(chan liveSnapshot)}
+	defer func() { cancel(); c.hydrationWG.Wait() }()
+	if err := c.deliverDeltas(); err != nil {
+		t.Fatal(err)
+	}
+	if first := liveReceive(t, tab); liveType(first) != "delta" || string(first["seq"]) != fmt.Sprintf("%q", fmt.Sprint(before+1)) {
+		t.Fatalf("first came %s, want the change before the rollback", mustLiveEnvelope("frame", first))
+	}
+	if then := liveReceive(t, tab); liveType(then) != "resync" || string(then["seq"]) != fmt.Sprintf("%q", fmt.Sprint(rolledBack)) {
+		t.Fatalf("then came %s, want the resync of the rollback at %d", mustLiveEnvelope("frame", then), rolledBack)
+	}
+	if c.resynced {
+		t.Error("the rollback took the one attempt of a lagging connection")
+	}
+}
+
 // loseMeasurement leaves the instance without a directory measurement until
 // the returned function is called. Its own failing pass waits for one that
 // still runs, so no earlier result can arrive later.

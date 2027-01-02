@@ -253,7 +253,6 @@ test('the panel says that a row loads, was deleted or is not on the page', async
   await each(t, [
     ['the database is stale', (a) => a.delta([{ deleted: { id: R.one, inc: '5' } }], { scopes: [{ kind: 'database', id: DB }] }), 'Loading…'],
     ['the page is stale', (a) => a.delta([{ deleted: { id: R.one, inc: '5' } }], { scopes: [{ kind: 'page', id: pid('a') }] }), 'Loading…'],
-    ['a rollback', (a) => a.delta([], { reset: true }), 'Loading…'],
     ['a resync that lost the row', (a) => { a.resync(); a.isOpen('one'); a.gone(R.one); }, 'Loading…'],
     ['and its new snapshot', (a) => { a.resync(); a.all(); a.isOpen('one'); a.resync(); a.tree(); a.page(); a.schema(); a.isOpen('one'); a.rows(ROWS.slice(1)); }, 'This row was deleted.'],
     ['someone deletes the row', (a) => a.gone(R.one), 'This row was deleted.'],

@@ -885,11 +885,6 @@ func TestLiveOldCaptureCompletesNothing(t *testing.T) {
 			"a table came from another page": {func(f *bodyFixture) Scope { return Scope{Page: f.other.ID} }, func(f *bodyFixture) {
 				f.update(t, &MoveBlocksOp{Blocks: []Target{editTarget(f.table)}, Place: Placement{Page: editTarget(f.other)}})
 			}},
-			"a rollback": {func(f *bodyFixture) Scope { return Scope{Database: f.database.ID} }, func(f *bodyFixture) {
-				if _, err := f.in.Rollback(t.Context(), historySource(t, f.in, 1), "Person"); err != nil {
-					t.Fatal(err)
-				}
-			}},
 		} {
 			t.Run(fmt.Sprintf("%s, public %t", name, public), func(t *testing.T) {
 				f := newBodyFixture(t)

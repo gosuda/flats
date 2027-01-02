@@ -516,10 +516,10 @@ test('a filter from the menu of a column that someone else hides opens the chips
   assert.equal(pop(a).getAttribute('aria-label'), 'Add filter');
 });
 
-test('a rollback folds the chips again', async (t) => {
+test('the chips stay open when the host sends everything again', async (t) => {
   const a = await open(t, { width: 400, items: [view('table', two)] });
   a.db().querySelector('.chip-fold').click();
-  a.delta([], { reset: true });
+  a.resync();
   a.all();
-  assert.deepEqual(fold(a), ['2 filters, 1 sort', 'false', false]);
+  assert.deepEqual(fold(a), ['2 filters, 1 sort', 'true', true]);
 });
