@@ -848,9 +848,9 @@ function createDatabaseView(block, el, initial) {
 
   // columnMenu holds what the open view does with a property, above the settings
   // of the property. A reader has only what changes nothing for others. At the
-  // press of an item the property can be gone, and the heading can be another
-  // element, or none if the view hides the column.
-  // A heading stays when its property goes and comes back between two drawings.
+  // press of an item the heading can be another element, or none if the view
+  // hides the column. A heading stays when its property goes and comes back
+  // between two drawings.
   function columnMenu({ id }, button) {
     const p = propertyOf(schema, id);
     if (!p || !stands()) return;
@@ -872,8 +872,7 @@ function createDatabaseView(block, el, initial) {
       ]),
     ].filter(Boolean);
     if (readOnly()) {
-      const safe = items.map(([label, act]) => [label, () => (propertyOf(schema, p.id) ? act() : form.close())]);
-      openPopover(root, button, p.name, menu(p.name, safe), back);
+      openPopover(root, button, p.name, menu(p.name, items.map(([label, act]) => [label, () => (propertyOf(schema, p.id) ? act() : form.close())])), back);
       return;
     }
     const { el, update } = propertyMenu({ now: form.now, onOps: submit, announce, tell: form.tell, preview: ctx.preview || defaultPreview, losing }, p, { items, close: (refocus) => closePopover(root, refocus) });
