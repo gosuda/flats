@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -151,6 +153,45 @@ func TestReadRowWithBody(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The History of the browser names the row in the address, as it names a page.
+func TestHistoryRouteReadsRow(t *testing.T) {
+	t.Parallel()
+	f := newBodyFixture(t)
+	refs := f.fill(t)
+	f.in.b = &historyHTTPBackend{source: historySource(t, f.in, 1)}
+	query := "row=" + string(f.rows[0].ID) + "&limit=2"
+	var got []string
+	for range 5 {
+		r := httptest.NewRequest("GET", "http://example.test/_notebook/api/revisions/1?"+query, nil)
+		r.Header.Set("X-Flats-Access", "private")
+		r.Header.Set("X-Flats-Notebook", "1")
+		w := httptest.NewRecorder()
+		f.in.serveHistory(w, r)
+		var part struct {
+			Row struct {
+				Items []struct {
+					Ref Ref `json:"ref"`
+				} `json:"items"`
+			} `json:"row"`
+			Next string `json:"next"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &part); err != nil || w.Code != 200 {
+			t.Fatalf("%d %v: %s", w.Code, err, w.Body)
+		}
+		for _, item := range part.Row.Items {
+			got = append(got, string(item.Ref.ID))
+		}
+		if part.Next == "" {
+			break
+		}
+		query = url.Values{"cursor": {part.Next}}.Encode()
+	}
+	want := []string{string(f.rows[0].ID), string(refs["head"].ID), string(refs["point"].ID), string(refs["under"].ID), string(refs["code"].ID)}
+	if slices.Sort(got); !slices.Equal(got, slices.Sorted(slices.Values(want))) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 

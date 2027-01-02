@@ -36,8 +36,12 @@ export function withField(block, field, runs) {
 // Composition captures what TECH 14 requires at compositionstart and
 // decides the write at compositionend.
 export class Composition {
-  constructor(block, field, caret) {
+  // el is where the person types. The same block can be drawn elsewhere
+  // meanwhile, if someone moves it between the page and a row.
+  constructor(block, field, caret, el = null) {
+    this.el = el;
     this.block = block.ref.id;
+    this.page = block.page;
     this.inc = block.ref.inc;
     this.field = field;
     this.content = block.content;
@@ -66,7 +70,7 @@ const MARK_KEYS = { b: 'bold', i: 'italic', e: 'code' };
 export class Editor {
   // app: {store, view(), page, writable(), typing(block, content, opts),
   //       queue(ops, opts), render(), focusBlock(id, offset), menu, selection,
-  //       notice(text, content, original), undo(redo), paste(e, block, caret),
+  //       notice(text, content, original, holder), undo(redo), paste(e, block, caret),
   //       openSlash(el, block, query), closeSlash(), selectBlocks(ids)}
   constructor(app) {
     this.app = app;
@@ -74,6 +78,7 @@ export class Editor {
     this.suppress = null; // {el, text}: the duplicate input after compositionend
   }
 
+  // attach takes the edits of a list of blocks: those of the page, or of a row.
   attach(root) {
     root.addEventListener('beforeinput', (e) => this.beforeinput(e));
     root.addEventListener('input', (e) => this.input(e));
@@ -330,8 +335,16 @@ export class Editor {
     const t = this.target(e);
     if (!t) return;
     this.app.closeRun();
-    this.composition = new Composition(t.block, t.field, this.caretOf(t.el, fieldRuns(t.block, t.field)));
-    this.app.store.composing = { block: t.block.ref.id };
+    this.composition = new Composition(t.block, t.field, this.caretOf(t.el, fieldRuns(t.block, t.field)), t.el);
+    this.app.store.composing = { block: t.block.ref.id, page: t.block.page };
+  }
+
+  // finish ends the composition in a list of blocks that is about to go. A
+  // browser ends it with the focus.
+  finish(page) {
+    if (this.app.store.composing?.page !== page) return;
+    document.activeElement?.blur?.();
+    if (this.composition) this.compositionend({ target: this.composition.el });
   }
 
   compositionend(e) {
@@ -339,17 +352,17 @@ export class Editor {
     if (!c) return;
     this.composition = null;
     this.app.store.composing = null;
-    const el = this.app.editableOf(c.block, c.field) || (e.target && e.target.closest && e.target.closest('[data-field]'));
+    const el = (e.target && e.target.closest && e.target.closest('[data-field]')) || c.el;
     const text = el ? domText(el) : '';
     const caret = el ? readCaret(el) : null;
     const r = c.end(this.app.view(), text);
     if (r.orphan) {
-      this.app.notice('The block you were writing in was removed, so your text was not saved there.', r.orphan.content, null);
+      this.app.notice('The block you were writing in was removed, so your text was not saved there.', r.orphan.content, null, c.page);
       this.app.render();
       return;
     }
     if (r.op && !this.app.writable()) {
-      this.app.notice('This page stopped taking edits while you were writing, so your text was not saved.', r.op.content, c.block);
+      this.app.notice('This page stopped taking edits while you were writing, so your text was not saved.', r.op.content, c.block, c.page);
       this.app.render();
       return;
     }

@@ -44,6 +44,7 @@ const ICONS = {
   menu: 'M4 6h16M4 12h16M4 18h16',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
   close: 'M6 6l12 12M18 6L6 18',
+  wide: 'M4 5v14M20 5v14M7 12h10M10 9l-3 3 3 3M14 9l3 3-3 3',
   link: 'M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1',
   copy: 'M10 8h8a2 2 0 012 2v8a2 2 0 01-2 2h-8a2 2 0 01-2-2v-8a2 2 0 012-2zM16 8V5a1 1 0 00-1-1H5a1 1 0 00-1 1v10a1 1 0 001 1h3',
   download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
@@ -91,4 +92,13 @@ export function toast(content, { actions = [], timeout, error = false } = {}) {
   const ms = timeout ?? (actions.length ? 10000 : 4000);
   if (ms) setTimeout(close, ms);
   return t;
+}
+
+// placeBelow puts a popover or a menu right below an element. host is what it
+// stands in, and it keeps end pixels away from the right edge of that.
+export function placeBelow(pop, host, anchor, end = 0) {
+  const a = anchor.getBoundingClientRect();
+  const r = host.getBoundingClientRect();
+  pop.style.left = `${Math.max(0, Math.min(a.left - r.left, r.width - end - (pop.offsetWidth || 0)))}px`;
+  pop.style.top = `${a.bottom - r.top + 4}px`;
 }

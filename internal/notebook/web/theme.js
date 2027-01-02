@@ -1,6 +1,6 @@
 // Theme and layout (rules 16 and 17). Colors live in app.css as custom
 // properties for light and dark; this module only tracks the scheme, the
-// phone layout and the width at which the row panel covers the page, so
+// phone layout and the width at which the row panel always covers the page, so
 // components can react without measuring.
 'use strict';
 

@@ -8,7 +8,7 @@ import { operandOf, partsOf, matcher, indexSchema, parseDecimal, isEmpty, fold, 
 import { SAFE_URL } from './richtext.js';
 import { undoKey } from './undo.js';
 import { reconcile } from './virtual.js';
-import { toast } from './dom.js';
+import { toast, placeBelow } from './dom.js';
 
 export const TYPES = ['text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'url'];
 export const TYPE_NAMES = {
@@ -543,7 +543,7 @@ export function openPopover(host, anchor, label, content, { back, closed, update
   const close = () => closePopover(host, true);
   pop.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } });
   host.append(pop);
-  placePopover(pop, host, anchor);
+  placeBelow(pop, host, anchor);
   const outside = (e) => {
     if (pop.contains(e.target) || anchor.contains?.(e.target)) return;
     keepLength(host, pop);
@@ -589,15 +589,6 @@ export const updatePopover = (host) => host._dbPop?.update?.();
 
 // popoverAnchor is the element whose popover is open in host, if any.
 export const popoverAnchor = (host) => host._dbPop?.anchor ?? null;
-
-// placePopover puts pop under its anchor, kept inside host's width.
-function placePopover(pop, host, anchor) {
-  if (!anchor.getBoundingClientRect || !host.getBoundingClientRect) return;
-  const a = anchor.getBoundingClientRect();
-  const r = host.getBoundingClientRect();
-  pop.style.left = `${Math.max(0, Math.min(a.left - r.left, r.width - (pop.offsetWidth || 0)))}px`;
-  pop.style.top = `${a.bottom - r.top + 4}px`;
-}
 
 export function fieldError(field, message) {
   field.setAttribute('aria-invalid', 'true');

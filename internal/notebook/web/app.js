@@ -3,8 +3,8 @@
 'use strict';
 
 
-import { $, h, icon, replace, toast, plural } from './dom.js';
-import { Store, ref, isText, groupVersion, PARENT_KINDS, TEXT_KINDS, withDefaults } from './state.js';
+import { $, h, icon, replace, toast, plural, placeBelow } from './dom.js';
+import { Store, ref, isText, inBody, groupVersion, PARENT_KINDS, TEXT_KINDS, withDefaults } from './state.js';
 import { Net } from './net.js';
 import { PageView } from './blocks.js';
 import { Editor, fieldRuns } from './editor.js';
@@ -24,12 +24,18 @@ import { deleteRange, textLength, plainText } from './richtext.js';
 import { fill } from './fill.js';
 import { renderDatabase } from './table.js';
 import { RowPanel } from './rowpanel.js';
+import { RowBody } from './rowbody.js';
 import { indexSchema, normalizeRows, normalizeSchema, normalizeView } from './query-worker.js';
 
 export const FLUSH_MS = 200;   // typing reaches the server within 200 ms
 export const RUN_IDLE_MS = 750; // a typing run closes after 750 ms idle
+export const ROW_MS = 300;     // the least time between two requests for the text of a row
 export const NOTICES_MAX = 8;
 const RETAINED_MAX = 64;
+
+const HAS_SUBPAGES = 'It has subpages.';
+const TABLE_IN_ROW = 'A row cannot hold a table.';
+const ROW_GONE = 'The row you were editing was deleted.';
 
 // Texts by reject reason or, for other stops, by code.
 const STOPPED = {
@@ -50,6 +56,13 @@ const REFUSED = {
   set_property: 'The property was not changed.',
   set_option: 'The option was not changed.',
   set_page_layout: 'The width of the page was not changed.',
+  move_page_into_row: 'The page was not moved.',
+};
+const REASONS = {
+  item_limit: 'The database has reached a limit.',
+  'move_page_into_row item_limit': 'The row cannot hold that much.',
+  has_subpages: HAS_SUBPAGES,
+  database_in_row: TABLE_IN_ROW,
 };
 
 const READ_ONLY = 'This notebook is over its disk quota. You can read it, but not edit it. Raise the quota or free space, then reload this page to edit.';
@@ -71,6 +84,7 @@ export class App {
     this.missing = null;      // unknown page id from the address
     this.row = null;          // row id of the address: the row that the panel shows
     this.rowBlock = null;     // database block of that row, once the row was seen
+    this.tables = new Map();  // the same for every row that the panel has shown
     this.trail = null;        // {order, at}: the last place of that row in the view
     this.arrival = null;      // {row or block, from}: gets the focus once it is loaded
     this.leaving = null;      // address changes that wait for the step back of closeRow
@@ -89,7 +103,6 @@ export class App {
     this.focusAfter = null;
     this.confirmDelete = false;
     this.peopleOpen = false;
-    this.lastOrder = [];
     this.databases = new Map(); // block id -> {el, deps, handle} of mounted database views
     this.viewNotices = new Map(); // view id -> removal notice text (rule 10a)
     this.noticeVersion = 0;
@@ -97,12 +110,15 @@ export class App {
     // only this person sees has no action.
     this.offer = null;
     this.restores = 0; // page restores that the host has not answered
+    this.watched = { databases: '', row: null }; // what the last watch asked for besides the page
+    this.rowTimer = null;     // runs for ROW_MS after a request for the text of a row
+    this.rowDue = false;      // the next one waits for it
     this.#layout();
     this.theme = new Theme(() => this.#layoutClass());
     this.net = new Net(this.store, {
       welcome: (m) => this.#welcome(m),
       changed: (d) => this.#changed(d),
-      confirmCreation: (ref) => { this.pageView.confirmCreation(ref); this.editor.confirmCreation(ref); },
+      confirmCreation: (ref) => { for (const l of this.lists) l.blocks.confirmCreation(ref); this.editor.confirmCreation(ref); },
       ack: (a, m) => this.#ack(a, m),
       reject: (a, m) => this.#reject(a, m),
       stopped: () => {
@@ -111,15 +127,15 @@ export class App {
         this.render();
       },
       presence: (m) => { this.presence.update(m); this.render(); },
-      activity: (m) => activity(m, this.pageEl),
+      activity: (m) => activity(m, this.main),
       overwrote: (list) => this.#overwrote(list),
       viewAdjustment: (m) => this.#viewAdjustment(m),
       status: () => (this.net.open ? this.#status() : this.render()), // a lost connection also changes what can be done
     }, { ...(connect ? { connect } : {}), timers, ...(now ? { now } : {}) });
-    this.pageView = new PageView({
+    const context = (holder) => ({
       writable: () => this.writable(),
       view: () => this.view(),
-      composing: () => this.store.composing,
+      composing: () => this.#composingIn(holder()),
       presenceFor: (id) => this.presence.editing(id),
       assetExt: (hash) => this.store.canonical.assets.get(hash),
       renderDatabase: (block, el) => this.#database(block, el),
@@ -131,8 +147,24 @@ export class App {
       handle: (b, el) => this.#handle(b, el),
       caret: { read: readCaret, place: placeCaret },
     });
+    this.pageView = new PageView(context(() => this.page));
+    this.body = new RowBody(context(() => this.row), {
+      write: () => this.#writeRow(),
+      take: (button) => this.#takePage(button),
+    });
+    // An empty row has no block to drop another one on.
+    this.#takesBlocks(this.body.start, () => 'inside', (view, blocks) => ({ inRow: true, ops: act.moveToPage(view, blocks, this.row) }));
+    // The two lists of blocks that the editor serves. order is the one of the
+    // last render.
+    this.lists = [
+      { el: this.pageEl, blocks: this.pageView, holder: () => this.page, order: [], leave: () => this.titleEl.focus() },
+      { el: this.body.root, blocks: this.body.blocks, holder: () => this.row, order: [], leave: () => this.panel.focus() },
+    ];
     this.editor = new Editor(this);
-    this.editor.attach(this.pageEl);
+    for (const l of this.lists) {
+      this.editor.attach(l.el);
+      l.el.addEventListener('keydown', (e) => this.#selectionKey(e, l));
+    }
     this.slashMenu = new SlashMenu((key, block, range) => this.#pickSlash(key, block, range));
     this.history = new History(this.historyEl, {
       fetch: this.fetch,
@@ -154,6 +186,8 @@ export class App {
       },
       offer: (property, text) => this.#lostValue(text, property, { deleted: this.panel.model.state === 'deleted' }),
       announce,
+      body: this.body,
+      resized: () => this.render(),
     });
     this.sidebar = new Sidebar({
       view: () => this.view(),
@@ -176,8 +210,23 @@ export class App {
   menuKey(e) { return this.slashMenu.key(e); }
   pickSlash() { this.slashMenu.pick(); }
   closeSlash() { this.slashMenu.close(); }
-  editableOf(id, field = 'text') { return this.pageView.editableOf(id, field); }
+  editableOf(id, field = 'text') { return (this.#listOf(id) ?? this.lists.find((l) => l.blocks.entryOf(id)))?.blocks.editableOf(id, field) ?? null; }
   announce(text) { announce(text); }
+
+  // ---- the blocks of the page and of the open row ----
+
+  // #listOf is the list that holds a block, if it is shown.
+  #listOf(id) {
+    const holder = this.view().get(id)?.page;
+    return holder && this.lists.find((l) => l.holder() === holder);
+  }
+
+  // #listAt is the list that an element stands in.
+  #listAt(el) { return this.lists.find((l) => l.el.contains(el)); }
+
+  // #composingIn is the composition in one of the lists. The other one goes on
+  // changing meanwhile.
+  #composingIn(holder) { return this.store.composing?.page === holder ? this.store.composing : null; }
 
   // ---- layout ----
 
@@ -264,7 +313,6 @@ export class App {
     this.toggleSide.addEventListener('click', () => this.#side(!this.side.classList.contains('open')));
     this.historyBtn.addEventListener('click', () => { this.closeRow(); this.#toggleHistory(!this.history.open); });
     this.newPageBtn.addEventListener('click', () => this.newPage(null));
-    this.pageEl.addEventListener('keydown', (e) => this.#selectionKey(e));
     this.titleEl.addEventListener('input', (e) => { if (!e.isComposing) this.#titleInput(); });
     this.titleEl.addEventListener('compositionend', () => this.#titleInput());
     this.titleEl.addEventListener('keydown', (e) => this.#titleKey(e));
@@ -312,14 +360,18 @@ export class App {
     // One step back from a row keeps the views that were opened beside it.
     const stay = closed || (shut && this.entry === last.entry - 1);
     closed ||= shut && !!seen;
+    const turned = page !== this.page;
     const same = seen && !link && last.hash?.page === page && last.hash.block === r.block && row === was.row;
-    if (page !== this.page) { this.views.clear(); this.searches.clear(); }
+    if (turned) { this.views.clear(); this.searches.clear(); }
     if (!stay) this.views.name(r.views ?? []);
-    if (was.row && row !== was.row) this.panel.leave();
+    if (was.row && row !== was.row) this.#leaveRow();
     if (row !== was.row) { this.row = row; this.rowBlock = null; this.trail = null; }
     this.missing = missing;
     if (r.redirect || !seen) this.#address(history.state, r.redirect ? routeOf(page) : location.hash);
     if (page || missing) this.#show(page);
+    // A new page has asked for its row already. The text of a row that was
+    // deleted and came back is not here any more.
+    if (row && !turned && (row !== this.watched.row || !this.store.canonical.hasScope({ kind: 'row', id: row }))) this.#watchRow();
     if (row && this.history.open) this.#toggleHistory(false);
     // Closing the panel to the address of a block returns to the row instead,
     // and a step that changes only the open views moves nothing.
@@ -413,7 +465,7 @@ export class App {
   closeRow(next = null, change = () => this.render()) {
     if (!this.row) return;
     const { row, rowBlock } = this;
-    this.panel.leave();
+    this.#leaveRow();
     this.row = null;
     this.rowBlock = null;
     this.arrival = null;
@@ -421,6 +473,31 @@ export class App {
     else this.#address(null, routeOf(this.page));
     change();
     this.#returnFocus(next || row, rowBlock);
+  }
+
+  // #leaveRow ends what a person does in the panel: it goes, or shows another
+  // row. What they typed is saved or offered back.
+  #leaveRow() {
+    this.editor.finish(this.row);
+    this.panel.leave();
+    this.closeRun();
+    this.closeSlash();
+    this.#closePopup();
+    this.selection.clear();
+  }
+
+  // #writeRow gives a row its first block.
+  #writeRow() {
+    const plan = act.createBlock(this.view(), null, withDefaults({ kind: 'paragraph', text: [] }), { page: this.view().get(this.row) });
+    this.queue(plan.ops, { focus: { block: plan.id, offset: 0 } });
+  }
+
+  // #takePage asks for a page and moves its blocks into the open row. The page
+  // itself goes, so one with subpages cannot be chosen.
+  #takePage(button) {
+    const row = this.view().get(this.row);
+    const subpages = (p) => (this.view().pages(p.ref.id).length ? HAS_SUBPAGES : null);
+    this.#pagePicker(button, 'Move into this row', (p) => this.queue([{ op: 'move_page_into_row', page: ref(p), row: ref(row) }], { undoable: `“${p.title || 'Untitled'}” is in this row now.` }), { except: this.page, refuse: subpages });
   }
 
   #deleteRow() {
@@ -464,7 +541,7 @@ export class App {
       this.panelEl.hidden = !open;
       (open ? this.panel.notices : this.article).prepend(this.banners);
     }
-    const covers = open && this.theme.covers;
+    const covers = open && (this.theme.covers || this.panel.wide);
     const behind = covers && this.scroll.contains(document.activeElement);
     this.scroll.inert = covers;
     if (!open) { this.panel.close(); return; }
@@ -478,7 +555,7 @@ export class App {
     const db = item?.kind === 'row' ? view.get(item.database) : null;
     const block = db && view.get(db.block);
     const here = block?.page === this.page;
-    if (here) this.rowBlock = block.ref.id;
+    if (here) { this.rowBlock = block.ref.id; this.tables.set(this.row, this.rowBlock); }
     const handle = this.#closedToggle(this.rowBlock) ? null : this.databases.get(this.rowBlock)?.handle;
     const shared = { id: this.row, readOnly: !this.writable(), ...this.#beside(handle?.shown) };
     if (!here) {
@@ -494,6 +571,8 @@ export class App {
       schema: indexSchema(normalizeSchema(this.#schemaOf(db).schema)),
       visible: this.net.access === 'public' ? this.#shownProperties(db) : null,
       presence: this.presence.editors.filter((e) => e.edit?.row?.id === this.row),
+      view,
+      loading: !!item.body && this.store.canonical.loading({ kind: 'row', id: this.row }),
     };
   }
 
@@ -529,10 +608,30 @@ export class App {
     this.page = id;
     if (id) {
       this.sidebar.reveal(this.view(), id);
-      this.watchedDbs = this.#databases().join(',');
-      this.net.watch(id, this.#databases());
+      this.#watch();
       this.net.presence({ page: id, edit: null });
     }
+  }
+
+  // #watch asks the host for what is shown: the page with its tables, and the
+  // text of the open row.
+  #watch() {
+    const databases = this.#databases();
+    this.watched = { databases: databases.join(','), row: this.row };
+    this.net.watch(this.page, databases, this.row);
+  }
+
+  // #watchRow asks for the text of the open row: at once for the first one, and
+  // while a person goes through the rows once in ROW_MS for the last one. The
+  // host allows a Public visitor few requests.
+  #watchRow() {
+    this.rowDue = !!this.rowTimer;
+    if (this.rowDue) return;
+    this.#watch();
+    this.rowTimer = this.timers.setTimeout(() => {
+      this.rowTimer = null;
+      if (this.rowDue && this.row) this.#watchRow();
+    }, ROW_MS);
   }
 
   #databases() {
@@ -563,8 +662,9 @@ export class App {
       if (!this.page || (this.missing == null && tree && !this.view().get(this.page))) this.#route();
       else if (tree && this.missing && this.view().get(this.missing)) this.#route();
     }
-    const dbs = this.#databases().join(',');
-    if (this.page && dbs !== this.watchedDbs) { this.watchedDbs = dbs; this.net.watch(this.page, this.#databases()); }
+    if (this.page && this.#databases().join(',') !== this.watched.databases) this.#watch();
+    // The host says so when a row that was deleted is back with its text.
+    if (this.row && d?.scopes?.some((s) => s.kind === 'row' && s.id === this.row)) this.#watchRow();
     this.render();
   }
 
@@ -823,11 +923,13 @@ export class App {
     const originalOf = (op) => (op.block ? op.block.id : op.place && (op.place.after || op.place.before) ? (op.place.after || op.place.before).id : null);
     if (lost.length) {
       const first = lost[0].s;
-      const message = first.reason === 'kind' ? 'This block was changed into a kind your text cannot go into.'
+      const row = this.store.bodyOf(a);
+      const message = row && !this.view().get(row) ? ROW_GONE
+        : first.reason === 'kind' ? 'This block was changed into a kind your text cannot go into.'
         : first.status === 'ignored' ? 'The block you edited was deleted, so your edit was not applied.'
           : first.failed_index != null ? 'Your edit could not be applied whole, so none of it was applied.'
             : `Your edit was refused (${first.reason || first.status}).`;
-      for (const { op } of lost) if (op.content && (isText(op.content.kind) || op.content.kind === 'code') && plainText(fieldRuns({ content: op.content }, 'text'))) this.notice(message, op.content, originalOf(op));
+      for (const { op } of lost) if (op.content && (isText(op.content.kind) || op.content.kind === 'code') && plainText(fieldRuns({ content: op.content }, 'text'))) this.notice(message, op.content, originalOf(op), row);
     }
     if (a.ops.length === 1 && (a.ops[0].op === 'undo' || a.ops[0].op === 'redo')) {
       const msg = undoMessage(m.undo, a.ops[0].op === 'redo');
@@ -843,7 +945,7 @@ export class App {
     for (const op of a.ops) {
       if (op.op === 'set_cell') this.#lostCell(op);
       if ((op.op === 'set_block' || op.op === 'create_block') && op.content && (isText(op.content.kind) || op.content.kind === 'code')) {
-        this.notice(`Your edit was refused (${m.code}).`, op.content, op.block ? op.block.id : null);
+        this.notice(`Your edit was refused (${m.code}).`, op.content, op.block ? op.block.id : null, this.store.bodyOf(a));
       }
     }
     if (!this.#refused(a.ops.map((op) => [op, m.code])) && !this.notices.length) toast(`Your edit was refused (${m.code}).`, { error: true });
@@ -855,7 +957,7 @@ export class App {
   // one speaks for the others of its action.
   #refused(refused) {
     const [op, reason] = refused.find(([op]) => REFUSED[op.op]) ?? [];
-    if (op) toast(`${REFUSED[op.op]} ${reason === 'item_limit' ? 'The database has reached a limit.' : `Reason: ${reason}.`}`, { error: true });
+    if (op) toast(`${REFUSED[op.op]} ${REASONS[`${op.op} ${reason}`] ?? REASONS[reason] ?? `Reason: ${reason}.`}`, { error: true });
     return !!op;
   }
 
@@ -875,14 +977,16 @@ export class App {
       if (!r) continue;
       const block = this.view().get(o.block.id);
       const who = o.by && o.by.label ? o.by.label : 'Someone';
-      this.notice(`${who} changed this ${block ? kindLabel(block.content.kind).toLowerCase() : 'block'} after you.`, r.content, o.block.id);
+      this.notice(`${who} changed this ${block ? kindLabel(block.content.kind).toLowerCase() : 'block'} after you.`, r.content, o.block.id, block?.page);
     }
     this.render();
   }
 
   // notice keeps text the person would otherwise lose, with Keep my text.
-  notice(message, content, original) {
-    this.notices.push({ id: act.newUnitId(), message, content, original, page: this.page });
+  // original is the block that the text belongs to, and holder the page or the
+  // row that it was written in, or null for the open page.
+  notice(message, content, original, holder = null) {
+    this.notices.push({ id: act.newUnitId(), message, content, original, holder, page: this.page });
     while (this.notices.length > NOTICES_MAX) this.notices.shift();
     announce(message);
   }
@@ -899,7 +1003,7 @@ export class App {
   #lostValue(text, property, { row = this.row, deleted = false } = {}) {
     if (!text.trim()) return;
     const view = this.view();
-    const message = deleted ? 'The row you were editing was deleted.'
+    const message = deleted ? ROW_GONE
       : view.get(row) && !view.get(property.id) ? 'The property you were editing was deleted.'
         : `Your edit of ${property.name} was not saved.`;
     const db = view.get((view.get(property.id) || view.get(row))?.database);
@@ -907,12 +1011,17 @@ export class App {
     this.#banners();
   }
 
+  // #keep puts such a text after its block, at the end of the page or row where
+  // the block was, or below the table of a row that is gone too.
   #keep(n) {
-    const plan = act.keepMyText(this.view(), n.original, n.content, n.page);
+    const view = this.view();
+    const held = view.get(n.holder);
+    const plan = act.keepMyText(view, held || view.get(n.original) ? n.original : this.tables.get(n.holder), n.content, held ? n.holder : n.page);
     this.notices = this.notices.filter((x) => x !== n);
     // An open panel keeps the focus, and the page stays where it is.
-    if (plan) this.queue(plan.ops, this.row ? {} : { focus: { block: plan.id, offset: 0 } });
-    toast('Your text was added as a new block. Nothing else changed.');
+    const inRow = held?.kind === 'row';
+    if (plan) this.queue(plan.ops, this.row || inRow ? {} : { focus: { block: plan.id, offset: 0 } });
+    toast(`Your text was added as a new block${inRow && n.holder !== this.row ? ' in its row' : ''}. Nothing else changed.`);
   }
 
   // ---- rendering ----
@@ -962,23 +1071,29 @@ export class App {
     } else {
       this.pageView.render(view, page.ref.id, this.pageEl);
     }
-    const order = view.order(page.ref.id).map((b) => b.ref.id);
-    if (!this.store.composing && focused && !view.get(focused)) {
-      const next = nearestSurvivor(this.lastOrder, focused, (id) => !!view.get(id));
-      if (next) this.focusBlock(next, 0); else this.titleEl.focus();
-      announce('The block you were editing was removed.');
-    }
-    if (!this.store.composing) this.lastOrder = order;
-    if (!this.store.composing && this.focusAfter) {
-      const f = this.focusAfter;
-      this.focusAfter = null;
-      if (view.get(f.block)) this.focusBlock(f.block, f.offset ?? Infinity, f.field);
-    }
     this.#sweepDatabases();
     this.#renderRow();
+    if (!this.store.composing) this.#settleFocus(view, focused);
     if (this.pageEl.lastChild !== this.last) this.#fit(); // also if no size changed
     if (!this.store.composing && this.arrival) this.#arrive();
     this.#status();
+  }
+
+  // #settleFocus gives the focus to what an action asked for, to the focused
+  // block if it moved between the page and the open row, and to a neighbor if it
+  // is gone. A block that the person left with its page or row is still there.
+  #settleFocus(view, focused) {
+    const list = this.lists.find((l) => l.order.includes(focused));
+    const now = focused && this.#listOf(focused);
+    if (focused && !view.get(focused)) {
+      const next = nearestSurvivor(list?.order ?? [], focused, (id) => this.#listOf(id) === list);
+      if (next) this.focusBlock(next, 0); else (list ?? this.lists[0]).leave();
+      announce('The block you were editing was removed.');
+    } else if (list && now && now !== list) this.focusBlock(focused, 0);
+    for (const l of this.lists) l.order = l.holder() ? view.order(l.holder()).map((b) => b.ref.id) : [];
+    const f = this.focusAfter;
+    this.focusAfter = null;
+    if (f && view.get(f.block)) this.focusBlock(f.block, f.offset ?? Infinity, f.field);
   }
 
   #subpages(view, page) {
@@ -1075,7 +1190,7 @@ export class App {
   #focusedBlock() {
     const el = document.activeElement;
     const blk = el && el.closest && el.closest('.blk');
-    return blk && this.pageEl.contains(blk) ? blk.dataset.id : null;
+    return blk && this.#listAt(blk) ? blk.dataset.id : null;
   }
 
   focusBlock(id, offset = 0, field = 'text') {
@@ -1088,16 +1203,20 @@ export class App {
     placeCaret(el, { start: Math.min(offset, len) });
   }
 
+  // #selectedIn is the list of a selection of blocks. One selection stays in
+  // one list.
+  #selectedIn() { return this.selection.crossBlock ? this.#listOf(this.selection.anchor.block) : undefined; }
+
   #selected() {
-    if (!this.selection.crossBlock || !this.page) return new Set();
-    return new Set(this.selection.blocks(this.view(), this.page));
+    const list = this.#selectedIn();
+    return new Set(list ? this.selection.blocks(this.view(), list.holder()) : []);
   }
 
   selectBlocks(ids) {
     this.closeRun();
     this.selection.selectBlocks(ids);
     this.render();
-    this.pageEl.focus();
+    this.#listOf(ids[0])?.el.focus();
     announce(`${plural(ids.length, 'block')} selected.`);
   }
 
@@ -1105,9 +1224,9 @@ export class App {
   // at a block boundary (Shift+arrow).
   extendSelection(block, caret, dir) {
     if (!this.selection.active) this.selection.set({ block: block.ref.id, offset: caret.anchor ?? caret.start });
-    if (this.selection.extend(this.view(), this.page, dir)) {
+    if (this.selection.extend(this.view(), block.page, dir)) {
       this.render();
-      this.pageEl.focus();
+      this.#listOf(block.ref.id)?.el.focus();
       announce(`${plural(this.#selected().size, 'block')} selected.`);
     }
   }
@@ -1119,7 +1238,8 @@ export class App {
     if (!s || !s.anchorNode || s.isCollapsed) return;
     const a = s.anchorNode.parentNode && (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentNode).closest('.blk');
     const f = s.focusNode.parentNode && (s.focusNode.nodeType === 1 ? s.focusNode : s.focusNode.parentNode).closest('.blk');
-    if (!a || !f || a === f || !this.pageEl.contains(a) || !this.pageEl.contains(f)) return;
+    const list = a && this.#listAt(a);
+    if (!f || a === f || !list || this.#listAt(f) !== list) return;
     const ea = this.editableOf(a.dataset.id), ef = this.editableOf(f.dataset.id);
     const ca = ea ? readEndpoint(ea, s.anchorNode, s.anchorOffset) : null;
     const cf = ef ? readEndpoint(ef, s.focusNode, s.focusOffset) : null;
@@ -1127,13 +1247,13 @@ export class App {
     this.selection.set({ block: a.dataset.id, offset: ca }, { block: f.dataset.id, offset: cf });
     s.removeAllRanges();
     this.render();
-    this.pageEl.focus();
+    list.el.focus();
   }
 
-  #selectionKey(e) {
-    if (e.target !== this.pageEl || !this.selection.active) return;
+  #selectionKey(e, { el, blocks: drawn, holder }) {
+    if (e.target !== el || !this.selection.active) return;
     const view = this.view();
-    const ids = this.selection.blocks(view, this.page);
+    const ids = this.selection.blocks(view, holder());
     const blocks = act.roots(view, ids);
     const mod = e.metaKey || e.ctrlKey;
     if (e.key === 'Escape') { e.preventDefault(); this.selection.clear(); this.render(); return; }
@@ -1141,9 +1261,9 @@ export class App {
     if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !mod) {
       e.preventDefault();
       const dir = e.key === 'ArrowUp' ? -1 : 1;
-      if (e.shiftKey) this.selection.extend(view, this.page, dir);
+      if (e.shiftKey) this.selection.extend(view, holder(), dir);
       else {
-        const order = view.order(this.page);
+        const order = view.order(holder());
         const i = order.findIndex((b) => b.ref.id === (dir < 0 ? ids[0] : ids.at(-1)));
         const next = order[i + dir];
         if (next) this.selection.selectBlocks([next.ref.id]);
@@ -1154,7 +1274,7 @@ export class App {
     if (!this.writable() || !blocks.length) return;
     if (e.key === 'Backspace' || e.key === 'Delete') {
       e.preventDefault();
-      const next = nearestSurvivor(view.order(this.page).map((b) => b.ref.id), ids.at(-1), (id) => !ids.includes(id));
+      const next = nearestSurvivor(view.order(holder()).map((b) => b.ref.id), ids.at(-1), (id) => !ids.includes(id));
       this.selection.clear();
       this.queue(act.remove(blocks), { focus: next ? { block: next, offset: 0 } : null });
       announce(`Deleted ${plural(blocks.length, 'block')}.`);
@@ -1173,13 +1293,14 @@ export class App {
       if (plan && !plan.refused) this.queue(plan.ops);
       return;
     }
-    if (mod && e.key === '/') { e.preventDefault(); this.#blockMenu(blocks, this.pageEl); }
+    if (mod && e.key === '/') { e.preventDefault(); this.#blockMenu(blocks, el, drawn.entryOf(ids.at(-1)).el); }
   }
 
   #copy(e) {
-    if (!this.selection.crossBlock || !this.page) return;
+    const list = this.#selectedIn();
+    if (!list) return;
     e.preventDefault();
-    e.clipboardData.setData('text/plain', selectionText(this.view(), this.page, this.selection));
+    e.clipboardData.setData('text/plain', selectionText(this.view(), list.holder(), this.selection));
   }
 
   #focusin(e) {
@@ -1189,7 +1310,7 @@ export class App {
     const at = (edit) => this.net.presence({ page: this.page, edit: this.writable() ? edit : null });
     if (blk && block && block.content.kind === 'database') { at(this.#cellOf(e.target)); return; }
     if (blk && !e.target.closest('[data-field]')) return;
-    if (this.selection.active && e.target !== this.pageEl) { this.selection.clear(); this.render(); }
+    if (this.selection.active && e.target !== this.#listOf(this.selection.anchor.block)?.el) { this.selection.clear(); this.render(); }
     at(block ? { block: ref(block) } : this.#cellOf(e.target));
   }
 
@@ -1217,10 +1338,22 @@ export class App {
       e.dataTransfer.setData('application/x-notebook-blocks', JSON.stringify(list));
       e.dataTransfer.effectAllowed = 'move';
     });
+    const target = () => this.view().get(b.ref.id);
+    this.#takesBlocks(el, (e) => this.#dropWhere(e, el, target()), (view, blocks, e) => {
+      const at = target();
+      if (!at || blocks.some((x) => x.ref.id === b.ref.id)) return null;
+      return { inRow: inBody(at), ops: act.moveTo(view, blocks, at, this.#dropWhere(e, el, at)) };
+    });
+  }
+
+  // #takesBlocks lets a person drop blocks on an element. where tells which mark
+  // the element gets, and plan gives the operations and whether they lead into a
+  // row, or null for no move.
+  #takesBlocks(el, where, plan) {
     el.addEventListener('dragover', (e) => {
       if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('application/x-notebook-blocks')) return;
       e.preventDefault();
-      el.dataset.drop = this.#dropWhere(e, el, this.view().get(b.ref.id));
+      el.dataset.drop = where(e);
     });
     el.addEventListener('dragleave', () => { delete el.dataset.drop; });
     el.addEventListener('drop', (e) => {
@@ -1228,12 +1361,14 @@ export class App {
       e.stopPropagation();
       delete el.dataset.drop;
       const view = this.view();
-      const target = view.get(b.ref.id);
       let ids;
       try { ids = JSON.parse(e.dataTransfer.getData('application/x-notebook-blocks')); } catch { return; }
       const blocks = act.roots(view, ids);
-      if (!target || !blocks.length || blocks.some((x) => x.ref.id === target.ref.id)) return;
-      this.queue(act.moveTo(view, blocks, target, this.#dropWhere(e, el, target)));
+      const move = blocks.length ? plan(view, blocks, e) : null;
+      if (!move) return;
+      const table = (x) => x.content.kind === 'database' || view.blocks(x.page, x.ref.id).some(table);
+      if (move.inRow && blocks.some(table)) { toast(`The blocks were not moved. ${TABLE_IN_ROW}`, { error: true }); return; }
+      this.queue(move.ops);
     });
   }
 
@@ -1244,20 +1379,25 @@ export class App {
     return y < 0.5 ? 'before' : 'after';
   }
 
-  #popup(menu, anchor) {
+  // #popup opens a menu below an element, which is the anchor if none is named.
+  // The anchor gets the focus back.
+  #popup(menu, anchor, at = anchor) {
     this.#closePopup();
     const close = menu.close;
     menu.close = () => { close(); this.popup = null; anchor.focus && anchor.focus(); };
     this.popup = menu;
-    this.article.appendChild(menu);
+    const host = this.panelEl.contains(anchor) ? this.panel.body : this.article;
+    host.appendChild(menu);
+    placeBelow(menu, host, at, parseFloat(getComputedStyle(host).paddingRight) || 0);
     menu.focusFirst();
+    menu.scrollIntoView({ block: 'nearest' });
     const outside = (e) => { if (!menu.contains(e.target)) { menu.remove(); this.popup = null; document.removeEventListener('pointerdown', outside, true); } };
     document.addEventListener('pointerdown', outside, true);
   }
 
   #closePopup() { if (this.popup) { this.popup.remove(); this.popup = null; } }
 
-  #blockMenu(blocks, anchor) {
+  #blockMenu(blocks, anchor, at = anchor) {
     if (!blocks.length) return;
     const view = this.view();
     const targets = act.turnTargets(blocks);
@@ -1268,23 +1408,28 @@ export class App {
       ['Duplicate', () => this.queue(act.duplicate(blocks))],
       ['Move up', () => { const ops = act.moveBy(view, blocks, -1); if (ops) this.queue(ops); }, { disabled: !act.moveBy(view, blocks, -1) }],
       ['Move down', () => { const ops = act.moveBy(view, blocks, 1); if (ops) this.queue(ops); }, { disabled: !act.moveBy(view, blocks, 1) }],
-      ['Move to page…', () => this.#pagePicker(anchor, 'Move to page', (p) => { this.queue(act.moveToPage(view, blocks, p)); toast(`Moved ${plural(blocks.length, 'block')} to ${p.title || 'Untitled'}.`); }, this.page)],
-      ['Copy link', () => this.#copyLink(blocks[0].ref.id)],
+      ['Move to page…', () => this.#pagePicker(anchor, 'Move to page', (p) => { this.queue(act.moveToPage(view, blocks, p.ref.id)); toast(`Moved ${plural(blocks.length, 'block')} to ${p.title || 'Untitled'}.`); }, { at, except: blocks[0].page })],
+      // An address has one place for a block or a row.
+      ['Copy link', () => this.#copyLink(inBody(blocks[0]) ? this.row : blocks[0].ref.id)],
       ['Delete', () => { this.selection.clear(); this.queue(act.remove(blocks)); announce(`Deleted ${plural(blocks.length, 'block')}.`); }]);
-    this.#popup(actionMenu('Block actions', entries), anchor);
+    this.#popup(actionMenu('Block actions', entries), anchor, at);
   }
 
-  #pagePicker(anchor, label, onPick, except) {
+  // #pagePicker offers the pages except one. refuse gives the reason why a page
+  // cannot be picked, or null.
+  #pagePicker(anchor, label, onPick, { at = anchor, except = null, refuse = () => null } = {}) {
     const view = this.view();
     const entries = [label];
     const walk = (parent, depth) => {
       for (const p of view.pages(parent)) {
-        if (p.ref.id !== except) entries.push([`${'  '.repeat(depth)}${p.title || 'Untitled'}`, () => onPick(p)]);
+        const hint = refuse(p);
+        if (p.ref.id !== except) entries.push([`${'  '.repeat(depth)}${p.title || 'Untitled'}`, () => onPick(p), { disabled: !!hint, hint }]);
         walk(p.ref.id, depth + 1);
       }
     };
     walk(null, 0);
-    this.#popup(actionMenu(label, entries), anchor);
+    if (entries.length === 1) entries.push(['There is no other page.', () => {}, { disabled: true }]);
+    this.#popup(actionMenu(label, entries), anchor, at);
   }
 
   async #copyLink(id, views = []) {
@@ -1299,7 +1444,7 @@ export class App {
       ['Add subpage', () => this.newPage(page)],
       ['Duplicate page', () => this.queue([{ op: 'duplicate_page', page: ref(page) }])],
       ['Full width', () => this.queue([{ op: 'set_page_layout', page: ref(page), narrow: !page.narrow }]), { checked: !page.narrow }],
-      ['Move page…', () => this.#pagePicker(anchor, 'Move under', (p) => this.queue([{ op: 'move_page', page: ref(page), parent: ref(p), before: null }]), page.ref.id)],
+      ['Move page…', () => this.#pagePicker(anchor, 'Move under', (p) => this.queue([{ op: 'move_page', page: ref(page), parent: ref(p), before: null }]), { except: page.ref.id })],
       ['Move to top level', () => this.queue([{ op: 'move_page', page: ref(page), parent: null, before: null }]), { disabled: !page.parent }],
       ['Delete page', () => { this.closeRow(); this.confirmDelete = true; this.render(); }, { disabled: !page.parent && this.view().pages(null).length <= 1, hint: !page.parent && this.view().pages(null).length <= 1 ? 'A notebook keeps at least one page.' : null }],
     ]), anchor);
@@ -1372,7 +1517,7 @@ export class App {
       case 'new_page': { const p = act.newPageLink(view, block); finish(p.ops); this.go(p.page); return; }
       case 'database': { const d = act.newDatabase(view, block); finish(d.ops); return; }
       case 'page_link': {
-        const anchor = this.editableOf(blockId) || this.pageEl;
+        const anchor = this.editableOf(blockId);
         this.#pagePicker(anchor, 'Link to page', (p) => finish([{ op: 'create_block', ref: 'link', proposed_id: act.newId('block'), place: { page: ref(view.get(block.page)), parent: block.parent ? ref(view.get(block.parent)) : null, after: ref(block) }, content: { kind: 'page_link', target: p.ref.id } }]));
         return;
       }
@@ -1427,10 +1572,16 @@ export class App {
     }
     const empty = !textLength(block.content.text);
     try {
-      const r = await paste.convert(this.fetch, c.kind === 'html' ? { html: c.html } : { markdown: c.text });
-      const view = this.view();
-      const live = view.get(block.ref.id);
-      if (!live) return;
+      let r, view, inRow, live = block;
+      // A table becomes code in a row, so a block that moved meanwhile needs
+      // the answer for its new place.
+      do {
+        inRow = inBody(live);
+        r = await paste.convert(this.fetch, { ...(c.kind === 'html' ? { html: c.html } : { markdown: c.text }), ...(inRow && { row: true }) });
+        view = this.view();
+        live = view.get(block.ref.id);
+        if (!live) return;
+      } while (inBody(live) !== inRow);
       const op = {
         op: 'markdown_to_blocks',
         place: { page: ref(view.get(live.page)), parent: live.parent ? ref(view.get(live.parent)) : null, after: ref(live) },

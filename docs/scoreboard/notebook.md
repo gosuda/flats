@@ -61,7 +61,7 @@ Not proven:
 - [docs/spec/notebook.md](../spec/notebook.md), rule 3 under "Content", "Blocks. A block has an id": No check asserts that consecutive numbered items display as 1, 2, 3, that a toggle opened in the browser is not saved, or that the menu omits turning for divider, image, page link and database blocks.
 - [docs/spec/notebook.md](../spec/notebook.md), rule 4 under "Content", "Rich text. Rich text is a": No check presses Shift+Enter and sees a line break kept inside the block.
 - [docs/spec/notebook.md](../spec/notebook.md), rule 19 under "Editing in the browser", "Writing. People type into blocks directly.": No check types with a real input method (Korean, including Safari), and the shortcut prefixes for level 2 and 3 headings, bulleted, numbered and quote blocks are not asserted.
-- [docs/spec/notebook.md](../spec/notebook.md), rule 20 under "Editing in the browser", "Block menu. Typing / in a": No check opens the menu with the + button, uses the handle to turn, move to another page, copy a link or delete, or drags a block into or out of a toggle or list.
+- [docs/spec/notebook.md](../spec/notebook.md), rule 20 under "Editing in the browser", "Block menu. Typing / in a": No check opens the menu with the + button, uses the handle to turn a block into another kind or to delete it, or drags a block into or out of a toggle or list.
 - [docs/spec/notebook.md](../spec/notebook.md), rule 21 under "Editing in the browser", "Selection. People select several blocks by": No check drags across several blocks in the browser and then moves them or turns them into another kind together.
 - [docs/spec/notebook.md](../spec/notebook.md), rule 22 under "Editing in the browser", "Paste. Pasting plain text inserts it": No check pastes HTML or plain text into a block in the browser, or pastes an image there and sees it uploaded as an image block.
 - [docs/spec/notebook.md](../spec/notebook.md), criterion "Typing", "On the 1,000-block page, p95 of": No check measures key-to-screen time on the 1,000-block page.
@@ -79,7 +79,7 @@ Not proven:
 
 - [docs/spec/notebook.md](../spec/notebook.md), rule 7 under "Databases", "An inline database lives in one": No check deletes a database block through the delete-blocks operation and sees the database, rows and views gone.
 - [docs/spec/notebook.md](../spec/notebook.md), rule 8 under "Databases", "Properties. Each property has an id,": No check shows that the values before a type change are kept in a revision closed just before it, or that a number shows in its chosen format.
-- [docs/spec/notebook.md](../spec/notebook.md), rule 9 under "Databases", "Rows. A row has an id": The browser shows that a row has text. It does not show or edit the text yet.
+- [docs/spec/notebook.md](../spec/notebook.md), rule 9 under "Databases", "Rows. A row has an id": No check shows that the quick search and the filters leave the text of a row out.
 
 ## Table and kanban views
 

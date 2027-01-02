@@ -29,7 +29,7 @@ test('a hash route opens that page, with breadcrumb and watch', async () => {
   assert.equal(socket().sent[0].page, pid('c'), 'hello names the selected page');
   location.hash = '#/' + pid('a');
   assert.equal(app.page, pid('a'));
-  assert.deepEqual(socket().frames('watch').at(-1), { type: 'watch', generation: 1, page: pid('a'), visible_databases: [], pending_scopes: [] });
+  assert.deepEqual(socket().frames('watch').at(-1), { type: 'watch', generation: 1, page: pid('a'), visible_databases: [], pending_scopes: [], have: [{ kind: 'tree', seq: '10' }] });
 });
 
 test('an unknown page id says so and links to the first page', async () => {
@@ -203,6 +203,41 @@ test('the slash menu filters as the person types and turns the block', async () 
   assert.equal(app.pageEl.querySelector('[role="listbox"]'), null);
   assert.deepEqual(queued(app).ops.at(-1).content, { kind: 'toggle', text: [], open_default: false }, 'the slash query is removed');
   assert.equal(app.pageView.entryOf(bid('e')).el.dataset.k, 'toggle');
+});
+
+test('the menus of a block open below it and not at the end of the page', async () => {
+  const { app } = await startApp({ pages: twoPages.pages, blocks: [...twoPages.blocks, block('e', 'a', para(''), { position: 'C' })] });
+  const at = (el, left, top, width = 20) => { el.getBoundingClientRect = () => ({ left, top, right: left + width, bottom: top + 24, width, height: 24 }); };
+  const place = () => { const { left, top } = app.article.querySelector('.menu').style; return [left, top]; };
+  app.article.style.paddingRight = '32px';
+  at(app.article, 200, -1000, 800);
+  const first = app.pageView.entryOf(bid('x')).el, last = app.pageView.entryOf(bid('y')).el;
+  const grip = first.querySelector('.grip');
+  at(grip, 224, 300);
+  grip.click();
+  assert.deepEqual(place(), ['24px', '1328px'], 'below the handle');
+  fire(app.article.querySelector('.menu .mi'), 'keydown', { key: 'Escape' });
+
+  at(first, 248, 300, 700);
+  at(last, 248, 340, 700);
+  app.selectBlocks([bid('x'), bid('y')]);
+  fire(app.pageEl, 'keydown', { key: '/', ctrlKey: true });
+  assert.deepEqual(place(), ['48px', '1368px'], 'below the last selected block');
+  [...app.article.querySelectorAll('.menu .mi')].find((b) => b.textContent === 'Move to page…').click();
+  assert.deepEqual(place(), ['48px', '1368px'], 'and so does the list of pages');
+  fire(app.article.querySelector('.menu .mi'), 'keydown', { key: 'Escape' });
+
+  const button = app.subpages.querySelector('.btn');
+  at(button, 990, 0);
+  button.click();
+  assert.deepEqual(place(), ['768px', '1028px'], 'and not in the margin of the page');
+
+  const el = caretAt(app, 'e', 0);
+  at(app.pageView.entryOf(bid('e')).el, 248, 380, 700);
+  at(el, 250, 382);
+  beforeinput(el, 'insertText', '/');
+  const { left, top } = app.pageEl.querySelector('.menu.slash').style;
+  assert.deepEqual([left, top], ['2px', '30px'], 'the menu of kinds leaves the line in sight');
 });
 
 test('Tab nests a list item under the previous one', async () => {

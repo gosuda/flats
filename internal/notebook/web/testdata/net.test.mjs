@@ -96,6 +96,41 @@ for (const access of ['public', 'private']) {
   });
 }
 
+test('a reconnect asks again for an open row, also before its database is known', () => {
+  const { net, ws, timers } = setup();
+  ws().open();
+  ws().recv(welcome());
+  const row = 'r_' + 'o'.repeat(25) + 'a';
+  net.watch(pid('a'), [], row);
+  ws().drop();
+  timers.advance(1000);
+  ws().open();
+  ws().recv(welcome());
+  assert.deepEqual(ws().frames('watch').map((w) => [w.page, w.row]), [[pid('a'), row]]);
+});
+
+test('a page opened between the hello and its answer is asked for', () => {
+  const { net, ws } = setup();
+  const table = 'd_' + 'd'.repeat(26);
+  const greet = (next) => {
+    ws().drop();
+    net.start();
+    const { page, spill } = ws().open();
+    next?.();
+    ws().recv(welcome());
+    return [page, spill, ws().frames('watch').map((w) => [w.page, w.visible_databases])];
+  };
+  net.watch(pid('a'));
+  ws().open();
+  ws().recv(welcome());
+  assert.deepEqual(ws().frames('watch'), [], 'the hello named the page');
+  assert.deepEqual(greet(() => net.watch(pid('b'))), [pid('a'), undefined, [[pid('b'), []]]]);
+  assert.deepEqual(greet(), [pid('b'), undefined, []]);
+  net.watch(pid('a'), [table]);
+  ws().recv({ t: 'snapshot', generation: net.generation, seq: '10', scope: { kind: 'database', id: table }, spill: 'sp', window: 0, spill_part: 0, part: 0, parts: 2, data: { items: [] } });
+  assert.deepEqual(greet(() => net.watch(pid('b'))), [pid('a'), 'sp', [[pid('b'), []]]], 'until then the host sends only the rest of the table');
+});
+
 test('actions are sent one at a time in order, and an ack removes but does not apply', () => {
   const { store, net, ws, events } = setup();
   ws().open();
@@ -242,6 +277,51 @@ test('resync drops partial deltas and snapshots of older generations', () => {
   assert.equal(store.canonical.get(pid('a')).title, 'live');
 });
 
+test('a watch that crossed a resync and has its number is sent again, because the host ignores it', () => {
+  const { net, ws } = setup();
+  ws().open();
+  ws().recv({ ...welcome(), type: 'welcome' });
+  const databases = ['d_' + 'd'.repeat(26)], row = 'r_' + 'r'.repeat(26);
+  const watches = () => ws().frames('watch').map((w) => [w.generation, w.page, w.visible_databases, w.row]);
+  const resync = (generation) => ws().recv({ type: 'resync', generation, seq: '20' });
+  net.watch(pid('a'));
+  resync(3);
+  assert.deepEqual(watches(), [[2, pid('a'), [], undefined]], 'the host had this watch before its resync');
+  net.watch(pid('b'), databases, row);
+  resync(4);
+  assert.deepEqual(watches().slice(1), [[4, pid('b'), databases, row], [5, pid('b'), databases, row]]);
+  net.watch(pid('a'), databases, row);
+  net.watch(pid('a'), databases);
+  resync(6);
+  assert.deepEqual(watches().slice(3), [[6, pid('a'), databases, row], [7, pid('a'), databases, undefined]], 'the host takes the second one');
+});
+
+test('a watch names the last capture of what came whole on this connection', () => {
+  const { net, ws } = setup();
+  ws().open();
+  ws().recv({ ...welcome(), type: 'welcome' });
+  const A = { kind: 'page', id: pid('a') };
+  const capture = (generation, seq, more) => ws().recv({ t: 'snapshot', generation, seq, scope: A, spill: 's', spill_part: 0, part: 0, parts: 1, data: { items: [] }, ...more });
+  const have = (...watch) => { net.watch(...watch); return ws().frames('watch').at(-1).have.map((s) => `${s.kind} ${s.seq}`); };
+  assert.deepEqual(have(A.id), []);
+  ws().recv(tree('10', [page('a'), page('b')], 2));
+  capture(2, '11', { parts: 2 });
+  assert.deepEqual(have(A.id), ['tree 10'], 'only a part of the page came');
+  capture(3, '11');
+  assert.deepEqual(have(pid('b')), ['tree 10']);
+  assert.deepEqual(have(A.id), ['tree 10', 'page 11'], 'the host knows if this is still the last one');
+  net.watch(A.id, [], 'r_' + 'r'.repeat(26));
+  capture(5, '14'); // the watch overtook it
+  assert.deepEqual(have(A.id), ['tree 10', 'page 11']);
+  capture(net.generation, '14');
+  assert.deepEqual(have(A.id), ['tree 10', 'page 14']);
+  ws().drop();
+  net.start();
+  ws().open();
+  ws().recv({ ...welcome(), type: 'welcome' });
+  assert.deepEqual(have(A.id), [], 'the store can be another one now');
+});
+
 test('snapshot parts install only when all parts of one window arrive', () => {
   const { store, ws } = setup();
   ws().open();
@@ -260,11 +340,15 @@ test('an unfinished database capture is resumed with its spill and next window',
   const scope = { kind: 'database', id: 'd_' + 'd'.repeat(26) };
   ws().recv({ t: 'snapshot', generation: 0, seq: '10', scope, spill: 'sp', window: 0, spill_part: 0, part: 0, parts: 1, data: { items: [] } });
   ws().recv({ t: 'snapshot', generation: 0, seq: '10', scope, spill: 'sp', window: 1, rows: 1000, spill_part: 1, part: 0, parts: 2, data: { items: [] } });
-  ws().drop();
-  net.start();
-  const hello = ws().open();
-  assert.equal(hello.spill, 'sp');
-  assert.equal(hello.next_window, 1, 'the partial window restarts');
+  const again = (databases) => {
+    net.watch(pid('a'), databases);
+    ws().drop();
+    net.start();
+    const { page, spill, next_window } = ws().open();
+    return [page, spill, next_window];
+  };
+  assert.deepEqual(again([scope.id]), [pid('a'), 'sp', 1], 'the partial window restarts');
+  assert.deepEqual(again([]), [pid('a'), undefined, undefined], 'the host would send the rest of the table and not the page');
 });
 
 test('an oversized action is split into zero-based parts within the frame limit', () => {

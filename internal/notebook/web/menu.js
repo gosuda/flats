@@ -4,8 +4,9 @@
 'use strict';
 
 
-import { h, icon } from './dom.js';
+import { h, icon, placeBelow } from './dom.js';
 import { KIND_NAMES } from './blocks.js';
+import { inBody } from './state.js';
 
 // SLASH_ITEMS: [key, label, description, icon, shortcut]. Text kinds turn
 // the current block; the others create a block.
@@ -60,7 +61,7 @@ export class SlashMenu {
   get open() { return !!this.el; }
 
   show(editable, block, query, range) {
-    this.items = filterSlash(query);
+    this.items = filterSlash(query).filter(([key]) => key !== 'database' || !inBody(block)); // a row holds no table
     if (this.block !== block.ref.id) this.sel = 0;
     this.sel = Math.min(this.sel, Math.max(0, this.items.length - 1));
     this.block = block.ref.id;
@@ -76,7 +77,10 @@ export class SlashMenu {
       }, h('span', { class: 'ic' }, icon(it[3])), h('span', { class: 'lbl' }, it[1], h('small', {}, it[2])), it[4] ? h('kbd', {}, it[4]) : null))
         : h('div', { class: 'mh empty' }, 'No block kinds match'));
     if (this.el) this.el.remove();
-    (editable.closest('.blk') || editable.parentNode).appendChild(list);
+    const host = editable.closest('.blk') || editable.parentNode;
+    host.appendChild(list);
+    placeBelow(list, host, editable);
+    if (!this.el) list.scrollIntoView({ block: 'nearest' });
     this.el = list;
     editable.setAttribute('aria-controls', id);
     editable.setAttribute('aria-expanded', 'true');

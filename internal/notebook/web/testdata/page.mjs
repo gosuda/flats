@@ -58,8 +58,9 @@ export const para = (text, kind = 'paragraph') => {
   return c;
 };
 
-// Storage is the sessionStorage of one tab. A test gives the one of an earlier
-// page to startApp for a reload, or null for a browser that refuses it.
+// Storage is the sessionStorage of one tab, or the localStorage of a device. A
+// test gives the one of an earlier page to startApp for a reload, or null for a
+// browser that refuses it.
 export class Storage {
   items = new Map();
   getItem(k) { return this.items.get(k) ?? null; }
@@ -70,7 +71,7 @@ export class Storage {
 // also plays the server's welcome and the tree and page snapshots. readOnly is
 // the reason a Private welcome gives for having no session. width is the width
 // of the window, and state is what the browser keeps for the first address.
-export async function startApp({ hash = '', state = null, storage = new Storage(), width = 1360, access = 'private', readOnly = null, pages = [], blocks = [], seq = '10', fetch = async () => { throw new Error('no network in tests'); } } = {}) {
+export async function startApp({ hash = '', state = null, storage = new Storage(), device = new Storage(), width = 1360, access = 'private', readOnly = null, pages = [], blocks = [], seq = '10', fetch = async () => { throw new Error('no network in tests'); } } = {}) {
   const doc = installDOM();
   resize(width);
   doc.body.append(doc.createElement('div'));
@@ -78,14 +79,16 @@ export async function startApp({ hash = '', state = null, storage = new Storage(
   const toasts = doc.createElement('div'); toasts.className = 'toasts'; doc.body.append(toasts);
   const live = doc.createElement('div'); live.setAttribute('id', 'announce'); doc.body.append(live);
   if (hash) history.replaceState(state, '', hash);
-  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, get() { if (!storage) throw new Error('refused'); return storage; } });
+  const kept = (name, store) => Object.defineProperty(globalThis, name, { configurable: true, get() { if (!store) throw new Error('refused'); return store; } });
+  kept('sessionStorage', storage);
+  kept('localStorage', device);
   globalThis.notebookTest = true;
   FakeSocket.all = [];
   const timers = new Timers();
   const { App } = await import('../app.js');
   const app = new App({ connect: () => new FakeSocket(), timers, now: () => timers.now, fetch });
   const socket = () => FakeSocket.all.at(-1);
-  const t = { app, doc, socket, timers, fire, storage };
+  const t = { app, doc, socket, timers, fire, storage, device };
   if (access) {
     t.hello = socket().open();
     socket().recv({ t: 'welcome', access, ...(readOnly ? { read_only: readOnly } : { session: 'tok', session_id: 'me' }), me: { label: 'Ann', verified: true } });

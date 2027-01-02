@@ -1249,12 +1249,17 @@ it gets the invalidation and reads it again.
 A `watch` has a generation, selected page, visible database ids, and pending
 scopes. Alone it makes the host send each of them again, which for a step from one
 row to the next would be the whole table. So a `watch` can name in `have` the
-scopes that the tab holds completely and that nothing has marked stale. The host
-leaves out such a scope only if this connection has delivered it to the end and
-has watched it since. A wrong `have` can therefore never leave a tab without
-content that the host did not deliver. A page that got an inline database from
-another page counts as not delivered, because the delta has no schema, and so does a
-row that came back, because the delta has no blocks. That holds too if the host is
+scopes that came to the tab completely on this connection and that nothing has
+marked stale, each with the sequence of its last capture. The host leaves out
+such a scope only if this connection has watched it since it sent that capture to
+the end, and has sent no later one. A later one can still be on its way, and the
+tab drops it, because its generation ends with this `watch`. A wrong `have` can
+therefore never leave a tab without content that the host did not deliver. The
+answer to an action that is sent again can bring parts of a table, which then no
+longer counts as complete in the tab, so after it the host sends each scope. A
+page that got an inline database from another page counts as not delivered,
+because the delta has no schema, and so does a row that came back, because the
+delta has no blocks. That holds too if the host is
 still sending the scope as it was before the change.
 
 The shared snapshot reader in section 16.1 streams the selected
@@ -1322,6 +1327,11 @@ resync attempt, the server closes the connection. Snapshot parts stream one
 at a time within the queue cap and yield to live deltas. A slow hydration
 does not reserve the full snapshot or accumulate a queue of later deltas.
 
+A `watch` can cross a `resync`. The first one has the generation of that
+`resync`, so the server ignores it, and the client sends the watch again. A
+later one counts, and what it names in `have` is from before the captures of the
+`resync`.
+
 Private send queues are 4 MiB and Public queues are 1 MiB, including in-flight bytes, acks, snapshots, and presence.
 A lagging connection gets one resync attempt, then ends with `fatal`
 `unavailable` if it remains behind. Admission is 64 Private and 256 Public
@@ -1388,9 +1398,13 @@ At most eight notices remain per tab. A local `ignored:kind` result and a
 failed compound unit use the same notice and retain the submitted local
 text even if no content version was replaced. Dismissal and reload discard
 those buffers.
-**Keep my text** inserts a new block after the original, or at a surviving
-page root when the original is gone. It never writes the old text back into
-the contested group ([rule 31](notebook.md#concurrency-rules)).
+**Keep my text** inserts a new block after the original. When the original is
+gone, text from a row goes to the end of that row, or below the table if the row
+is gone too. On a page, composed and overwritten text goes to the end of the page
+that it comes from, and the text of a refused edit to the end of the page that
+was open when the notice appeared. If that page is gone too, the text goes to a
+surviving page. It never writes the old text back into the contested group
+([rule 31](notebook.md#concurrency-rules)).
 
 ## 15. HTTP routes, access, and Public projection
 
@@ -1837,7 +1851,7 @@ external runtime dependency.
 | `actions.js`, `menu.js` | Slash filtering, handles, convert, duplicate, move, delete, pointer and keyboard equivalents |
 | `table.js`, `groups.js`, `kanban.js` | Typed cells, schema and view controls, conversion confirmation, groups of a table, row and card movement |
 | `dbschema.js`, `dbforms.js`, `dbviews.js` | Typed value parsing and editors, property, view, filter and sort forms, tabs, lists that can be reordered, and the operations they send |
-| `rowpanel.js` | The fields of one open row, saving and offering back on leaving, and folded empty properties |
+| `rowpanel.js`, `rowbody.js` | The fields of one open row, saving and offering back on leaving, folded empty properties, and the blocks of its body |
 | `query-worker.js`, `virtual.js`, `fill.js` | Database evaluation away from the main thread, measured windows, focus pinning, scroll anchoring, and the height of a last table |
 | `presence.js`, `undo.js`, `history.js` | Private activity, inverse results, historical reads, pins, recovery, rollback |
 | `paste.js`, `a11y.js` | Clipboard discrimination, staged images, focus movement, announcements, and keyboard parity |
@@ -1876,9 +1890,28 @@ it is not kept up to date, so it gives none of these. The app works out what the
 panel shows again on every change: the row when the store has it, "Loading…"
 while the page or one of its databases is not complete or is stale, and
 otherwise one of the two texts of [rule 13](notebook.md#viewing). A resync marks
-every page and database that the tab holds as stale until its new capture. A
-reconnect does the same, except for a page that is watched without a database,
-because the host may go on from the watermark and never send that page again.
+every page and database that the tab holds as stale until its new capture, and so
+does a reconnect.
+
+The blocks of the open page and of the open row are two lists, each drawn by a
+`PageView` of its own. One editor, one slash menu, one block menu and one
+selection serve both. A block belongs to the list whose holder its `page` names,
+so a selection, a drop and a paste find their list from the block. While an input
+method composes in one list, the other one goes on changing. When the focused
+block moves from one list to the other, the focus follows it. Leaving the row
+ends its composition, its typing run, its menus and its selection.
+
+The panel shows the cells of a row at once, because they came with the table, and
+asks for the body with a `watch`. It asks for the first row at once, and then at
+most once in 300 ms, for the row that is open at that time. So a person who steps
+through the rows sends few requests, and a Public visitor stays below the limit
+of section 13. Each `watch` names in `have` what came completely on this
+connection and has no mark as stale. The mark `body` of a row tells the panel if
+it has to wait: without the mark the body counts as empty and can be written at
+once.
+
+`move_page_into_row` and the mark `body` are not computed before the host
+answers. The page stays where it is until the delta with the moved blocks comes.
 
 Opening a row pushes one entry with a mark in `history.state`. Another row
 replaces the address and keeps the mark. Closing takes one step back if the
@@ -2713,7 +2746,7 @@ S -> C welcome {access: private | public, session?: token, session_id?: opaque-s
                 read_only?: disk_quota}
 C -> S watch {generation: integer, page: page-id, row?: row-id,
               visible_databases: database-id[], pending_scopes: Scope[],
-              have?: Scope[]}
+              have?: (Scope & {seq: decimal})[]}
 S -> C snapshot {generation: integer, seq: decimal, scope: Scope,
                  spill: opaque-string, window?: integer, rows?: integer,
                  final_window?: bool, spill_part: integer,
@@ -2861,8 +2894,11 @@ complete base with the overlay applied.
 
 Snapshot frames identify the connection-owned `spill`. On reconnect, `hello`
 supplies both `spill` and the next uninstalled `next_window`, starting at 0
-if schema is still missing. Scope and sequence remain those of the spill;
-new frames use the resumed connection's generation. Partial windows are
+if schema is still missing. It does so only while the page shows a database:
+the host then sends the rest of the spill and nothing else until the next
+`watch`. The client sends one after `welcome` if the page shows a database or an
+open row, or if the person went on since the `hello`. Scope and sequence remain
+those of the spill; new frames use the resumed connection's generation. Partial windows are
 restarted, not treated as installed. `spill_part` is the stable zero-based
 index across every part of every window in the spill. A fitting spill expires
 60 seconds after any part, including replay, and survives an ordinary

@@ -410,9 +410,11 @@ A typical flow:
       only the table scrolls. If they need less, it ends after its last row. If
       other content leaves it less than 320 px, the page scrolls as with any
       other table.
-    - A database row opens in a panel that shows its title and every property
-      with its name. The panel stands beside the page, and over it when the
-      window is at most 1,100 px wide. The top bar stays in reach.
+    - A database row opens in a panel that shows its title, every property
+      with its name, and its body below them. The panel stands beside the page,
+      and over it when the window is at most 1,100 px wide. In a wider window a
+      button in the panel gives it the place of the page too, and back. The
+      browser remembers that choice for the device. The top bar stays in reach.
     - Properties that are empty when the row opens fold into one line. One
       that gets a value while the line is closed moves above it and stays.
       Previous and next go through the rows in the order of the open view,
@@ -434,15 +436,18 @@ A typical flow:
       open already, and else shows its first one.
     - A click on a tab adds one step to the browser's history. The arrow keys
       on the tabs, and another view beside an open row, add none.
+    - A block in the body of a row has no address of its own. **Copy link** on
+      it copies the link of the row.
     - A link to a row or a block names no view, so it leaves the open ones of
       that page as they are. An id of no view on the page leaves the address.
     - An open view stays open when people reorder, add or delete others. If it
       is deleted, the first one opens.
-    - Until the row is there the panel says "Loading…". If the open row is
-      deleted it says "This row was deleted." For any other row that is not
-      on the page it says "This page has no such row. It may have been
-      deleted, or moved to another page with its database." A row that comes
-      later, or comes back, shows in the panel.
+    - Until the row is there the panel says "Loading…". A body that is not
+      there yet has that text in its place, and the properties do not wait for
+      it. If the open row is deleted it says "This row was deleted." For any
+      other row that is not on the page it says "This page has no such row. It
+      may have been deleted, or moved to another page with its database." A
+      row that comes later, or comes back, shows in the panel.
 14. **Live.** An open notebook shows every change without a reload, whoever
     made it, including changes to the page tree and to pages other than the
     open one.
@@ -464,7 +469,8 @@ A typical flow:
     - Ctrl or Cmd+Enter opens the focused row, and Enter opens a card. The
       focus goes into the panel. Esc closes the panel, and the focus goes back
       to the row, to the line of its folded group, or to the closed toggle that
-      hides it. On a board without
+      hides it. In a block of the body, as on a page, Esc first selects the
+      block and then ends the selection. On a board without
       editing the arrow keys move between cards.
     - While a person presses on a database, the changes of others to it wait
       for the release, so the click counts. They also do not scroll back to a
@@ -524,10 +530,12 @@ Editing is available on Private routes only.
     block, opens a menu of block kinds filtered as the person types. Every
     block has a handle that opens actions (turn into, duplicate, move to
     another page, copy link, delete) and drags the block to reorder it, also
-    into or out of a toggle or list.
+    into or out of a toggle or list. Both menus open right below the line or
+    the handle. In the body of a row the menu of kinds has no **Database**
+    (rule 9).
 21. **Selection.** People select several blocks by dragging across them or
     with Shift and the arrow keys, then move, delete, duplicate or turn them
-    into another kind together.
+    into another kind together. A selection stays in the page or in one body.
 22. **Paste.** Pasting plain text inserts it into the block. Pasting
     Markdown, or HTML from another application, converts it with the same
     rules as `markdown_to_blocks` (rule 44), keeping only what those rules
@@ -553,6 +561,12 @@ Editing is available on Private routes only.
     - The row panel edits every property of the row with the checks of a
       cell, also a property that the view hides. Leaving the row saves a value
       that fits its type and offers back one that does not (rule 32).
+    - The panel edits the body of the row as rules 19 to 22 say for a page. An
+      empty body offers **Write something**, which adds a paragraph and puts the
+      caret into it, and **Move a page here…** (rule 9), which asks for the page.
+      While the panel stands beside the page, blocks go from the page into the
+      open row, also an empty one, and back by dragging. They go from a row to
+      any page with **Move to page…**.
     - A filter chip opens its condition or its group. Only its × and **Remove
       filter** remove it, and **Clear all** removes the whole filter in one step.
       In the form, **Or…** adds a part and **And…** adds a condition to a part.
@@ -683,6 +697,8 @@ are overwritten together.
     typed into a cell or the row panel is offered back with the reason when it
     is not saved: the row or property was deleted, the property got another
     type, the host did not apply the edit, or the tab stopped taking edits.
+    The same holds for text in a body. **Keep my text** puts it at the end of
+    the row if someone deleted the block, and below the table if the row is gone.
 33. **Restored items.** When a page, block or row reappears through undo,
     page recovery or a rollback, edits prepared before that do not apply to
     it.
@@ -815,7 +831,8 @@ unchanged.
 52. **History panel.** People with write access open History from the
     notebook to list revisions (kind, author, time, message and which pages
     changed), open an earlier revision read-only, pin and unpin, and roll
-    back the whole notebook.
+    back the whole notebook. In an earlier revision a row with text has a button
+    that shows its body below the table.
 53. **Page recovery.** With an earlier revision open, a person picks a page
     and restores it.
     - If the page does not exist now, it comes back with its original ids,
@@ -858,7 +875,8 @@ unchanged.
       earlier revisions and assets that exist only in earlier revisions are
       not reachable.
     - The row panel lists only the properties that the open view shows, and
-      the one that groups its rows or cards. The search covers only these and the
+      the one that groups its rows or cards. It also shows the body of the row.
+      The search covers only these properties and the
       title, and a new filter or sort names no other one. This is layout and not
       protection: the route sends the values of hidden properties too, and the
       rows that a filter hides. A viewer can remove the filter of a view and then
@@ -937,8 +955,6 @@ the approval list unchanged.
 
 Not done yet:
 
-- The browser shows that a row has text, but does not show or edit its body.
-  Agents, the HTTP API and the CLI read and write it.
 - No success criterion is measured. The reference data generator and the
   scripts of the technical design's section 22.5 do not exist yet.
 - Safari, the iPhone, touch, VoiceOver and Korean IME on Safari are

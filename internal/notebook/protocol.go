@@ -94,21 +94,32 @@ type liveWatch struct {
 	Databases  []ID        `json:"visible_databases"`
 	Pending    []liveScope `json:"pending_scopes"`
 	// Have names the scopes that the tab holds completely.
-	Have []liveScope `json:"have,omitempty"`
+	Have []liveHeld `json:"have,omitempty"`
 }
 
-// held returns the scopes that the tab holds.
-func (w liveWatch) held(public bool) (map[Scope]bool, error) {
+// liveHeld is a scope as the tab got it from the capture at Seq, with every
+// change that this connection sent since.
+type liveHeld struct {
+	Kind string   `json:"kind"`
+	ID   ID       `json:"id,omitempty"`
+	Seq  Sequence `json:"seq"`
+}
+
+// held returns the scopes that the tab holds, and the capture of each.
+func (w liveWatch) held(public bool) (map[Scope]Sequence, error) {
 	if len(w.Have) > 128+3 {
 		return nil, invalidRead("watch")
 	}
-	held := make(map[Scope]bool, len(w.Have))
+	held := make(map[Scope]Sequence, len(w.Have))
 	for _, s := range w.Have {
-		scope, err := s.selection(public)
+		scope, err := liveScope{Kind: s.Kind, ID: s.ID}.selection(public)
 		if err != nil {
 			return nil, err
 		}
-		held[scope] = true
+		if s.Seq == 0 { // a notebook starts at 1
+			return nil, invalidRead("watch")
+		}
+		held[scope] = s.Seq
 	}
 	return held, nil
 }

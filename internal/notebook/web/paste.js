@@ -28,7 +28,8 @@ const HEADERS = { 'X-Flats-Notebook': '1' };
 
 // convert asks the server to turn pasted Markdown or HTML into a semantic
 // fragment for a placement. The response carries the markdown_to_blocks
-// operation's source and the deterministic temporary names it creates.
+// operation's source and the deterministic temporary names it creates. body is
+// {html} or {markdown}, with row: true if the blocks go into a row.
 export async function convert(fetchImpl, body) {
   const res = await fetchImpl('/_notebook/api/paste', {
     method: 'POST', credentials: 'same-origin',

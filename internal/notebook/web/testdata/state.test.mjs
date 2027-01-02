@@ -346,3 +346,102 @@ test('a new name, color or format shows at once, and another type after the host
   assert.equal(apply({ op: 'set_option', option: ref('o', 'y', '4'), name: 'Old', color: 'pink' }), false);
   assert.deepEqual(['x', 'y'].map((k) => { const { name, color, property: p } = items.get(dbId('o', k)); return [name, color, p]; }), [['Later', 'pink', dbId('pr', 's')], ['y', 'gray', dbId('pr', 's')]]);
 });
+
+// ---- the blocks of a row ----
+
+const rowScope = (tag) => ({ kind: 'row', id: rid(tag) });
+const inRow = (tag, owner, content, over) => ({ ...block(tag, 'a', content, over), page: rid(owner) });
+const idsOf = (c) => [...c.items()].map((i) => i.ref.id).sort();
+
+test('a row capture replaces the blocks of that row only', () => {
+  const c = new Canonical();
+  c.install({ kind: 'page', id: pid('a') }, '10', [block('db', 'a', { kind: 'database', database: did }), ...databaseItems().filter((i) => i.kind !== 'row')]);
+  c.install(rowScope('1'), '10', [row('1', 'One'), inRow('x', '1', para('x')), inRow('y', '1', para('y'))]);
+  c.install(rowScope('2'), '10', [row('2', 'Two'), inRow('z', '2', para('z'))]);
+  c.install(rowScope('1'), '12', [row('1', 'One'), inRow('y', '1', para('y'))]);
+  assert.equal(c.get(bid('x')), null);
+  assert.ok(c.get(bid('y')) && c.get(bid('z')) && c.get(rid('1')) && c.get(bid('db')));
+  c.install({ kind: 'page', id: pid('a') }, '13', [block('db', 'a', { kind: 'database', database: did })]);
+  assert.ok(c.get(bid('y')) && c.get(rid('1')), 'a capture of the page has neither rows nor their blocks');
+  c.install(dbScope, '14', [row('2', 'Two')], { window: 0, final: true });
+  assert.equal(c.get(rid('1')), null);
+  assert.ok(c.get(bid('z')));
+  c.install(rowScope('2'), '15', []);
+  assert.deepEqual([c.get(rid('2')), c.get(bid('z'))], [null, null], 'a row that is gone has no blocks');
+});
+
+test('blocks go with their row, and what moved out of it stays', () => {
+  for (const deletion of [{ deleted: { id: rid('1'), inc: '5' } }, { ref: { id: rid('1'), inc: '5' }, deleted: true }, { id: rid('1'), kind: 'row', deleted: true }]) {
+    const c = new Canonical();
+    c.install(rowScope('1'), '10', [row('1', 'One'), inRow('x', '1', para('x')), inRow('y', '1', para('y')), inRow('z', '1', para('z'))]);
+    c.install(rowScope('2'), '10', [row('2', 'Two'), inRow('w', '2', para('w'))]);
+    c.applyDelta({ seq: '11', changes: [inRow('v', '1', para('v'), { inc: '11' })] });
+    c.applyDelta({ seq: '12', changes: [block('y', 'a', para('y')), inRow('z', '2', para('z')), deletion] });
+    assert.deepEqual(idsOf(c), [bid('w'), bid('y'), bid('z'), rid('2')]);
+    // The row comes back with its blocks, which have a new incarnation.
+    c.applyDelta({ seq: '13', changes: [row('1', 'One', { inc: '13' })], scopes: [{ kind: 'row', id: rid('1'), invalidated: true }] });
+    assert.equal(c.hasScope(rowScope('1')), false);
+    c.install(rowScope('1'), '13', [row('1', 'One', { inc: '13' }), inRow('x', '1', para('x'), { inc: '13' })]);
+    assert.equal(c.get(bid('x')).ref.inc, '13');
+    assert.equal(c.hasScope(rowScope('1')), true);
+  }
+});
+
+test('deleted rows take their blocks along before the host answers', () => {
+  const items = new Map([row('1', 'One'), row('2', 'Two'), inRow('x', '1', para('x')), inRow('y', '2', para('y'))].map((i) => [i.ref.id, i]));
+  assert.equal(applyLocal(items, { op: 'delete_rows', rows: [{ id: rid('1'), inc: '5' }, { id: rid('3'), inc: '5' }] }, new Map()), true);
+  assert.deepEqual([...items.keys()], [rid('2'), bid('y')]);
+  assert.equal(applyLocal(items, { op: 'delete_rows', rows: [{ id: rid('1'), inc: '5' }] }, new Map()), false);
+});
+
+test('blocks move between a page and a row, but not with a table', () => {
+  const all = [page('a'), row('1', 'One'), block('t', 'a', para('t', 'toggle')), block('db', 'a', { kind: 'database', database: did }, { parent: 't' }), block('x', 'a', para('x', 'bullet')), block('k', 'a', para('k'), { parent: 'x' })];
+  const items = new Map(all.map((i) => [i.ref.id, i]));
+  const move = (tag, page) => applyLocal(items, { op: 'move_blocks', blocks: [{ id: bid(tag), inc: '5' }], place: { page, parent: null, before: null } }, new Map());
+  const toRow = { id: rid('1'), inc: '5' };
+  for (const tag of ['t', 'db']) assert.equal(move(tag, toRow), false, tag);
+  assert.equal(move('x', toRow), true);
+  assert.deepEqual([bid('x'), bid('k'), bid('t')].map((id) => items.get(id).page), [rid('1'), rid('1'), pid('a')]);
+  assert.equal(move('x', { id: pid('a'), inc: '5' }), true);
+  assert.equal(items.get(bid('k')).page, pid('a'));
+  items.set(pid('b'), page('b'));
+  assert.equal(move('t', { id: pid('b'), inc: '5' }), true, 'a page takes a table');
+  assert.equal(items.get(bid('db')).page, pid('b'));
+});
+
+test('an item in a row stands on the page of its table', () => {
+  const s = new Store();
+  s.canonical.install({ kind: 'tree' }, '10', [page('a')]);
+  s.canonical.install({ kind: 'page', id: pid('a') }, '10', [block('db', 'a', { kind: 'database', database: did }), ...databaseItems().filter((i) => i.kind !== 'row')]);
+  s.canonical.install(rowScope('1'), '10', [row('1', 'One'), inRow('x', '1', para('x'))]);
+  const view = s.view();
+  for (const id of [bid('x'), rid('1'), bid('db'), did, pid('a')]) assert.equal(view.pageOf(id), pid('a'), id);
+  assert.equal(view.pageOf(bid('none')), null);
+  assert.deepEqual(view.order(rid('1')).map((b) => b.ref.id), [bid('x')]);
+  assert.deepEqual(view.order(pid('a')).map((b) => b.ref.id), [bid('db')]);
+});
+
+test('pending scopes name the row whose blocks an action touches', () => {
+  const target = (id) => ({ id, inc: '5' });
+  const place = (id) => ({ page: target(id), parent: null, before: null });
+  const create = (id) => ({ op: 'create_block', ref: 'new', proposed_id: bid('n'), place: place(id), content: para('n') });
+  for (const [name, op, scopes, inBody] of [
+    ['an edit in a row', { op: 'set_block', block: target(bid('x')), content: para('y') }, [rowScope('1')], rid('1')],
+    ['a new block in a row', create(rid('1')), [rowScope('1'), { kind: 'page', id: pid('a') }, dbScope], rid('1')],
+    ['a new block in a row that is not loaded', create(rid('9')), [rowScope('9')], rid('9')],
+    ['a move out of a row', { op: 'move_blocks', blocks: [target(bid('x'))], place: place(pid('a')) }, [rowScope('1'), { kind: 'page', id: pid('a') }], rid('1')],
+    ['a move into a row', { op: 'move_blocks', blocks: [target(bid('p'))], place: place(rid('1')) }, [{ kind: 'page', id: pid('a') }, dbScope, rowScope('1')], rid('1')],
+    ['a page that moves into a row', { op: 'move_page_into_row', page: target(pid('b')), row: target(rid('1')) }, [{ kind: 'page', id: pid('b') }, { kind: 'page', id: pid('a') }, dbScope, rowScope('1')], rid('1')],
+    ['a cell', { op: 'set_cell', row: target(rid('1')), cell: { property: target('pr_' + did.slice(2)), value: null } }, [{ kind: 'page', id: pid('a') }, dbScope], null],
+  ]) {
+    const s = new Store();
+    s.canonical.install({ kind: 'tree' }, '10', [page('a'), page('b')]);
+    s.canonical.install({ kind: 'page', id: pid('a') }, '10', [block('db', 'a', { kind: 'database', database: did }), block('p', 'a', para('p')), ...databaseItems().filter((i) => i.kind !== 'row')]);
+    s.canonical.install(rowScope('1'), '10', [row('1', 'One'), inRow('x', '1', para('x'))]);
+    const a = s.pending.push({ action_id: 'a', ops: [op] });
+    assert.deepEqual(s.pendingScopes(), scopes, name);
+    assert.equal(s.bodyOf(a), inBody, name);
+    s.canonical.applyDelta({ seq: '11', changes: [{ deleted: { id: rid('1'), inc: '5' } }] });
+    assert.deepEqual(s.pendingScopes(), scopes, `${name}, after the row is gone`);
+  }
+});

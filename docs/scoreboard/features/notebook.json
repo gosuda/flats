@@ -78,6 +78,16 @@
                 "go": "./internal/notebook",
                 "test": "TestWebClient"
               }
+            },
+            {
+              "node": "internal/notebook/web/testdata/rowbody.test.mjs",
+              "tests": [
+                "the panel takes the place of the page, and the browser remembers it"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ],
           "missing": "No check shows that the expanded state of the sidebar is personal and not saved."
@@ -163,6 +173,17 @@
                 "a reload keeps the numbers of the entries, and an earlier release has none",
                 "links in the open page leave the views and another page starts with the first ones",
                 "a step to another block or row goes there"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/rowbody.test.mjs",
+              "tests": [
+                "a person who goes through the rows asks for one text in 300 ms",
+                "the row of another page is asked for once, with its page"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -374,6 +395,18 @@
                 "go": "./internal/notebook",
                 "test": "TestWebClient"
               }
+            },
+            {
+              "node": "internal/notebook/web/testdata/rowbody.test.mjs",
+              "tests": [
+                "the editor of the page works in a row",
+                "a composition holds back only the list that it stands in",
+                "what an input method composes is kept when the row is left or goes"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ],
           "missing": "No check types with a real input method (Korean, including Safari), and the shortcut prefixes for level 2 and 3 headings, bulleted, numbered and quote blocks are not asserted."
@@ -388,7 +421,8 @@
             {
               "node": "internal/notebook/web/testdata/app.test.mjs",
               "tests": [
-                "the slash menu filters as the person types and turns the block"
+                "the slash menu filters as the person types and turns the block",
+                "the menus of a block open below it and not at the end of the page"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -404,9 +438,21 @@
                 "go": "./internal/notebook",
                 "test": "TestWebClient"
               }
+            },
+            {
+              "node": "internal/notebook/web/testdata/rowbody.test.mjs",
+              "tests": [
+                "the slash menu of a row has no database, and that of a page has one",
+                "the menu of a block in a row",
+                "a block of a page moves to another page"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ],
-          "missing": "No check opens the menu with the + button, uses the handle to turn, move to another page, copy a link or delete, or drags a block into or out of a toggle or list."
+          "missing": "No check opens the menu with the + button, uses the handle to turn a block into another kind or to delete it, or drags a block into or out of a toggle or list."
         },
         {
           "id": "multiple-block-selection",
@@ -432,6 +478,16 @@
                 "TestEditSelectionTupleOrder",
                 "TestDuplicateBlocks501"
               ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/rowbody.test.mjs",
+              "tests": [
+                "a selection of blocks stays in its list and takes the keys there"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ],
           "missing": "No check drags across several blocks in the browser and then moves them or turns them into another kind together."
@@ -455,6 +511,17 @@
               "node": "internal/notebook/web/testdata/creation-focus.test.mjs",
               "tests": [
                 "${source} creates blocks on the server without rebuilding the original editable"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/rowbody.test.mjs",
+              "tests": [
+                "a paste says that its place is a row",
+                "a paste into a block that someone moves between the page and a row is converted for its new place"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -520,6 +587,7 @@
         "internal/notebook/web/dbforms.js",
         "internal/notebook/web/dbviews.js",
         "internal/notebook/web/dbschema.js",
+        "internal/notebook/web/rowbody.js",
         "internal/notebook/web/rowpanel.js",
         "internal/notebook/web/table.js",
         "internal/notebook/web/virtual.js"
@@ -661,9 +729,34 @@
                 "go": "./internal/notebook",
                 "test": "TestWebClient"
               }
+            },
+            {
+              "node": "internal/notebook/web/testdata/rowbody.test.mjs",
+              "tests": [
+                "the panel asks for the text of its row and shows it below the properties",
+                "no table gets into a row by a drop, and text does",
+                "blocks can be dropped on a row without text",
+                "a page moves into a row that has no text",
+                "the page says why a page did not move into a row"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/state.test.mjs",
+              "tests": [
+                "blocks go with their row, and what moved out of it stays",
+                "blocks move between a page and a row, but not with a table"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ],
-          "missing": "The browser shows that a row has text. It does not show or edit the text yet."
+          "missing": "No check shows that the quick search and the filters leave the text of a row out."
         },
         {
           "id": "edit-database-in-browser",
@@ -757,6 +850,7 @@
               "node": "internal/notebook/web/testdata/db-filter.test.mjs",
               "tests": [
                 "a click on a filter opens it and writes nothing, and only its × removes it",
+                "a form opens right below what opened it",
                 "a filter of every type and operator opens as it is, and Apply without a change writes nothing",
                 "Apply replaces only its filter, in one write",
                 "Apply writes nothing when it comes to the same condition",
@@ -874,6 +968,18 @@
                 "a new view and a new property are there before the host has confirmed them",
                 "an order holds what the writer did not know and leaves out what is gone",
                 "a new name, color or format shows at once, and another type after the host has converted the cells"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/rowbody.test.mjs",
+              "tests": [
+                "a row without text offers writers to start one, and shows readers nothing",
+                "the editor of the page works in a row",
+                "a block that moves between the page and the row keeps the focus"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -1651,6 +1757,18 @@
                 "TestLiveResyncSendsWhatTheTabHeld",
                 "TestLiveTabsKeepUp"
               ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/rowbody.test.mjs",
+              "tests": [
+                "a watched row names what the tab holds, and a reconnect asks for the row again",
+                "a row that is back shows its text again",
+                "a row that came back while the panel was closed is asked for when it opens"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ]
         },
@@ -1770,6 +1888,18 @@
                 "a rollback keeps unsaved text in its field until the row is known",
                 "Keep my text puts the text below the database and the focus into the panel",
                 "Keep my text splits a text that is too long for one block"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/rowbody.test.mjs",
+              "tests": [
+                "text typed into a row that someone deletes is offered back in the panel",
+                "text that was typed into a deleted row has its place below the table after the panel went on",
+                "text of a block that someone deletes is offered back and has its place in the row"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -2014,6 +2144,7 @@
               "node": "internal/notebook/web/testdata/net.test.mjs",
               "tests": [
                 "hello carries the session, watermark and pending count for a resume",
+                "a page opened between the hello and its answer is asked for",
                 "an expired receipt or unknown session stops editing and keeps the pending text"
               ],
               "via": {
@@ -2321,12 +2452,19 @@
           "starts": "History panel. People with write access",
           "checks": [
             {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestHistoryRouteReadsRow"
+              ]
+            },
+            {
               "node": "internal/notebook/web/testdata/history-panel.test.mjs",
               "tests": [
                 "opening lists revisions with kind, authors, message and changed pages; Load more appends",
                 "opening a page previews its blocks read-only, nested and in order",
                 "pin toggles post revision and pinned and update the row",
-                "rollback needs inline confirmation, posts the revision and reloads the list"
+                "rollback needs inline confirmation, posts the revision and reloads the list",
+                "the text of a row in a revision is shown below its table"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -3596,6 +3734,18 @@
                 "the heading tells a screen reader the sort of now",
                 "hiding a column gives the focus to the next heading, else to the one before",
                 "the focus stays on a heading, or its resize handle, when the table is drawn again"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/rowbody.test.mjs",
+              "tests": [
+                "Escape selects the block, ends the selection, and closes the panel",
+                "a block of the row that goes leaves the focus in the row",
+                "a block that the person leaves with its page or row was not removed"
               ],
               "via": {
                 "go": "./internal/notebook",
