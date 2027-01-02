@@ -926,6 +926,119 @@ func TestLiveOldCaptureCompletesNothing(t *testing.T) {
 	}
 }
 
+// A rollback gives a tab everything that it shows as it is then: a page, a table
+// and the text of a row, and nothing of what the rollback took away. It does so
+// also while the tab still gets these.
+func TestLiveRollbackOfWhatATabShows(t *testing.T) {
+	t.Parallel()
+	for _, access := range []string{"private", "public"} {
+		for _, stays := range []bool{true, false} {
+			for _, settled := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s, stays %t, settled %t", access, stays, settled), func(t *testing.T) {
+					t.Parallel()
+					f := newBodyFixture(t)
+					var clock atomic.Int64
+					f.in.live.now = func() time.Time { return time.Unix(clock.Add(1), 0) }
+					f.update(t, textIn(f.rows[0], "a", "old"))
+					source := historySource(t, f.in, 1)
+					page, row, database := f.page, f.rows[0], f.database
+					if stays {
+						f.update(t, textIn(row, "b", "new"), textIn(page, "c", "new"), &DeleteRowsOp{Rows: []Target{editTarget(f.rows[1])}})
+					} else {
+						refs := f.update(t, &CreatePageOp{CreateFields: CreateFields{Ref: "page"}, Title: "New"},
+							&CreateDatabaseOp{CreateFields: CreateFields{Ref: "db"}, BlockRef: "table", Place: Placement{Page: Target{Tmp: "page"}}, Title: "New"},
+							&CreateRowOp{CreateFields: CreateFields{Ref: "row"}, Database: Target{Tmp: "db"}, Cells: []CellInput{}})
+						page, row, database = refs["page"], refs["row"], refs["db"]
+						f.update(t, textIn(row, "b", "new"))
+					}
+					tab := newLiveTab(t, f.writerFixture, access)
+					if settled {
+						tab.watch(page.ID, row.ID, database.ID)
+					} else {
+						tab.ask(page.ID, row.ID, database.ID)
+						tab.receive() // the host has the watch
+					}
+					if _, err := f.in.Rollback(t.Context(), source, "Person"); err != nil {
+						t.Fatal(err)
+					}
+					for tab.receive() != "resync" {
+					}
+					tab.settle()
+					for _, scope := range tab.watched {
+						if err := tab.check(scope); err != nil {
+							t.Error(err)
+						}
+					}
+					want := map[bool][]string{true: {"old"}}[stays]
+					if got := tab.bodyText(row.ID); !slices.Equal(got, want) {
+						t.Errorf("the text of the row is %q, want %q", got, want)
+					}
+					rows := 0
+					for id, item := range tab.items {
+						if id.Kind() == RowKind && liveItemHolder(item) == database.ID {
+							rows++
+						}
+					}
+					if want := map[bool]int{true: 3}[stays]; rows != want {
+						t.Errorf("the table has %d rows, want %d", rows, want)
+					}
+				})
+			}
+		}
+	}
+}
+
+// An edit that is saved right before a rollback, or right after it, gets its
+// answer, and then the tab has what the notebook has.
+func TestLiveRollbackBesideAnEdit(t *testing.T) {
+	t.Parallel()
+	f := newBodyFixture(t)
+	source := historySource(t, f.in, 1)
+	tab := newLiveTab(t, f.writerFixture, "private")
+	tab.watch(f.page.ID, f.rows[0].ID, f.database.ID)
+	before, ids := 0, proposer{}
+	for n := range 30 {
+		ops := []Operation{textIn(f.page, "a", fmt.Sprint(n)), textIn(f.rows[0], "b", fmt.Sprint(n))}
+		for _, op := range ops {
+			op.(*CreateBlockOp).ProposedID = ids.newID(BlockKind)
+		}
+		edit := Action{N: Sequence(n + 1), ActionID: fmt.Sprint(n), Ops: ops}
+		frame := map[string]any{}
+		raw, err := EncodeAction(edit)
+		if err == nil {
+			err = json.Unmarshal(raw, &frame)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		frame["type"] = "action"
+		liveSend(t, tab.ws, frame)
+		time.Sleep(time.Duration(n%10) * 200 * time.Microsecond)
+		if _, err := f.in.Rollback(t.Context(), source, "Person"); err != nil {
+			t.Fatal(err)
+		}
+		for resynced, answered := false, false; !resynced || !answered; {
+			switch tab.receive() {
+			case "resync":
+				resynced = true
+			case "ack":
+				answered = true
+			}
+		}
+		tab.settle()
+		tab.until(f.sequence(t))
+		for _, scope := range tab.watched {
+			if err := tab.check(scope); err != nil {
+				t.Fatalf("round %d: %v", n, err)
+			}
+		}
+		if len(tab.bodyText(f.rows[0].ID)) == 0 {
+			before++
+		}
+	}
+	t.Logf("%d of 30 edits came before their rollback", before)
+}
+
 // A tab can watch a row that is gone, and hears when it comes back.
 func TestLiveWatchOfAMissingRow(t *testing.T) {
 	t.Parallel()

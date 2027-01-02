@@ -2599,7 +2599,10 @@
                 "TestReturnedRowHasTheBodyOfTheRevision",
                 "TestRollbackOfABodyRaisesItsOwners",
                 "TestLiveRollbackSendsEverythingAgain",
-                "TestLiveRollbackIsNoLag"
+                "TestLiveRollbackIsNoLag",
+                "TestLiveRollbackDuringTheChangesIsNoLag",
+                "TestLiveRollbackOfWhatATabShows",
+                "TestLiveRollbackBesideAnEdit"
               ]
             },
             {

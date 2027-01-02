@@ -1334,9 +1334,11 @@ connection has not sent, and it is not the one attempt of a lagging
 connection. Changes after the rollback follow as deltas. The page cannot tell
 the two apart, so after each `resync` it takes back its notice with **Undo** and
 clears the list of changes that only this person sees (section 6.2). A tab
-without a connection at the time of the rollback gets no `resync` later, because
-it reads everything again when it connects. It keeps the notice and the list,
-and the host then answers that there is nothing to undo.
+without a connection at the time of the rollback reads everything again when it
+connects, and gets no `resync` for that. It keeps the notice and the list, and
+the host then answers that there is nothing to undo. Only a tab that goes on with
+an unfinished capture from before the rollback gets the `resync` then, like a
+connected one.
 
 Private send queues are 4 MiB and Public queues are 1 MiB, including in-flight bytes, acks, snapshots, and presence.
 A lagging connection gets one resync attempt, then ends with `fatal`

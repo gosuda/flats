@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -710,14 +711,20 @@ func TestLiveRollbackIsNoLag(t *testing.T) {
 	}
 }
 
-// hookedContext calls a function when somebody asks for its error, as send
-// does before each frame.
-type hookedContext struct {
+// beforeSend calls a function before each frame, because send asks a context
+// for its error then. The goroutines of database/sql ask too, and those do not
+// count.
+type beforeSend struct {
 	context.Context
-	hook func()
+	call func()
 }
 
-func (c hookedContext) Err() error { c.hook(); return c.Context.Err() }
+func (c beforeSend) Err() error {
+	if pc, _, _, ok := runtime.Caller(1); ok && strings.HasSuffix(runtime.FuncForPC(pc).Name(), ".(*liveConn).send") {
+		c.call()
+	}
+	return c.Context.Err()
+}
 
 // A rollback can also come while the connection sends the changes before it,
 // which are then gone.
@@ -751,7 +758,7 @@ func TestLiveRollbackDuringTheChangesIsNoLag(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	var c *liveConn
 	var rolledBack Sequence
-	hook := func() {
+	rollBack := func() {
 		if c.seq != before || rolledBack != 0 {
 			return
 		}
@@ -761,7 +768,7 @@ func TestLiveRollbackDuringTheChangesIsNoLag(t *testing.T) {
 		}
 		rolledBack = result.State.Seq
 	}
-	c = &liveConn{in: f.in, ws: <-sockets, ctx: hookedContext{ctx, hook}, cancel: cancel, seq: before, snapshots: make(chan liveSnapshot)}
+	c = &liveConn{in: f.in, ws: <-sockets, ctx: beforeSend{ctx, rollBack}, cancel: cancel, page: schemaVersion, seq: before, snapshots: make(chan liveSnapshot)}
 	defer func() { cancel(); c.hydrationWG.Wait() }()
 	if err := c.deliverDeltas(); err != nil {
 		t.Fatal(err)
