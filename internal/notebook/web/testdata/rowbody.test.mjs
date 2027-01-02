@@ -34,7 +34,7 @@ test('the panel asks for the text of its row and shows it below the properties',
   const a = await open(t, { hash: address('one'), rows: WRITTEN });
   const watch = a.watches().at(-1);
   assert.equal(watch.row, R.one);
-  assert.deepEqual(watch.have, [{ kind: 'tree' }, { kind: 'page', id: pid('a') }], 'what the tab holds is not sent again');
+  assert.deepEqual(watch.have, [{ kind: 'tree', seq: '10' }, { kind: 'page', id: pid('a'), seq: '10' }], 'what the tab holds is not sent again');
   assert.equal(body(a).note.hidden, false, 'it says that the text is loading');
   assert.deepEqual(buttons(a), []);
   a.body('one', TEXT);
@@ -304,7 +304,7 @@ test('a watched row names what the tab holds, and a reconnect asks for the row a
   a.welcome();
   const again = a.watches().at(-1);
   assert.equal(again.row, R.one);
-  assert.deepEqual(names(again), [], 'the host may have sent the new list of pages before this watch, which makes the tab drop it');
+  assert.deepEqual(names(again), []);
   assert.deepEqual(again.pending_scopes, [{ kind: 'row', id: R.one }]);
   a.app.render();
   assert.deepEqual([shown(a), body(a).note.hidden], [['first', 'list', 'inner', 'last'], true], 'the text stays while the host sends it again');
@@ -313,10 +313,6 @@ test('a watched row names what the tab holds, and a reconnect asks for the row a
   assert.deepEqual(step('Next row'), ['tree']);
   a.page();
   assert.deepEqual(step('Previous row'), ['tree', `page:${pid('a')}`]);
-  a.resync();
-  assert.deepEqual(step('Next row'), []);
-  a.tree();
-  assert.deepEqual(step('Previous row'), ['tree']);
 });
 
 test('an edit that waits keeps its row among the held scopes', async (t) => {

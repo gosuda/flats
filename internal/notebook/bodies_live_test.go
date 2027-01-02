@@ -1,6 +1,7 @@
 package notebook
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,8 @@ type liveTab struct {
 	seq        Sequence
 	watched    []liveScope
 	complete   map[liveScope]bool // held to the end, and nothing says that it is stale
+	captured   map[liveScope]Sequence
+	dropped    liveScope // the last one that came for an older watch
 	items      map[ID]map[string]any
 	parts      map[string]map[int]string
 	stale      []liveScope // named by the last delta
@@ -37,7 +40,7 @@ type liveTab struct {
 func newLiveTab(t *testing.T, f writerFixture, access string) *liveTab {
 	t.Helper()
 	ws, _ := liveDial(t, f.in, access, nil)
-	tab := &liveTab{t: t, in: f.in, ws: ws, public: access == "public", generation: 1, complete: map[liveScope]bool{}, items: map[ID]map[string]any{}, parts: map[string]map[int]string{}}
+	tab := &liveTab{t: t, in: f.in, ws: ws, public: access == "public", generation: 1, complete: map[liveScope]bool{}, captured: map[liveScope]Sequence{}, items: map[ID]map[string]any{}, parts: map[string]map[int]string{}}
 	hello := map[string]any{"type": "hello", "version": schemaVersion, "pending": map[string]any{"count": 0}}
 	if !tab.public {
 		hello["session"] = f.session.Token
@@ -123,6 +126,7 @@ func (tab *liveTab) receive() string {
 	switch kind {
 	case "snapshot":
 		if head.Generation != tab.generation {
+			tab.dropped = head.Scope
 			return kind
 		}
 		window := 0
@@ -145,6 +149,7 @@ func (tab *liveTab) receive() string {
 			}
 		}
 		tab.complete[head.Scope] = head.Window == nil || head.Final
+		tab.captured[head.Scope] = head.Seq
 		tab.seq = max(tab.seq, head.Seq)
 	case "delta":
 		tab.apply(raw)
@@ -215,12 +220,50 @@ func (tab *liveTab) settle() {
 	}
 }
 
-// watch shows other things, and returns the scopes that the host sent.
-func (tab *liveTab) watch(page, row ID, databases ...ID) (sent []liveScope) {
+// held names the last capture of each scope that the tab got.
+func (tab *liveTab) held(scopes ...liveScope) []liveHeld {
+	held := make([]liveHeld, len(scopes))
+	for i, scope := range scopes {
+		held[i] = liveHeld{scope.Kind, scope.ID, max(tab.captured[scope], 1)}
+	}
+	return held
+}
+
+// lastScope is a row that no notebook has. A watch asks for it after all else,
+// so when it comes, the host has sent the rest and has noted that.
+var lastScope = liveScope{Kind: "row", ID: vocabID(RowKind, 177)}
+
+// watch shows other things, and returns the scopes that the tab did not have.
+func (tab *liveTab) watch(page, row ID, databases ...ID) []liveScope {
+	tab.t.Helper()
+	missing := tab.ask(page, row, databases...)
+	for !tab.complete[lastScope] {
+		tab.receive()
+	}
+	for _, scope := range tab.watched {
+		if !tab.complete[scope] {
+			tab.t.Fatalf("%v did not come", scope)
+		}
+	}
+	return missing
+}
+
+// overtake is a watch whose answer comes after the tab has sent the next one,
+// so the tab drops it.
+func (tab *liveTab) overtake(page, row ID, databases ...ID) {
+	tab.t.Helper()
+	tab.ask(page, row, databases...)
+	tab.generation++
+	for tab.dropped = (liveScope{}); tab.dropped != lastScope; {
+		tab.receive()
+	}
+}
+
+// ask sends a watch. As a browser does, it names what the tab holds and nothing
+// has marked stale, also if the tab did not watch it lately.
+func (tab *liveTab) ask(page, row ID, databases ...ID) (missing []liveScope) {
 	tab.t.Helper()
 	tab.generation++
-	// A tab does not hear everything about what it does not watch.
-	maps.DeleteFunc(tab.complete, func(s liveScope, _ bool) bool { return !slices.Contains(tab.watched, s) })
 	tab.watched = []liveScope{{Kind: "tree"}}
 	if page != "" {
 		tab.watched = append(tab.watched, liveScope{Kind: "page", ID: page})
@@ -236,13 +279,14 @@ func (tab *liveTab) watch(page, row ID, databases ...ID) (sent []liveScope) {
 		if tab.complete[scope] {
 			have = append(have, scope)
 		} else {
-			sent = append(sent, scope)
+			missing = append(missing, scope)
 		}
 	}
 	if databases == nil {
 		databases = []ID{}
 	}
-	frame := map[string]any{"type": "watch", "generation": tab.generation, "visible_databases": databases, "pending_scopes": []liveScope{}, "have": have}
+	delete(tab.complete, lastScope)
+	frame := map[string]any{"type": "watch", "generation": tab.generation, "visible_databases": databases, "pending_scopes": []liveScope{lastScope}, "have": tab.held(have...)}
 	if page != "" {
 		frame["page"] = page
 	}
@@ -250,8 +294,7 @@ func (tab *liveTab) watch(page, row ID, databases ...ID) (sent []liveScope) {
 		frame["row"] = row
 	}
 	liveSend(tab.t, tab.ws, frame)
-	tab.settle()
-	return sent
+	return missing
 }
 
 // until reads the deltas up to what the notebook has now.
@@ -419,7 +462,7 @@ func TestLiveResentBodyEditBringsTheRow(t *testing.T) {
 		action := Action{N: Sequence(f.acts), ActionID: tc.name, Ops: []Operation{tc.action}}
 		undoBrowserSubmit(t, f.writerFixture, action)
 		ws, _ := liveDial(t, f.in, "private", nil)
-		tab := &liveTab{t: t, in: f.in, ws: ws, generation: 1, complete: map[liveScope]bool{}, items: map[ID]map[string]any{}, parts: map[string]map[int]string{}}
+		tab := &liveTab{t: t, in: f.in, ws: ws, generation: 1, complete: map[liveScope]bool{}, captured: map[liveScope]Sequence{}, items: map[ID]map[string]any{}, parts: map[string]map[int]string{}}
 		liveSend(t, ws, map[string]any{"type": "hello", "version": schemaVersion, "session": f.session.Token, "page": f.other.ID, "pending": map[string]any{"count": 1, "first_n": fmt.Sprint(f.acts)}})
 		liveUntil(t, ws, "welcome")
 		sendLiveAction(t, ws, action)
@@ -642,7 +685,7 @@ func TestLiveWatchSendsOnlyWhatIsMissing(t *testing.T) {
 			tab.until(f.sequence(t))
 		}
 		tab.generation++
-		liveSend(t, tab.ws, liveWatch{Type: "watch", Generation: tab.generation, Page: f.page.ID, Row: tc.row.ID, Databases: []ID{f.database.ID}, Pending: []liveScope{last}, Have: tc.have})
+		liveSend(t, tab.ws, liveWatch{Type: "watch", Generation: tab.generation, Page: f.page.ID, Row: tc.row.ID, Databases: []ID{f.database.ID}, Pending: []liveScope{last}, Have: tab.held(tc.have...)})
 		clear(tab.complete)
 		tab.watched = []liveScope{last}
 		tab.settle()
@@ -651,6 +694,51 @@ func TestLiveWatchSendsOnlyWhatIsMissing(t *testing.T) {
 			t.Fatalf("watch %d: %v came, want %v", i, got, tc.want)
 		}
 	}
+}
+
+// A tab that watches neither a row nor its table does not hear that the row was
+// deleted and came back. It names what it got before, also after it has dropped
+// what the host sent since, because its next watch overtook that.
+func TestLiveWatchSendsWhatAnotherWatchOvertook(t *testing.T) {
+	t.Parallel()
+	f := newBodyFixture(t)
+	f.update(t, textIn(f.rows[0], "a", "a"))
+	row := liveScope{Kind: "row", ID: f.rows[0].ID}
+	tab := newLiveTab(t, f.writerFixture, "private")
+	tab.watch("", row.ID)
+	tab.watch("", "")
+	f.person(t, &DeleteRowsOp{Rows: []Target{editTarget(f.rows[0])}})
+	f.person(t, &UndoOp{})
+	tab.until(f.sequence(t))
+	if !tab.complete[row] {
+		t.Fatal("the tab knows that the row is stale")
+	}
+	tab.overtake("", row.ID)
+	tab.watch("", row.ID)
+	if err := tab.check(row); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The answer to an edit that is sent again brings parts of the table, and a tab
+// counts a table of which it got parts as not complete. It gets all of it again,
+// although it said before that it holds it.
+func TestLiveResentEditEndsWhatTheTabHolds(t *testing.T) {
+	t.Parallel()
+	f := newBodyFixture(t)
+	edit := Action{N: 1, ActionID: "edit", Ops: []Operation{&SetCellOp{Row: editTarget(f.rows[0]), Cell: CellInput{Property: editTarget(f.title), Value: CellInputValue{Text: new("sent again")}}}}}
+	undoBrowserSubmit(t, f.writerFixture, edit)
+	tab := newLiveTab(t, f.writerFixture, "private")
+	table := liveScope{Kind: "database", ID: f.database.ID}
+	tab.watch("", "", f.database.ID)
+	tab.watch("", f.rows[0].ID, f.database.ID)
+	sendLiveAction(t, tab.ws, edit)
+	for tab.receive() != "ack" {
+	}
+	if tab.complete[table] {
+		t.Error("the answer brought the whole table")
+	}
+	tab.settle() // ends only when the table comes
 }
 
 // A table that moves to the page brings its schema only with the page, so the
@@ -665,7 +753,7 @@ func TestLiveWatchSendsSchemaOfMovedTable(t *testing.T) {
 	page := liveScope{Kind: "page", ID: f.other.ID}
 	tab.generation++
 	tab.watched, tab.complete = []liveScope{page}, map[liveScope]bool{}
-	liveSend(t, tab.ws, map[string]any{"type": "watch", "generation": tab.generation, "page": f.other.ID, "visible_databases": []ID{}, "pending_scopes": []liveScope{}, "have": []liveScope{{Kind: "tree"}, page}})
+	liveSend(t, tab.ws, map[string]any{"type": "watch", "generation": tab.generation, "page": f.other.ID, "visible_databases": []ID{}, "pending_scopes": []liveScope{}, "have": tab.held(liveScope{Kind: "tree"}, page)})
 	tab.settle() // ends only when the page comes
 	for _, id := range []ID{f.table.ID, f.database.ID, f.title.ID} {
 		if tab.items[id] == nil {
@@ -704,17 +792,18 @@ func TestLiveResyncSendsWhatTheTabHeld(t *testing.T) {
 func TestLiveWatchRefusesWrongHave(t *testing.T) {
 	t.Parallel()
 	f := newBodyFixture(t)
-	row := liveScope{Kind: "row", ID: f.rows[0].ID}
-	for name, have := range map[string][]liveScope{
-		"another kind": {{Kind: "row", ID: f.page.ID}},
-		"no such kind": {{Kind: "rows", ID: f.rows[0].ID}},
-		"too many":     slices.Repeat([]liveScope{row}, 132),
+	row := liveHeld{"row", f.rows[0].ID, 1}
+	for name, have := range map[string][]liveHeld{
+		"another kind": {{"row", f.page.ID, 1}},
+		"no such kind": {{"rows", row.ID, 1}},
+		"no capture":   {{"row", row.ID, 0}},
+		"too many":     slices.Repeat([]liveHeld{row}, 132),
 	} {
 		t.Run(name, func(t *testing.T) {
 			ws, _ := liveDial(t, f.in, "private", nil)
 			liveHelloSend(t, ws, f.session.Token, f.page.ID)
 			liveUntil(t, ws, "welcome")
-			liveSend(t, ws, liveWatch{Type: "watch", Generation: 2, Page: f.page.ID, Row: row.ID, Databases: []ID{}, Pending: []liveScope{}, Have: slices.Repeat([]liveScope{row}, 131)})
+			liveSend(t, ws, liveWatch{Type: "watch", Generation: 2, Page: f.page.ID, Row: row.ID, Databases: []ID{}, Pending: []liveScope{}, Have: slices.Repeat([]liveHeld{row}, 131)})
 			for {
 				var head struct {
 					Generation int       `json:"generation"`
@@ -723,7 +812,7 @@ func TestLiveWatchRefusesWrongHave(t *testing.T) {
 				if err := json.Unmarshal(mustLiveEnvelope("snapshot", liveUntil(t, ws, "snapshot")), &head); err != nil {
 					t.Fatal(err)
 				}
-				if head.Generation == 2 && head.Scope == row {
+				if head.Generation == 2 && head.Scope.ID == row.ID {
 					break
 				}
 			}
@@ -769,7 +858,7 @@ func TestLiveWatchDoesNotTrustTheTab(t *testing.T) {
 			tab := newLiveTab(t, f.writerFixture, "private")
 			prepare(tab)
 			tab.watched, tab.generation = []liveScope{row(0)}, tab.generation+1
-			liveSend(t, tab.ws, map[string]any{"type": "watch", "generation": tab.generation, "row": f.rows[0].ID, "visible_databases": []ID{}, "pending_scopes": []liveScope{}, "have": []liveScope{row(0)}})
+			liveSend(t, tab.ws, map[string]any{"type": "watch", "generation": tab.generation, "row": f.rows[0].ID, "visible_databases": []ID{}, "pending_scopes": []liveScope{}, "have": tab.held(row(0))})
 			delete(tab.complete, row(0))
 			tab.settle() // ends only when the row comes
 			if got := tab.bodyText(f.rows[0].ID); !slices.Equal(got, []string{"a"}) {
@@ -810,7 +899,7 @@ func TestLiveOldCaptureCompletesNothing(t *testing.T) {
 				c := &liveConn{in: f.in, ctx: t.Context(), public: public, scopes: []Scope{scope}}
 				ends := func(seq Sequence) bool {
 					c.installSnapshot(liveSnapshot{complete: &scope, seq: seq})
-					return c.delivered[scope]
+					return c.delivered[scope] == seq
 				}
 				before := f.sequence(t)
 				if !ends(before) {
@@ -828,7 +917,7 @@ func TestLiveOldCaptureCompletesNothing(t *testing.T) {
 				}, sequenceString(before)); err != nil {
 					t.Fatal(err)
 				}
-				if c.delivered[scope] {
+				if c.delivered[scope] != 0 {
 					t.Error("the scope counts as delivered after the change")
 				}
 				if ends(before) {
@@ -924,6 +1013,13 @@ func TestLiveTabsKeepUp(t *testing.T) {
 					var databases []ID
 					if alive(database) {
 						databases = []ID{database}
+					}
+					// The host gives Public visitors only 8 scopes in a second.
+					if !tab.public && random.IntN(6) == 0 {
+						tab.overtake(page, cmp.Or(pick(RowKind), row), databases...)
+					}
+					if !tab.public && random.IntN(6) == 0 {
+						tab.overtake(page, row, databases...)
 					}
 					sent += len(tab.watch(page, row, databases...))
 				}

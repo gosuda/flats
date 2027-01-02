@@ -1249,12 +1249,14 @@ it gets the invalidation and reads it again.
 A `watch` has a generation, selected page, visible database ids, and pending
 scopes. Alone it makes the host send each of them again, which for a step from one
 row to the next would be the whole table. So a `watch` can name in `have` the
-scopes that came to the tab completely on this connection, since its last
-`resync`, and that nothing has marked stale. Content from before does not count:
-the host may have just sent the newer one, and the tab drops that, because its
-generation ends with this `watch`. The host leaves out such a scope only if this
-connection has delivered it to the end and has watched it since. A wrong `have`
-can therefore never leave a tab without content that the host did not deliver. A
+scopes that came to the tab completely on this connection and that nothing has
+marked stale, each with the sequence of its last capture. The host leaves out
+such a scope only if this connection has watched it since it sent that capture to
+the end, and has sent no later one. A later one can still be on its way, and the
+tab drops it, because its generation ends with this `watch`. A wrong `have` can
+therefore never leave a tab without content that the host did not deliver. The
+answer to an action that is sent again can bring parts of a table, which then no
+longer counts as complete in the tab, so after it the host sends each scope. A
 page that got an inline database from another page counts as not delivered,
 because the delta has no schema, and so does a row that came back, because the
 delta has no blocks. That holds too if the host is
@@ -1326,9 +1328,9 @@ at a time within the queue cap and yield to live deltas. A slow hydration
 does not reserve the full snapshot or accumulate a queue of later deltas.
 
 A `watch` can cross a `resync`. The first one has the generation of that
-`resync`, so the server ignores it. A later one can name in `have` what the
-`resync` made stale. So a client that already sent a `watch` with the generation
-of the `resync` or a higher one sends the watch again.
+`resync`, so the server ignores it, and the client sends the watch again. A
+later one counts, and what it names in `have` is from before the captures of the
+`resync`.
 
 Private send queues are 4 MiB and Public queues are 1 MiB, including in-flight bytes, acks, snapshots, and presence.
 A lagging connection gets one resync attempt, then ends with `fatal`
@@ -1888,9 +1890,8 @@ it is not kept up to date, so it gives none of these. The app works out what the
 panel shows again on every change: the row when the store has it, "Loading…"
 while the page or one of its databases is not complete or is stale, and
 otherwise one of the two texts of [rule 13](notebook.md#viewing). A resync marks
-every page and database that the tab holds as stale until its new capture. A
-reconnect does the same, except for a page that is watched without a database,
-because the host may go on from the watermark and never send that page again.
+every page and database that the tab holds as stale until its new capture, and so
+does a reconnect.
 
 The blocks of the open page and of the open row are two lists, each drawn by a
 `PageView` of its own. One editor, one slash menu, one block menu and one
@@ -1905,9 +1906,9 @@ asks for the body with a `watch`. It asks for the first row at once, and then at
 most once in 300 ms, for the row that is open at that time. So a person who steps
 through the rows sends few requests, and a Public visitor stays below the limit
 of section 13. Each `watch` names in `have` what came completely on this
-connection since its last `resync` and has no mark as stale. The mark `body` of a
-row tells the panel if it has to wait: without the mark the body counts as empty
-and can be written at once.
+connection and has no mark as stale. The mark `body` of a row tells the panel if
+it has to wait: without the mark the body counts as empty and can be written at
+once.
 
 `move_page_into_row` and the mark `body` are not computed before the host
 answers. The page stays where it is until the delta with the moved blocks comes.
@@ -2745,7 +2746,7 @@ S -> C welcome {access: private | public, session?: token, session_id?: opaque-s
                 read_only?: disk_quota}
 C -> S watch {generation: integer, page: page-id, row?: row-id,
               visible_databases: database-id[], pending_scopes: Scope[],
-              have?: Scope[]}
+              have?: (Scope & {seq: decimal})[]}
 S -> C snapshot {generation: integer, seq: decimal, scope: Scope,
                  spill: opaque-string, window?: integer, rows?: integer,
                  final_window?: bool, spill_part: integer,

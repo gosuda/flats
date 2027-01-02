@@ -304,15 +304,6 @@ test('a row stays in the open panel while its database loads again', async (t) =
   assert.deepEqual(a.notices(), []);
 });
 
-test('a reconnect without a new snapshot of the page keeps the page as loaded', async (t) => {
-  const a = await open(t, { hash: '#/' + pid('b') });
-  const plans = { kind: 'page', id: pid('b') };
-  a.socket().recv({ t: 'snapshot', generation: a.app.net.generation, seq: '10', scope: plans, spill: 's', spill_part: 1, part: 0, parts: 1, data: { items: [] } });
-  assert.ok(a.app.store.canonical.hasScope(plans));
-  a.reconnect();
-  assert.ok(a.app.store.canonical.hasScope(plans), 'the host goes on where it stopped');
-});
-
 test('a row link to a page that does not exist shows only the message of the page', async (t) => {
   await t.test('on a cold load', async (t) => {
     const a = await open(t, { hash: address('one', 'gone') });

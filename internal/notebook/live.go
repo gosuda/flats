@@ -96,9 +96,9 @@ type liveConn struct {
 	generation         int
 	seq                Sequence
 	scopes             []Scope
-	delivered          map[Scope]bool     // sent to the end, and watched since then
+	delivered          map[Scope]Sequence // the capture that was sent to the end, if the scope was watched since then
 	lacking            map[Scope]Sequence // the last change whose content was not in its delta
-	held               map[Scope]bool     // what the last watch says that the tab has
+	held               map[Scope]Sequence // what the last watch says that the tab has, and from which capture
 	hydration          context.CancelFunc
 	hydrationWG        sync.WaitGroup
 	resynced           bool
@@ -734,7 +734,7 @@ func (c *liveConn) pump() {
 				c.generation = cmd.watch.Generation
 				c.scopes, _ = cmd.watch.scopes(c.public)
 				c.held, _ = cmd.watch.held(c.public)
-				maps.DeleteFunc(c.delivered, func(s Scope, _ bool) bool { return !slices.Contains(c.scopes, s) })
+				maps.DeleteFunc(c.delivered, func(s Scope, _ Sequence) bool { return !slices.Contains(c.scopes, s) })
 				maps.DeleteFunc(c.lacking, func(s Scope, _ Sequence) bool { return !slices.Contains(c.scopes, s) })
 				c.startHydration(nil, 0)
 			} else if cmd.ack != nil {
@@ -793,9 +793,9 @@ func (c *liveConn) installSnapshot(frame liveSnapshot) bool {
 			return true // it changed while this was on the way
 		}
 		if c.delivered == nil {
-			c.delivered = map[Scope]bool{}
+			c.delivered = map[Scope]Sequence{}
 		}
-		c.delivered[*frame.complete] = true
+		c.delivered[*frame.complete] = frame.seq
 		return true
 	}
 	if frame.err != nil {
@@ -836,6 +836,7 @@ func (c *liveConn) startReceipt(ack *Ack) {
 	if c.receipts == nil {
 		c.receipts = map[*Ack]context.CancelFunc{}
 	}
+	c.held = nil // parts of a table come with it, and then the tab no longer counts the table as complete
 	ctx, cancel := context.WithCancel(c.ctx)
 	c.receipts[ack] = cancel
 	generation := c.generation
@@ -881,11 +882,13 @@ func (c *liveConn) hydrate(resume *liveResume, next int) {
 	generation := c.generation
 	c.hydrationRun++
 	run := c.hydrationRun
-	// The tab has what it names only if this connection has sent all of it and
-	// every change since. Otherwise it gets the scope again.
+	// The tab has what it names only if that is the last capture that this
+	// connection has sent to the end, and every change since was sent too. A tab
+	// drops a capture that a newer watch overtakes. Otherwise it gets the scope
+	// again.
 	scopes := make([]Scope, 0, len(c.scopes))
 	for _, scope := range c.scopes {
-		if !c.held[scope] || !c.delivered[scope] {
+		if seq, ok := c.delivered[scope]; !ok || c.held[scope] != seq {
 			scopes = append(scopes, scope)
 		}
 	}
