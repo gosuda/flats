@@ -36,7 +36,10 @@ export function withField(block, field, runs) {
 // Composition captures what TECH 14 requires at compositionstart and
 // decides the write at compositionend.
 export class Composition {
-  constructor(block, field, caret) {
+  // el is where the person types. The same block can be drawn elsewhere
+  // meanwhile, if someone moves it between the page and a row.
+  constructor(block, field, caret, el = null) {
+    this.el = el;
     this.block = block.ref.id;
     this.page = block.page;
     this.inc = block.ref.inc;
@@ -332,7 +335,7 @@ export class Editor {
     const t = this.target(e);
     if (!t) return;
     this.app.closeRun();
-    this.composition = new Composition(t.block, t.field, this.caretOf(t.el, fieldRuns(t.block, t.field)));
+    this.composition = new Composition(t.block, t.field, this.caretOf(t.el, fieldRuns(t.block, t.field)), t.el);
     this.app.store.composing = { block: t.block.ref.id, page: t.block.page };
   }
 
@@ -341,7 +344,7 @@ export class Editor {
   finish(page) {
     if (this.app.store.composing?.page !== page) return;
     document.activeElement?.blur?.();
-    if (this.composition) this.compositionend({ target: this.app.editableOf(this.composition.block, this.composition.field) });
+    if (this.composition) this.compositionend({ target: this.composition.el });
   }
 
   compositionend(e) {
@@ -349,8 +352,7 @@ export class Editor {
     if (!c) return;
     this.composition = null;
     this.app.store.composing = null;
-    // The block can have moved between the page and a row, which draws it anew.
-    const el = (e.target && e.target.closest && e.target.closest('[data-field]')) || this.app.editableOf(c.block, c.field);
+    const el = (e.target && e.target.closest && e.target.closest('[data-field]')) || c.el;
     const text = el ? domText(el) : '';
     const caret = el ? readCaret(el) : null;
     const r = c.end(this.app.view(), text);

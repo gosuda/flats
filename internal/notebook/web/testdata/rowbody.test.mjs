@@ -551,6 +551,7 @@ test('a composition holds back only the list that it stands in', async (t) => {
 });
 
 test('what an input method composes is kept when the row is left or goes', async (t) => {
+  const moves = (a) => a.delta([{ ...block('first', 'a', para('First line'), { position: 'Z' }), ver: '11' }]);
   for (const [name, leave] of [
     ['the next row', (a) => a.app.openRow(R.two)], ['close', (a) => a.app.closeRow()], ['back', async (a) => { location.hash = address(); await settled(); }], ['another page', (a) => a.app.go(pid('b'))],
   ]) {
@@ -565,6 +566,16 @@ test('what an input method composes is kept when the row is left or goes', async
       assert.deepEqual(written1(a), [[bid('first'), '한First line']]);
       assert.deepEqual(shown(a), []);
       assert.equal(a.panel.contains(document.activeElement) && a.app.row !== R.two, false);
+    });
+    await t.test(`${name}, after someone moved the block to the page`, async (t) => {
+      const a = await written(t);
+      const typed = compose(a, 'first', '한First line');
+      moves(a);
+      assert.notEqual(editable(a.app, 'first'), typed.el, 'the page draws the block anew');
+      await leave(a);
+      assert.equal(a.app.store.composing, null);
+      a.timers.advance(1000);
+      assert.deepEqual(written1(a), [[bid('first'), '한First line']]);
     });
   }
   await t.test('someone deletes the row', async (t) => {
@@ -581,7 +592,7 @@ test('what an input method composes is kept when the row is left or goes', async
   await t.test('someone moves the block to the page', async (t) => {
     const a = await written(t);
     const typed = compose(a, 'first', '한First line');
-    a.delta([{ ...block('first', 'a', para('First line'), { position: 'Z' }), ver: '11' }]);
+    moves(a);
     typed.end();
     a.timers.advance(1000);
     assert.deepEqual(written1(a), [[bid('first'), '한First line']]);
