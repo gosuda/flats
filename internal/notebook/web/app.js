@@ -9,7 +9,8 @@ import { Net } from './net.js';
 import { PageView } from './blocks.js';
 import { Editor, fieldRuns } from './editor.js';
 import { ModelSelection, readCaret, readEndpoint, placeCaret, selectionText } from './selection.js';
-import { Sidebar, resolveRoute, breadcrumb, routeOf } from './sidebar.js';
+import { Sidebar, parseRoute, resolveRoute, breadcrumb, routeOf } from './sidebar.js';
+import { OpenViews } from './openviews.js';
 import { SlashMenu, actionMenu, kindLabel } from './menu.js';
 import { Presence, activity } from './presence.js';
 import { undoOp, undoMessage, undoKey, keepsOwnUndo } from './undo.js';
@@ -36,6 +37,17 @@ const STOPPED = {
   too_large: 'An edit is too large to send.',
 };
 
+// What to say when the host refuses one of these operations.
+const REFUSED = {
+  create_view: 'The view was not added.',
+  create_property: 'The property was not added.',
+  set_view_order: 'The order was not changed.',
+  set_option_order: 'The order was not changed.',
+  set_view: 'The view was not changed.',
+  set_property: 'The property was not changed.',
+  set_option: 'The option was not changed.',
+};
+
 const READ_ONLY = 'This notebook is over its disk quota. You can read it, but not edit it. Raise the quota or free space, then reload this page to edit.';
 const NO_ROOM = 'This notebook has no room left in its disk quota. Raise the quota or free space.';
 
@@ -58,6 +70,10 @@ export class App {
     this.trail = null;        // {order, at}: the last place of that row in the view
     this.arrival = null;      // {row or block, from}: gets the focus once it is loaded
     this.leaving = null;      // address changes that wait for the step back of closeRow
+    this.hash = null;         // the address that is shown
+    this.entry = null;        // the number of its entry in the browser's history, if it has one
+    this.views = new OpenViews();
+    this.places = new Map();  // where hidden properties stood in their views (dbviews.js)
     this.run = null;          // {key, action_id, idle}
     this.flushTimer = null;
     this.focusAfter = null;
@@ -192,6 +208,14 @@ export class App {
       this.#route({ closed: !!waiting });
       for (const change of waiting || []) change();
     });
+    // A step to an entry with the same address shows nothing else, and only
+    // this event tells of it. It also comes when a person asks for the open
+    // address again. The browser then replaces the entry, which has no mark.
+    addEventListener('popstate', () => {
+      if (location.hash !== this.hash) return;
+      if (history.state?.seen) this.entry = history.state.n ?? null;
+      else this.#address(history.state, this.hash);
+    });
     addEventListener('beforeunload', (e) => {
       if (!this.store.pending.size && !this.panel.typed) return;
       e.preventDefault();
@@ -240,10 +264,16 @@ export class App {
   // ---- routing ----
 
   // #route shows what the address names. closed tells that the address changed
-  // because the row panel closed, and focus is false when an opened row leaves
-  // the focus where it is. Every entry of the history gets a mark when it is
-  // first shown, so a step back or forward is known from a new address.
-  #route({ closed = false, focus = true } = {}) {
+  // because the row panel closed, focus is false when an opened row leaves the
+  // focus where it is, and link tells that a person followed a link. Every
+  // entry of the history gets a mark and a number when it is first shown, so a
+  // step in the history is known from a new address, and one step back from
+  // every other step. An entry of an earlier release has only the mark.
+  #route({ closed = false, focus = true, link = false } = {}) {
+    const { seen, n = null } = history.state ?? {};
+    const last = { hash: parseRoute(this.hash), entry: this.entry };
+    this.entry = seen ? n : (last.entry ?? -1) + 1;
+    this.hash = location.hash;
     const r = resolveRoute(this.view(), location.hash);
     // The page may simply not be loaded yet; the tree decides once it is.
     const missing = r.missing && this.store.canonical.hasScope({ kind: 'tree' }) ? r.missing : null;
@@ -252,30 +282,83 @@ export class App {
     const was = { row: this.row, block: this.rowBlock };
     const from = document.activeElement;
     const shut = !!was.row && !row && page === this.page;
-    closed ||= shut && !!history.state?.seen;
+    // One step back from a row keeps the views that were opened beside it.
+    const stay = closed || (shut && this.entry === last.entry - 1);
+    closed ||= shut && !!seen;
+    const same = seen && !link && last.hash?.page === page && last.hash.block === r.block && row === was.row;
+    if (page !== this.page) this.views.clear();
+    if (!stay) this.views.name(r.views ?? []);
     if (was.row && row !== was.row) this.panel.leave();
     if (row !== was.row) { this.row = row; this.rowBlock = null; this.trail = null; }
     this.missing = missing;
-    if (r.redirect || !history.state?.seen) this.#address(history.state, r.redirect ? routeOf(page) : location.hash);
+    if (r.redirect || !seen) this.#address(history.state, r.redirect ? routeOf(page) : location.hash);
     if (page || missing) this.#show(page);
     if (row && this.history.open) this.#toggleHistory(false);
-    // Closing the panel to the address of a block returns to the row instead.
-    if (!row) this.arrival = r.block && !closed ? { block: r.block, from } : null;
+    // Closing the panel to the address of a block returns to the row instead,
+    // and a step that changes only the open views moves nothing.
+    if (same) { /* what is on its way stays so */ } else if (!row) this.arrival = r.block && !closed ? { block: r.block, from } : null;
     else if (row !== was.row) this.arrival = focus ? { row, from } : null;
     this.render();
     if (shut && !this.arrival) this.#returnFocus(was.row, was.block);
   }
 
   // #address changes the address without a new entry in the history.
-  #address(state, to) { history.replaceState({ ...state, seen: true }, '', to); }
+  #address(state, to) {
+    history.replaceState({ ...state, seen: true, n: this.entry ?? undefined }, '', to);
+    this.hash = location.hash;
+  }
 
   // go follows a link in the app: a page id, or a page id with '/' and the id
-  // of a block or a row.
+  // of a block or a row. A link that names no views leaves them as they are.
   go(to) {
     this.#side(false);
     this.#navigate(() => {
-      if (location.hash !== routeOf(to)) location.hash = routeOf(to);
-      else this.#route();
+      const [now, next] = [parseRoute(location.hash), parseRoute(routeOf(to))];
+      const here = next && !next.views.length && next.page === now?.page && next.block === now.block && next.row === now.row;
+      if (here || location.hash === routeOf(to)) this.#route({ link: true });
+      else location.hash = routeOf(to);
+    });
+  }
+
+  // ---- the open views ----
+
+  // #settleViews brings the open views and the address in line with what is
+  // there. An address that was typed a moment ago is not shown yet, and stays.
+  #settleViews() {
+    const view = this.view();
+    const ids = this.#databases();
+    const complete = [{ kind: 'page', id: this.page }, ...ids.map((id) => ({ kind: 'database', id }))].every((s) => this.store.canonical.hasScope(s));
+    this.views.settle(view, ids.map((id) => view.get(id)).filter(Boolean), complete);
+    this.#nameViews();
+  }
+
+  // #nameViews writes the open views into the address in place. While the
+  // browser is about to take a step, it leaves the address alone.
+  #nameViews() {
+    if (!this.page || this.leaving || location.hash !== this.hash) return;
+    const to = this.#addressNow();
+    if (to !== this.hash) this.#address(history.state, to);
+  }
+
+  #addressNow() {
+    const r = parseRoute(this.hash);
+    return routeOf(this.page, r.block || r.row, this.views.names());
+  }
+
+  // openView opens a view of a database. It adds an entry to the history,
+  // unless replace is set or a row is open: one step back closes the row. from
+  // is the view that a new one was made from.
+  openView(database, id, { replace = false, from = null } = {}) {
+    this.#navigate(() => {
+      if (this.views.of(database) === id) return;
+      this.views.choose(database, id, from);
+      if (this.row || replace) this.#address(history.state, this.#addressNow());
+      else {
+        this.entry = (this.entry ?? -1) + 1;
+        history.pushState({ seen: true, n: this.entry }, '', this.#addressNow());
+        this.hash = location.hash;
+      }
+      this.render();
     });
   }
 
@@ -382,17 +465,16 @@ export class App {
       state: 'row',
       row: normalizeRows([item])[0],
       schema: indexSchema(normalizeSchema(this.#schemaOf(db).schema)),
-      visible: this.net.access === 'public' ? this.#shownProperties(db, handle) : null,
+      visible: this.net.access === 'public' ? this.#shownProperties(db) : null,
       presence: this.presence.editors.filter((e) => e.edit?.row?.id === this.row),
     };
   }
 
   // #shownProperties are the ones that the view of a Public visitor shows.
   // The owner may have hidden the others because they are private.
-  #shownProperties(db, handle) {
-    const first = (db.view_order || []).map((id) => this.view().get(id)).find(Boolean);
-    const def = (handle?.view ?? (first && normalizeView(first)))?.def;
-    return new Set(def ? [...def.visible, def.groupBy] : []);
+  #shownProperties(db) {
+    const { def } = normalizeView(this.view().get(this.views.of(db.ref.id)));
+    return new Set([...def.visible, def.groupBy]);
   }
 
   // #beside finds the rows before and after the open one in the view, if it
@@ -640,6 +722,7 @@ export class App {
     const status = new Map();
     for (const g of m.outcomes || []) for (const i of g.indexes) status.set(i, g);
     const lost = [];
+    const refused = [];
     a.ops.forEach((op, i) => {
       const s = status.get(i);
       if (!s || s.status === 'applied' || s.status === 'adjusted') {
@@ -648,7 +731,9 @@ export class App {
       }
       if (op.op === 'set_cell') this.#lostCell(op);
       if (op.op === 'set_block' || op.op === 'create_block') lost.push({ op, s });
+      if (s.status !== 'ignored') refused.push([op, s.reason || s.status]);
     });
+    this.#refused(refused);
     // A lost creation is kept next to the block it was placed after.
     const originalOf = (op) => (op.block ? op.block.id : op.place && (op.place.after || op.place.before) ? (op.place.after || op.place.before).id : null);
     if (lost.length) {
@@ -675,8 +760,17 @@ export class App {
         this.notice(`Your edit was refused (${m.code}).`, op.content, op.block ? op.block.id : null);
       }
     }
-    if (!this.notices.length) toast(`Your edit was refused (${m.code}).`, { error: true });
+    if (!this.#refused(a.ops.map((op) => [op, m.code])) && !this.notices.length) toast(`Your edit was refused (${m.code}).`, { error: true });
     this.render();
+  }
+
+  // #refused says that something new or changed did not come to be. What the tab
+  // showed of it is gone then. refused holds [operation, reason], and the first
+  // one speaks for the others of its action.
+  #refused(refused) {
+    const [op, reason] = refused.find(([op]) => REFUSED[op.op]) ?? [];
+    if (op) toast(`${REFUSED[op.op]} ${reason === 'item_limit' ? 'The database has reached a limit.' : `Reason: ${reason}.`}`, { error: true });
+    return !!op;
   }
 
   // #retain remembers this tab's acknowledged content writes, so an
@@ -741,6 +835,7 @@ export class App {
     const view = this.view();
     const page = this.page && view.get(this.page);
     const focused = this.#focusedBlock();
+    this.#settleViews();
     document.body.classList.toggle('editing', this.writable());
     this.sidebar.render(view);
     replace(this.crumbs, page ? breadcrumb(view, this.page) : []);
@@ -1104,8 +1199,8 @@ export class App {
     this.#popup(actionMenu(label, entries), anchor);
   }
 
-  async #copyLink(id) {
-    const url = location.origin + location.pathname + routeOf(this.page, id);
+  async #copyLink(id, views = []) {
+    const url = location.origin + location.pathname + routeOf(this.page, id, views);
     try { await navigator.clipboard.writeText(url); toast('Link copied.'); } catch { toast('Copying was blocked.'); }
   }
 
@@ -1271,7 +1366,7 @@ export class App {
     const mounted = this.databases.get(id);
     // Renders happen on every keystroke; a view needs work only when the
     // display state or what decorates it changed.
-    const at = [this.view(), this.presence.editors, this.noticeVersion, this.writable()];
+    const at = [this.view(), this.views.of(block.content.database), this.presence.editors, this.noticeVersion, this.writable()];
     if (mounted && mounted.el === el && sameItems(mounted.at, at)) return;
     const data = this.#databaseData(block);
     if (!data) {
@@ -1304,10 +1399,16 @@ export class App {
     const loading = this.store.canonical.loading({ kind: 'database', id });
     const writable = () => this.writable();
     const presence = this.presence.editors.filter((e) => e.edit && e.edit.database && e.edit.database.id === id);
-    const deps = [...items, ...views, ...rows, loading, writable(), JSON.stringify(presence), this.noticeVersion];
+    const open = this.views.of(id);
+    const deps = [...items, ...views, ...rows, open, loading, writable(), JSON.stringify(presence), this.noticeVersion];
     const ctx = {
       schema,
       views,
+      open,
+      openView: (view, how) => this.openView(id, view, how),
+      copyView: (view) => this.#copyLink(null, [view]),
+      places: this.places,
+      tell: (text) => toast(text),
       rows: () => rows,
       loading,
       get readOnly() { return !writable(); }, // a view that is taken away asks before it saves

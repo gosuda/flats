@@ -327,6 +327,16 @@ function resolve(t, tmp) {
   return t.id;
 }
 
+// named gives a definition the ids of what its own action creates.
+const named = (definition, tmp) => JSON.parse(JSON.stringify(definition), (_, v) => (v?.tmp ? { id: tmp.get(v.tmp), inc: '0' } : v));
+
+// newOrder is the order that the host makes of the wanted one: what is gone
+// leaves, and what the writer did not know follows in its order of before.
+function newOrder(wanted, current) {
+  const known = wanted.filter((it) => it).map((it) => it.ref.id);
+  return [...known, ...current.filter((id) => !known.includes(id))];
+}
+
 function placeKey(items, place, tmp, movingIds = new Set()) {
   const page = resolve(place.page, tmp), parent = resolve(place.parent, tmp);
   const sibs = [...items.values()].filter((b) => b.kind === 'block' && b.page === page && (b.parent || null) === (parent || null) && !movingIds.has(b.ref.id)).sort(byPosition);
@@ -481,7 +491,38 @@ export function applyLocal(items, op, tmp) {
     }
     case 'set_view': {
       const view = get(op.view); if (!view) return false;
-      items.set(view.ref.id, { ...view, definition: clone(op.definition) });
+      items.set(view.ref.id, { ...view, definition: named(op.definition, tmp) });
+      return true;
+    }
+    case 'create_view': case 'create_property': {
+      const db = get(op.database); if (!db) return false;
+      const [kind, order] = op.op === 'create_view' ? ['view', 'view_order'] : ['property', 'property_order'];
+      const id = op.proposed_id;
+      tmp.set(op.ref, id);
+      if (items.has(id)) return true;
+      items.set(id, { kind, ref: { id, inc: '0' }, ver: '0', v: {}, database: db.ref.id, definition: named(op.definition, tmp), ...(kind === 'property' && { option_order: [] }) });
+      items.set(db.ref.id, { ...db, [order]: [...db[order] ?? [], id] });
+      return true;
+    }
+    case 'set_property': {
+      const prop = get(op.property);
+      if (prop?.definition.type !== op.definition.type) return false; // the host converts the cells first
+      items.set(prop.ref.id, { ...prop, definition: named(op.definition, tmp) });
+      return true;
+    }
+    case 'set_option': {
+      const option = get(op.option); if (!option) return false;
+      items.set(option.ref.id, { ...option, name: op.name, color: op.color });
+      return true;
+    }
+    case 'set_view_order': {
+      const db = get(op.database); if (!db) return false;
+      items.set(db.ref.id, { ...db, view_order: newOrder(op.views.map(get), db.view_order) });
+      return true;
+    }
+    case 'set_option_order': {
+      const prop = get(op.property); if (!prop) return false;
+      items.set(prop.ref.id, { ...prop, option_order: newOrder(op.options.map(get), prop.option_order) });
       return true;
     }
     case 'set_cell': {

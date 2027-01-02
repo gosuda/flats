@@ -5,7 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { open, view, option, property, row, keyOf, address, settled, DB, O, P, R, V, NAMES } from './rows.mjs';
+import { open, view, option, property, database, row, keyOf, address, settled, DB, O, P, R, V, NAMES } from './rows.mjs';
 import { fire } from './dom.mjs';
 import { OPERATORS, needsValue, orderRows } from '../query-worker.js';
 import { popoverAnchor } from '../dbschema.js';
@@ -620,7 +620,7 @@ test('the menu of a column sorts by it and keeps the other keys behind it', asyn
   });
   const a = await open(t);
   menu(a, 'number');
-  assert.deepEqual(pop(a).querySelectorAll('.db-actions button').map((b) => b.textContent), ['Sort ascending', 'Sort descending', 'Filter by this property', 'Hide in this view']);
+  assert.deepEqual(pop(a).querySelectorAll('.db-actions button').map((b) => b.textContent), ['Sort ascending', 'Sort descending', 'Filter by this property', 'Move left', 'Move right', 'Hide in this view']);
   assert.match(pop(a).textContent, /Everyone sees this view’s sort and filter\./);
   menu(a, 'title');
   assert.equal(a.button('Hide in this view', pop(a)), undefined, 'a table always shows the title');
@@ -642,14 +642,18 @@ test('the heading tells a screen reader the sort of now', async (t) => {
 });
 
 test('the menu of a column that was deleted only closes', async (t) => {
-  for (const item of ['Sort ascending', 'Sort descending', 'Filter by this property', 'Hide in this view']) {
+  for (const item of [null, 'Sort ascending', 'Sort descending', 'Filter by this property', 'Hide in this view']) {
     const a = await open(t);
     menu(a, 'number');
+    if (item) fire(pop(a), 'pointerdown');
     a.gone(P.number);
-    press(a, item);
+    if (item === 'Hide in this view') a.delta([{ ...property('number'), ref: { id: P.number, inc: '8' }, ver: '30' }, database()]);
+    if (item) press(a, item);
+    assert.deepEqual(offers(), ['Property “Score” was deleted.'], item);
+    if (item) { fire(document.body, 'pointerup'); t.mock.timers.tick(5000); } // the text goes, and the table is drawn
     assert.equal(pop(a), null, item);
     unwritten(a);
-    a.focused(heading(a, 'select').querySelector('.th-name'));
+    a.focused(heading(a, item === 'Hide in this view' ? 'number' : 'select').querySelector('.th-name'));
   }
 });
 

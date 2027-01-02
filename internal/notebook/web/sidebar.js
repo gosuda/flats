@@ -8,16 +8,17 @@
 import { h, icon } from './dom.js';
 
 // parseRoute reads a location hash: '#/<page id>', optionally followed by
-// '/<block id>' or '/<row id>' for a link to one block or database row. A
-// second part that is no such id is ignored.
+// '/<block id>' or '/<row id>' for a link to one block or database row, and by
+// '?view=<view id>,…' for the open views. A part that is no such id is ignored.
 export function parseRoute(hash) {
-  const m = /^#\/(p_[a-z2-7]{26})(?:\/(.*))?$/.exec(hash || '');
+  const m = /^#\/(p_[a-z2-7]{26})(?:\/([^?]*))?(?:\?(.*))?$/.exec(hash || '');
   if (!m) return null;
   const second = /^[br]_[a-z2-7]{26}$/.test(m[2]) ? m[2] : '';
-  return { page: m[1], block: second.startsWith('b') ? second : null, row: second.startsWith('r') ? second : null };
+  const views = (new URLSearchParams(m[3]).get('view') ?? '').split(',').filter((id) => /^v_[a-z2-7]{26}$/.test(id));
+  return { page: m[1], block: second.startsWith('b') ? second : null, row: second.startsWith('r') ? second : null, views };
 }
 
-export const routeOf = (pageId, item = null) => '#/' + pageId + (item ? '/' + item : '');
+export const routeOf = (pageId, item = null, views = []) => '#/' + pageId + (item ? '/' + item : '') + (views.length ? '?view=' + views.join(',') : '');
 
 // resolveRoute decides what the main area shows for a hash: a page, the
 // first page when there is no id, or missing for an unknown id.

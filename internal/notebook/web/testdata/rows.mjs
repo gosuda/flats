@@ -48,8 +48,12 @@ export const view = (k, over = {}, { ver = '5' } = {}) => ({ ...item('view', V[k
 
 export const option = (k, name, { ref = O[name.toLowerCase()], color = 'gray', ver = '5' } = {}) => ({ ...item('option', ref, { property: P[k], name, color }), ver });
 
+export const database = (over, { ver = '5' } = {}) => ({
+  ...item('database', DB, { block: bid('db'), title: 'Tasks', property_order: Object.values(P), view_order: [V.table, V.sorted, V.open, V.board], ...over }), ver,
+});
+
 const schema = (over) => [
-  item('database', DB, { block: bid('db'), title: 'Tasks', property_order: Object.values(P), view_order: [V.table, V.sorted, V.open, V.board], ...over }),
+  database(over),
   ...Object.keys(P).map((k) => property(k)),
   option('select', 'Todo'),
   option('select', 'Doing', { color: 'blue' }),
@@ -60,12 +64,14 @@ const schema = (over) => [
 
 export const settled = () => new Promise((resolve) => setImmediate(resolve));
 export const address = (name, tag = 'a') => `#/${pid(tag)}${name ? '/' + (R[name] ?? name) : ''}`;
+// place is the address without the open views (views.test.mjs looks at those).
+export const place = () => location.hash.split('?')[0];
 
 // open starts the app. hash is the first address and access the route. With
 // load false the host only answers what the test tells it to. inToggle puts the
 // database into a closed toggle, order sets the order of the saved views, rows
 // replaces the rows, and items replaces or adds other parts of the database.
-export async function open(t, { hash, access = 'private', readOnly = null, width, load = true, inToggle = false, order, rows = ROWS, items: own = [] } = {}) {
+export async function open(t, { hash, state, access = 'private', readOnly = null, width, load = true, inToggle = false, order, rows = ROWS, items: own = [] } = {}) {
   t.mock.timers.reset();
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const items = [...schema(order && { view_order: order }).filter((i) => !own.some((o) => o.ref.id === i.ref.id)), ...own];
@@ -75,7 +81,7 @@ export async function open(t, { hash, access = 'private', readOnly = null, width
     block('db', 'a', { kind: 'database', database: DB }, { position: 'C', parent: inToggle ? 'fold' : null }),
   ];
   const pages = [page('a', { title: 'Home', position: 'A' }), page('b', { title: 'Plans', position: 'B' })];
-  const a = await startApp({ hash, width, access: null, fetch: async () => ({ ok: true, json: async () => ({ revisions: [] }) }) });
+  const a = await startApp({ hash, state, width, access: null, fetch: async () => ({ ok: true, json: async () => ({ revisions: [] }) }) });
   t.after(() => { for (const m of a.app.databases.values()) m.handle.stop(); a.app.net.stop('test'); });
 
   const send = (m) => a.socket().recv(m);
@@ -88,7 +94,7 @@ export async function open(t, { hash, access = 'private', readOnly = null, width
     welcome: (more = {}) => send({ t: 'welcome', access, ...(readOnly ? { read_only: readOnly } : { session: 'tok', session_id: 'me' }), me: { label: 'Ann', verified: true }, ...more }),
     tree: (list = pages) => snapshot({ kind: 'tree' }, list),
     page: (list = blocks) => snapshot({ kind: 'page', id: pid('a') }, list),
-    window: (window, list, final) => snapshot({ kind: 'database', id: DB }, list, { window, rows: list.filter((i) => i.kind === 'row').length, final_window: final, spill_part: window }),
+    window: (window, list, final, db = DB) => snapshot({ kind: 'database', id: db }, list, { window, rows: list.filter((i) => i.kind === 'row').length, final_window: final, spill_part: window }),
     schema: () => a.window(0, items, false),
     rows: (list = rows) => a.window(1, list, true),
     all: () => { a.tree(); a.page(); a.schema(); a.rows(); },
@@ -145,18 +151,45 @@ export async function open(t, { hash, access = 'private', readOnly = null, width
   a.isOpen = (name) => {
     assert.equal(app.panelEl.hidden, false, 'the panel is open');
     assert.equal(app.row, R[name]);
-    assert.equal(location.hash, address(name));
+    assert.equal(place(), address(name));
     assert.equal(app.panelEl.getAttribute('aria-label'), `Row: ${app.view().get(R[name]).cells[P.title].value || 'Untitled'}`);
   };
   a.isClosed = (hash = address()) => {
     assert.equal(app.panelEl.hidden, true, 'the panel is closed');
     assert.equal(app.row, null);
-    assert.equal(location.hash, hash);
+    assert.equal(place(), hash);
   };
 
   a.socket().open();
   if (load) { a.welcome(); a.all(); }
   return a;
+}
+
+// A second database with two views, on the page or on page b.
+export const DB2 = id('d_', 'e');
+export const W = [id('v_', 'w'), id('v_', 'y')];
+const TITLE2 = id('pr_', 'z');
+export const other = (order = W) => [
+  item('database', DB2, { block: bid('db2'), title: 'Others', property_order: [TITLE2], view_order: order }),
+  item('property', TITLE2, { database: DB2, definition: { name: 'Name', type: 'title' }, option_order: [] }),
+  ...W.map((ref, i) => item('view', ref, { database: DB2, definition: { name: `Other ${i + 1}`, ...table({ display: { layout: 'table', visible: [TITLE2], widths: [] } }) } })),
+];
+
+// openBoth opens the page with the second database above the first one. order
+// sets the order of its views.
+export async function openBoth(t, order) {
+  const a = await open(t, { load: false });
+  a.welcome();
+  a.tree();
+  a.page([
+    block('x', 'a', para('hello'), { position: 'A' }),
+    block('db2', 'a', { kind: 'database', database: DB2 }, { position: 'B' }),
+    block('db', 'a', { kind: 'database', database: DB }, { position: 'C' }),
+  ]);
+  a.schema();
+  a.window(0, other(order), true, DB2);
+  a.rows();
+  return Object.assign(a, { db2: () => a.app.pageView.entryOf(bid('db2')).db });
 }
 
 const ids = (value) => (Array.isArray(value) ? value.map(ids) : value?.id ?? value);

@@ -1139,7 +1139,7 @@ the contested group ([rule 31](notebook.md#concurrency-rules)).
 
 | Route | Purpose | Access |
 |---|---|---|
-| `GET /` | Embedded shell and selected hash route `/#/<page id>`, with an optional `/<row id>` or `/<block id>` | Current content reader |
+| `GET /` | Embedded shell and selected hash route `/#/<page id>`, with an optional `/<row id>` or `/<block id>` and `?view=<view id>,…` | Current content reader |
 | `GET /_notebook/app/<version>/<file>` | Embedded versioned modules and styles | Reader |
 | `GET /_notebook/a/<hash>.<ext>` | Checked notebook image | Current live reference on Public, live or retained leased reference on Private |
 | `GET /_notebook/ws` | Upgrade and scope stream | Current reader, Private actions only |
@@ -1549,13 +1549,14 @@ external runtime dependency.
 | Modules | Responsibility and required checks |
 |---|---|
 | `boot.js`, `app.js`, `theme.js` | Shell lifecycle, version mismatch, theme, phone layout, and the address and focus of the open row |
+| `openviews.js` | The open view of each database on the page, and the views that the address names before they are there |
 | `state.js`, `net.js` | Sparse captured bases plus live-delta overlays, separate pending local overlay, spill resume, exact replay, capture barriers, and reset |
 | `editor.js`, `richtext.js` | Per-block contenteditable, `beforeinput`, safe run rendering, code-point and UTF-16 offset mapping, composition |
 | `selection.js` | Model anchor and focus, cross-block selection, caret preservation, clipboard selection |
 | `sidebar.js`, `blocks.js` | Accessible tree, breadcrumbs, hash routing, semantic headings, lists, toggles, images, and missing-page links |
 | `actions.js`, `menu.js` | Slash filtering, handles, convert, duplicate, move, delete, pointer and keyboard equivalents |
 | `table.js`, `kanban.js` | Typed cells, schema and view controls, conversion confirmation, row and card movement |
-| `dbschema.js`, `dbforms.js` | Typed value parsing and editors, property, view, filter and sort forms, and the operations they send |
+| `dbschema.js`, `dbforms.js`, `dbviews.js` | Typed value parsing and editors, property, view, filter and sort forms, tabs, lists that can be reordered, and the operations they send |
 | `rowpanel.js` | The fields of one open row, saving and offering back on leaving, and folded empty properties |
 | `query-worker.js`, `virtual.js` | Database evaluation away from the main thread, measured windows, focus pinning, scroll anchoring |
 | `presence.js`, `undo.js`, `history.js` | Private activity, inverse results, historical reads, pins, recovery, rollback |
@@ -1609,6 +1610,38 @@ history, which returns to the row, from a new address, which goes to the block.
 An address that is opened before its page has loaded keeps its row or block until
 the page is there or is known not to have it.
 
+The app also owns which view of each database is open, because the address
+names it and a view can be drawn later than the address is read. The address
+keeps an id that no view has yet until the page and its databases are complete.
+A click on a tab first writes the view of now into the entry, so that a step back
+finds it, and then pushes an entry. A change by someone else, the arrow keys and
+a choice beside an open row replace the address.
+
+Each entry has a number in `history.state`, one more than the entry before it.
+Only the entry with the number just below that of an open row is one step back
+from it. That step keeps the views that were opened beside the row. Every other
+step opens what its entry names. An entry of an earlier release has the mark but
+no number, and is never the one step back. Two entries can have the same address,
+for example after the arrow keys went back to the view before. A step between
+them fires `popstate` and no `hashchange`, so the app takes the number there. A
+person who asks for the open address again gets a new entry in the place of the
+old one, and it keeps the number.
+
+A new view, a new property, an order and a new name are drawn from the overlay
+of unconfirmed actions with the rules of the host: an order leaves out what is
+gone and appends what the writer did not know. An item that is not confirmed has
+incarnation `0`. What was drawn for it, such as the handle of a column or an open
+form, still writes to it when the host has given it another one. A refusal drops
+the overlay. The view then opens from which the new one was made. The host
+counts what a change of type would empty, so a property needs its confirmation
+before that.
+
+An open form keeps the elements of its lines when their order or their content
+changes, so typed text and the focus stay. The tab remembers where in a view it
+hid a property, and how wide that was. The view stores only the shown ones. What
+a person drags has a data type of its own table, so no other table, page or
+window offers it a place.
+
 A panel field and a table cell share the editor of a typed value. A field
 remembers the incarnation of the row and the property for which its text was
 typed and writes to no other ([rule 33](notebook.md#concurrency-rules)). Leaving
@@ -1616,7 +1649,7 @@ the row saves a value that fits and never waits. Any other typed text goes to th
 overwritten-text notice, and so does the text of a `set_cell` that the host did
 not apply. A view that takes an open cell editor away ends it first in the same
 way, because not every browser fires `blur` for an element that is removed.
-While a pointer is down in a view, outside an open form, the view does not draw
+While a pointer is down in a view or an open form, the view does not draw
 what others change. It does so right after the release, so a click finds its
 element.
 A date has a text field and pickers for the day and the time. The text is the
