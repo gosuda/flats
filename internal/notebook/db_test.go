@@ -477,7 +477,7 @@ func TestStoreContradictions(t *testing.T) {
 		{`INSERT INTO group_versions(item_id,group_key,property_id,version) VALUES(?,'place','','x')`, f.rows[0], "decimal"},
 		{`UPDATE items SET deleted_seq='99' WHERE id=?`, f.rows[0], "deletion stamp"},
 		{`UPDATE items SET alive=0 WHERE id=?`, f.rows[0], "deletion stamp"},
-		{`UPDATE items SET alive=0,deleted_seq='1',inc='2' WHERE id=?`, f.rows[0], "deletion stamp"},
+		{`UPDATE items SET alive=0,deleted_seq='1',inc='2' WHERE id=?`, f.rows[0], "precedes incarnation"},
 		{`DELETE FROM rows WHERE id=?`, f.rows[0], "no rows"},
 		{`UPDATE rows SET position='zz' WHERE id=?`, f.rows[0], "disagrees"},
 		{`UPDATE blocks SET parent=NULL WHERE id=?`, f.item, "disagrees"},
@@ -507,6 +507,22 @@ func TestStoreContradictions(t *testing.T) {
 			return execute(ctx, tx, `ROLLBACK TO contradiction`, `RELEASE contradiction`)
 		})
 	}
+}
+
+// Whether a row has a body is read from its blocks, never from the row.
+func TestStoreRefusesTheMarkOfABody(t *testing.T) {
+	t.Parallel()
+	f := newNotebookExample(t)
+	record := f.record(f.rows[0].ID)
+	row := record.Item.Data.(Row)
+	row.Body = true
+	record.Item.Data = row
+	f.within(func(tx *sql.Tx) error {
+		if err := putRecord(t.Context(), tx, record); err == nil || !strings.Contains(err.Error(), "mark of a body") {
+			t.Errorf("the store says %v", err)
+		}
+		return nil
+	})
 }
 
 func TestStoreTombstoneAggregateReopen(t *testing.T) {

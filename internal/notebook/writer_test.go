@@ -338,7 +338,7 @@ func TestWriterGroupCloseClocksAndCredits(t *testing.T) {
 	}
 	tick := func() {
 		t.Helper()
-		if err := f.in.write(t.Context(), func(tx *sql.Tx) error { return f.in.maintenance(t.Context(), tx) }); err != nil {
+		if err := f.in.write(t.Context(), func(tx *sql.Tx) error { _, err := f.in.maintenance(t.Context(), tx); return err }); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -3,6 +3,7 @@ package notebook
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"strconv"
 	"strings"
@@ -28,6 +29,17 @@ func (s contentSet) has(path string) bool {
 		}
 	}
 	return false
+}
+
+// bodyFiles says which files of a folder of bodies are in the set, by their
+// names without ".json".
+func (s contentSet) bodyFiles(folder string) map[string]bool {
+	files, all := map[string]bool{}, s == nil || s.has(folder)
+	for i := range 256 {
+		name := hex.EncodeToString([]byte{byte(i)})
+		files[name] = all || s[folder+name+".json"]
+	}
+	return files
 }
 
 // owners names the pages and databases that hold the items of the set.

@@ -27,7 +27,7 @@ const setOp = (text) => ({ op: 'set_block', block: { id: bid('x'), inc: '5' }, c
 
 test('hello carries the session, watermark and pending count for a resume', () => {
   const { store, net, ws, timers } = setup();
-  assert.deepEqual(ws().open(), { type: 'hello', version: 4, pending: { count: 0 } });
+  assert.deepEqual(ws().open(), { type: 'hello', version: 5, pending: { count: 0 } });
   ws().recv(welcome());
   ws().recv(tree('10', [page('a')]));
   ws().recv({ t: 'delta', generation: 0, seq: '11', tree: [], changes: [] });
@@ -45,7 +45,7 @@ test('hello carries the session, watermark and pending count for a resume', () =
 test('a first session refused for now connects again and hydrates without reload', () => {
   const { store, net, ws, timers, events } = setup();
   for (const delay of [1000, 2000]) {
-    assert.deepEqual(ws().open(), { type: 'hello', version: 4, pending: { count: 0 } });
+    assert.deepEqual(ws().open(), { type: 'hello', version: 5, pending: { count: 0 } });
     const refused = ws();
     refused.recv({ type: 'fatal', code: 'unavailable' });
     assert.equal(net.stopped, null);

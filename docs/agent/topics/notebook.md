@@ -4,8 +4,9 @@ A notebook (`type: "notebook"`) is a tree of pages that people and agents
 edit live. Each page holds blocks: paragraphs, headings, lists, to-dos,
 toggles, quotes, callouts, code, dividers, images, links to other pages and
 inline databases. An inline database is a small typed table that people view
-as a table or a kanban board, sorted and filtered. You read and write it as
-structured data.
+as a table or a kanban board, sorted and filtered. Each row can hold blocks
+too, its body, for the text that belongs to one task or record. You read and
+write all of it as structured data.
 
 Choose a notebook for wikis, meeting notes, reading lists and trackers: prose
 and records on the same page, such as a project page with its goals next to a
@@ -36,6 +37,11 @@ notebook (`refusal.invalid`); notebook tools refuse other types
    - `{slug, page}` returns that page's blocks with their children, and the
      schema and views of its inline databases. `format: "markdown"` returns
      the page as Markdown instead (Markdown, below).
+   - `{slug, row}` returns a row with its cells and then the blocks of its
+     body, also with `format: "markdown"`. Everywhere else a row only has
+     `"body": true` if its body holds more than empty paragraphs. A page read
+     as Markdown has the warning `row_bodies` for each database with such
+     rows. Read their text before you answer from a table or delete rows.
    - `{slug, database}` returns rows, optionally with an ad-hoc `sort` and
      `filter`, or `{slug, database, view}` returns them through a saved view.
      Give a view or a sort and filter, not both. If the filter is relative
@@ -82,7 +88,8 @@ its value groups). Ids start with `p_`, `b_`, `d_`, `pr_`, `o_`, `r_` or
   strings.
 - `ver` grows with every change to the item. A page's `ver` covers its
   blocks and inline databases, not its subpages; a database's covers its
-  schema, options, views, rows and cells.
+  schema, options, views, rows, cells and the bodies of its rows; a row's covers
+  its cells and its body.
 - A page-link block and a rich-text page link store only the page id. They
   work again if that page comes back.
 
@@ -119,7 +126,9 @@ operations or none, and is one revision.
   read every entry with `get_notebook {slug, op_id, cursor}`, following
   `next`. Keep the mapping until you have it: current content cannot rebuild
   which new id belongs to which name.
-- A placement is `{page, parent, before}` or `{page, parent, after}`. `parent`
+- A placement is `{page, parent, before}` or `{page, parent, after}`. `page` is
+  the page or the row that gets the block: with a row reference, or the `tmp` of
+  a row created earlier in the call, the block goes into its body. `parent`
   is a list item, to-do or toggle block, or `null` for the page level;
   `before: null` means at the end.
 - Items and values you do not name stay as they are. Each write replaces one
@@ -127,7 +136,8 @@ operations or none, and is one revision.
   a database title, a property's name and type, an option's name and color, an
   order, one cell, a row's place, or one view's definition.
 - Operations: `create_page`, `set_page_title`, `set_page_layout`, `move_page`,
-  `delete_page` (with its subtree), `duplicate_page`; `create_block`, `set_block`,
+  `delete_page` (with its subtree), `duplicate_page`, `move_page_into_row`;
+  `create_block`, `set_block`,
   `turn_blocks`, `move_blocks`, `delete_blocks`, `duplicate_blocks`;
   `create_database`, `set_database_title`; `create_property`,
   `set_property`, `delete_property`, `set_property_order`; `create_option`,
@@ -135,6 +145,12 @@ operations or none, and is one revision.
   `set_cell`, `move_rows`, `delete_rows`; `create_view`, `set_view`,
   `delete_view`, `set_view_order`; and `markdown_to_blocks`. Their exact
   fields are in the tool's input schema.
+- `move_page_into_row {page, row}` moves the blocks of a page to the end of a
+  row's body, with their ids, and deletes the page. It is refused for a page with
+  subpages (`has_subpages`) or an inline database (`database_in_row`).
+- Deleting a row deletes its body, and a copy of a database, a block or a page
+  copies the bodies. A body holds no inline database: an operation that would
+  put one there is refused with the reason `database_in_row`.
 - `op_id` (1 to 128 characters: letters, digits, `.`, `_`, `:`, `-`) is
   required. Resending the same request with the same `op_id` returns the
   first result and applies nothing again, for at least 24 hours after its
@@ -239,10 +255,11 @@ recorded; the call itself applied, so do not resend it with a new `op_id`.
   image paths map to assets through `asset_refs`
   (`[{"path": "logo.png", "asset": {"tmp": "logo"}}]`).
 
-Limits per notebook: 2,000 pages, 2,000 blocks per page, 8,000 characters
-of rich text per block, 200 inline databases, 5,000 rows, 32 properties and
-10 views per database, 100 options per property, 64 MiB of data per page
-and per database, and 500 operations per call. A write over a limit is
+Limits per notebook: 2,000 pages, 2,000 blocks per page and per row, 8,000
+characters of rich text per block, 200 inline databases, 5,000 rows, 32
+properties and 10 views per database, 100 options per property, 64 MiB of data
+per page and per database, the bodies of its rows included, and 500 operations
+per call. A write over a limit is
 refused with `notebook_capacity`.
 
 ### Markdown
@@ -254,7 +271,9 @@ refused with `notebook_capacity`.
   kinds; `> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` and
   `[!CAUTION]` become callouts. A table becomes an inline database: the first
   column the title, the others text properties, and one table view that shows
-  every column.
+  every column. In the body of a row a table becomes code blocks with the
+  language `markdown`, and `warnings` has `table_in_row` with the number of
+  pieces.
 - Nesting deeper than the limit becomes siblings at the deepest level. Raw
   HTML, footnotes and other constructs without a block kind stay as literal
   paragraph text, and `warnings` lists each with its line. Read the warnings
@@ -262,8 +281,8 @@ refused with `notebook_capacity`.
 - An image converts only when its path is in `asset_refs`; any other image
   path refuses the whole call with `invalid` and names the path. Nothing is
   fetched from the internet.
-- `get_notebook {slug, page, format: "markdown"}` returns the page as
-  `markdown`, with `<!-- flats:block b_… -->` before each block, and a
+- `get_notebook {slug, page, format: "markdown"}`, or with `row`, returns the
+  page or the body as `markdown`, with `<!-- flats:block b_… -->` before each block, and a
   `references` list mapping each marker to its `ref` and `ver`. Copy those
   references into writes. Toggles, page links, image captions and non-text
   cells come back as readable approximations with warnings: this is a read
@@ -296,8 +315,8 @@ refused with `notebook_capacity`.
   per person (closed after 30 s idle or 5 min), and open groups close into a
   revision before your write.
 - Use the shared revision tools, without approval: `list_revisions` (with the
-  pages each revision changed), `get_revision` (with `page` or `database`,
-  read as `get_notebook` reads, or `get_notebook {slug, revision}`),
+  pages each revision changed), `get_revision` (with `page`, `row` or
+  `database`, read as `get_notebook` reads, or `get_notebook {slug, revision}`),
   `rollback_revision` (a new revision equal to that one's whole notebook,
   never refused for the disk quota, applied to open tabs at once) and
   `pin_revision`. When `rollback_revision` answers with a `warning` and no

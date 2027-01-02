@@ -92,6 +92,13 @@ func (in *Instance) Recover(ctx context.Context, src RevisionSource, page ID, pl
 					return err
 				}
 				records = append(records, children...)
+				if kind == RowKind {
+					bodies, err := e.bodies(recordIDs(children))
+					if err != nil {
+						return err
+					}
+					records = append(records, bodies...)
+				}
 				if kind == PropertyKind {
 					for _, p := range children {
 						options, err := e.records(`SELECT id FROM options WHERE property_id=? AND alive=1 ORDER BY id`, p.Item.ID())
@@ -204,13 +211,22 @@ func (in *Instance) Recover(ctx context.Context, src RevisionSource, page ID, pl
 			}
 		}
 		// Parent and database rows must exist before aggregate propagation.
+		var bodies []itemRecord
 		for _, kind := range []Kind{PageKind, BlockKind, DatabaseKind, PropertyKind, OptionKind, RowKind, ViewKind} {
 			for _, r := range copies {
-				if r.Item.Kind() == kind {
-					if err := e.write(r); err != nil {
-						return err
-					}
+				if r.Item.Kind() != kind {
+					continue
 				}
+				if r.inBody() {
+					bodies = append(bodies, r)
+				} else if err := e.write(r); err != nil {
+					return err
+				}
+			}
+		}
+		for _, r := range bodies {
+			if err := e.write(r); err != nil {
+				return err
 			}
 		}
 		if err := e.finishStep(); err != nil {

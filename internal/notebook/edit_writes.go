@@ -87,6 +87,9 @@ func (e *edit) finishStep() error {
 	if err != nil {
 		return err
 	}
+	if err := e.stampLeftBehind(changed); err != nil {
+		return err
+	}
 	if err := e.checkTree(changed); err != nil {
 		return err
 	}
@@ -100,12 +103,26 @@ func (e *edit) noteFiles(changed []itemStep) error {
 	if e.files == nil {
 		e.files = contentSet{}
 	}
+	var bodies []ID // rows that came or went
 	for _, step := range changed {
+		if step.id.Kind() == RowKind && (step.before == nil || step.now == nil) {
+			bodies = append(bodies, step.id)
+		}
 		for _, state := range step.states() {
 			switch data := state.Item.Data.(type) {
 			case Page:
 				e.files[pageFolder(step.id)+"page.json"] = true
 			case Block:
+				if state.inBody() {
+					folder, err := e.bodyFolder(data.Page)
+					if err != nil {
+						return err
+					}
+					if folder != "" {
+						e.files[folder+bodyBucket(data.Page, step.id)+".json"] = true
+					}
+					continue
+				}
 				e.files[pageFolder(data.Page)+"blocks/"+contentBucket(step.id)+".json"] = true
 				if data.Content.Kind == InlineDatabase && step.changesPage() {
 					e.files[databaseFolder(data.Page, data.Content.Database)] = true
@@ -117,12 +134,13 @@ func (e *edit) noteFiles(changed []itemStep) error {
 			}
 		}
 	}
-	return nil
+	return e.noteBodyFiles(bodies)
 }
 
 // changesPage reports a block that was on another page. The files of its
 // database move with it, although no item of the database changed. If the
-// block came or went, all these items did too and note their own files.
+// block came or went, all these items did too and note their own files, and
+// the rows those of their bodies.
 func (s itemStep) changesPage() bool {
 	return s.before != nil && s.now != nil && s.before.Item.Data.(Block).Page != s.now.Item.Data.(Block).Page
 }

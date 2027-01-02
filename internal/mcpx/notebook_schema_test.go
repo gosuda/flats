@@ -90,7 +90,7 @@ func TestNotebookSchemaOperations(t *testing.T) {
 	resolved := notebookResolveSchema(t, schema)
 	defs := schema["$defs"].(map[string]any)
 	variants := schema["properties"].(map[string]any)["ops"].(map[string]any)["items"].(map[string]any)["oneOf"].([]map[string]any)
-	if len(variants) != 31 {
+	if len(variants) != 32 {
 		t.Fatalf("got %d operations", len(variants))
 	}
 	for _, variant := range variants {
@@ -119,11 +119,39 @@ func TestNotebookSchemaOperations(t *testing.T) {
 	}
 }
 
+// A block stands on a page or in a row.
+func TestNotebookSchemaPlace(t *testing.T) {
+	resolved := notebookResolveSchema(t, notebookUpdateSchema())
+	for holder, valid := range map[string]bool{
+		`{"id":"p_` + strings.Repeat("a", 26) + `","inc":"1"}`: true,
+		`{"id":"r_` + strings.Repeat("a", 26) + `","inc":"1"}`: true,
+		`{"tmp":"new"}`: true,
+		`{"id":"b_` + strings.Repeat("a", 26) + `","inc":"1"}`: false,
+		`{"id":"d_` + strings.Repeat("a", 26) + `","inc":"1"}`: false,
+		`"r_` + strings.Repeat("a", 26) + `"`:                  false,
+	} {
+		for _, op := range []string{
+			`{"op":"create_block","ref":"b","place":{"page":` + holder + `,"parent":null,"before":null},"content":{"kind":"divider"}}`,
+			`{"op":"move_blocks","blocks":[{"id":"b_` + strings.Repeat("a", 26) + `","inc":"1"}],"place":{"page":` + holder + `,"parent":null,"after":{"tmp":"x"}}}`,
+			`{"op":"markdown_to_blocks","place":{"page":` + holder + `,"parent":null,"before":null},"markdown":"x","asset_refs":[]}`,
+		} {
+			var request any
+			if err := json.Unmarshal([]byte(`{"slug":"notes","op_id":"x","ops":[`+op+`]}`), &request); err != nil {
+				t.Fatal(err)
+			}
+			if err := resolved.Validate(request); (err == nil) != valid {
+				t.Errorf("valid=%t %s: %v", valid, op, err)
+			}
+		}
+	}
+}
+
 func TestNotebookSchemaRead(t *testing.T) {
 	resolved := notebookResolveSchema(t, notebookReadSchema())
 	id := "p_" + strings.Repeat("a", 26)
 	database := "d_" + strings.Repeat("a", 26)
 	view := "v_" + strings.Repeat("a", 26)
+	row := "r_" + strings.Repeat("a", 26)
 	cases := []struct {
 		raw   string
 		valid bool
@@ -141,6 +169,15 @@ func TestNotebookSchemaRead(t *testing.T) {
 		{`{"slug":"notes","page":{"id":"` + id + `","inc":"1"}}`, true},
 		{`{"slug":"notes","page":{"id":"` + id + `","inc":"0"}}`, false},
 		{`{"slug":"notes","page":"` + database + `"}`, false},
+		{`{"slug":"notes","row":"` + row + `"}`, true},
+		{`{"slug":"notes","row":{"id":"` + row + `","inc":"1"},"format":"markdown","limit":10}`, true},
+		{`{"slug":"notes","revision":3,"row":"` + row + `","format":"markdown"}`, true},
+		{`{"slug":"notes","row":"` + id + `"}`, false},
+		{`{"slug":"notes","row":"` + row + `","page":"` + id + `"}`, false},
+		{`{"slug":"notes","row":"` + row + `","database":"` + database + `"}`, false},
+		{`{"slug":"notes","row":"` + row + `","view":"` + view + `"}`, false},
+		{`{"slug":"notes","row":"` + row + `","sort":[]}`, false},
+		{`{"slug":"notes","row":"` + row + `","today":"2024-02-29"}`, false},
 		{`{"slug":"notes","database":"` + database + `","sort":[],"filter":[]}`, true},
 		{`{"slug":"notes","database":"` + database + `","view":"` + view + `"}`, true},
 		{`{"slug":"notes","database":"` + database + `","view":"` + view + `","sort":[]}`, false},

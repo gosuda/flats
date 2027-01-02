@@ -32,7 +32,7 @@ func (a *app) notebook(args []string) error {
 	switch sub {
 	case "get":
 		q := url.Values{}
-		for _, name := range []string{"page", "database", "view", "sort", "filter", "today", "time-zone", "format", "limit", "revision", "cursor", "op-id", "retry-hint"} {
+		for _, name := range []string{"page", "row", "database", "view", "sort", "filter", "today", "time-zone", "format", "limit", "revision", "cursor", "op-id", "retry-hint"} {
 			key := name
 			switch name {
 			case "op-id":

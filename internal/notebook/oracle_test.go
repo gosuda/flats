@@ -23,8 +23,12 @@ func measureEditUsage(ctx context.Context, tx *sql.Tx) (editUsage, error) {
 		return nil, err
 	}
 	defer rows.Close()
+	homes, err := rowHomes(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
 	type bucketKey struct {
-		Page   ID
+		Page   ID // or the database of a body
 		Bucket byte
 	}
 	buckets := map[bucketKey]int64{}
@@ -81,13 +85,20 @@ func measureEditUsage(ctx context.Context, tx *sql.Tx) (editUsage, error) {
 		}
 		hash := sha256.Sum256([]byte(id))
 		bucket := bucketKey{Page: block.Page, Bucket: hash[0]}
+		owners := []usageKey{{Owner: block.Page, Metric: "page_bytes"}}
+		if block.Page.Kind() == RowKind {
+			home, row := homes[block.Page], sha256.Sum256([]byte(block.Page))
+			bucket = bucketKey{Page: home.database, Bucket: row[0] + hash[0]%16}
+			owners = []usageKey{{Owner: home.page, Metric: "page_bytes"}, {Owner: home.database, Metric: "database_bytes"}}
+		}
+		size := int64(len(encoded)) + 1 // with a comma or the end of the list
 		if buckets[bucket] == 0 {
-			usage[usageKey{Owner: block.Page, Metric: "page_bytes"}] += 2
-		} else {
-			usage[usageKey{Owner: block.Page, Metric: "page_bytes"}]++
+			size++
 		}
 		buckets[bucket]++
-		usage[usageKey{Owner: block.Page, Metric: "page_bytes"}] += int64(len(encoded))
+		for _, owner := range owners {
+			usage[owner] += size
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -99,6 +110,20 @@ func measureEditUsage(ctx context.Context, tx *sql.Tx) (editUsage, error) {
 		return nil, err
 	}
 	return usage, nil
+}
+
+type rowHomeRecord struct{ database, page ID }
+
+func rowHomes(ctx context.Context, tx *sql.Tx) (map[ID]rowHomeRecord, error) {
+	homes := map[ID]rowHomeRecord{}
+	err := eachRow(ctx, tx, `SELECT r.id,r.database_id,b.page FROM rows r JOIN databases d ON d.id=r.database_id JOIN blocks b ON b.id=d.block`, func(rows *sql.Rows) error {
+		var row ID
+		var home rowHomeRecord
+		err := rows.Scan(&row, &home.database, &home.page)
+		homes[row] = home
+		return err
+	})
+	return homes, err
 }
 
 func measureDatabaseUsage(ctx context.Context, tx *sql.Tx, usage editUsage) error {
@@ -266,6 +291,29 @@ func (e *edit) validateStructure() error {
 			}
 		}
 	}
+	// A block has a living page or row. What went with a row has no deletion
+	// stamp, and a living row holds nothing like that.
+	living := map[ID]bool{}
+	if err := eachRow(e.ctx, e.tx, `SELECT id FROM items WHERE kind='row' AND alive=1`, func(rows *sql.Rows) error {
+		var id ID
+		err := rows.Scan(&id)
+		living[id] = true
+		return err
+	}); err != nil {
+		return err
+	}
+	if err := eachRow(e.ctx, e.tx, `SELECT i.id,coalesce(b.page,'') FROM items i LEFT JOIN blocks b ON b.id=i.id WHERE i.alive=0 AND i.deleted_seq='0'`, func(rows *sql.Rows) error {
+		var id, row ID
+		if err := rows.Scan(&id, &row); err != nil {
+			return err
+		}
+		if row.Kind() != RowKind || living[row] {
+			return fmt.Errorf("%s has no deletion stamp", id)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
 	blocks := map[ID]treeNode{}
 	rows, err = e.tx.QueryContext(e.ctx, `SELECT b.id,b.page,b.parent,json_extract(i.data,'$.content.kind') FROM blocks b JOIN items i ON i.id=b.id WHERE i.alive=1`)
 	if err != nil {
@@ -278,13 +326,16 @@ func (e *edit) validateStructure() error {
 		if err := rows.Scan(&id, &page, &parent, &kind); err != nil {
 			return errors.Join(err, rows.Close())
 		}
+		if page.Kind() == RowKind && kind == InlineDatabase {
+			return errors.Join(databaseInRow(), rows.Close())
+		}
 		blocks[id] = treeNode{parent: parent, page: page, holds: kind.HoldsChildren()}
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
 	for id, node := range blocks {
-		if _, ok := nodes[node.page]; !ok {
+		if _, ok := nodes[node.page]; !ok && !living[node.page] {
 			return invalidStructure()
 		}
 		page := node.page

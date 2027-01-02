@@ -108,6 +108,14 @@ func (f *notebookExample) paragraph(ref string, page Ref, text string) *CreateBl
 	return &CreateBlockOp{CreateFields: CreateFields{Ref: ref}, Place: Placement{Page: editTarget(page)}, Content: editText(Paragraph, text)}
 }
 
+// fillBodies puts blocks into the first two rows, in one with a child.
+func (f *notebookExample) fillBodies() {
+	f.t.Helper()
+	toggle := &CreateBlockOp{CreateFields: CreateFields{Ref: "toggle"}, Place: Placement{Page: editTarget(f.rows[0])}, Content: editText(Toggle, "more")}
+	child := &CreateBlockOp{CreateFields: CreateFields{Ref: "child"}, Place: Placement{Page: editTarget(f.rows[0]), Parent: &Target{Tmp: "toggle"}}, Content: editText(Paragraph, "inside")}
+	f.must("c", f.paragraph("first", f.rows[0], "first"), toggle, child, f.paragraph("second", f.rows[1], "second"))
+}
+
 func setCellText(row, property Ref, text string) *SetCellOp {
 	return &SetCellOp{Row: editTarget(row), Cell: CellInput{Property: editTarget(property), Value: CellInputValue{Text: &text}}}
 }
@@ -120,6 +128,7 @@ func TestEditChecksEveryOperation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newNotebookExample(t)
+			f.fillBodies()
 			g := newEditGenerator(t, rand.New(rand.NewPCG(uint64(i), 9)))
 			for range 200 {
 				f.within(func(tx *sql.Tx) error { return g.load(t.Context(), tx) })

@@ -31,6 +31,7 @@ type checkedStore struct {
 	*undoTestStore
 	proposer
 	limits *editLimits
+	typing *Ref // the block in which a person types without a pause
 	seen   map[string]int
 }
 
@@ -221,13 +222,20 @@ func (f *proposer) propose(ctx context.Context, tx *sql.Tx, seq Sequence, ops []
 func (f *checkedStore) apply(session string, ops ...Operation) (result editResult, outcome error) {
 	f.t.Helper()
 	f.seq++
-	f.now = f.now.Add(2 * time.Second)
+	pause := 2 * time.Second
+	if f.typing != nil {
+		pause = time.Millisecond
+	}
+	f.now = f.now.Add(pause)
 	ctx := f.t.Context()
 	limits := defaultEditLimits()
 	if f.limits != nil {
 		limits = *f.limits
 	}
 	opts := editOptions{Browser: session != "", Session: session, Seq: f.seq, Now: f.now, Limits: &limits}
+	if f.typing != nil && opts.Browser {
+		opts.ActionID, opts.TypingBlock = "typing", f.typing
+	}
 	f.within(func(tx *sql.Tx) error {
 		before, err := measureEditUsage(ctx, tx)
 		if err != nil {
@@ -647,6 +655,9 @@ func inDatabase(database ID) func(itemRecord) bool {
 
 func (g *editGenerator) placement() Placement {
 	page := g.target(PageKind)
+	if row, ok := g.one(RowKind, nil); ok && g.random.IntN(3) == 0 {
+		page = editTarget(row.Item.Ref)
+	}
 	place := Placement{Page: page, Parent: g.maybe(BlockKind, func(r itemRecord) bool {
 		return onPage(page.Ref.ID)(r) && r.Item.Data.(Block).Content.Kind.HoldsChildren()
 	})}
@@ -806,6 +817,21 @@ func (g *editGenerator) operation(name string) Operation {
 		return &MovePageOp{Page: g.target(PageKind), Parent: g.maybe(PageKind, nil)}
 	case "delete_page":
 		return &DeletePageOp{Page: g.target(PageKind)}
+	case "move_page_into_row":
+		// Mostly a page that it accepts.
+		page, ok := g.one(PageKind, func(page itemRecord) bool {
+			_, hasDatabase := g.one(BlockKind, func(r itemRecord) bool {
+				return onPage(page.Item.ID())(r) && r.Item.Data.(Block).Content.Kind == InlineDatabase
+			})
+			_, hasPage := g.one(PageKind, func(r itemRecord) bool {
+				parent := r.Item.Data.(Page).Parent
+				return parent != nil && *parent == page.Item.ID()
+			})
+			return !hasDatabase && !hasPage || g.random.IntN(10) == 0
+		})
+		if row, found := g.one(RowKind, nil); ok && found {
+			return &MovePageIntoRowOp{Page: editTarget(page.Item.Ref), Row: editTarget(row.Item.Ref)}
+		}
 	case "duplicate_page":
 		return &DuplicatePageOp{Page: g.target(PageKind)}
 	case "create_block":
@@ -945,7 +971,9 @@ func TestEditChecksEqualWholeNotebook(t *testing.T) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			t.Parallel()
 			random := rand.New(rand.NewPCG(seed, 361))
-			f := newNotebookExample(t).checkedStore
+			example := newNotebookExample(t)
+			example.fillBodies()
+			f := example.checkedStore
 			g := newEditGenerator(t, random)
 			for step := range 80 {
 				if step%10 == 9 && seed%3 != 0 {
@@ -975,6 +1003,8 @@ func TestEditNotesFewFiles(t *testing.T) {
 	table := databaseFolder(f.page.ID, f.database.ID)
 	bucket := func(folder string, id ID) string { return folder + contentBucket(id) + ".json" }
 	blocks := pageFolder(f.page.ID) + "blocks/"
+	in := func(row, block Ref) string { return table + "bodies/" + bodyBucket(row.ID, block.ID) + ".json" }
+	body := f.must("a", &CreateBlockOp{CreateFields: CreateFields{Ref: "body"}, Place: Placement{Page: editTarget(f.rows[0])}, Content: editText(Paragraph, "text")}).Refs["body"]
 	created := f.newID(RowKind)
 	f.within(func(tx *sql.Tx) error {
 		e := &edit{ctx: t.Context(), tx: tx, seq: f.seq + 1, session: "a", browser: true, refs: map[string]Ref{}, changes: map[ID]itemChange{}}
@@ -989,6 +1019,9 @@ func TestEditNotesFewFiles(t *testing.T) {
 			{&SetOptionOp{Option: editTarget(f.red), Name: "typed", Color: Blue}, []string{table + "schema.json"}},
 			{&MoveBlocksOp{Blocks: []Target{editTarget(f.image)}, Place: Placement{Page: editTarget(f.page)}}, []string{bucket(pageFolder(f.other.ID)+"blocks/", f.image.ID), bucket(blocks, f.image.ID)}},
 			{&MoveBlocksOp{Blocks: []Target{editTarget(f.table)}, Place: Placement{Page: editTarget(f.page)}}, []string{bucket(blocks, f.table.ID)}},
+			{&SetBlockOp{Block: editTarget(body), Content: editText(Paragraph, "typed")}, []string{in(f.rows[0], body)}},
+			{&MoveBlocksOp{Blocks: []Target{editTarget(body)}, Place: Placement{Page: editTarget(f.rows[1])}}, []string{in(f.rows[0], body), in(f.rows[1], body)}},
+			{&MoveBlocksOp{Blocks: []Target{editTarget(f.item)}, Place: Placement{Page: editTarget(f.rows[1])}}, []string{bucket(blocks, f.item.ID), in(f.rows[1], f.item)}},
 		} {
 			if err := f.propose(t.Context(), tx, e.seq, []Operation{tc.op}); err != nil {
 				return err

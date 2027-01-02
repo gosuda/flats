@@ -248,7 +248,7 @@ func (e *edit) contentBytes(owner usageKey, replaced []string) (before, now int6
 		if owner.Metric == "page_bytes" {
 			folders[pageFolder(owner.Owner)] = true
 		} else {
-			folders[path[:strings.LastIndex(path, "/")+1]] = true
+			folders[databaseFolder(ID(strings.Split(path, "/")[1]), owner.Owner)] = true
 		}
 	}
 	sizes := map[string]int64{}

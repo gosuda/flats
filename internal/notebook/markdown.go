@@ -54,11 +54,12 @@ func parseMarkdownAtDepth(src string, place Placement, resolveAsset func(path st
 	if err != nil {
 		return nil, nil, err
 	}
-	return doc.convert(place, resolveAsset, parentDepth)
+	return doc.convert(place, resolveAsset, parentDepth, false)
 }
 
 type markdownDocument struct {
-	src        []byte
+	original   string
+	src        []byte // original without the marks of an export, and with literal footnotes
 	doc        ast.Node
 	warnings   []Warning
 	lineStarts []int
@@ -69,7 +70,7 @@ func prepareMarkdown(src string) (*markdownDocument, error) {
 	if !utf8.ValidString(src) {
 		return nil, fmt.Errorf("Markdown must be UTF-8")
 	}
-	p := &markdownDocument{warnings: []Warning{}}
+	p := &markdownDocument{original: src, warnings: []Warning{}}
 	parser := goldmark.New(goldmark.WithExtensions(extension.Table, extension.TaskList, extension.Strikethrough), goldmark.WithParserOptions(parser.WithBlockParsers(util.Prioritized(&markdownNestingParser{warnings: &p.warnings}, 50)))).Parser()
 	original := []byte(src)
 	protected := [][2]int{}
@@ -186,8 +187,10 @@ func prepareMarkdown(src string) (*markdownDocument, error) {
 	return p, nil
 }
 
-func (doc *markdownDocument) convert(place Placement, resolveAsset func(string) (string, bool), parentDepth int) ([]Operation, []Warning, error) {
-	p := markdownParser{src: doc.src, starts: doc.starts, lineStarts: doc.lineStarts, place: place, resolve: resolveAsset, maxDepth: MaxBlockDepth - parentDepth, ops: []Operation{}, warnings: slices.Clone(doc.warnings), last: map[string]Target{}, assets: map[*ast.Image]string{}}
+// convert makes the operations. inRow says that the place is the body of a row,
+// which holds no database, so a table becomes code.
+func (doc *markdownDocument) convert(place Placement, resolveAsset func(string) (string, bool), parentDepth int, inRow bool) ([]Operation, []Warning, error) {
+	p := markdownParser{original: doc.original, inRow: inRow, src: doc.src, starts: doc.starts, lineStarts: doc.lineStarts, place: place, resolve: resolveAsset, maxDepth: MaxBlockDepth - parentDepth, ops: []Operation{}, warnings: slices.Clone(doc.warnings), last: map[string]Target{}, assets: map[*ast.Image]string{}}
 	err := ast.Walk(doc.doc, func(n ast.Node, enter bool) (ast.WalkStatus, error) {
 		image, ok := n.(*ast.Image)
 		if !enter || !ok {
@@ -230,6 +233,8 @@ func (doc *markdownDocument) convert(place Placement, resolveAsset func(string) 
 }
 
 type markdownParser struct {
+	original   string
+	inRow      bool
 	src        []byte
 	lineStarts []int
 	starts     map[ast.Node]int
@@ -382,6 +387,9 @@ func (p *markdownParser) block(n ast.Node, parents []Target) error {
 		}
 		return nil
 	case *ext.Table:
+		if p.inRow {
+			return p.tableCode(v, parents)
+		}
 		return p.table(v, parents)
 	case *ast.HTMLBlock:
 		raw := p.raw(n)
@@ -665,4 +673,89 @@ func (p *markdownParser) table(table *ext.Table, parents []Target) error {
 		p.ops = append(p.ops, CreateRowOp{CreateFields: CreateFields{Ref: p.name()}, Database: Target{Tmp: ref}, Cells: cells})
 	}
 	return nil
+}
+
+// tableCode keeps the Markdown of a table in code blocks.
+func (p *markdownParser) tableCode(table *ext.Table, parents []Target) error {
+	lines, first := p.tableLines(table)
+	parts := splitTable(lines, MaxCodeCodePoints)
+	message := "A row holds no table. The Markdown of the table becomes a code block."
+	if len(parts) > 1 {
+		message = fmt.Sprintf("A row holds no table. The Markdown of the table becomes %d code blocks that belong together.", len(parts))
+	}
+	p.warnings = append(p.warnings, Warning{Code: "table_in_row", Line: first, Message: message})
+	for _, part := range parts {
+		if _, err := p.add(Content{Kind: Code, Code: part, Language: "markdown"}, parents); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// tableLines returns the lines of a table as they were sent, without the marks
+// of the lists and quotes around it: the head, the line below it and the rows.
+// It also returns the number of the first line.
+func (p *markdownParser) tableLines(table *ext.Table) ([]string, int) {
+	// The parser makes rows of lines that follow each other, and the first
+	// cell of the head is always there.
+	start := table.FirstChild().FirstChild().Lines().At(0).Start
+	for start > 0 && strings.IndexByte(" \t", p.src[start-1]) >= 0 {
+		start--
+	}
+	if start > 0 && p.src[start-1] == '|' {
+		start--
+	}
+	head := sort.Search(len(p.lineStarts), func(i int) bool { return p.lineStarts[i] > start }) - 1
+	all := strings.Split(p.original, "\n")
+	lines := make([]string, 0, table.ChildCount()+1)
+	for i := range table.ChildCount() + 1 {
+		line := all[head+i]
+		if i == 0 {
+			line = line[start-p.lineStarts[head]:]
+		}
+		lines = append(lines, line)
+	}
+	for i, line := range lines[1:] {
+		lines[i+1] = strings.TrimLeft(line, " \t>")
+	}
+	for i, line := range lines {
+		lines[i] = strings.TrimSpace(line)
+	}
+	return lines, head + 1
+}
+
+// splitTable divides the lines of a table into texts of at most limit
+// characters. Each starts with the head, so each is a table. If a line is too
+// long for that, the text is cut anywhere.
+func splitTable(lines []string, limit int) []string {
+	head := lines[0] + "\n" + lines[1]
+	size := utf8.RuneCountInString(head)
+	longest := 0
+	for _, line := range lines[2:] {
+		longest = max(longest, 1+utf8.RuneCountInString(line))
+	}
+	if size+longest > limit {
+		var parts []string
+		text := []rune(strings.Join(lines, "\n"))
+		for part := range slices.Chunk(text, limit) {
+			parts = append(parts, string(part))
+		}
+		return parts
+	}
+	var parts []string
+	var part strings.Builder
+	part.WriteString(head)
+	used := size
+	for _, line := range lines[2:] {
+		n := 1 + utf8.RuneCountInString(line)
+		if used+n > limit {
+			parts = append(parts, part.String())
+			part.Reset()
+			part.WriteString(head)
+			used = size
+		}
+		part.WriteString("\n" + line)
+		used += n
+	}
+	return append(parts, part.String())
 }

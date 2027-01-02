@@ -27,6 +27,7 @@ const readPartBytes = 128 << 10
 // readQuery is deliberately separate from mutation targets: selectors may be ids.
 type readQuery struct {
 	Page      json.RawMessage `json:"page,omitempty"`
+	Row       json.RawMessage `json:"row,omitempty"`
 	Database  json.RawMessage `json:"database,omitempty"`
 	View      json.RawMessage `json:"view,omitempty"`
 	Format    string          `json:"format,omitempty"`
@@ -89,6 +90,7 @@ type readResult struct {
 	Pending      *bool              `json:"pending,omitempty"`
 	Tree         *[]json.RawMessage `json:"tree,omitempty"`
 	Page         *readPageData      `json:"page,omitempty"`
+	Row          *readPageData      `json:"row,omitempty"`
 	Schema       *[]json.RawMessage `json:"schema,omitempty"`
 	Rows         *[]json.RawMessage `json:"rows,omitempty"`
 	Today        CalendarDate       `json:"today,omitempty"`
@@ -143,7 +145,7 @@ func (in *Instance) Read(ctx context.Context, req []byte, public bool) ([]byte, 
 	if q.Format != "" && q.Format != "structured" && q.Format != "markdown" {
 		return nil, invalidRead("format")
 	}
-	if q.Format == "markdown" && (len(q.Page) == 0 || len(q.Database) != 0) {
+	if q.Format == "markdown" && (len(q.Page) == 0 && len(q.Row) == 0 || len(q.Database) != 0) {
 		return nil, invalidRead("markdown_page")
 	}
 	if q.Limit == 0 {
@@ -162,6 +164,13 @@ func (in *Instance) Read(ctx context.Context, req []byte, public bool) ([]byte, 
 	var err error
 	if len(q.Page) != 0 {
 		scope.Page, selected, err = readSelector(q.Page, PageKind)
+		scope.Tree = false
+	}
+	if len(q.Row) != 0 {
+		if !scope.Tree {
+			return nil, invalidRead("selector")
+		}
+		scope.Row, selected, err = readSelector(q.Row, RowKind)
 		scope.Tree = false
 	}
 	if len(q.Database) != 0 {
@@ -212,21 +221,19 @@ func (in *Instance) Read(ctx context.Context, req []byte, public bool) ([]byte, 
 			}
 			var root Item
 			if !scope.Tree {
-				id := scope.Page
-				if id == "" {
-					id = scope.Database
-				}
-				root, err = readPreparedSelection(c, tx, id, selected)
+				root, err = readPreparedSelection(c, tx, scope.wire().ID, selected)
 				if err != nil {
 					return err
 				}
 			}
-			// These owners are outside a page/database capture but still need
+			// These owners are outside a page, row or database capture but still need
 			// mutation-ready references from exactly the capture transaction.
 			var owner *ID
 			switch d := root.Data.(type) {
 			case Page:
 				owner = d.Parent
+			case Row:
+				owner = &d.Database
 			case Database:
 				owner = &d.Block
 			}
@@ -729,6 +736,8 @@ func (in *Instance) deliverRead(ctx context.Context, s *Spill, meta readMetadata
 		result.Tree = &items
 	case s.scope.Page != "":
 		result.Page = &readPageData{Items: items}
+	case s.scope.Row != "":
+		result.Row = &readPageData{Items: items}
 	default:
 		result.Schema, result.Rows, result.Today = &schema, &rows, meta.Today
 	}
@@ -804,6 +813,8 @@ func (in *Instance) deliverRead(ctx context.Context, s *Spill, meta readMetadata
 			items = append(items, data)
 		case s.scope.Page != "":
 			result.Page.Items = append(result.Page.Items, data)
+		case s.scope.Row != "":
+			result.Row.Items = append(result.Row.Items, data)
 		case isRow:
 			rows = append(rows, data)
 		default:
@@ -2011,14 +2022,14 @@ func (in *Instance) captureMarkdownRead(ctx context.Context, read func(context.C
 	defer c.releaseOptions()
 	err = read(captureCtx, func(tx *sql.Tx, seq Sequence) error {
 		s.Sequence, c.tx = seq, tx
-		page, err := c.identity(scope.Page)
+		holder, err := c.identity(scope.wire().ID)
 		if err != nil {
 			return err
 		}
-		if err := c.emit("", &page, nil); err != nil {
+		if err := c.emit("", &holder, nil); err != nil {
 			return err
 		}
-		return c.forest(page, "", "")
+		return c.forest(holder, "", "")
 	})
 	if cause := context.Cause(captureCtx); cause != nil {
 		err = cause

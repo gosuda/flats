@@ -778,7 +778,7 @@ func TestHistoryDeletedPayloadBoundAndUndoRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = f.in.write(t.Context(), func(tx *sql.Tx) error { return f.in.collectDeleted(t.Context(), tx) })
+	err = f.in.write(t.Context(), func(tx *sql.Tx) error { _, err := f.in.collectDeleted(t.Context(), tx); return err })
 	if err != nil {
 		t.Fatal(err)
 	}

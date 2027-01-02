@@ -71,6 +71,9 @@ export function icon(name, label) {
   return svg;
 }
 
+// textMark stands at the title of a row that holds text of its own.
+export const textMark = () => h('span', { class: 'has-text', title: 'Has text' }, icon('list', 'Has text'));
+
 export const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 // toast shows a short notice. Toasts with actions stay longer, because an

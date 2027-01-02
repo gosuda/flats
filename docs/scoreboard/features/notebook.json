@@ -516,6 +516,7 @@
         "internal/notebook/values.go",
         "internal/notebook/db.go",
         "internal/notebook/copy.go",
+        "internal/notebook/bodies.go",
         "internal/notebook/web/dbforms.js",
         "internal/notebook/web/dbviews.js",
         "internal/notebook/web/dbschema.js",
@@ -605,8 +606,64 @@
                 "TestDBSchemaConversionsAllPairs"
               ]
             }
+          ]
+        },
+        {
+          "id": "row-holds-text",
+          "page": "docs/spec/notebook.md",
+          "under": "Databases",
+          "rule": "9",
+          "starts": "Rows. A row has an id",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestBodyEdits",
+                "TestSelectedBlocksFollowTheRows",
+                "TestNoDatabaseInRow",
+                "TestBodiesAreCopied",
+                "TestMovePageIntoRow",
+                "TestMovePageIntoRowUndoIsWhole",
+                "TestMovePageIntoRowRefusals",
+                "TestMovePageIntoRowLimits",
+                "TestReadRowWithBody",
+                "TestReadMarksRowsWithText",
+                "TestReadMarksEachKind",
+                "TestReadRowRefusals",
+                "TestGuardsSeeBodies",
+                "TestStructureChecksSeeBodies",
+                "TestManyBodiesAreOneThing"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestNotebookRowIsTheSameEverywhere",
+                "TestNotebookSchemaPlace"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/db-table.test.mjs",
+              "tests": [
+                "the title of a row with text of its own has a mark, which comes and goes"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/db-kanban.test.mjs",
+              "tests": [
+                "a card of a row with text of its own has a mark and says so"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
           ],
-          "missing": "No check asserts that a row holds no blocks."
+          "missing": "The browser shows that a row has text. It does not show or edit the text yet."
         },
         {
           "id": "edit-database-in-browser",
@@ -1579,6 +1636,21 @@
               "tests": [
                 "TestLiveConsecutiveTwoConnections"
               ]
+            },
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestLiveBodyGoesToWhoWatchesTheRow",
+                "TestLiveBodyComesBackWithItsRow",
+                "TestLiveWatchSendsOnlyWhatIsMissing",
+                "TestLiveWatchSendsSchemaOfMovedTable",
+                "TestLiveWatchDoesNotTrustTheTab",
+                "TestLiveOldCaptureCompletesNothing",
+                "TestLiveWatchOfAMissingRow",
+                "TestLiveWatchRefusesWrongHave",
+                "TestLiveResyncSendsWhatTheTabHeld",
+                "TestLiveTabsKeepUp"
+              ]
             }
           ]
         },
@@ -1719,7 +1791,8 @@
               "tests": [
                 "TestEditCurrentTreeLimitsCyclesAndCascade",
                 "TestHistoryRollbackRevivalRejectsOldIncarnation",
-                "TestDBRowsCellsAndIncarnations"
+                "TestDBRowsCellsAndIncarnations",
+                "TestOldEditsDoNotReachReturnedBody"
               ]
             }
           ],
@@ -1914,7 +1987,8 @@
             {
               "go": "./internal/notebook",
               "tests": [
-                "TestWriterDuplicateAndExactReplay"
+                "TestWriterDuplicateAndExactReplay",
+                "TestLiveResentBodyEditBringsTheRow"
               ]
             },
             {
@@ -2065,7 +2139,17 @@
                 "TestUndoTypingIdleAndExplicitClosure",
                 "TestUndoDeletionFreshIncarnationAndOwnStacks",
                 "TestHistoryRollbackClearsUndoAndPreservesSurvivors",
-                "TestUndoBrowserBringsDeletedBlocksBack"
+                "TestUndoBrowserBringsDeletedBlocksBack",
+                "TestUndoStepsWithBodies",
+                "TestUndoCopyAfterChangesInIt",
+                "TestUndoKeepsBodiesOfOthers",
+                "TestUndoRowThatTookANewBlock",
+                "TestUndoCountsTheLivingBody",
+                "TestUndoEntryOfAnOvertakenRow",
+                "TestUndoStillSeesWhoWasThere",
+                "TestOwnNewBlockKeepsItsName",
+                "TestBodiesAreLikePages",
+                "TestBodiesAboveTheUndoBudgetLeaveInParts"
               ]
             },
             {
@@ -2281,7 +2365,9 @@
                 "TestHistoryRecoverCopyRemapsDatabaseAndLinks",
                 "TestHistoryRecoverAbsentRootWithMovedChildCollision",
                 "TestRemapCopiesRecoveryIdentities",
-                "TestHistoryRecoveredImagesHaveLiveAssetMetadata"
+                "TestHistoryRecoveredImagesHaveLiveAssetMetadata",
+                "TestReturnedRowHasTheBodyOfTheRevision",
+                "TestReturnedRowLeavesABlockThatIsElsewhere"
               ]
             }
           ],
@@ -2298,7 +2384,9 @@
               "tests": [
                 "TestHistoryRecoverCopyRemapsDatabaseAndLinks",
                 "TestHistoryRecoveredImagesHaveLiveAssetMetadata",
-                "TestHistoryRollbackClearsUndoAndPreservesSurvivors"
+                "TestHistoryRollbackClearsUndoAndPreservesSurvivors",
+                "TestReadDamagedBodyOfRevision",
+                "TestReadRowOfSharedFiles"
               ]
             }
           ],
@@ -2370,7 +2458,9 @@
               "go": "./internal/notebook",
               "tests": [
                 "TestHistoryRollbackClearsUndoAndPreservesSurvivors",
-                "TestHistoryRollbackRevivalRejectsOldIncarnation"
+                "TestHistoryRollbackRevivalRejectsOldIncarnation",
+                "TestReturnedRowHasTheBodyOfTheRevision",
+                "TestRollbackOfABodyRaisesItsOwners"
               ]
             }
           ],
@@ -2597,7 +2687,11 @@
                 "TestIntegratedNotebookReadMarkdownSnapshotAndPublic",
                 "TestReadDay",
                 "TestReadOnADay",
-                "TestFilterComesBackAsItWas"
+                "TestFilterComesBackAsItWas",
+                "TestReadRowWithBody",
+                "TestReadRowWithOptions",
+                "TestReadMarkdownNamesRowsWithText",
+                "TestReadRowRefusals"
               ]
             },
             {
@@ -2716,7 +2810,8 @@
                 "TestEditPositiveStateAndItemGuards",
                 "TestEditPartialUnitsAndStrictCalls",
                 "TestEditAdmissionAndGuardRollback",
-                "TestDBRowsCellsAndIncarnations"
+                "TestDBRowsCellsAndIncarnations",
+                "TestGuardsSeeBodies"
               ]
             },
             {
@@ -2838,7 +2933,12 @@
                 "TestMarkdownDeepContainersBounded",
                 "TestEditMarkdownCallWideNamesAndTable",
                 "TestEditMarkdownAssets",
-                "TestEditMarkdownPastedTableShowsEveryColumn"
+                "TestEditMarkdownPastedTableShowsEveryColumn",
+                "TestMarkdownTableInRowBecomesCode",
+                "TestMarkdownInRowKeepsTheRest",
+                "TestMarkdownLongTableInRow",
+                "TestMarkdownSplitTableKeepsCells",
+                "TestEditMarkdownTableInRow"
               ]
             }
           ],
@@ -3077,7 +3177,8 @@
                 "TestEditLimitsOfUndoComponents",
                 "TestEditLimitsAcrossUndoComponents",
                 "TestItemUsage",
-                "TestEditChecksEqualWholeNotebook"
+                "TestEditChecksEqualWholeNotebook",
+                "TestMovePageIntoRowLimits"
               ]
             }
           ],
@@ -3590,7 +3691,8 @@
                 "TestGroupedTableRaisesTheNumber",
                 "TestGroupedTableIsCopiedWithItsPage",
                 "TestLayoutRaisesTheNumber",
-                "TestFilterRaisesTheNumber"
+                "TestFilterRaisesTheNumber",
+                "TestBodyRaisesTheNumber"
               ]
             }
           ]
@@ -3633,6 +3735,20 @@
               "go": "./internal/notebook",
               "tests": [
                 "TestFilterRaisesTheNumber"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "number-for-row-bodies",
+          "page": "docs/configuration.md",
+          "under": "Versions > notebook.db",
+          "starts": "5 | A row that holds text",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestBodyRaisesTheNumber"
               ]
             }
           ]

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"reflect"
 	"slices"
 	"strings"
@@ -127,6 +128,83 @@ func TestDBRowsCellsAndIncarnations(t *testing.T) {
 
 func dbText(s string) *string { return &s }
 
+// The keys beside a place are those in a list of all living rows of the table
+// that do not move.
+func TestDBRowGapEqualsList(t *testing.T) {
+	t.Parallel()
+	f := newSchemaTestStore(t, TextType)
+	other := dbMustApply(f.undoTestStore, false, &CreateDatabaseOp{CreateFields: CreateFields{Ref: "db"}, BlockRef: "block", Place: Placement{Page: editTarget(Ref{ID: vocabID(PageKind, 1), Inc: 1})}}).Refs["db"]
+	random := rand.New(rand.NewPCG(1, 361))
+	if err := f.s.transaction(t.Context(), func(tx *sql.Tx) error {
+		var all []Ref
+		for i := range uint64(40) {
+			record := itemRecord{Item: Item{Ref: Ref{ID: writerQuotaID(RowKind, 1000+i), Inc: 1}, Ver: 1, V: map[GroupKey]Version{}, Data: Row{Database: f.database.ID, Position: fmt.Sprint("a", 1+random.IntN(9)), Cells: map[ID]CellValue{}}}, Alive: true}
+			if i%5 == 0 {
+				record.Item.Data = Row{Database: other.ID, Position: fmt.Sprint("a", 1+random.IntN(9)), Cells: map[ID]CellValue{}}
+			}
+			if random.IntN(3) == 0 {
+				record.Alive, record.DeletedAt = false, 1
+			}
+			if err := putRecord(t.Context(), tx, record); err != nil {
+				return err
+			}
+			all = append(all, record.Item.Ref)
+		}
+		e := &edit{ctx: t.Context(), tx: tx, refs: map[string]Ref{}}
+		found := 0
+		for round := range 600 {
+			exclude := map[ID]bool{}
+			for _, ref := range all {
+				if random.IntN(1+round%4) > 0 {
+					exclude[ref.ID] = true
+				}
+			}
+			rows, err := e.rowPlaces(f.database.ID)
+			if err != nil {
+				return err
+			}
+			rows = slices.DeleteFunc(rows, func(r itemRecord) bool { return exclude[r.Item.ID()] })
+			index := len(rows)
+			var before, after *Target
+			if round%5 > 0 {
+				anchor := all[random.IntN(len(all))]
+				index = slices.IndexFunc(rows, func(r itemRecord) bool { return r.Item.ID() == anchor.ID })
+				if round%2 == 0 {
+					before = &Target{Ref: &anchor}
+				} else if after = (&Target{Ref: &anchor}); index >= 0 {
+					index++
+				}
+			}
+			left, right, err := e.rowGap(f.database.ID, before, after, exclude)
+			if index < 0 {
+				if err == nil {
+					return fmt.Errorf("round %d: a place beside a row that is not in the list", round)
+				}
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("round %d: %w", round, err)
+			}
+			found++
+			key := func(i int) string {
+				if i < 0 || i == len(rows) {
+					return ""
+				}
+				return rows[i].Item.Data.(Row).Position
+			}
+			if left != key(index-1) || right != key(index) {
+				return fmt.Errorf("round %d: %q and %q, want %q and %q", round, left, right, key(index-1), key(index))
+			}
+		}
+		if found < 200 {
+			return fmt.Errorf("only %d places", found)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestDBRowDefaultsAndManualOrder(t *testing.T) {
 	t.Parallel()
 	f := newSchemaTestStore(t, TextType)
@@ -218,6 +296,43 @@ func TestDBRowRekeyPreservesLogicalVersions(t *testing.T) {
 	}
 	if f.record(result.Refs["before"].ID).Item.Data.(Row).Position >= after.Item.Data.(Row).Position {
 		t.Fatal("new row not before anchor")
+	}
+}
+
+// A move into a gap without room for a key gives all rows new keys. The order
+// has to be right after that, and the tabs have to learn every new key.
+func TestDBRowMovesIntoAFullGap(t *testing.T) {
+	t.Parallel()
+	f := newSchemaTestStore(t, TextType)
+	moved := dbMustApply(f.undoTestStore, false, &CreateRowOp{CreateFields: CreateFields{Ref: "moved"}, Database: editTarget(f.database), Cells: []CellInput{}}).Refs["moved"]
+	if err := f.s.transaction(t.Context(), func(tx *sql.Tx) error {
+		for id, position := range map[ID]string{f.first.ID: "zY" + strings.Repeat("z", MaxPositionBytes-2), f.second.ID: "zZ", moved.ID: "zz"} {
+			record, err := loadRecord(t.Context(), tx, id)
+			if err != nil {
+				return err
+			}
+			row := record.Item.Data.(Row)
+			row.Position = position
+			record.Item.Data = row
+			if err := putRecord(t.Context(), tx, record); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result := dbMustApply(f.undoTestStore, false, &MoveRowsOp{Rows: []Target{editTarget(moved)}, Before: &Target{Ref: &f.second}})
+	last := ""
+	for _, row := range []Ref{f.first, moved, f.second} {
+		position := f.record(row.ID).Item.Data.(Row).Position
+		if position <= last {
+			t.Errorf("row %s has the key %q after %q", row.ID, position, last)
+		}
+		last = position
+		if told, ok := result.Records[row.ID]; !ok || told.Item.Data.(Row).Position != position {
+			t.Errorf("the tabs are not told the key %q of %s", position, row.ID)
+		}
 	}
 }
 

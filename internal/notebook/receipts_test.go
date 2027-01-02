@@ -83,7 +83,7 @@ func TestWriterLargeMappingPersistsAndExpiresWithCommand(t *testing.T) {
 	f.clock.Add(25 * 3600)
 	tick := func() {
 		t.Helper()
-		if err := f.in.write(t.Context(), func(tx *sql.Tx) error { return f.in.maintenance(t.Context(), tx) }); err != nil {
+		if err := f.in.write(t.Context(), func(tx *sql.Tx) error { _, err := f.in.maintenance(t.Context(), tx); return err }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -257,7 +257,7 @@ func TestWriterRefusalsPreserveSavedRevisionReservation(t *testing.T) {
 		t.Fatal("reserved refusal headroom was not usable")
 	}
 	f.clock.Add(31)
-	if err := f.in.write(t.Context(), func(tx *sql.Tx) error { return f.in.maintenance(t.Context(), tx) }); err != nil {
+	if err := f.in.write(t.Context(), func(tx *sql.Tx) error { _, err := f.in.maintenance(t.Context(), tx); return err }); err != nil {
 		t.Fatal(err)
 	}
 	if writerCount(t, f.in, "outbox") != 2 || writerTitle(t, f.in, f.page) != "Saved draft" {

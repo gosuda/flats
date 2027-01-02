@@ -951,3 +951,19 @@ test('rows of different heights stay where they are when the order changes', () 
   high.list.scrollTo(low.list.place());
   assert.equal(high.y('r60') - 60, low.y('r60') - 40);
 });
+
+test('the title of a row with text of its own has a mark, which comes and goes', () => {
+  const { el, ctx, db, data } = setup();
+  const mark = (n) => cellOf(el, row(n), P.title).querySelector('.has-text');
+  assert.equal(mark(1), null);
+  const cells = data.rows[1].cells;
+  data.rows = data.rows.map((r, i) => (i === 1 ? { ...r, body: true } : r));
+  db.update(ctx);
+  assert.equal(mark(1).querySelector('svg').getAttribute('aria-label'), 'Has text');
+  assert.equal(cellOf(el, row(1), P.title).textContent.startsWith('Task 1'), true, 'the mark adds no text to the cell');
+  assert.equal(mark(0), null);
+  assert.equal(el.querySelectorAll('.has-text').length, 1, 'no other cell has it');
+  data.rows = data.rows.map((r, i) => (i === 1 ? { ...r, body: undefined, cells } : r));
+  db.update(ctx);
+  assert.equal(mark(1), null);
+});
