@@ -93,6 +93,7 @@ export class Net {
     this.arrived = new Map();  // key of each scope that came whole on this connection -> seq of its last capture
     this.deltaFloor = 0;       // delta_part generations below this are stale
     this.lastSeq = null;       // last delta sequence applied on any socket
+    this.joined = false;       // the next change on this socket follows lastSeq
     this.snapParts = new Map(); // generation|scope|seq|window -> {parts, got}
     this.deltaParts = null;
     this.watching = { page: null, visible_databases: [], row: null };
@@ -148,6 +149,7 @@ export class Net {
     if (scopes.length) m.pending_scopes = scopes;
     // A host that goes on with a table sends nothing else before the next watch. Only a page with a table sends one.
     if (this.spill && this.watching.visible_databases.length) { m.spill = this.spill.spill; m.next_window = this.spill.next_window; }
+    this.joined = !!m.spill;
     return m;
   }
 
@@ -290,7 +292,10 @@ export class Net {
     this.store.canonical.install(m.scope, m.seq, items, { window: m.window ?? null, final, assets });
     if (final) this.arrived.set(scopeKey(m.scope), m.seq);
     if (m.scope.kind === 'database') this.spill = final ? null : { spill: m.spill, next_window: m.window + 1 };
-    if (this.lastSeq == null) this.lastSeq = m.seq;
+    // A host that does not go on with a table sends everything again, and the
+    // changes after that. The ones that this tab missed never come.
+    if (this.lastSeq == null || (!this.joined && BigInt(m.seq) > BigInt(this.lastSeq))) this.lastSeq = m.seq;
+    this.joined = true;
     this.h.changed?.();
   }
 
@@ -314,9 +319,10 @@ export class Net {
       const next = BigInt(this.lastSeq) + 1n;
       const seq = BigInt(d.seq);
       if (seq < next) return; // duplicate
-      if (seq > next) { this.#gap(); return; }
+      if (seq > next && this.joined) { this.#gap(); return; }
     }
     this.lastSeq = d.seq;
+    this.joined = true;
     const c = this.store.canonical;
     c.applyDelta(d);
     if (d.from && d.from.session_id === this.sessionId) {
@@ -336,6 +342,7 @@ export class Net {
     this.snapParts.clear();
     this.deltaParts = null;
     this.lastSeq = m.seq;
+    this.joined = true;
     this.spill = null;
     this.store.canonical.outdate();
     if (crossed) this.watch(this.watching.page, this.watching.visible_databases, this.watching.row);

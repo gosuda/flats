@@ -25,11 +25,13 @@ export function keepsOwnUndo(el) {
 }
 
 // undoMessage turns an UndoSummary into the notice the person sees, or
-// null when everything was undone.
-export function undoMessage(summary, redo) {
+// null when everything was undone. reason is the one of its outcome.
+export function undoMessage(summary, redo, reason) {
   if (!summary) return null;
   const word = redo ? 'redo' : 'undo';
-  if (!summary.applied && !summary.skipped_later && !summary.skipped_gone && !summary.skipped_structure) return `Nothing to ${word}.`;
+  if (!summary.applied && !summary.skipped_later && !summary.skipped_gone && !summary.skipped_structure) {
+    return reason === 'undo_evicted' && !redo ? 'Nothing more can be undone. The undo history keeps up to 100 edits, and fewer when there are large ones.' : `Nothing to ${word}.`;
+  }
   const parts = [];
   if (summary.skipped_later) parts.push('Changes other people made later were not undone.');
   if (summary.skipped_gone) parts.push(`Some items no longer exist, so that part was not ${redo ? 'redone' : 'undone'}.`);

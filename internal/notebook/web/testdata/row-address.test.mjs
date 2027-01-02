@@ -5,7 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { open, address, settled, row, property, ROWS, R, P, O, V, DB } from './rows.mjs';
+import { open, address, settled, row, property, view, ROWS, R, P, O, V, DB } from './rows.mjs';
 import { page, block, para, pid, bid, editable } from './page.mjs';
 import { fire, resize } from './dom.mjs';
 
@@ -273,7 +273,7 @@ test('the panel says that a row loads, was deleted or is not on the page', async
     a.isOpen('one');
   });
   await t.test('a link to a row that is not there', async (t) => {
-    const a = await open(t, { hash: address('r_' + 'z'.repeat(26)) });
+    const a = await open(t, { hash: address('r_' + 'z'.repeat(25) + 'a') });
     assert.equal(a.note(), NONE);
     for (const lost of [() => a.resync(), () => a.reconnect()]) {
       lost();
@@ -770,4 +770,13 @@ test('the open row stays open while its page and its properties change', async (
   a.isOpen('one');
   a.delta([property('number', { name: 'Points' })]);
   assert.equal(a.field('number').querySelector('.rowpanel-name').textContent, 'Points');
+});
+
+test('a new row above one whose table became a board gets the focus on its card', async (t) => {
+  const a = await open(t);
+  a.db().querySelector('.row-handle').click();
+  a.delta([view('table', { display: { layout: 'kanban', group_by: P.select, visible: [], show_empty: true } }, { ver: '20' })]);
+  a.button('Insert row above', a.db().querySelector('.db-pop')).click();
+  const made = a.ops().find((o) => o.op === 'create_row');
+  a.focused(a.db().querySelector(`.card[data-row="${made.proposed_id}"]`));
 });

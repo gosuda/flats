@@ -1223,7 +1223,9 @@ an older page cannot write over a form that it does not know. In every other
 notebook an older page goes on as before. Only this case has this code.
 
 Each connection receives a consecutive sequence stream, including empty
-projected deltas. Sidebar page headers remain live for every connection.
+projected deltas. For a tab that did not ask to resume a spill, the stream starts
+at the first capture, delta or resync that it gets, whatever it had before.
+Sidebar page headers remain live for every connection.
 A watched page receives canonical block changes. A visible database
 subscription hydrates its schema and rows. Unwatched page or database
 changes carry scope invalidations and versions instead of invisible rows.

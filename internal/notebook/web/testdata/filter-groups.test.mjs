@@ -193,8 +193,8 @@ test('a group with a new property or option that is gone is not written', async 
 });
 
 test('a filter that the host could keep only in part says so', async (t) => {
-  const [UNSAVED, SAVED] = ['The filter was not saved, because its property or option was deleted.', 'Saved for everyone.'];
-  const PART = 'A part of the filter was not saved, because its property or option was deleted.';
+  const [UNSAVED, SAVED] = ['The filter was not saved, because its property or option was deleted or changed.', 'Saved for everyone.'];
+  const PART = 'A part of the filter was not saved, because its property or option was deleted or changed.';
   const DAY = on('date', 'is not empty');
   await each(t, [
     // name, the view that the host stored, what the person reads

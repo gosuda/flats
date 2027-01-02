@@ -773,6 +773,17 @@ test('the lines of an open form wait for the release of a press', async (t) => {
   assert.equal(name.value, 'Mine');
 });
 
+test('Esc in the form of a new property gives the focus to the tab while the view is drawn', async (t) => {
+  const a = await open(t);
+  a.queries.slow = true;
+  a.tab('By score').click();
+  a.button('Add property', a.db()).click();
+  a.press(labelled(pop(a), 'Property name'), 'Escape');
+  a.focused(a.tab('All'), 'which is still drawn as the open one');
+  a.queries.answer();
+  a.focused(a.tab('By score'));
+});
+
 test('a new property gets its name and type first, and its column shows at once', async (t) => {
   const a = await open(t);
   const add = () => a.button('Add property', a.db());

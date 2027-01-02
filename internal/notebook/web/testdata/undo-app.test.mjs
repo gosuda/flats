@@ -124,6 +124,18 @@ test('undo says when it left later changes of other people alone', async (t) => 
   assert.match(document.querySelector('.toasts').textContent, /Changes other people made later were not undone\./);
 });
 
+test('undo says when the history has no more room for older edits', async (t) => {
+  for (const [key, want] of [['z', /^Nothing more can be undone\. The undo history keeps up to 100 edits, and fewer when there are large ones\.$/], ['y', /^Nothing to redo\.$/]]) {
+    const a = await open(t);
+    a.press(a.cell(NAME), key, { ctrlKey: true });
+    const nothing = { applied: 0, skipped_later: 0, skipped_gone: 0, skipped_structure: 0 };
+    a.ack('ignored', { undo: nothing, outcomes: [{ indexes: [0], status: 'ignored', reason: 'undo_evicted' }] });
+    assert.match(document.querySelector('.toasts .toast-text').textContent, want);
+    a.app.net.stop('test');
+    t.mock.timers.reset();
+  }
+});
+
 test('a field that is being edited keeps its own undo', async (t) => {
   const a = await open(t);
   const kept = (el, where) => {
@@ -294,6 +306,16 @@ test('a deletion without a notice is spoken once', async (t) => {
     document.querySelector('#announce').textContent = '';
     a.app.queue([{ op: 'set_page_title', page: { id: pid('a'), inc: '5' }, title: 'Later' }]);
     assert.equal(spoken(), '');
+  });
+  await t.test('but not when nobody knows whether it was done', async (t) => {
+    for (const end of [(a) => { a.socket().drop(); reconnect(a); session(a, 'other'); }, (a) => a.app.net.stop('session_expired')]) {
+      const a = await open(t);
+      deleteRow(a);
+      end(a);
+      assert.doesNotMatch(spoken(), /Row deleted/);
+      assert.equal(a.notice(), null);
+      t.mock.timers.reset();
+    }
   });
   await t.test('when someone else had deleted it', async (t) => {
     const a = await open(t);

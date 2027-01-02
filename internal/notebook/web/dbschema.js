@@ -197,18 +197,20 @@ function textEntry(prop, value, { save, cancel, leave, now }) {
   };
   input.addEventListener('input', grow);
   if (leave) input.addEventListener('blur', () => leave());
-  let shift = false;
+  let enter = false;
+  input.addEventListener('keyup', () => { enter = false; });
   input.addEventListener('keydown', (e) => {
     e.stopPropagation();
-    shift = e.shiftKey;
+    enter = (e.key === 'Enter' || e.keyCode === 229) && !e.shiftKey;
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter' && !(lines && e.shiftKey)) { e.preventDefault(); save(); }
     else if (e.key === 'Escape') { e.preventDefault(); if (!e.repeat) cancel(); }
   });
   // The Enter that ends a composition belongs to the input method. Some
-  // browsers send a second Enter after it and others only its line break.
+  // browsers send a second Enter after it and others only its line break. A line
+  // break without that key, as from dictation or Control+O on a Mac, adds a line.
   input.addEventListener('beforeinput', (e) => {
-    if (shift || (e.inputType !== 'insertLineBreak' && e.inputType !== 'insertParagraph')) return;
+    if ((lines && !enter) || (e.inputType !== 'insertLineBreak' && e.inputType !== 'insertParagraph')) return;
     e.preventDefault();
     save();
   });
@@ -294,12 +296,19 @@ function dateEntry(prop, value, { save, cancel, leave, now }) {
     return day.value !== d || clock() !== t || day.validity.badInput || time.validity.badInput;
   };
   const begun = () => text.typed || ahead();
+  const back = () => {
+    const inTime = document.activeElement === time;
+    text.back();
+    timed.checked = false;
+    look();
+    if (inTime && time.hidden) input.focus();
+  };
   // The text field answers its own keys and stops them. The undo key on another
   // part first takes back what was typed or picked and not saved.
   box.addEventListener('keydown', (e) => {
     const act = e.key === 'Enter' ? save
       : e.key === 'Escape' ? () => { if (!e.repeat) cancel(); }
-        : undoKey(e) === 'undo' && begun() ? () => { text.back(); timed.checked = false; look(); } : null;
+        : undoKey(e) === 'undo' && begun() ? back : null;
     if (!act) return;
     e.preventDefault();
     act();
@@ -319,6 +328,7 @@ function dateEntry(prop, value, { save, cancel, leave, now }) {
     input,
     show(next) { text.show(next); look(); },
     fault: text.fault,
+    back,
     get stored() { return text.stored; },
     get typed() { return text.typed; },
     get begun() { return begun(); },

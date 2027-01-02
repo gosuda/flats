@@ -5,7 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { open, view, row, address, settled, P, R, V } from './rows.mjs';
+import { open, view, row, property, address, settled, P, R, V } from './rows.mjs';
 import { fire, removals } from './dom.mjs';
 import { valueEntry } from '../dbschema.js';
 
@@ -127,7 +127,8 @@ test('leaving a date cell saves a changed date once, in every way', async (t) =>
     ['another page', async () => { location.hash = address(null, 'b'); await settled(); }],
     ['the host deletes the view', (a) => a.gone(V.table)],
     ['another popover', (a) => a.button('Add filter', a.db()).click()],
-    ['a new column', (a) => a.delta([{ ...view('table', { display: { layout: 'table', visible: [P.title, P.text, P.date], widths: [] } }, { ver: '20' }) }])],
+    ['the table becomes a board', (a) => a.delta([view('table', { display: { layout: 'kanban', group_by: P.select, visible: [P.date], show_empty: true } }, { ver: '20' })])],
+    ['its column goes', (a) => a.delta([view('table', { display: { layout: 'table', visible: [P.title, P.text], widths: [] } }, { ver: '20' })])],
   ];
   for (const tells of [true, false]) await each(t, ways.map(([name, act]) => [`${name}${tells ? '' : ', without a blur event'}`, act]), async (t, act) => {
     const a = await open(t, at('2026-12-31'));
@@ -422,4 +423,97 @@ test('others see which date is edited', async (t) => {
   a.timers.advance(50);
   const { edit } = a.socket().frames('presence').at(-1);
   assert.deepEqual([edit.row.id, edit.property.id], [R.one, P.date]);
+});
+
+test('a date cell stays open when someone else changes the table around it', async (t) => {
+  const shown = [P.title, P.number, P.select, P.date, P.url];
+  await each(t, [
+    ['the wrapping', { visible: shown, wrap: false, widths: [] }],
+    ['a width', { visible: shown, widths: [{ property: P.title, px: 400 }] }],
+    ['a new column', { visible: [P.title, P.text, ...shown.slice(1)], widths: [] }],
+  ], async (t, display) => {
+    const a = await open(t, at(null));
+    const f = inCell(a);
+    f.tick(true);
+    f.pick(f.time, '10:20');
+    const { left, top } = pop(a).style;
+    Object.assign(pop(a).style, { left: '', top: '' });
+    a.delta([view('table', { display: { layout: 'table', ...display } }, { ver: '20' })]);
+    assert.deepEqual([pop(a)?.contains(f.time), f.time.value, a.ops()], [true, '10:20', []]);
+    assert.ok(left && top);
+    assert.deepEqual([pop(a).style.left, pop(a).style.top], [left, top], 'it is at its cell again');
+    f.pick(f.day, '2027-02-03');
+    a.press(f.day, 'Enter');
+    assert.deepEqual(a.edits(), [['one', 'date', '2027-02-03T10:20:00']]);
+    a.focused(a.cell('one', 'date'));
+  });
+  await t.test('and at its place while its row is scrolled out of sight', async (t) => {
+    const a = await open(t, at(null));
+    inCell(a);
+    Object.assign(pop(a).style, { left: '7px', top: '7px' });
+    const any = Object.getPrototypeOf(a.cell('one'));
+    const rect = any.getBoundingClientRect;
+    t.mock.method(any, 'getBoundingClientRect', function () { return this.tagName === 'TD' ? { ...rect.call(this), top: -100, bottom: -76 } : rect.call(this); });
+    a.delta([view('table', { display: { layout: 'table', visible: shown, widths: [{ property: P.title, px: 400 }] } }, { ver: '20' })]);
+    assert.deepEqual([pop(a)?.style.left, pop(a)?.style.top], ['7px', '7px']);
+  });
+  await t.test('but not when its column gets another type', async (t) => {
+    const a = await open(t, at(null));
+    inCell(a);
+    a.delta([{ ...property('date', { type: 'text' }), ver: '20' }]);
+    assert.equal(pop(a), null);
+  });
+});
+
+test('a press that saves a date moves no row before the release', async (t) => {
+  const byDate = view('table', { sort: [{ property: P.date, direction: 'asc' }] });
+  const rows = [row('one', { title: 'One', date: '2026-01-01' }), row('two', { title: 'Two', date: '2026-02-01' }), row('three', { title: 'Three', date: '2026-03-01' })];
+  const order = (a) => a.db().querySelectorAll('tr[data-row] td.title').map((td) => td.textContent.replace('Open', ''));
+  const places = [
+    ['in a cell', undefined, inCell, (a) => a.cell('three')],
+    ['in a cell, pressed on that cell', undefined, inCell, (a) => a.cell('one', 'date')],
+    ['in the row panel', address('one'), inPanel, (a) => a.cell('three')],
+  ];
+  // Without a worker the saved date sorts the rows within the press itself.
+  await each(t, [true, false].flatMap((worker) => places.map(([name, ...rest]) => [worker ? name : `${name}, without a worker`, worker, ...rest])), async (t, worker, hash, show, target) => {
+    const a = await open(t, { hash, rows, items: [byDate], worker });
+    const f = show(a);
+    f.pick(f.day, '2026-04-01');
+    const el = target(a);
+    fire(el, 'pointerdown');
+    await settled();
+    assert.deepEqual([a.edits(), order(a), el.isConnected], [[['one', 'date', '2026-04-01']], ['One', 'Two', 'Three'], true]);
+    fire(el, 'pointerup');
+    t.mock.timers.tick(1);
+    await settled();
+    assert.deepEqual(order(a), ['Two', 'Three', 'One']);
+  });
+});
+
+test('the browser warns before a reload while a cell has unsaved text', async (t) => {
+  const warns = () => fire(document.body, 'beforeunload', {}).defaultPrevented;
+  for (const [k, text] of [['date', '2027-02-03'], ['number', '12']]) {
+    const a = await open(t, at('2026-12-31'));
+    a.press(a.cell('one', k), 'Enter');
+    assert.equal(warns(), false, 'an open cell alone is nothing to lose');
+    a.type(k, text, a.cellInput('one', k));
+    assert.equal(warns(), true, k);
+    a.press(a.cellInput('one', k), 'Escape');
+    assert.equal(warns(), false);
+  }
+});
+
+test('Esc in the panel first takes back what was only picked', async (t) => {
+  const a = await open(t, { ...at(null), hash: address('one') });
+  a.unfold();
+  const f = inPanel(a);
+  f.tick(true);
+  f.pick(f.time, '10:20');
+  a.press(f.time, 'Escape');
+  a.isOpen('one');
+  assert.deepEqual(f.shows(), ['', '', false, null]);
+  a.focused(f.text, 'the time does not show any more');
+  a.press(f.text, 'Escape');
+  a.isClosed();
+  assert.deepEqual(written(a), []);
 });

@@ -48,8 +48,10 @@ test('an address holds a page, one part of it and views, and nothing else', () =
     [`?view=board,${V.open}&#,v_x,,${V.table}/x`, [null, [V.open]]],
     ['?', [null, []]],
     [`/nothing${named(V.open)}`, [null, [V.open]]],
+    [`/${R.one.slice(0, -1)}b?view=${V.open.slice(0, -1)}b,${V.board}`, [null, [V.board]]], // the host knows no such id
   ]) assert.deepEqual(read(rest), expected, rest);
   assert.equal(parseRoute(`#/x${named(V.open)}`), null);
+  assert.equal(parseRoute(`#/${pid('a').slice(0, -1)}b`), null);
   assert.equal(routeOf(pid('a'), R.one, [V.board, V.table]), address('one') + named(V.board, V.table));
 });
 

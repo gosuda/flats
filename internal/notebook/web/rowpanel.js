@@ -139,10 +139,10 @@ export class RowPanel {
   }
 
   // #back takes one step out: of a picker that the focus has left, else of
-  // what was typed in the field entry, else of the panel.
-  #back(entry = null, value = null) {
+  // what was typed or picked in the field entry, else of the panel.
+  #back(entry = null) {
     if (popoverAnchor(this.body)) closePopover(this.body);
-    else if (entry?.typed) entry.show(value);
+    else if (entry?.begun) entry.back();
     else this.app.close();
   }
 
@@ -196,7 +196,7 @@ export class RowPanel {
     if (this.model.readOnly) f.set = display(value);
     else if (TYPED.has(p.type)) {
       const save = () => this.#save(f);
-      const entry = valueEntry(p, null, { save, leave: save, cancel: () => this.#back(entry, f.value), now: () => f.value });
+      const entry = valueEntry(p, null, { save, leave: save, cancel: () => this.#back(entry), now: () => f.value });
       const link = h('span', { class: 'rowpanel-link' });
       value.append(...entry.nodes, link);
       f.entry = entry;
