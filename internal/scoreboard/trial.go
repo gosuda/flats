@@ -7,31 +7,79 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"time"
 )
 
-// probePairs are run before the slowed pairs of an action, to find out how
-// much a delay slows it.
-const probePairs = 3
+const (
+	probePairs         = 3
+	calibrationRounds  = 3
+	delayCapMS         = 500
+	calibrationBand    = 0.1
+	fivePairComparison = "five-pair comparison wall time"
+	wholeTrial         = "trial wall time"
+)
+
+// pairWall records the wall-clock boundaries of one pair in the order it ran.
+type pairWall struct {
+	Sequence int     `json:"sequence"`
+	Segment  string  `json:"segment"`
+	Action   string  `json:"action"`
+	Round    int     `json:"round"`
+	StartMS  float64 `json:"start_ms"`
+	EndMS    float64 `json:"end_ms"`
+	WallMS   float64 `json:"wall_ms"`
+
+	start time.Time
+	end   time.Time
+}
+
+// probeMeasurement is the evidence of the first delay measurement.
+type probeMeasurement struct {
+	DelayMS     float64    `json:"delay_ms"`
+	EffectMS    float64    `json:"effect_ms"`
+	PairsMS     []Pair     `json:"pairs_ms"`
+	PairWallsMS []pairWall `json:"pair_walls_ms"`
+	NextDelayMS float64    `json:"next_delay_ms"`
+	Capped      bool       `json:"capped"`
+}
+
+// calibrationMeasurement is the evidence of one calibration round.
+type calibrationMeasurement struct {
+	Round       int        `json:"round"`
+	DelayMS     float64    `json:"delay_ms"`
+	EffectMS    float64    `json:"effect_ms"`
+	PairsMS     []Pair     `json:"pairs_ms"`
+	PairWallsMS []pairWall `json:"pair_walls_ms"`
+	NextDelayMS float64    `json:"next_delay_ms"`
+	Converged   bool       `json:"converged"`
+	Capped      bool       `json:"capped"`
+}
 
 // trialTimes are the raw times of one action in a trial, in milliseconds.
 type trialTimes struct {
-	Same     []Pair   `json:"same_ms"`
-	Slowed   []Pair   `json:"slowed_ms"`
-	Intended float64  `json:"intended_ms"` // how much slower the slowed side has to be
-	Delay    float64  `json:"delay_ms"`    // what the proxy held each answer for
-	Problems []string `json:"problems"`
+	Same            []Pair                   `json:"same_ms"`
+	Slowed          []Pair                   `json:"slowed_ms"`
+	Intended        float64                  `json:"intended_ms"` // how much slower the slowed side has to be
+	Delay           float64                  `json:"delay_ms"`    // what the proxy held each answer for
+	Probe           *probeMeasurement        `json:"probe_ms,omitempty"`
+	Calibration     []calibrationMeasurement `json:"calibration_ms"`
+	SlowedPairWalls []pairWall               `json:"slowed_pair_walls_ms"`
+	Problems        []string                 `json:"problems"`
 }
 
 // trialRecord is what a trial leaves for the report of the task.
 type trialRecord struct {
-	Scenario    string                 `json:"scenario"`
-	Environment Environment            `json:"environment"`
-	Seconds     float64                `json:"seconds"`
-	Actions     map[string]*trialTimes `json:"actions"`
+	Scenario      string                 `json:"scenario"`
+	Environment   Environment            `json:"environment"`
+	Seconds       float64                `json:"seconds"`
+	ActionOrder   []string               `json:"action_order"`
+	PairWalls     []pairWall             `json:"pair_walls_ms"`
+	SamePairWalls []pairWall             `json:"same_pair_walls_ms"`
+	Actions       map[string]*trialTimes `json:"actions"`
 }
 
 // Trial runs the trial of rule 42 for a scenario of the work tree and reports
@@ -113,10 +161,39 @@ func Trial(ctx context.Context, root, scenario string, out, raw io.Writer) (pass
 	return passes, nil
 }
 
+func (r *runner) timeNow() time.Time {
+	if r.clock != nil {
+		return r.clock()
+	}
+	return time.Now()
+}
+
+func (r *runner) rule43Windows() (fivePairs, trial time.Duration) {
+	fivePairs, trial = time.Minute, 10*time.Minute
+	if r.fivePairWindow != 0 {
+		fivePairs = r.fivePairWindow
+	}
+	if r.trialWindow != 0 {
+		trial = r.trialWindow
+	}
+	return fivePairs, trial
+}
+
+func wallMilliseconds(start, end time.Time) float64 {
+	return float64(end.Sub(start)) / float64(time.Millisecond)
+}
+
+// rule43Stop records the row-ready reason and returns the error that ends the
+// scenario.
+func (r *runner) rule43Stop(budget string) error {
+	fmt.Fprintf(r.out, "A reliable measurement needs longer than the %s.\n", budget)
+	return fmt.Errorf("the %s was exhausted", budget)
+}
+
 // trial runs the pairs of a trial. Both sides run the same build behind a
 // proxy, and the proxy of the second one holds the answers.
 func (r *runner) trial(ctx context.Context, b built, scenario string, targets map[string]*Action) (_ *trialRecord, err error) {
-	start := time.Now()
+	start := r.timeNow()
 	before, err := r.machine.calm()
 	if err != nil {
 		return nil, err
@@ -132,46 +209,104 @@ func (r *runner) trial(ctx context.Context, b built, scenario string, targets ma
 	}
 	defer func() { err = errors.Join(err, second.close()) }()
 
+	record := &trialRecord{Scenario: scenario, Actions: map[string]*trialTimes{}}
 	turn := 0
-	// play runs n pairs and hands on the times of each.
-	play := func(n int, each func(was, is map[string][]float64) error) error {
-		for range n {
-			if _, err := r.machine.calm(); err != nil {
-				return err
+
+	// runPair runs one pair in the global rule-43 sequence. One context is
+	// derived before the pair and governs both of its sides.
+	runPair := func(segment, action string, round int) (was, is map[string][]float64, wall pairWall, err error) {
+		sequence := len(record.PairWalls)
+		pairStart := r.timeNow()
+		fiveWindow, trialWindow := r.rule43Windows()
+		reference := pairStart
+		if sequence > 0 {
+			reference = record.PairWalls[max(0, sequence-(pairsPerRound-1))].start
+		}
+		fiveDeadline := reference.Add(fiveWindow)
+		trialDeadline := start.Add(trialWindow)
+		deadline, budget := fiveDeadline, fivePairComparison
+		if !trialDeadline.After(fiveDeadline) {
+			deadline, budget = trialDeadline, wholeTrial
+		}
+		if now := r.timeNow(); !deadline.After(now) {
+			return nil, nil, wall, r.rule43Stop(budget)
+		}
+		pairCtx, cancel := context.WithDeadline(ctx, deadline)
+		defer cancel()
+		if _, err := r.machine.calm(); err != nil {
+			return nil, nil, wall, err
+		}
+		if now := r.timeNow(); !deadline.After(now) || pairCtx.Err() != nil && ctx.Err() == nil {
+			return nil, nil, wall, r.rule43Stop(budget)
+		}
+		was, is, err = takeTurns(pairCtx, turn, first, second)
+		end := r.timeNow()
+		wall = pairWall{
+			Sequence: sequence,
+			Segment:  segment,
+			Action:   action,
+			Round:    round,
+			StartMS:  wallMilliseconds(start, pairStart),
+			EndMS:    wallMilliseconds(start, end),
+			start:    pairStart,
+			end:      end,
+		}
+		wall.WallMS = wall.EndMS - wall.StartMS
+		if err != nil {
+			if pairCtx.Err() != nil && ctx.Err() == nil {
+				return nil, nil, wall, r.rule43Stop(budget)
 			}
-			was, is, err := takeTurns(ctx, turn, first, second)
+			return nil, nil, wall, err
+		}
+		record.PairWalls = append(record.PairWalls, wall)
+		if end.Sub(reference) > fiveWindow {
+			return nil, nil, wall, r.rule43Stop(fivePairComparison)
+		}
+		if end.Sub(start) > trialWindow {
+			return nil, nil, wall, r.rule43Stop(wholeTrial)
+		}
+		turn++
+		return was, is, wall, nil
+	}
+
+	// play runs n pairs and hands on the times of each.
+	play := func(n int, segment, action string, round int, each func(was, is map[string][]float64, wall pairWall) error) error {
+		for range n {
+			was, is, wall, err := runPair(segment, action, round)
 			if err != nil {
 				return err
 			}
-			turn++
-			if err := each(was, is); err != nil {
+			if err := each(was, is, wall); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
 	// pairs runs n pairs for one action.
-	pairs := func(n int, name string) ([]Pair, error) {
+	pairs := func(n int, segment, name string, round int) ([]Pair, []pairWall, error) {
 		var out []Pair
-		err := play(n, func(was, is map[string][]float64) error {
+		var walls []pairWall
+		err := play(n, segment, name, round, func(was, is map[string][]float64, wall pairWall) error {
 			p, err := pairOf(targets[name], was[name], is[name])
 			out = append(out, p)
+			walls = append(walls, wall)
 			return err
 		})
-		return out, err
+		return out, walls, err
 	}
 
-	record := &trialRecord{Scenario: scenario, Actions: map[string]*trialTimes{}}
 	names := slices.DeleteFunc(slices.Sorted(maps.Keys(targets)), func(name string) bool {
 		return targets[name].NotMeasured != "" && len(returned[name]) == 0 // the scenario left it out
 	})
 	if len(names) == 0 {
 		return nil, errors.New("the scenario returned no times for any action")
 	}
+	record.ActionOrder = append(record.ActionOrder, names...)
 	for _, name := range names {
-		record.Actions[name] = &trialTimes{}
+		record.Actions[name] = &trialTimes{Calibration: []calibrationMeasurement{}}
 	}
-	err = play(samePairs, func(was, is map[string][]float64) error {
+	err = play(samePairs, "same", "", 0, func(was, is map[string][]float64, wall pairWall) error {
+		record.SamePairWalls = append(record.SamePairWalls, wall)
 		for _, name := range names {
 			p, err := pairOf(targets[name], was[name], is[name])
 			if err != nil {
@@ -184,6 +319,13 @@ func (r *runner) trial(ctx context.Context, b built, scenario string, targets ma
 	if err != nil {
 		return nil, err
 	}
+
+	measure := func(delay float64, segment, name string, round int) ([]Pair, []pairWall, error) {
+		second.slow(duration(delay))
+		defer second.slow(0)
+		return pairs(probePairs, segment, name, round)
+	}
+
 	for _, name := range names {
 		target, times := targets[name].TargetMS, record.Actions[name]
 		var undisturbed []float64
@@ -192,22 +334,68 @@ func (r *runner) trial(ctx context.Context, b built, scenario string, targets ma
 		}
 		usual := statistic("median", undisturbed)
 		times.Intended = intendedDelay(target, usual)
-		// A long delay for the probe, because the noise hides a short one.
-		probe := max(times.Intended, usual)
-		second.slow(duration(probe))
-		probed, err := pairs(probePairs, name)
+		uncappedProbe := max(times.Intended, usual)
+		probeDelay := min(uncappedProbe, delayCapMS)
+		probed, probeWalls, err := measure(probeDelay, "probe", name, 0)
 		if err != nil {
 			return nil, err
 		}
-		reached := judge(target, probed).diff
-		if reached <= 0 {
-			times.Problems = []string{fmt.Sprintf("a delay of %s does not slow it", precise(probe))}
-			second.slow(0)
-			continue
+		effect := judge(target, probed).diff
+		selected := probeDelay
+		probe := &probeMeasurement{
+			DelayMS:     probeDelay,
+			EffectMS:    effect,
+			PairsMS:     probed,
+			PairWallsMS: probeWalls,
+			NextDelayMS: selected,
+			Capped:      uncappedProbe > delayCapMS,
 		}
-		times.Delay = times.Intended * probe / reached
-		second.slow(duration(times.Delay))
-		if times.Slowed, err = pairs(slowedPairs, name); err != nil {
+		times.Probe = probe
+		if effect > 0 {
+			next, capped := clampFirstDelay(probeDelay * times.Intended / effect)
+			probe.NextDelayMS = next
+			probe.Capped = probe.Capped || capped
+			selected = next
+			if !capped {
+				for round := 1; round <= calibrationRounds; round++ {
+					measured, walls, err := measure(selected, "calibration", name, round)
+					if err != nil {
+						return nil, err
+					}
+					current := selected
+					effect = judge(target, measured).diff
+					converged := math.Abs(effect-times.Intended) <= calibrationBand*times.Intended
+					result := calibrationMeasurement{
+						Round:       round,
+						DelayMS:     current,
+						EffectMS:    effect,
+						PairsMS:     measured,
+						PairWallsMS: walls,
+						NextDelayMS: current,
+						Converged:   converged,
+					}
+					if !converged {
+						uncapped := 2 * current
+						if effect > 0 {
+							uncapped = current * math.Sqrt(times.Intended/effect)
+						}
+						next, capped := clampDelay(uncapped, current)
+						result.NextDelayMS = next
+						result.Capped = capped
+						selected = next
+					}
+					times.Calibration = append(times.Calibration, result)
+					if converged || result.Capped {
+						break
+					}
+				}
+			}
+		}
+
+		times.Delay = selected
+		second.slow(duration(selected))
+		if times.Slowed, times.SlowedPairWalls, err = pairs(slowedPairs, "final", name, 0); err != nil {
+			second.slow(0)
 			return nil, err
 		}
 		second.slow(0)
@@ -218,8 +406,26 @@ func (r *runner) trial(ctx context.Context, b built, scenario string, targets ma
 		return nil, err
 	}
 	record.Environment.Load = [2]float64{before, after}
-	record.Seconds = roundTo(time.Since(start).Seconds(), 10)
+	record.Seconds = roundTo(r.timeNow().Sub(start).Seconds(), 10)
 	return record, nil
+}
+
+// clampFirstDelay applies the absolute bounds to the evidence-based first
+// candidate. Later corrections keep relative bounds as well.
+func clampFirstDelay(candidate float64) (float64, bool) {
+	if candidate > delayCapMS {
+		return delayCapMS, true
+	}
+	return max(candidate, 0.1), false
+}
+
+// clampDelay applies the relative candidate bounds and the absolute cap. The
+// boolean reports selection of the absolute cap, which stops calibration.
+func clampDelay(candidate, current float64) (float64, bool) {
+	lower := max(0.1, current/2)
+	upper := min(2*current, delayCapMS)
+	bounded := min(max(candidate, lower), upper)
+	return bounded, bounded == delayCapMS
 }
 
 func duration(ms float64) time.Duration { return time.Duration(ms * float64(time.Millisecond)) }

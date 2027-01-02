@@ -5102,7 +5102,7 @@ type across the host, not only two tools.
 | `internal/mcpx/tools.go`, new `sheet.go`, `sheet_schema.go` | Register `get_sheet` and `update_sheet`, the `create_flat` type enum and texts, running state text, error category and hints. |
 | `internal/mcpx/design.go` | Revision tool descriptions and the `get_revision` sheet selectors and result. |
 | `internal/mcpx/mcpx.go`, `public_instance.go`, `guide.go`, `llms.go` | Body limit for an 8 MiB call, `update_sheet` in the creation-note list, the topic list, the llms texts and CLI lines. |
-| `internal/mcpx` tests and `testdata/public-instance-off-*.json` | The tool list in `mcpx_test.go`, the census in `lifecycle_test.go`, new schema and integration tests, regenerated snapshots. |
+| `internal/mcpx` tests and `public_instance_identity_test.go` | The tool list in `mcpx_test.go`, the census in `lifecycle_test.go`, new schema and integration tests, the public-mode round trip for both Autopilot settings. |
 | `internal/api/api.go`, new `internal/api/sheet.go` | Two routes, the error category and status mapping. |
 | `internal/cli/cli.go`, new `internal/cli/sheet.go` | The `sheet` command and its help line. |
 | `internal/console/static/assets/js/list.js`, `dom.js`, `flat.js`, `site.js`, `actions.js`, `settings.js`, `assets/app.css` | `TYPES` entry, `isLive`, empty-state example, icon path, `--type-sheet` tokens and classes, and every sentence that lists the Revision-model types. |

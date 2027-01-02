@@ -16,6 +16,14 @@ asset policy (bundle by default; CDN only with an exact version).
 
 ### Save
 
+Keep the source in a durable repository or archive outside the upload. Set
+`git_sha` and `git_dirty` when you save. In `message`, name the source
+location and the build command without credentials. For example:
+`https://example.org/team/site, pnpm build`. Tell the user where to find the
+source when you report a deployment. Read `get_flat.live_build` for the
+serving version or `list_versions` for earlier builds. Flats does not fetch or
+verify these notes.
+
 `save_draft` accepts `slug`, `files: [{path, content,
 encoding}]`, optional `expected_revision`, `message`, `git_sha` and `git_dirty`. Send the **complete** build every time: the
 Draft is replaced, not patched. Use `utf8` for text and RFC 4648 `base64` for

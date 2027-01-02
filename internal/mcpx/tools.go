@@ -36,7 +36,7 @@ func register(s *mcp.Server, t *tools) {
 	mcp.AddTool(s, &mcp.Tool{Name: "list_flats", Annotations: ro,
 		Description: "List every flat with its visibility, live version and URLs. " + signInToolNote}, t.listFlats)
 	mcp.AddTool(s, &mcp.Tool{Name: "get_flat", Annotations: ro,
-		Description: "Show one flat: visibility, live version, private/public URLs and open previews. " + signInToolNote}, t.getFlat)
+		Description: "Show one flat: visibility, live build and its source notes, private/public URLs and open previews. " + signInToolNote}, t.getFlat)
 	mcp.AddTool(s, t.describe(&mcp.Tool{Name: "create_flat", InputSchema: notebookCreateSchema(), Annotations: write,
 		Description: "Create an empty private website flat; with type page an unpublished page (one static HTML document for charts and visualizations) holding a starter Draft; with type docs a Private document, with type design a canvas of HTML artboards, with type board an empty whiteboard (topic.board), type notebook a page tree with one empty top-level page (topic.notebook), or type sheet a spreadsheet with one empty tab (topic.sheet), each running at once (no publish or approval). Optional: save_draft, save_page, save_document, save_design, update_board, update_notebook and update_sheet create the flat on first save."}), t.createFlat)
 	addSaveTool(s, t, t.describe(&mcp.Tool{Name: "save_draft", Annotations: write,
@@ -201,6 +201,20 @@ func versionInfo(v store.Version, live int) VersionInfo {
 	return VersionInfo{Type: contenttype.FromManifest(v.Manifest), Published: v.Published, Role: v.Role, Revision: v.Revision, Number: v.Number, Live: v.Number > 0 && v.Number == live, Kind: v.Kind, Entry: m.Entry, Health: m.Health,
 		Files: v.Files, Size: v.Size, Hash: v.Hash, GitSHA: v.GitSHA, GitDirty: v.GitDirty, Message: v.Message,
 		Pruned: v.Pruned, Deployed: v.Deployed, CreatedAt: v.CreatedAt}
+}
+
+func (v VersionInfo) sourceText() string {
+	var b strings.Builder
+	if v.GitSHA != "" {
+		b.WriteString(" git " + v.GitSHA)
+		if v.GitDirty {
+			b.WriteString(" (dirty)")
+		}
+	}
+	if v.Message != "" {
+		b.WriteString(" - " + v.Message)
+	}
+	return b.String()
 }
 
 // DeployInfo is the outcome of a successful deploy or rollback.
@@ -416,8 +430,9 @@ func previewInfo(p core.PreviewView) PreviewInfo {
 
 // FlatOut is one flat with its previews.
 type FlatOut struct {
-	Flat     FlatInfo      `json:"flat" jsonschema:"the flat"`
-	Previews []PreviewInfo `json:"previews,omitempty" jsonschema:"open previews"`
+	Flat      FlatInfo      `json:"flat" jsonschema:"the flat"`
+	LiveBuild *VersionInfo  `json:"live_build,omitempty" jsonschema:"the serving website version, including the source commit and save note when supplied; absent when no version is live"`
+	Previews  []PreviewInfo `json:"previews,omitempty" jsonschema:"open previews"`
 }
 
 func flatText(fi FlatInfo) string {
@@ -469,6 +484,17 @@ func (t *tools) getFlat(ctx context.Context, _ *mcp.CallToolRequest, in SlugIn) 
 	}
 	out := FlatOut{Flat: flatInfo(f)}
 	text := flatText(out.Flat)
+	if n := out.Flat.LiveVersion; n > 0 {
+		v, err := t.svc.GetVersion(ctx, in.Slug, n)
+		if err != nil {
+			return nil, FlatOut{}, toolErr(err, notFoundHint(err, in.Slug))
+		}
+		build := versionInfo(v, n)
+		out.LiveBuild = &build
+		if build.GitSHA != "" || build.Message != "" {
+			text += fmt.Sprintf("\nLive build v%d:%s", n, build.sourceText())
+		}
+	}
 	if ps, err := t.svc.ListPreviews(ctx, in.Slug); err == nil {
 		for _, p := range ps {
 			out.Previews = append(out.Previews, previewInfo(p))
@@ -578,7 +604,7 @@ type SaveIn struct {
 	Files            []FileIn `json:"files" jsonschema:"every file of the build output"`
 	GitSHA           string   `json:"git_sha,omitempty" jsonschema:"git commit of the source"`
 	GitDirty         bool     `json:"git_dirty,omitempty" jsonschema:"true when the working tree had uncommitted changes"`
-	Message          string   `json:"message,omitempty" jsonschema:"short note about this version"`
+	Message          string   `json:"message,omitempty" jsonschema:"short note, such as the source location and build command; omit credentials"`
 }
 
 // SaveDirIn saves a directory on the Flats host.
@@ -588,7 +614,7 @@ type SaveDirIn struct {
 	Dir              string `json:"dir" jsonschema:"absolute path of the build output directory on the Flats host"`
 	GitSHA           string `json:"git_sha,omitempty" jsonschema:"git commit of the source"`
 	GitDirty         bool   `json:"git_dirty,omitempty" jsonschema:"true when the working tree had uncommitted changes"`
-	Message          string `json:"message,omitempty" jsonschema:"short note about this version"`
+	Message          string `json:"message,omitempty" jsonschema:"short note, such as the source location and build command; omit credentials"`
 }
 
 // SaveOut is the receipt of one exact Draft save, a published save, or a live document.
@@ -818,15 +844,7 @@ func (t *tools) listVersions(ctx context.Context, _ *mcp.CallToolRequest, in Slu
 		if vi.Pruned {
 			b.WriteString(" [pruned]")
 		}
-		if vi.GitSHA != "" {
-			b.WriteString(" git " + vi.GitSHA)
-			if vi.GitDirty {
-				b.WriteString(" (dirty)")
-			}
-		}
-		if vi.Message != "" {
-			b.WriteString(" - " + vi.Message)
-		}
+		b.WriteString(vi.sourceText())
 	}
 	return result(b.String(), out), out, nil
 }

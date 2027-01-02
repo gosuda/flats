@@ -6,6 +6,12 @@ WASI `.wasm` command on the Flats host. Set `"kind": "server"` in
 `index.js`, `main.wasm`, `server.wasm`. Save and publish it like a static
 site (`topic.static`), with every file in the same complete upload.
 
+Keep the source and build instructions outside the bundle, especially for
+WASI binaries. A handler can expose bundled files. Save the source commit in
+`git_sha`, set `git_dirty`, and put the repository or archive location and
+rebuild command in `message` without credentials. Report that location with
+the deployment. See `topic.static` for how to find it later.
+
 ```js
 export default {
   async fetch(request, env) {

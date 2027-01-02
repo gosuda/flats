@@ -36,6 +36,10 @@ type runner struct {
 	out     io.Writer
 	machine *machine
 	open    func(ctx context.Context, b built, scenario string, proxied bool) (player, error)
+
+	clock          func() time.Time
+	fivePairWindow time.Duration
+	trialWindow    time.Duration
 }
 
 // comparer compares two builds.

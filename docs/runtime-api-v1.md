@@ -45,6 +45,14 @@ asset policy (bundle by default; CDN only with an exact version).
 
 ### Save
 
+Keep the source in a durable repository or archive outside the upload. Set
+`git_sha` and `git_dirty` when you save. In `message`, name the source
+location and the build command without credentials. For example:
+`https://example.org/team/site, pnpm build`. Tell the user where to find the
+source when you report a deployment. Read `get_flat.live_build` for the
+serving version or `list_versions` for earlier builds. Flats does not fetch or
+verify these notes.
+
 `save_draft` accepts `slug`, `files: [{path, content,
 encoding}]`, optional `expected_revision`, `message`, `git_sha` and `git_dirty`. Send the **complete** build every time: the
 Draft is replaced, not patched. Use `utf8` for text and RFC 4648 `base64` for
@@ -158,6 +166,12 @@ WASI `.wasm` command on the Flats host. Set `"kind": "server"` in
 `flats.json` (`topic.manifest`); entry inference tries `server.js`,
 `index.js`, `main.wasm`, `server.wasm`. Save and publish it like a static
 site (`topic.static`), with every file in the same complete upload.
+
+Keep the source and build instructions outside the bundle, especially for
+WASI binaries. A handler can expose bundled files. Save the source commit in
+`git_sha`, set `git_dirty`, and put the repository or archive location and
+rebuild command in `message` without credentials. Report that location with
+the deployment. See `topic.static` for how to find it later.
 
 ```js
 export default {

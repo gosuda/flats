@@ -237,6 +237,18 @@ func TestSaveVersionAndDeploy(t *testing.T) {
 	if f.LiveVersion != 0 || f.Versions != 1 || f.Publication != "unpublished" || f.LatestVersion != 1 || f.LatestDeployed {
 		t.Fatalf("saved version without deploy: %+v", f)
 	}
+	liveBuild := func() *VersionInfo {
+		t.Helper()
+		var got FlatOut
+		text, failed := call(t, e.local, "get_flat", map[string]any{"slug": "blog"}, &got)
+		if failed {
+			t.Fatal(text)
+		}
+		return got.LiveBuild
+	}
+	if got := liveBuild(); got != nil {
+		t.Fatalf("saved but inactive build = %+v", got)
+	}
 	var dep1 DeployInfo
 	if text, failed := call(t, e.local, "deploy", map[string]any{"slug": "blog", "version": 1}, &dep1); failed || dep1.Status != "pending_approval" {
 		t.Fatalf("deploy v1 pending: %s %+v", text, dep1)
@@ -271,6 +283,9 @@ func TestSaveVersionAndDeploy(t *testing.T) {
 	if len(vs.Versions) != 1 || vs.Versions[0].Number != 1 || !vs.Versions[0].Live || !vs.Versions[0].Published {
 		t.Fatalf("published history: %+v", vs)
 	}
+	if got := liveBuild(); got == nil || got.Number != 1 || !got.Live || got.GitSHA != "abc123" || !got.GitDirty || got.Message != "first" || got.Hash != vs.Versions[0].Hash {
+		t.Fatalf("a newer draft displaced the serving build: %+v", got)
+	}
 	var prev PreviewInfo
 	if text, failed := call(t, e.local, "open_preview", map[string]any{"slug": "blog", "target": "draft", "version": 0}, &prev); failed || prev.Target != "draft" || prev.Revision != 2 {
 		t.Fatalf("Draft preview: %s %+v", text, prev)
@@ -288,11 +303,17 @@ func TestSaveVersionAndDeploy(t *testing.T) {
 		t.Fatalf("deploy v2 pending: %s %+v", text, dep2)
 	}
 	e.approve(t, dep2.ApprovalID)
+	if got := liveBuild(); got == nil || got.Number != 2 || got.GitSHA != "" || got.GitDirty || got.Message != "" {
+		t.Fatalf("second build inherited source notes: %+v", got)
+	}
 	var d DeployInfo
 	if text, failed := call(t, e.local, "rollback", map[string]any{"slug": "blog"}, &d); failed || d.Status != "pending_approval" {
 		t.Fatalf("rollback pending: %s %+v", text, d)
 	}
 	e.approve(t, d.ApprovalID)
+	if got := liveBuild(); got == nil || got.Number != 1 || got.GitSHA != "abc123" || !got.GitDirty || got.Message != "first" {
+		t.Fatalf("rollback did not restore the serving build: %+v", got)
+	}
 	if _, body := get(t, f.PrivateURL); string(body) != "<h1>héllo</h1>" {
 		t.Fatalf("rollback traffic: %q", body)
 	}
