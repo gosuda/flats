@@ -6,6 +6,7 @@
 
 import { OPERATORS, needsValue, parseDecimal, isEmpty } from './query-worker.js';
 import { SAFE_URL } from './richtext.js';
+import { toast } from './dom.js';
 
 export const TYPES = ['text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'url'];
 export const TYPE_NAMES = {
@@ -495,19 +496,20 @@ export function filterLabel(schema, f) {
 
 // Conversion asks the server what a type change would empty, shows that,
 // and asks again on confirmation. If the answer changed, the person must
-// confirm the new numbers; nothing is written in between (TECH 6).
+// confirm the new numbers; nothing is written in between (TECH 6). A newer
+// question of the menu takes the place of a change that is not written yet.
 export async function changeType(ctx, schema, prop, definition, ui) {
   let shown = await ctx.preview(ref(prop), definition);
   for (;;) {
     ui.show(conversionText(prop, definition, shown));
     if (!(await ui.confirm())) return false;
     const now = await ctx.preview(ref(prop), definition);
-    if (now.preview === shown.preview) {
+    if (now.preview === shown.preview && ui.newest()) {
       ctx.onOps([ops.setProperty(prop, definition, shown.preview)]);
       return true;
     }
     shown = now;
-    ui.changed?.();
+    ui.changed();
   }
 }
 
@@ -547,6 +549,63 @@ export function addProperty(ctx, schema, view) {
   return id;
 }
 
+// lossText asks about a deletion and names what it takes away.
+export function lossText(name, { rows, loading }) {
+  const lost = rows ? `${rows} ${rows === 1 ? 'row loses' : 'rows lose'} a value.` : 'No rows lose a value.';
+  return `Delete “${name}”? ${lost}${loading ? ' Rows are still loading, so there may be more.' : ''}`;
+}
+
+// confirmLoss resolves to whether the person agreed to a number of rows that
+// still holds. A changed number is shown and asked again, as for a type.
+export async function confirmLoss(name, count, ui) {
+  let shown = count();
+  for (;;) {
+    ui.show(lossText(name, shown));
+    if (!(await ui.confirm())) return false;
+    const now = count();
+    if (now.rows === shown.rows) return true;
+    shown = now;
+    ui.changed?.();
+  }
+}
+
+// questions is the place in a menu for one open question. A new question
+// answers the one before it with no, also when that one still waits for its
+// text. Cancel gives the focus back to the control that asked, so Escape
+// still closes the menu. dropped is the notice for a person who said yes when
+// the change is not made and the menu does not show the question any more.
+function questions(status) {
+  const box = h('div', { class: 'db-confirm' });
+  let answer = null;
+  let latest = null;
+  const settle = (yes) => { const done = answer; answer = null; box.replaceChildren(); done?.(yes); };
+  const ask = (yes, from, dropped) => {
+    status.textContent = '';
+    settle(false);
+    const mine = latest = {};
+    let agreed = false;
+    return {
+      show(text) {
+        if (latest !== mine) return;
+        box.append(h('p', { role: 'alert' }, text),
+          h('button', { type: 'button', class: 'btn primary', onclick: () => { agreed = true; settle(true); } }, yes),
+          h('button', { type: 'button', class: 'btn', onclick: () => { settle(false); from.focus(); } }, 'Cancel'));
+        box.querySelector('button').focus();
+      },
+      newest: () => latest === mine,
+      confirm: () => (latest === mine ? new Promise((resolve) => { answer = resolve; }) : Promise.resolve(false)),
+      // The status line belongs to the newest question too, and only an open
+      // menu shows it.
+      say(text) {
+        if (latest === mine && box.isConnected) status.textContent = text;
+        else if (agreed) toast(dropped);
+      },
+      changed() { this.say('The values changed while you were deciding. Check the new numbers.'); },
+    };
+  };
+  return { box, ask };
+}
+
 function nameInput(label, value, commit) {
   const input = h('input', { type: 'text', 'aria-label': label, value });
   const error = h('p', { class: 'db-error', role: 'alert' });
@@ -566,7 +625,7 @@ function nameInput(label, value, commit) {
   return h('div', { class: 'db-field' }, input, error);
 }
 
-function optionsEditor(ctx, schema, prop) {
+function optionsEditor(ctx, schema, prop, remove) {
   const list = schema.options[prop.id] || [];
   const names = list.map((o) => o.name);
   return h('div', { class: 'db-options', role: 'group', 'aria-label': `${prop.name} options` },
@@ -575,7 +634,7 @@ function optionsEditor(ctx, schema, prop) {
       nameInput(`Rename option ${o.name}`, o.name, (v) => (names.includes(v) ? 'Another option already has this name.' : (ctx.onOps([ops.setOption(o, v, o.color)]), null))),
       h('select', { 'aria-label': `Color of ${o.name}`, onchange: (e) => ctx.onOps([ops.setOption(o, o.name, e.target.value)]) },
         COLORS.map((c) => h('option', { value: c, selected: c === o.color }, c))),
-      h('button', { type: 'button', class: 'btn', 'aria-label': `Delete option ${o.name}`, onclick: () => ctx.onOps([ops.deleteOption(o)]) }, 'Delete'))),
+      h('button', { type: 'button', class: 'btn', 'aria-label': `Delete option ${o.name}`, onclick: (e) => remove(o, e.currentTarget) }, 'Delete'))),
     h('button', {
       type: 'button', class: 'btn',
       onclick: () => {
@@ -590,31 +649,38 @@ export function propertyMenu(ctx, schema, prop, ui) {
   const isTitle = prop.type === 'title';
   const names = schema.properties.filter((p) => p !== prop).map((p) => p.name);
   const status = h('p', { class: 'db-status', role: 'status' });
-  const confirmBox = h('div', { class: 'db-confirm' });
+  const question = questions(status);
+  // The type can have changed since the menu opened, so only the value counts.
+  const holds = (value) => value != null && value !== '' && value !== false && !(Array.isArray(value) && !value.length);
+  // An answer can come after the menu closed, and then another one may be open.
+  const close = () => { if (menu.isConnected) ui?.close?.(); };
+  const remove = async (e) => {
+    if (!(await confirmLoss(prop.name, () => ctx.losing((cells) => holds(cells[prop.id])), question.ask('Delete', e.currentTarget)))) return;
+    ctx.onOps([ops.deleteProperty(prop)], `Property “${prop.name}” deleted.`);
+    close();
+  };
+  const removeOption = async (o, from) => {
+    const chosen = (value) => (Array.isArray(value) ? value.includes(o.id) : value === o.id);
+    if (!(await confirmLoss(o.name, () => ctx.losing((cells) => chosen(cells[prop.id])), question.ask('Delete', from)))) return;
+    ctx.onOps([ops.deleteOption(o)], `Option “${o.name}” deleted.`);
+    close();
+  };
   const typeSel = isTitle ? null : h('select', { 'aria-label': 'Type' }, TYPES.map((t) => h('option', { value: t, selected: t === prop.type }, TYPE_NAMES[t])));
   if (typeSel) typeSel.value = prop.type;
   if (typeSel) {
+    // A type that was picked later owns the field, so an earlier one that
+    // ends without a change leaves it alone.
+    let picks = 0;
     typeSel.addEventListener('change', () => {
+      const pick = ++picks;
       const def = definitionOf(prop, { type: typeSel.value });
-      let answer = null;
-      const confirmUI = {
-        show(text) {
-          confirmBox.replaceChildren(h('p', { role: 'alert' }, text),
-            h('button', { type: 'button', class: 'btn primary', onclick: () => answer?.(true) }, 'Change type'),
-            h('button', { type: 'button', class: 'btn', onclick: () => answer?.(false) }, 'Cancel'));
-          confirmBox.querySelector('button').focus();
-        },
-        confirm: () => new Promise((resolve) => { answer = resolve; }),
-        changed() { status.textContent = 'The values changed while you were deciding. Check the new numbers.'; },
-      };
-      changeType(ctx, schema, prop, def, confirmUI).then((done) => {
-        confirmBox.replaceChildren();
-        if (!done) typeSel.value = prop.type;
-        else ui?.close?.();
+      const asked = question.ask('Change type', typeSel, `The type of “${prop.name}” was not changed.`);
+      changeType(ctx, schema, prop, def, asked).then((done) => {
+        if (done) close();
+        else if (pick === picks) typeSel.value = prop.type;
       }).catch(() => {
-        confirmBox.replaceChildren();
-        typeSel.value = prop.type;
-        status.textContent = 'The change could not be previewed. Try again.';
+        if (pick === picks) typeSel.value = prop.type;
+        asked.say('The change could not be previewed. Try again.');
       });
     });
   }
@@ -622,14 +688,15 @@ export function propertyMenu(ctx, schema, prop, ui) {
     ? h('select', { 'aria-label': 'Number format', onchange: (e) => ctx.onOps([ops.setProperty(prop, definitionOf(prop, { format: e.target.value }))]) },
       Object.entries(FORMATS).map(([k, v]) => h('option', { value: k, selected: k === (prop.format || 'plain') }, v)))
     : null;
-  return h('div', { class: 'db-menu' },
+  const menu = h('div', { class: 'db-menu' },
     h('p', { class: 'db-form-head' }, prop.name),
     nameInput('Property name', prop.name, (v) => (names.includes(v) ? 'Another property already has this name.' : (ctx.onOps([ops.setProperty(prop, definitionOf(prop, { name: v }))]), null))),
     isTitle ? h('p', { class: 'note' }, 'The title property is always first. Its type cannot change and it cannot be deleted.') : typeSel,
-    confirmBox, formatSel,
-    prop.type === 'select' || prop.type === 'multi_select' ? optionsEditor(ctx, schema, prop) : null,
-    isTitle ? null : h('button', { type: 'button', class: 'btn danger', onclick: () => { ctx.onOps([ops.deleteProperty(prop)]); ui?.close?.(); } }, 'Delete property'),
+    question.box, formatSel,
+    prop.type === 'select' || prop.type === 'multi_select' ? optionsEditor(ctx, schema, prop, removeOption) : null,
+    isTitle ? null : h('button', { type: 'button', class: 'btn danger', onclick: remove }, 'Delete property'),
     status);
+  return menu;
 }
 
 // ---- View controls ----
@@ -663,7 +730,7 @@ export function viewMenu(ctx, schema, views, view, ui) {
     h('button', {
       type: 'button', class: 'btn danger', disabled: views.length <= 1,
       title: views.length <= 1 ? 'A database keeps at least one view.' : null,
-      onclick: () => { if (views.length > 1) { ctx.onOps([ops.deleteView(view)]); ui?.close?.(); } },
+      onclick: () => { if (views.length > 1) { ctx.onOps([ops.deleteView(view)], `View “${def.name}” deleted.`); ui?.close?.(); } },
     }, 'Delete view'),
     views.length <= 1 ? h('p', { class: 'note' }, 'A database keeps at least one view.') : null);
 }

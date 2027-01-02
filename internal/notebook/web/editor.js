@@ -287,8 +287,6 @@ export class Editor {
     }
     if (MOD(e) && !e.altKey) {
       const k = e.key.toLowerCase();
-      if (k === 'z') { e.preventDefault(); this.app.undo(e.shiftKey); return; }
-      if (k === 'y' && e.ctrlKey) { e.preventDefault(); this.app.undo(true); return; }
       if (MARK_KEYS[k] && !e.shiftKey) { e.preventDefault(); if (this.app.writable()) this.mark(t, runs, caret, MARK_KEYS[k]); return; }
       if (k === 's' && e.shiftKey) { e.preventDefault(); if (this.app.writable()) this.mark(t, runs, caret, 'strike'); return; }
       if (k === 'd') { e.preventDefault(); if (this.app.writable()) this.app.queue(act.duplicate([block])); return; }

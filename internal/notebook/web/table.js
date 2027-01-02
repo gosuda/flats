@@ -58,13 +58,14 @@ function createDatabaseView(block, el, initial) {
   const readOnly = () => !!ctx.readOnly;
   const view = () => views.find((v) => v.id === viewId) || views[0];
   const announce = (text) => { live.textContent = ''; live.textContent = text; };
-  const submit = (list) => { if (list.length && !readOnly()) ctx.onOps(list); };
+  // undoable is the notice text of a deletion that can be undone.
+  const submit = (list, undoable) => { if (list.length && !readOnly()) ctx.onOps(list, undoable); };
   // Open controls may outlive a view update; apply only their change at commit.
-  const writeView = (target, change) => {
+  const writeView = (target, change, undoable) => {
     const current = views.find((v) => v.id === target.id && v.inc === target.inc);
     if (!current) return;
     const next = change(current.def);
-    if (next) submit([ops.setView(schema, current, next)]);
+    if (next) submit([ops.setView(schema, current, next)], undoable);
   };
   const touched = (id) => { kept.add(id); };
   const columns = () => {
@@ -151,7 +152,7 @@ function createDatabaseView(block, el, initial) {
   function chips() {
     const v = view();
     const def = v.def;
-    const write = (change) => { closePopover(root); writeView(v, change); };
+    const write = (change, undoable) => { closePopover(root); writeView(v, change, undoable); };
     const bar = h('div', { class: 'chips' });
     def.sort.forEach((s, i) => {
       const p = propertyOf(schema, s.property);
@@ -170,7 +171,7 @@ function createDatabaseView(block, el, initial) {
           const at = current.filter.findIndex((x) => JSON.stringify(x) === JSON.stringify(f));
           if (at < 0) return null;
           return { ...current, filter: current.filter.filter((_, j) => j !== at) };
-        }),
+        }, `Filter “${label}” removed.`),
       }, label));
     });
     if (!readOnly()) {
@@ -274,7 +275,7 @@ function createDatabaseView(block, el, initial) {
     const th = h('th', { scope: 'col', 'data-prop': p.id, 'aria-colindex': String(ci + 2), 'aria-sort': s ? (s.direction === 'asc' ? 'ascending' : 'descending') : null },
       readOnly()
         ? h('span', {}, p.name)
-        : h('button', { type: 'button', class: 'th-name', 'aria-haspopup': 'dialog', 'aria-label': `${p.name}, ${TYPE_NAMES[p.type]}. Property settings`, onclick: (e) => openPopover(root, e.currentTarget, `${p.name} settings`, propertyMenu({ ...ctx, preview: ctx.preview || defaultPreview }, schema, p, { close: () => closePopover(root, true) })) }, p.name),
+        : h('button', { type: 'button', class: 'th-name', 'aria-haspopup': 'dialog', 'aria-label': `${p.name}, ${TYPE_NAMES[p.type]}. Property settings`, onclick: (e) => openPopover(root, e.currentTarget, `${p.name} settings`, propertyMenu({ ...ctx, preview: ctx.preview || defaultPreview, losing }, schema, p, { close: () => closePopover(root, true) })) }, p.name),
       readOnly() ? null : resizeHandle(v, p, width));
     return th;
   }
@@ -354,8 +355,14 @@ function createDatabaseView(block, el, initial) {
   function rowMenu(r) {
     return h('div', { class: 'db-menu', role: 'menu' },
       h('button', { type: 'button', role: 'menuitem', class: 'mi', onclick: () => { closePopover(root); createRow({}, r); } }, 'Insert row above'),
-      h('button', { type: 'button', role: 'menuitem', class: 'mi danger', onclick: () => { closePopover(root); submit([ops.deleteRows([r])]); announce('Row deleted.'); } }, 'Delete row'));
+      h('button', { type: 'button', role: 'menuitem', class: 'mi danger', onclick: () => { closePopover(root); deleteRow(r); } }, 'Delete row'));
   }
+
+  const deleteRow = (r) => submit([ops.deleteRows([r])], 'Row deleted.');
+
+  // losing counts the rows that a deletion takes a value from. It reads the
+  // rows of now, because a menu stays open while they change.
+  const losing = (holds) => ({ rows: [...rows.values()].filter((r) => holds(r.cells)).length, loading: !!ctx.loading });
 
   function presenceFor(r, p) {
     return (ctx.presence || []).filter((e) => e.edit && e.edit.row?.id === r.id && e.edit.property?.id === p.id).map((e) => e.label);
@@ -500,7 +507,7 @@ function createDatabaseView(block, el, initial) {
       case 'Enter': case 'F2': e.preventDefault(); startEdit(r, p, td); break;
       case ' ': if (p.type === 'checkbox') { e.preventDefault(); startEdit(r, p, td); } break;
       case 'Delete':
-        if (e.shiftKey && !readOnly()) { e.preventDefault(); submit([ops.deleteRows([r])]); announce('Row deleted.'); }
+        if (e.shiftKey && !readOnly()) { e.preventDefault(); deleteRow(r); }
         break;
     }
   }

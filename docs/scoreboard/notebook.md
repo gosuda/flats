@@ -138,7 +138,7 @@ Not proven:
 
 Not proven:
 
-- [docs/spec/notebook.md](../spec/notebook.md), rule 25 under "Editing in the browser", "Personal undo and redo. As on": No check uses undo in the browser, so the keys, the notice on screen, the caret jump or block leave that ends a typing run, and the empty history after a reload are not covered.
+- [docs/spec/notebook.md](../spec/notebook.md), rule 25 under "Editing in the browser", "Personal undo and redo. As on": No check covers the caret jump or block leave that ends a typing run, or the empty history after a reload.
 
 ## Presence and agent activity
 
