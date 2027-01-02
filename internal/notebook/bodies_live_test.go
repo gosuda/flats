@@ -1000,8 +1000,11 @@ func TestLiveRollbackBesideAnEdit(t *testing.T) {
 	source := historySource(t, f.in, 1)
 	tab := newLiveTab(t, f.writerFixture, "private")
 	tab.watch(f.page.ID, f.rows[0].ID, f.database.ID)
-	before, ids := 0, proposer{}
-	for n := range 30 {
+	before, rounds, ids := 0, 30, proposer{}
+	if raceEnabled {
+		rounds = 6 // a rollback takes a second then
+	}
+	for n := range rounds {
 		ops := []Operation{textIn(f.page, "a", fmt.Sprint(n)), textIn(f.rows[0], "b", fmt.Sprint(n))}
 		for _, op := range ops {
 			op.(*CreateBlockOp).ProposedID = ids.newID(BlockKind)
@@ -1050,7 +1053,7 @@ func TestLiveRollbackBesideAnEdit(t *testing.T) {
 			before++
 		}
 	}
-	t.Logf("%d of 15 edits that were sent first were saved before the rollback", before)
+	t.Logf("%d of %d edits that were sent first were saved before the rollback", before, rounds/2)
 }
 
 // A tab can watch a row that is gone, and hears when it comes back.
