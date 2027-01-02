@@ -593,11 +593,18 @@ func pruneUndo(ctx context.Context, tx *sql.Tx, budget int64) error {
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
-	evicted := map[string]bool{}
+	room := budget - total // for entries, beside the states
 	for _, row := range candidates {
-		if counts[row.Session] <= MaxUndoEntries && total <= budget {
-			continue
+		room += row.Bytes
+	}
+	tooLarge := map[[2]string]int{} // by session and stack, the last entry that has no room even alone
+	for i, row := range candidates {
+		if row.Bytes > room {
+			tooLarge[[2]string{row.Session, row.Stack}] = i
 		}
+	}
+	evicted := map[string]bool{}
+	evict := func(row candidate) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM undo WHERE session=? AND stack=? AND entry_order=?`, row.Session, row.Stack, row.Order); err != nil {
 			return err
 		}
@@ -607,7 +614,7 @@ func pruneUndo(ctx context.Context, tx *sql.Tx, budget int64) error {
 			return err
 		}
 		if evicted[row.Session] {
-			continue
+			return nil
 		}
 		state, err := loadUndoState(ctx, tx, row.Session)
 		if err != nil {
@@ -629,6 +636,25 @@ func pruneUndo(ctx context.Context, tx *sql.Tx, budget int64) error {
 		// State creation or replacement changes the same budget as inverse payloads.
 		total += int64(len(raw)) - oldBytes
 		evicted[row.Session] = true
+		return nil
+	}
+	// An entry without room takes only the older ones of its own stack with it: an
+	// undo must not pass over it in silence, and nobody else pays for it.
+	rest := candidates[:0]
+	for i, row := range candidates {
+		if last, ok := tooLarge[[2]string{row.Session, row.Stack}]; !ok || i > last {
+			rest = append(rest, row)
+		} else if err := evict(row); err != nil {
+			return err
+		}
+	}
+	for _, row := range rest {
+		if counts[row.Session] <= MaxUndoEntries && total <= budget {
+			continue
+		}
+		if err := evict(row); err != nil {
+			return err
+		}
 	}
 	return nil
 }

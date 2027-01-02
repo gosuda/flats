@@ -436,3 +436,59 @@ func TestWriterCrashBetweenCommitAndReplyReplays(t *testing.T) {
 		t.Fatal(stored)
 	}
 }
+
+// Edits that keep coming hold up the maintenance for a while, and not for good.
+func TestWriterMaintenanceBetweenEditsThatKeepComing(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		step int64 // seconds of the clock for each edit
+		want string
+	}{
+		"after the delay":     {int64(maintenanceDelay.Seconds()) / 3, "[1 1 1 0 0 0]"},
+		"the clock goes back": {-1, "[1 0 0 0 0 0]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newWriterFixture(t)
+			old := f.clock.Load() - int64((25 * time.Hour).Seconds())
+			expired := func(tx *sql.Tx) (n int) {
+				if err := tx.QueryRowContext(t.Context(), `SELECT count(*) FROM sessions WHERE last_at=?`, old).Scan(&n); err != nil {
+					t.Error(err)
+				}
+				return n
+			}
+			if _, err := f.in.NewSession(t.Context(), "gone", "Gone", true); err != nil {
+				t.Fatal(err)
+			}
+			// Each edit queues the next one, so the writer never finds its queue empty.
+			var counts []int
+			done := make(chan error, 8)
+			var queue func(left int)
+			queue = func(left int) {
+				work := &writerWork{ctx: t.Context(), done: done, fn: func(tx *sql.Tx) error {
+					if left == 5 {
+						if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET last_at=? WHERE editor='gone'`, old); err != nil {
+							return err
+						}
+					}
+					counts = append(counts, expired(tx))
+					f.clock.Add(tc.step)
+					if left > 0 {
+						queue(left - 1)
+					}
+					return nil
+				}}
+				f.in.queue <- work
+			}
+			queue(5)
+			for range 6 {
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := fmt.Sprint(counts); got != tc.want {
+				t.Fatalf("expired sessions at each edit: %s, want %s", got, tc.want)
+			}
+		})
+	}
+}

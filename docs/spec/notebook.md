@@ -615,7 +615,8 @@ Editing is available on Private routes only.
     - Undoing a person's own deletion restores the page, block or row with
       its original id, and a row with its body. If one deletion holds more text
       than the undo history has room for, it cannot be undone, and undo says
-      so. The text is in History then.
+      so. Then that tab cannot undo its earlier edits either. Other tabs keep
+      their history. The text is in History.
     - The undo and redo keys work wherever the focus is. An open text field,
       such as a cell editor or the page title, keeps the browser's own undo. In
       the pickers of a date, undo first takes back what was typed or picked in
