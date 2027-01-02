@@ -8,25 +8,29 @@
 //   ctx.onOps    submits browser operations as one action
 //   ctx.presence other editors: [{label, edit: {database, row, property}}]
 // and optionally ctx.loading (rows still streaming), ctx.readOnly,
-// ctx.notices (view id -> removal notice) and ctx.preview (conversion
-// preview request). It returns {update(ctx), stop()}.
+// ctx.notices (view id -> removal notice), ctx.preview (conversion preview
+// request), ctx.openRow (opens a row in the row panel), ctx.offer (offers back
+// the typed text of a cell that cannot be saved) and ctx.onShown (the shown
+// rows, their order or the view may have changed). It returns
+// {update(ctx), stop()} and what the row panel asks of the view.
 'use strict';
 
 
 import {
-  h, ops, propertyOf, titleProperty, cellDisplay, parseInput, optionPicker, filterForm, sortForm,
+  h, ops, propertyOf, titleProperty, cellDisplay, textEntry, optionPicker, filterForm, sortForm,
   filterLabel, propertyMenu, viewMenu, addViewMenu, addProperty, openPopover, closePopover, defaultPreview,
-  filterDefaults, defaultWidth, clampWidth, MIN_WIDTH, MAX_WIDTH, TYPE_NAMES,
+  filterDefaults, defaultWidth, clampWidth, MIN_WIDTH, MAX_WIDTH, TYPE_NAMES, TYPED,
 } from './dbschema.js';
 import { createQuery, indexSchema, matchesView, normalizeRows, normalizeSchema, normalizeView } from './query-worker.js';
 import { createVirtualRows } from './virtual.js';
-import { renderKanban } from './kanban.js';
+import { renderKanban, cardOrder } from './kanban.js';
 
 export const SORTED_TABLE_NOTE = 'Rows follow this view’s sort, so dragging to reorder is off. Remove the sort to reorder.';
 export const SORTED_KANBAN_NOTE = 'Cards follow this view’s sort, so reordering is off. Moving a card to another column still changes its group.';
 export const HIDDEN_NOTE = 'Hidden by this view’s filter. It stays here until you leave the view.';
 
-const EDITABLE = new Set(['title', 'text', 'number', 'date', 'url']);
+// OPEN_KEYS names the key that opens the focused row, for tooltips.
+const OPEN_KEYS = /Mac|iP(hone|ad|od)/.test(globalThis.navigator?.platform ?? '') ? '⌘Enter' : 'Ctrl+Enter';
 
 export function renderDatabase(block, el, ctx) {
   const db = createDatabaseView(block, el, ctx);
@@ -46,6 +50,9 @@ function createDatabaseView(block, el, initial) {
   let kept = new Set();
   let focus = { row: null, col: 0 };
   let editing = null;
+  // leaveCell ends the open cell editor. The view calls it when it takes the
+  // editor away, because not every browser then fires a blur event.
+  let leaveCell = null;
   let virtual = null;
   let tableBody = null;
   let laidOut = null;
@@ -94,7 +101,7 @@ function createDatabaseView(block, el, initial) {
     const remaining = order.filter((id) => rows.has(id));
     if (remaining.length !== order.length) {
       order = remaining;
-      virtual?.setRows(order);
+      if (!held) virtual?.setRows(order);
     }
     for (const id of kept) if (!rows.has(id)) kept.delete(id);
     if (!views.length) {
@@ -116,6 +123,7 @@ function createDatabaseView(block, el, initial) {
     query.run(schema, view().def, fresh, [...kept], (ids) => {
       order = ids.filter((id) => rows.has(id));
       paint(all ? null : changed);
+      ctx.onShown?.();
     });
   }
 
@@ -194,7 +202,29 @@ function createDatabaseView(block, el, initial) {
   // changed, so a focused tab, chip or button survives a row change.
   let chrome = '';
 
+  // A click needs the same element under the press and the release, so what
+  // changes meanwhile is drawn after the release. A context menu can swallow the
+  // release, and a move without a button tells of one that never came. An open
+  // form is not drawn again, so a press in it holds nothing.
+  const RELEASE = ['pointerup', 'pointercancel', 'contextmenu', 'pointermove'];
+  let held = null;
+  const letGo = (e) => {
+    if (e.type === 'pointermove' && e.buttons !== 0) return;
+    for (const type of RELEASE) document.removeEventListener(type, letGo, true);
+    setTimeout(() => { const now = held; held = null; if (now?.late) paint(now.changed); }); // the click comes first
+  };
+  root.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('.db-pop')) return;
+    held ??= { late: false, changed: new Set() };
+    for (const type of RELEASE) document.addEventListener(type, letGo, true);
+  });
+
   function paint(changed = null) {
+    if (held) {
+      held.late = true;
+      held.changed = held.changed && changed && new Set([...held.changed, ...changed]);
+      return;
+    }
     if (!views.length) return;
     const v = view();
     const sig = JSON.stringify([v.id, v.inc, views.map((x) => [x.id, x.def.name]), v.def, readOnly(), ctx.schema.title ?? '', schema.properties, schema.options]);
@@ -205,35 +235,53 @@ function createDatabaseView(block, el, initial) {
     slots.notice.replaceChildren(...(notice ? [h('div', { class: 'banner info', role: 'status' }, notice)] : []));
     if (rebuild) slots.chips.replaceChildren(chips());
     slots.loading.replaceChildren(...(ctx.loading ? [h('p', { class: 'note db-loading', role: 'status' }, 'Loading rows. The order may change until every row has arrived.')] : []));
+    const shape = isBoard(v) ? 'board' : tableShape(v);
+    if (editing && (laidOut?.shape !== shape || !order.includes(editing.row))) leaveCell?.();
     const foot = [];
     if (!readOnly()) {
       if (v.def.sort.length) foot.push(h('p', { class: 'note db-sorted' }, v.def.layout === 'kanban' ? SORTED_KANBAN_NOTE : SORTED_TABLE_NOTE));
       else foot.push(h('p', { class: 'note' }, `All views share one row order. ${v.def.layout === 'kanban' ? 'Drag a card, or press Alt and an arrow key, to reorder.' : 'Drag a row by its handle, or press Alt and an arrow key, to reorder.'}`));
     }
-    if (v.def.layout === 'kanban' && propertyOf(schema, v.def.groupBy)) {
+    if (isBoard(v)) {
       if (rebuild) slots.foot.replaceChildren(...foot);
       virtual = null;
       tableBody = null;
       laidOut = null;
-      const hadFocus = slots.body.contains(document.activeElement);
+      const before = focusInside();
       renderKanban(slots.body, {
         schema, view: v, rows, order, kept, readOnly: readOnly(), onOps: submit, announce, touched,
         limits: kanbanLimits, focus: focus.row, setFocus: (id) => { focus.row = id; },
-        focusCard: (id) => { focus.row = id; paint(); slots.body.querySelector(`.card[data-row=${id}]`)?.focus(); },
-        repaint: () => paint(), createRow,
+        focusCard,
+        repaint: () => paint(), createRow, openRow: ctx.openRow,
       });
-      if (hadFocus && focus.row) slots.body.querySelector(`.card[data-row=${focus.row}]`)?.focus();
+      if (before && focus.row) slots.body.querySelector(`.card[data-row=${focus.row}]`)?.focus(before);
       return;
     }
     if (!readOnly()) foot.push(h('button', { type: 'button', class: 'addrow', onclick: () => createRow({}) }, 'New row'));
     if (rebuild) slots.foot.replaceChildren(...foot);
-    const hadFocus = slots.body.contains(document.activeElement);
-    const shape = tableShape(v);
-    if (!laidOut || laidOut.shape !== shape) {
-      slots.body.replaceChildren(tableView(v, shape));
-    }
+    const before = focusInside();
+    if (laidOut?.shape !== shape) slots.body.replaceChildren(tableView(v, shape));
     virtual.setRows(order, changed, editing != null);
-    if (hadFocus && !slots.body.contains(document.activeElement)) restoreFocus();
+    if (before && !slots.body.contains(document.activeElement)) restoreFocus(before);
+  }
+
+  // focusInside tells how to give the focus back after a repaint, if it is in
+  // the rows: without a scroll when the person scrolled away from it.
+  function focusInside() {
+    const el = document.activeElement;
+    if (!slots.body.contains(el)) return null;
+    const r = el.getBoundingClientRect();
+    return { preventScroll: !el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) };
+  }
+
+  const isBoard = (v) => v.def.layout === 'kanban' && !!propertyOf(schema, v.def.groupBy);
+
+  // The board repaints first, because it shows a limited number of cards and
+  // always the focused one.
+  function focusCard(id) {
+    focus.row = id;
+    paint();
+    slots.body.querySelector(`.card[data-row=${id}]`)?.focus();
   }
 
   function tableShape(v) {
@@ -261,7 +309,8 @@ function createDatabaseView(block, el, initial) {
     virtual = createVirtualRows({
       scroller: wrap,
       body: tableBody,
-      renderRow: (id) => rowElement(v, cols, rows.get(id), sorted),
+      // A row that was deleted during a press leaves after the release.
+      renderRow: (id) => (rows.has(id) ? rowElement(v, cols, rows.get(id), sorted) : h('tr')),
       spacer: () => h('tr', { class: 'spacer' }, h('td', { colspan: String(cols.length + 2) })),
       onCount: (n) => table.setAttribute('aria-rowcount', String(n + 1)),
     });
@@ -354,6 +403,7 @@ function createDatabaseView(block, el, initial) {
 
   function rowMenu(r) {
     return h('div', { class: 'db-menu', role: 'menu' },
+      ctx.openRow ? h('button', { type: 'button', role: 'menuitem', class: 'mi', onclick: () => { closePopover(root); ctx.openRow(r.id); } }, 'Open') : null,
       h('button', { type: 'button', role: 'menuitem', class: 'mi', onclick: () => { closePopover(root); createRow({}, r); } }, 'Insert row above'),
       h('button', { type: 'button', role: 'menuitem', class: 'mi danger', onclick: () => { closePopover(root); deleteRow(r); } }, 'Delete row'));
   }
@@ -385,6 +435,7 @@ function createDatabaseView(block, el, initial) {
       td.append(shown == null ? h('span', { class: 'empty' }, 'Empty') : shown);
     }
     if (p.type === 'title' && hidden) td.append(h('span', { class: 'note' }, HIDDEN_NOTE));
+    if (p.type === 'title' && ctx.openRow) td.append(openButton(r, value));
     if (others.length) td.append(h('span', { class: 'presence' }, `${others.join(', ')} editing`));
     td.addEventListener('focus', () => { focus = { row: r.id, col: ci }; if (virtual) virtual.focused = r.id; });
     td.addEventListener('keydown', (e) => cellKey(e, r, p, ci, td));
@@ -393,6 +444,14 @@ function createDatabaseView(block, el, initial) {
       if (p.type === 'select' || p.type === 'multi_select') startEdit(r, p, td);
     });
     return td;
+  }
+
+  function openButton(r, title) {
+    const own = (e) => e.stopPropagation(); // the cell takes the same keys and a double-click to edit
+    return h('button', {
+      type: 'button', class: 'row-open', tabindex: '-1', 'aria-label': `Open ${title || 'Untitled'}`, title: `Open (${OPEN_KEYS})`,
+      onclick: () => ctx.openRow(r.id), ondblclick: own, onkeydown: own,
+    }, 'Open');
   }
 
   // One cell is the table's tab stop: the focused one, else the first.
@@ -416,65 +475,31 @@ function createDatabaseView(block, el, initial) {
       openPopover(root, td, p.name, optionPicker({ ...ctx, onOps: (list) => { touched(r.id); submit(list); } }, schema, p, r, r.cells[p.id], () => closePopover(root, true)));
       return;
     }
-    if (!EDITABLE.has(p.type)) return;
-    const value = r.cells[p.id];
-    const shown = value == null ? '' : String(value);
-    // A one-line input would drop the line breaks of a title or a text.
-    const lines = p.type === 'title' || p.type === 'text';
-    const input = lines
-      ? h('textarea', { class: 'cell-input', rows: '1', 'aria-label': p.name, value: shown })
-      : h('input', { type: 'text', class: 'cell-input', 'aria-label': p.name, value: shown, inputmode: p.type === 'number' ? 'decimal' : null });
-    // A field can show a value other than the stored one, so what it showed
-    // when it opened decides whether the person changed anything.
-    const opened = input.value;
-    const error = h('span', { class: 'db-error', role: 'alert' });
+    if (!TYPED.has(p.type)) return;
     editing = { row: r.id, prop: p.id };
     let done = false;
+    // Where the host would refuse the text, it is offered back at once.
+    const editable = () => !readOnly() && rows.has(r.id) && propertyOf(schema, p.id)?.type === p.type;
     const finish = (save) => {
       if (done) return true;
-      if (save && input.value !== opened) {
-        const got = parseInput(p.type, input.value);
-        if (got.error) {
-          input.setAttribute('aria-invalid', 'true');
-          error.textContent = got.error;
-          return false;
-        }
-        const same = (got.value ?? null) === (value ?? (lines ? '' : null));
-        if (!same) setCell(r, p, got.value);
-      }
-      done = true;
+      const got = save && editable() ? entry.take() : { same: true };
+      if (got.error) return false;
+      done = true; // what follows can draw the view and get here again
+      leaveCell = null;
+      if (!got.same) setCell(r, p, got.value);
+      else if (save && entry.typed) ctx.offer?.(r.id, p, entry.input.value);
       editing = null;
-      virtual?.rerender(new Set([r.id]), false);
-      restoreFocus();
+      if (rows.has(r.id)) {
+        virtual?.rerender(new Set([r.id]), false);
+        restoreFocus();
+      }
       return true;
     };
-    let shift = false;
-    input.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      shift = e.shiftKey;
-      if (e.isComposing || e.keyCode === 229) return;
-      if (e.key === 'Enter' && !(lines && e.shiftKey)) { e.preventDefault(); finish(true); }
-      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
-    });
-    // The Enter that ends a composition belongs to the input method. Some
-    // browsers send a second Enter after it and others only its line break.
-    input.addEventListener('beforeinput', (e) => {
-      if (shift || (e.inputType !== 'insertLineBreak' && e.inputType !== 'insertParagraph')) return;
-      e.preventDefault();
-      finish(true);
-    });
-    input.addEventListener('blur', () => { if (!finish(true)) finish(false); });
-    td.replaceChildren(lines ? growing(input) : input, error);
-    input.focus();
-  }
-
-  // growing wraps a textarea so that it is as tall as its text: the style
-  // sheet draws a hidden copy of the text behind it in the same grid cell.
-  function growing(input) {
-    const box = h('div', { class: 'cell-grow', 'data-text': input.value });
-    input.addEventListener('input', () => { box.dataset.text = input.value; });
-    box.append(input);
-    return box;
+    const entry = textEntry(p, r.cells[p.id], { save: () => finish(true), cancel: () => finish(false) });
+    leaveCell = () => { if (!finish(true)) finish(false); };
+    entry.input.addEventListener('blur', leaveCell);
+    td.replaceChildren(...entry.nodes);
+    entry.input.focus();
   }
 
   function cellKey(e, r, p, ci, td) {
@@ -504,7 +529,10 @@ function createDatabaseView(block, el, initial) {
       case 'End': e.preventDefault(); go(e.ctrlKey ? virtual.ids.length - 1 : i, e.ctrlKey ? ci : cols.length - 1); break;
       case 'PageDown': e.preventDefault(); go(Math.min(virtual.ids.length - 1, i + 10), ci); break;
       case 'PageUp': e.preventDefault(); go(Math.max(0, i - 10), ci); break;
-      case 'Enter': case 'F2': e.preventDefault(); startEdit(r, p, td); break;
+      case 'Enter': case 'F2':
+        e.preventDefault();
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && ctx.openRow) ctx.openRow(r.id); else startEdit(r, p, td);
+        break;
       case ' ': if (p.type === 'checkbox') { e.preventDefault(); startEdit(r, p, td); } break;
       case 'Delete':
         if (e.shiftKey && !readOnly()) { e.preventDefault(); deleteRow(r); }
@@ -519,7 +547,7 @@ function createDatabaseView(block, el, initial) {
     submit([ops.moveRows([r], before)]);
   }
 
-  function restoreFocus() {
+  function restoreFocus(how) {
     if (!virtual || focus.row == null) return;
     const i = virtual.indexOf(focus.row);
     if (i < 0) return;
@@ -528,7 +556,7 @@ function createDatabaseView(block, el, initial) {
     if (!td) return;
     for (const other of tableBody.querySelectorAll('td[tabindex="0"]')) if (other !== td) other.setAttribute('tabindex', '-1');
     td.setAttribute('tabindex', '0');
-    td.focus();
+    td.focus(how);
   }
 
   // createRow adds a row with the view's matching defaults; the row stays
@@ -547,14 +575,28 @@ function createDatabaseView(block, el, initial) {
 
   return {
     update,
-    stop() { query.stop(); closePopover(root); },
+    stop() { held = null; leaveCell?.(); query.stop(); closePopover(root); },
     get view() { return view(); },
     get order() { return order; },
     get kept() { return new Set(kept); },
     get editing() { return editing; },
     selectView,
     createRow,
-    focusRow(id, col = 0) { focus = { row: id, col }; virtual?.reveal(virtual.indexOf(id)); restoreFocus(); },
+    // shown lists the rows in the order of the view, card by card for a board.
+    get shown() { return isBoard(view()) ? cardOrder(schema, view().def, rows, order) : order; },
+    touched,
+    // focusRow focuses the title cell or the card of a row. If the view does
+    // not show the row, it takes the first one, else the selected view tab.
+    focusRow(id) {
+      const list = this.shown;
+      const at = list.includes(id) ? id : list[0];
+      if (!at) root.querySelector('[role=tab][aria-selected=true]')?.focus();
+      else if (isBoard(view())) focusCard(at);
+      else {
+        focus = { row: at, col: Math.max(0, columns().indexOf(titleProperty(schema))) };
+        restoreFocus();
+      }
+    },
     root,
   };
 }

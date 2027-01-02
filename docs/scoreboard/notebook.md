@@ -245,7 +245,7 @@ Not proven:
 Not proven:
 
 - [docs/spec/notebook.md](../spec/notebook.md), rule 56 under "Lifecycle and access", "Write access. Only Private routes (Local,": No check writes to a notebook through a Tailscale or NetBird route.
-- [docs/spec/notebook.md](../spec/notebook.md), rule 57 under "Lifecycle and access", "Public boundary. A Public route receives": No check renames or deletes a Public notebook and sees its open connections close, or switches saved views as a Public viewer.
+- [docs/spec/notebook.md](../spec/notebook.md), rule 57 under "Lifecycle and access", "Public boundary. A Public route receives": No check renames or deletes a Public notebook and sees its open connections close.
 
 ## Limits and disk quota
 

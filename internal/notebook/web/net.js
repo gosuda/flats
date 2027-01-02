@@ -244,9 +244,13 @@ export class Net {
     if (m.type === 'welcome') this.generation = Math.max(this.generation, 1);
     this.reconnectDelay = RETRY_MIN;
     this.inflight = null;
+    // hello named the page; visible databases need their own watch. A watch
+    // makes the host send all its scopes. Without one, the host may go on from
+    // the watermark and never send the page again.
+    const { page, visible_databases: databases } = this.watching;
+    this.store.canonical.outdate(databases.length ? null : page && `page:${page}`);
     this.h.welcome?.(m);
-    // hello named the page; visible databases need their own watch.
-    if (this.watching.page && this.watching.visible_databases.length) this.watch(this.watching.page, this.watching.visible_databases);
+    if (page && databases.length) this.watch(page, databases);
     this.flush();
     this.h.status?.();
   }
@@ -318,6 +322,8 @@ export class Net {
     this.snapParts.clear();
     this.deltaParts = null;
     this.lastSeq = m.seq;
+    this.store.canonical.outdate();
+    this.h.changed?.();
   }
 
   // A sequence gap means a delta was lost; reconnecting resumes from the

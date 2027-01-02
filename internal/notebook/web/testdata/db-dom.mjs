@@ -87,6 +87,7 @@ class El {
     return e;
   }
   click() { this.dispatch('click'); }
+  getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
   focus() {
     if (!this.isConnected) return;
     const prev = doc.activeElement;
@@ -138,6 +139,7 @@ export function installDOM() {
   doc.activeElement = doc.body;
   doc.moved = 0;
   doc.createElement = (tag) => new El(tag);
+  doc.elementFromPoint = () => null; // there is no layout
   doc.createElementNS = (_, tag) => new El(tag);
   doc.createTextNode = (text) => { const t = new El('#text'); t._text = String(text); return t; };
   const listeners = new El('document');

@@ -52,6 +52,30 @@
                 "go": "./internal/notebook",
                 "test": "TestWebClient"
               }
+            },
+            {
+              "node": "internal/notebook/web/testdata/row-address.test.mjs",
+              "tests": [
+                "previous and next follow the rows of the view and keep the focus",
+                "previous and next go on from the last place of a row that left the view",
+                "a toggle that is closed again hides the view from the open row",
+                "the panel and History take turns"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/rowpanel.test.mjs",
+              "tests": [
+                "the panel lists every property in order and edits one that the view hides",
+                "empty properties fold, and stay where they are while the person fills them in"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ],
           "missing": "No check shows that the expanded state of the sidebar is personal and not saved."
@@ -69,6 +93,25 @@
                 "opening without a page id shows the first top-level page",
                 "a hash route opens that page, with breadcrumb and watch",
                 "an unknown page id says so and links to the first page"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/row-address.test.mjs",
+              "tests": [
+                "a row link opens the row when it arrives, in whatever window",
+                "a link to a block waits for its page, and a malformed second part opens the page",
+                "the panel says that a row loads, was deleted or is not on the page",
+                "a row stays in the open panel while its database loads again",
+                "a row link to a page that does not exist shows only the message of the page",
+                "Back, Esc and Close close the panel and leave the history as it was",
+                "closing a row that a link opened stays in the notebook",
+                "an address change right after Close is the one that counts",
+                "a link with a row opens it, and a link without one closes the panel",
+                "Copy link gives the address of the row"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -423,6 +466,7 @@
         "internal/notebook/db.go",
         "internal/notebook/copy.go",
         "internal/notebook/web/dbschema.js",
+        "internal/notebook/web/rowpanel.js",
         "internal/notebook/web/table.js",
         "internal/notebook/web/virtual.js"
       ],
@@ -571,6 +615,33 @@
                 "go": "./internal/notebook",
                 "test": "TestWebClient"
               }
+            },
+            {
+              "node": "internal/notebook/web/testdata/row-address.test.mjs",
+              "tests": [
+                "Delete row deletes, closes and goes on to the next row, and Undo brings it back"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/rowpanel.test.mjs",
+              "tests": [
+                "every type of property is edited in the panel with the checks of a cell",
+                "one change is one write, however the field is left",
+                "every way to leave the row saves a value that fits and offers back one that does not",
+                "a save does not write into the field, so the caret stays",
+                "a row that this tab made keeps the text of its fields when the host confirms it",
+                "edits of other people show at once and leave unsaved text alone",
+                "a field keeps the focus and its text while other people change what stands around it",
+                "a cell saves its text once when the view takes the editor away"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ]
         }
@@ -670,6 +741,26 @@
                 "an unsorted table reorders by drag and by keyboard",
                 "column resize commits one whole view write on release",
                 "the filter form offers only the operators of the property type"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/row-address.test.mjs",
+              "tests": [
+                "cards show the name of each property before its value"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/rowpanel.test.mjs",
+              "tests": [
+                "an edit in the panel keeps the row in a filtered view"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -946,6 +1037,20 @@
               "node": "internal/notebook/web/testdata/app.test.mjs",
               "tests": [
                 "a failed unit discards its optimistic change and offers Keep my text"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/rowpanel.test.mjs",
+              "tests": [
+                "a value of a row, a property or a type that is gone is offered back once with the reason",
+                "a typed value that the host does not apply is offered back",
+                "a rollback keeps unsaved text in its field until the row is known",
+                "Keep my text puts the text below the database and the focus into the panel",
+                "Keep my text splits a text that is too long for one block"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -2155,9 +2260,19 @@
                 "go": "./internal/notebook",
                 "test": "TestWebClient"
               }
+            },
+            {
+              "node": "internal/notebook/web/testdata/row-address.test.mjs",
+              "tests": [
+                "a Public visitor sees only the properties that the view shows"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ],
-          "missing": "No check renames or deletes a Public notebook and sees its open connections close, or switches saved views as a Public viewer."
+          "missing": "No check renames or deletes a Public notebook and sees its open connections close."
         },
         {
           "id": "public-and-quota-refusals",
@@ -2564,8 +2679,18 @@
               "node": "internal/notebook/web/testdata/app.test.mjs",
               "tests": [
                 "at phone width the sidebar is a menu and the page cannot scroll sideways",
-                "the stylesheet styles every class the database views use",
+                "the stylesheet styles every class the database views and the row panel use",
                 "the stylesheet styles every class of the History panel and shows it at phone width"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/row-address.test.mjs",
+              "tests": [
+                "nothing behind a panel that covers the page takes the focus"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -2608,6 +2733,37 @@
               "node": "internal/notebook/web/testdata/db-kanban.test.mjs",
               "tests": [
                 "arrow keys move a card across columns as a cell write"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/row-address.test.mjs",
+              "tests": [
+                "a row opens from the table and from a card with the mouse and the keyboard",
+                "Open on the row that is open moves the focus into the panel",
+                "a click counts when the database changes between the press and the release",
+                "a change by someone else does not scroll back to the focused row",
+                "the keys and gestures of cells and cards keep their meaning",
+                "closing the panel returns the focus to the row in the view",
+                "closing the panel does not go to the block of the address behind it",
+                "a read-only board opens every card with the keyboard alone"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/rowpanel.test.mjs",
+              "tests": [
+                "Enter and Esc in a field belong to the field first",
+                "Esc closes a picker that the focus has left before anything else",
+                "a picker closes when its value can no longer be changed",
+                "the name of a picker tells what is chosen",
+                "the focus stays in the panel when a change takes the focused element away"
               ],
               "via": {
                 "go": "./internal/notebook",
