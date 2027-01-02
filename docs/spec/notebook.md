@@ -405,9 +405,11 @@ A typical flow:
     - The title, the texts and the databases use the whole width of the page. On
       a narrow page they are at most 748 px wide. The number of rows of a
       database stands beside **New row** if both fit.
-    - If a table is the last block of a page, it ends at the bottom of the
-      window, and only the table scrolls. If other content leaves it less than
-      320 px, the page scrolls as with any other table.
+    - If a table is the last block of a page, it can take the rest of the
+      window. If its rows need more, it ends at the bottom of the window and
+      only the table scrolls. If they need less, it ends after its last row. If
+      other content leaves it less than 320 px, the page scrolls as with any
+      other table.
     - A database row opens in a panel that shows its title, every property
       with its name, and its body below them. The panel stands beside the page,
       and over it when the window is at most 1,100 px wide. In a wider window a
@@ -547,7 +549,9 @@ Editing is available on Private routes only.
     drag rows (table, without sort or into another group) and cards (kanban),
     and resize columns.
     - A table that a person adds, with its database or as a new view, starts
-      with **Wrap text** off. A copy keeps the setting of its original.
+      with **Wrap text** off. A copy keeps the setting of its original. A
+      table that comes in as Markdown or HTML, also by a paste, starts with it
+      on.
     - A resize of the title starts at its stored width or at the limit of rule
       10, whichever is less, and stops at that limit. Only a resize saves a
       width.

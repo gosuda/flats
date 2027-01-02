@@ -1146,7 +1146,8 @@ does not change it.
 | 5 | A row that holds text or other blocks of its own |
 
 A table that a person adds starts with **Wrap text** off, so the first new table
-or database takes the notebook to 3.
+or database takes the notebook to 3. A table that a person pastes as Markdown or
+HTML starts with it on and does not change the number.
 
 An older release that accepts `flats.db` opens a notebook with a number that it
 knows. It refuses a notebook with a greater one before it writes anything, and
