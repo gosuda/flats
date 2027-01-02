@@ -29,7 +29,7 @@ test('a hash route opens that page, with breadcrumb and watch', async () => {
   assert.equal(socket().sent[0].page, pid('c'), 'hello names the selected page');
   location.hash = '#/' + pid('a');
   assert.equal(app.page, pid('a'));
-  assert.deepEqual(socket().frames('watch').at(-1), { type: 'watch', generation: 1, page: pid('a'), visible_databases: [], pending_scopes: [], have: [{ kind: 'tree' }] });
+  assert.deepEqual(socket().frames('watch').at(-1), { type: 'watch', generation: 1, page: pid('a'), visible_databases: [], pending_scopes: [], have: [{ kind: 'tree', seq: '10' }] });
 });
 
 test('an unknown page id says so and links to the first page', async () => {

@@ -90,7 +90,7 @@ export class Net {
     this.sessionId = null;
     this.name = null;
     this.generation = 0;       // watch and snapshot generation of this socket
-    this.arrived = new Set();  // keys of the scopes that came whole on this connection, since its last resync
+    this.arrived = new Map();  // key of each scope that came whole on this connection -> seq of its last capture
     this.deltaFloor = 0;       // delta_part generations below this are stale
     this.lastSeq = null;       // last delta sequence applied on any socket
     this.snapParts = new Map(); // generation|scope|seq|window -> {parts, got}
@@ -152,16 +152,18 @@ export class Net {
   // watch selects the page, its visible databases and the open row. A new
   // generation makes older snapshot parts stale; scopes touched by pending
   // actions stay subscribed until those actions settle. have names what came
-  // whole on this connection, so the host need not send it again. Older content
-  // does not count: the host may have just sent the newer one, in a generation
-  // that this watch ends.
+  // whole on this connection, so the host need not send it again. It says from
+  // which capture that is: the host may have sent a newer one since, and this
+  // watch drops what is still on its way.
   watch(page, databases = [], row = null) {
     this.watching = { page, visible_databases: [...databases], row };
     if (!this.open) return;
     this.generation++;
     const pending = this.store.pendingScopes();
     const shown = [{ kind: 'tree' }, page && { kind: 'page', id: page }, row && { kind: 'row', id: row }, ...databases.map((id) => ({ kind: 'database', id }))].filter(Boolean);
-    const have = [...new Map([...shown, ...pending].map((s) => [scopeKey(s), s])).values()].filter((s) => this.arrived.has(scopeKey(s)) && this.store.canonical.hasScope(s));
+    const have = [...new Map([...shown, ...pending].map((s) => [scopeKey(s), s])).values()]
+      .filter((s) => this.arrived.has(scopeKey(s)) && this.store.canonical.hasScope(s))
+      .map((s) => ({ ...s, seq: this.arrived.get(scopeKey(s)) }));
     this.#send({ type: 'watch', generation: this.generation, page, ...(row && { row }), visible_databases: this.watching.visible_databases, pending_scopes: pending, have });
   }
 
@@ -253,14 +255,11 @@ export class Net {
     if (m.type === 'welcome') this.generation = Math.max(this.generation, 1);
     this.reconnectDelay = RETRY_MIN;
     this.inflight = null;
-    // hello named the page; visible databases and a row need their own watch. A
-    // watch makes the host send all its scopes. Without one, the host may go on
-    // from the watermark and never send the page again.
+    // hello named the page; visible databases and a row need their own watch.
     const { page, visible_databases: databases, row } = this.watching;
-    const more = databases.length > 0 || !!row;
-    this.store.canonical.outdate(more ? null : page && `page:${page}`);
+    this.store.canonical.outdate();
     this.h.welcome?.(m);
-    if (page && more) this.watch(page, databases, row);
+    if (page && (databases.length || row)) this.watch(page, databases, row);
     this.flush();
     this.h.status?.();
   }
@@ -286,7 +285,7 @@ export class Net {
     }
     const final = m.window == null || !!m.final_window;
     this.store.canonical.install(m.scope, m.seq, items, { window: m.window ?? null, final, assets });
-    if (final) this.arrived.add(scopeKey(m.scope));
+    if (final) this.arrived.set(scopeKey(m.scope), m.seq);
     if (m.scope.kind === 'database') this.spill = final ? null : { spill: m.spill, next_window: m.window + 1 };
     if (this.lastSeq == null) this.lastSeq = m.seq;
     this.h.changed?.();
@@ -328,15 +327,13 @@ export class Net {
   }
 
   #resync(m) {
-    // The host ignores a watch that crossed this message and has its number. It takes a later one,
-    // but that one can name in have what this message made stale.
-    const crossed = this.generation >= m.generation;
+    // A watch that crossed this message has the number of this message, and the host ignores it.
+    const crossed = this.generation === m.generation;
     this.generation = Math.max(this.generation, m.generation);
     this.deltaFloor = m.generation;
     this.snapParts.clear();
     this.deltaParts = null;
     this.lastSeq = m.seq;
-    this.arrived.clear();
     this.store.canonical.outdate();
     if (crossed) this.watch(this.watching.page, this.watching.visible_databases, this.watching.row);
     this.h.changed?.();

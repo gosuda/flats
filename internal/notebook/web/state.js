@@ -181,10 +181,9 @@ export class Canonical {
   }
 
   // outdate marks the captured pages and databases stale until their next
-  // capture, because changes to them may have been missed. The host sends the
-  // tree in every case. keep names a scope that it may not send again.
-  outdate(keep = null) {
-    for (const key of this.installed.keys()) if (key !== 'tree' && key !== keep) this.stale.add(key);
+  // capture, because changes to them may have been missed.
+  outdate() {
+    for (const key of this.installed.keys()) if (key !== 'tree') this.stale.add(key);
   }
 
   // loading reports a scope whose capture has not completed.
