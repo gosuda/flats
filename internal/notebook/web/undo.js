@@ -6,6 +6,24 @@
 
 export const undoOp = (redo) => ({ op: redo ? 'redo' : 'undo' });
 
+// undoKey says what a key press asks for: 'undo', 'redo' or null.
+export function undoKey(e) {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey) return null;
+  const k = e.key.toLowerCase();
+  if (k === 'z') return e.shiftKey ? 'redo' : 'undo';
+  return k === 'y' && e.ctrlKey ? 'redo' : null;
+}
+
+// keepsOwnUndo reports whether the browser has an undo of its own for what
+// is typed in el: a text field, or the page title. A block's text has none,
+// because the editor writes it from the model, and neither has a day or a time
+// picker.
+export function keepsOwnUndo(el) {
+  if (el.tagName === 'TEXTAREA') return true;
+  if (el.tagName === 'INPUT') return !['checkbox', 'radio', 'button', 'date', 'time'].includes(el.getAttribute('type'));
+  return !!(el.closest && el.closest('[contenteditable="true"]') && !el.closest('[data-field]'));
+}
+
 // undoMessage turns an UndoSummary into the notice the person sees, or
 // null when everything was undone.
 export function undoMessage(summary, redo) {

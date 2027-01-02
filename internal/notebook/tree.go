@@ -34,7 +34,7 @@ func (e *edit) resolve(target Target, kind Kind) (itemRecord, error) {
 			return itemRecord{}, gone()
 		}
 	}
-	if kind != "" && ref.ID.Kind() != kind {
+	if kind != "" && !kind.allows(ref.ID.Kind()) {
 		return itemRecord{}, invalidStructure()
 	}
 	if ref.Inc == 0 {
@@ -135,7 +135,10 @@ func (e *edit) write(record itemRecord, groups ...GroupKey) error {
 	for _, v := range record.Item.V {
 		record.Item.Ver = max(record.Item.Ver, v)
 	}
-	if err := putRecord(e.ctx, e.tx, record); err != nil {
+	if err := e.noteMarks(before, &record); err != nil {
+		return err
+	}
+	if err := e.put(before, record); err != nil {
 		return err
 	}
 	if e.changes == nil {
@@ -144,6 +147,7 @@ func (e *edit) write(record itemRecord, groups ...GroupKey) error {
 	change, ok := e.changes[record.Item.ID()]
 	if !ok {
 		if before != nil {
+			before.Item.Ver = e.versionBefore(before.Item)
 			if original, found := e.oldPlaces[record.Item.ID()]; found {
 				_, _, position := undoPlace(original)
 				switch data := before.Item.Data.(type) {
@@ -176,17 +180,21 @@ func (e *edit) write(record itemRecord, groups ...GroupKey) error {
 	change.Groups = slices.Compact(change.Groups)
 	e.changes[record.Item.ID()] = change
 	e.noteEffect(record)
-	pages := map[ID]bool{}
+	owners := map[ID]bool{}
 	if before != nil {
 		if b, ok := before.Item.Data.(Block); ok {
-			pages[b.Page] = true
+			owners[b.Page] = true
 		}
 	}
 	if b, ok := record.Item.Data.(Block); ok {
-		pages[b.Page] = true
+		owners[b.Page] = true
 	}
-	for page := range pages {
-		if err := e.bumpPage(page); err != nil {
+	for owner := range owners {
+		bump := e.bumpPage
+		if owner.Kind() == RowKind {
+			bump = e.bumpBody
+		}
+		if err := bump(owner); err != nil {
 			return err
 		}
 	}
@@ -201,9 +209,14 @@ func (e *edit) bumpPage(id ID) error {
 	if err != nil {
 		return err
 	}
+	before := record
+	if e.pageBefore == nil {
+		e.pageBefore = map[ID]Version{}
+	}
+	e.pageBefore[id] = e.versionBefore(record.Item)
 	record.Aggregate = max(record.Aggregate, Version(e.seq))
 	record.Item.Ver = max(record.Item.Ver, record.Aggregate)
-	if err := putRecord(e.ctx, e.tx, record); err != nil {
+	if err := e.put(&before, record); err != nil {
 		return err
 	}
 	e.noteEffect(record)
@@ -218,28 +231,17 @@ func (e *edit) noteEffect(record itemRecord) {
 }
 
 func (e *edit) records(query string, args ...any) ([]itemRecord, error) {
-	rows, err := e.tx.QueryContext(e.ctx, query, args...)
+	ids, err := queryIDs(e.ctx, e.tx, query, args...)
 	if err != nil {
 		return nil, err
 	}
-	var ids []ID
-	for rows.Next() {
-		var id ID
-		if err := rows.Scan(&id); err != nil {
-			return nil, errors.Join(err, rows.Close())
-		}
-		ids = append(ids, id)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+	stored, err := loadRecords(e.ctx, e.tx, ids)
+	if err != nil {
 		return nil, err
 	}
-	records := make([]itemRecord, 0, len(ids))
-	for _, id := range ids {
-		r, err := loadRecord(e.ctx, e.tx, id)
-		if err != nil {
-			return nil, err
-		}
-		records = append(records, r)
+	records := make([]itemRecord, len(ids))
+	for i, id := range ids {
+		records[i] = stored[id]
 	}
 	return records, nil
 }
@@ -262,7 +264,9 @@ func (e *edit) siblingPlaces(kind Kind, page ID, parent *ID, exclude map[ID]bool
 	query := `SELECT p.id,i.inc,p.position FROM pages p JOIN items i ON i.id=p.id WHERE i.alive=1 AND p.parent IS ? ORDER BY p.position,p.id`
 	args := []any{parent}
 	if kind == BlockKind {
-		query = `SELECT b.id,i.inc,b.position FROM blocks b JOIN items i ON i.id=b.id WHERE i.alive=1 AND b.page=? AND b.parent IS ? ORDER BY b.position,b.id`
+		// These are the living blocks. Only for a row that went, they are the
+		// ones that went with it, whose order its undo needs.
+		query = `SELECT b.id,i.inc,b.position FROM blocks b JOIN items i ON i.id=b.id WHERE i.deleted_seq='0' AND b.page=? AND b.parent IS ? ORDER BY b.position,b.id`
 		args = []any{page, parent}
 	}
 	rows, err := e.tx.QueryContext(e.ctx, query, args...)
@@ -362,6 +366,7 @@ func (e *edit) places(kind Kind, page ID, parent *ID, before, after *Target, exc
 				e.oldPlaces[record.Item.ID()] = record.Item
 			}
 		}
+		before := record
 		switch data := record.Item.Data.(type) {
 		case Page:
 			data.Position = keys[i]
@@ -371,7 +376,7 @@ func (e *edit) places(kind Kind, page ID, parent *ID, before, after *Target, exc
 			record.Item.Data = data
 		}
 		// A physical rekey is not an assignment to the logical place group.
-		if err := putRecord(e.ctx, e.tx, record); err != nil {
+		if err := e.put(&before, record); err != nil {
 			return nil, err
 		}
 		e.noteEffect(record)
@@ -488,6 +493,13 @@ func (e *edit) documentPath(record itemRecord, selected map[ID]itemRecord) ([]pl
 	for {
 		_, parent, position := undoPlace(current.Item)
 		path = append(path, placeStep{Position: position, ID: current.Item.ID()})
+		if row, ok := current.Item.Data.(Row); ok {
+			database, err := loadRecord(e.ctx, e.tx, row.Database)
+			if err != nil {
+				return nil, false, err
+			}
+			path[len(path)-1].Position, parent = row.Position, idPointer(database.Item.Data.(Database).Block)
+		}
 		if parent == nil {
 			if current.Item.Kind() == BlockKind {
 				page := current.Item.Data.(Block).Page
@@ -519,86 +531,113 @@ type treeNode struct {
 	holds  bool
 }
 
-func (e *edit) validateStructure() error {
-	nodes := map[ID]treeNode{}
-	rows, err := e.tx.QueryContext(e.ctx, `SELECT p.id,p.parent FROM pages p JOIN items i ON i.id=p.id WHERE i.alive=1`)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var id ID
-		var parent *ID
-		if err := rows.Scan(&id, &parent); err != nil {
-			return errors.Join(err, rows.Close())
+// checkTree refuses an invalid tree of pages or blocks after a step. The tree
+// was valid before it, and the place of a block depends only on the page or
+// the row that holds it. So the blocks of the others need no check.
+func (e *edit) checkTree(changed []itemStep) error {
+	treeChanged := false
+	owners := map[ID]bool{}
+	for _, step := range changed {
+		switch step.id.Kind() {
+		case PageKind:
+			moved := step.before == nil || step.now == nil
+			if moved {
+				owners[step.id] = true
+			}
+			treeChanged = treeChanged || moved || !sameParent(step.before.Item.Data.(Page).Parent, step.now.Item.Data.(Page).Parent)
+		case RowKind:
+			if step.before == nil || step.now == nil {
+				owners[step.id] = true
+			}
+		case BlockKind:
+			for _, state := range step.states() {
+				owners[state.Item.Data.(Block).Page] = true
+			}
 		}
-		nodes[id] = treeNode{parent: parent}
 	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+	if treeChanged {
+		if err := e.checkPages(); err != nil {
+			return err
+		}
+	}
+	if len(owners) == 0 {
+		return nil
+	}
+	return e.checkBlocks(slices.Collect(maps.Keys(owners)))
+}
+
+func (e *edit) checkPages() error {
+	nodes := map[ID]treeNode{}
+	err := eachRow(e.ctx, e.tx, `SELECT p.id,p.parent FROM pages p JOIN items i ON i.id=p.id WHERE i.alive=1`, func(rows *sql.Rows) error {
+		var id ID
+		var node treeNode
+		if err := rows.Scan(&id, &node.parent); err != nil {
+			return err
+		}
+		nodes[id] = node
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	if len(nodes) == 0 {
 		return &editFailure{Status: "refused", Reason: "last_page"}
 	}
-	for id, node := range nodes {
-		seen := map[ID]bool{id: true}
-		depth := 1
-		for node.parent != nil {
-			p := *node.parent
-			if seen[p] {
-				return invalidStructure()
-			}
-			seen[p] = true
-			var ok bool
-			node, ok = nodes[p]
-			if !ok {
-				return invalidStructure()
-			}
-			depth++
-			if depth > MaxPageDepth {
-				return invalidStructure()
-			}
-		}
-	}
-	blocks := map[ID]treeNode{}
-	rows, err = e.tx.QueryContext(e.ctx, `SELECT b.id,b.page,b.parent,json_extract(i.data,'$.content.kind') FROM blocks b JOIN items i ON i.id=b.id WHERE i.alive=1`)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var id, page ID
-		var parent *ID
-		var kind ContentKind
-		if err := rows.Scan(&id, &page, &parent, &kind); err != nil {
-			return errors.Join(err, rows.Close())
-		}
-		blocks[id] = treeNode{parent: parent, page: page, holds: kind.HoldsChildren()}
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return err
-	}
-	for id, node := range blocks {
-		if _, ok := nodes[node.page]; !ok {
+	for id := range nodes {
+		if !validPath(nodes, id, MaxPageDepth, func(treeNode, treeNode) bool { return true }) {
 			return invalidStructure()
-		}
-		page := node.page
-		seen := map[ID]bool{id: true}
-		depth := 1
-		for node.parent != nil {
-			p := *node.parent
-			if seen[p] {
-				return invalidStructure()
-			}
-			seen[p] = true
-			var ok bool
-			node, ok = blocks[p]
-			if !ok || !node.holds || node.page != page {
-				return invalidStructure()
-			}
-			depth++
-			if depth > MaxBlockDepth {
-				return invalidStructure()
-			}
 		}
 	}
 	return nil
+}
+
+// checkBlocks checks every block of the pages and rows, which must be alive if
+// they have blocks. A row holds no database.
+func (e *edit) checkBlocks(owners []ID) error {
+	among, err := idList(owners)
+	if err != nil {
+		return err
+	}
+	nodes := map[ID]treeNode{}
+	err = eachRow(e.ctx, e.tx, `SELECT b.id,b.page,b.parent,json_extract(i.data,'$.content.kind'),coalesce(p.alive,0) FROM blocks b JOIN items i ON i.id=b.id LEFT JOIN items p ON p.id=b.page WHERE i.alive=1 AND b.page IN (SELECT value FROM json_each(?))`, func(rows *sql.Rows) error {
+		var id ID
+		var node treeNode
+		var kind ContentKind
+		var pageAlive bool
+		if err := rows.Scan(&id, &node.page, &node.parent, &kind, &pageAlive); err != nil {
+			return err
+		}
+		if !pageAlive {
+			return invalidStructure()
+		}
+		if kind == InlineDatabase && node.page.Kind() == RowKind {
+			return databaseInRow()
+		}
+		node.holds = kind.HoldsChildren()
+		nodes[id] = node
+		return nil
+	}, among)
+	if err != nil {
+		return err
+	}
+	for id := range nodes {
+		if !validPath(nodes, id, MaxBlockDepth, func(child, parent treeNode) bool { return parent.holds && parent.page == child.page }) {
+			return invalidStructure()
+		}
+	}
+	return nil
+}
+
+// validPath says whether the parents of a node exist, accept their children,
+// form no circle and are not too deep.
+func validPath(nodes map[ID]treeNode, id ID, limit int, accepts func(child, parent treeNode) bool) bool {
+	node := nodes[id]
+	for depth := 1; node.parent != nil; depth++ {
+		parent, ok := nodes[*node.parent]
+		if !ok || depth == limit || !accepts(node, parent) {
+			return false
+		}
+		node = parent
+	}
+	return true
 }

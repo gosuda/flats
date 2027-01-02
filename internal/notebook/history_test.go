@@ -21,7 +21,7 @@ func historySource(t *testing.T, in *Instance, n int) RevisionSource {
 	blobs := map[string][]byte{}
 	var files []File
 	if err := in.ReadTx(t.Context(), func(tx *sql.Tx, _ Sequence) error {
-		sources, err := contentSources(t.Context(), tx)
+		sources, err := contentSources(t.Context(), tx, nil)
 		if err != nil {
 			return err
 		}
@@ -244,6 +244,135 @@ func TestHistoryRecoverAbsentRootWithMovedChildCollision(t *testing.T) {
 	var count int
 	if err := f.in.readers.QueryRowContext(t.Context(), `SELECT count(*) FROM pages p JOIN items i ON i.id=p.id WHERE i.alive=1 AND p.parent=?`, root.ID).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("restored child %d %v", count, err)
+	}
+}
+
+// recovered recovers a page. Afterwards the whole notebook must be valid, and
+// the limits must allow what the recovery added. A refusal changes nothing.
+func (f writerFixture) recovered(t *testing.T, source RevisionSource, page ID, name string) error {
+	t.Helper()
+	var usage editUsage
+	var items string
+	inspect := func(fn func(tx *sql.Tx) error) {
+		t.Helper()
+		if err := f.in.ReadTx(t.Context(), func(tx *sql.Tx, _ Sequence) error { return fn(tx) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inspect(func(tx *sql.Tx) (err error) {
+		if items, err = notebookItems(t.Context(), tx); err == nil {
+			usage, err = measureEditUsage(t.Context(), tx)
+		}
+		return err
+	})
+	_, outcome := f.in.Recover(t.Context(), source, page, Placement{}, f.session.Token, name)
+	inspect(func(tx *sql.Tx) error {
+		if outcome == nil {
+			return checkEditUsage(t.Context(), tx, usage)
+		}
+		now, err := notebookItems(t.Context(), tx)
+		if now != items {
+			t.Errorf("the refused recovery changed items: %s", firstDifference(items, now))
+		}
+		return err
+	})
+	if err := f.whole(t); err != nil {
+		t.Fatal(err)
+	}
+	return outcome
+}
+
+func TestHistoryRecoveryLimits(t *testing.T) {
+	if raceEnabled {
+		t.Skip("one goroutine fills and checks a notebook up to its limits, which takes minutes")
+	}
+	t.Parallel()
+	title := strings.Repeat("a", MaxTitleCodePoints)
+	block := func(page ID, n int) ItemData {
+		return Block{Page: page, Position: fmt.Sprintf("b%06d", n), Content: editText(Paragraph, "")}
+	}
+	for _, tc := range []struct {
+		name, title string
+		count       int
+		// item makes one more item, on or beside the page.
+		item func(page ID, n int) ItemData
+		ops  func(f writerFixture, page Target) []Operation
+		// The page is recovered so many times. Each time it fits or not.
+		fits []bool
+	}{
+		// With the page of the fixture and the recovered one.
+		{"pages", "Page", MaxPages - 2, func(_ ID, n int) ItemData {
+			return Page{Title: "Page", Position: fmt.Sprintf("b%06d", n)}
+		}, nil, []bool{true, false}},
+		{"databases", "Page", 0, nil, func(f writerFixture, page Target) (ops []Operation) {
+			for i := range MaxDatabases {
+				ref := fmt.Sprint("database", i)
+				ops = append(ops, &CreateDatabaseOp{CreateFields: CreateFields{Ref: ref}, BlockRef: ref + "block", Place: Placement{Page: page}, Title: ref})
+				page = editTarget(f.page)
+			}
+			return ops
+		}, []bool{true, false}},
+		// The title of a second copy is longer.
+		{"title", title, 0, nil, nil, []bool{true, false}},
+		{"title too long", title + "a", 0, nil, nil, []bool{false}},
+		{"blocks", "Page", MaxBlocksPerPage, block, nil, []bool{true, true}},
+		{"too many blocks", "Page", MaxBlocksPerPage + 1, block, nil, []bool{false}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newWriterFixture(t)
+			page := Ref{ID: vocabID(PageKind, 9), Inc: 1}
+			if err := f.in.write(t.Context(), func(tx *sql.Tx) error {
+				put := func(id ID, data ItemData) error {
+					return putItem(t.Context(), tx, Item{Ref: Ref{ID: id, Inc: 1}, Ver: 1, V: map[GroupKey]Version{}, Data: data})
+				}
+				if err := put(page.ID, Page{Title: tc.title, Position: "b1"}); err != nil {
+					return err
+				}
+				for i := range tc.count {
+					data := tc.item(page.ID, i)
+					if err := put(writerQuotaID(data.itemKind(), uint64(1000+i)), data); err != nil {
+						return err
+					}
+				}
+				return syncContentFiles(t.Context(), tx, 2)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.ops != nil {
+				historyEdit(t, f.in, tc.ops(f, editTarget(page))...)
+			}
+			source := historySource(t, f.in, 1)
+			historyEdit(t, f.in, &DeletePageOp{Page: editTarget(page)})
+			for i, fits := range tc.fits {
+				if err := f.recovered(t, source, page.ID, fmt.Sprint("recovery", i)); !fits {
+					writerReason(t, err, "item_limit", false)
+				} else if err != nil {
+					t.Fatalf("recovery %d: %v", i, err)
+				}
+			}
+		})
+	}
+}
+
+// The parent of a recovered page can be deeper now than in the revision.
+func TestHistoryRecoveryBelowDeepestPage(t *testing.T) {
+	t.Parallel()
+	f := newWriterFixture(t)
+	refs := historyEdit(t, f.in, &CreatePageOp{CreateFields: CreateFields{Ref: "parent"}, Title: "Parent"},
+		&CreatePageOp{CreateFields: CreateFields{Ref: "page"}, Parent: &Target{Tmp: "parent"}, Title: "Page"}).Refs
+	source := historySource(t, f.in, 1)
+	var ops []Operation
+	above := editTarget(f.page)
+	for i := range MaxPageDepth - 2 {
+		ops = append(ops, &CreatePageOp{CreateFields: CreateFields{Ref: fmt.Sprint("level", i)}, Parent: new(above), Title: "Level"})
+		above = Target{Tmp: fmt.Sprint("level", i)}
+	}
+	historyEdit(t, f.in, append(ops, &DeletePageOp{Page: editTarget(refs["page"])}, &MovePageOp{Page: editTarget(refs["parent"]), Parent: new(above)})...)
+	writerReason(t, f.recovered(t, source, refs["page"].ID, "deep"), "structure", false)
+	historyEdit(t, f.in, &MovePageOp{Page: editTarget(refs["parent"]), Parent: new(editTarget(f.page))})
+	if err := f.recovered(t, source, refs["page"].ID, "higher"); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -649,7 +778,7 @@ func TestHistoryDeletedPayloadBoundAndUndoRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = f.in.write(t.Context(), func(tx *sql.Tx) error { return f.in.collectDeleted(t.Context(), tx) })
+	err = f.in.write(t.Context(), func(tx *sql.Tx) error { _, err := f.in.collectDeleted(t.Context(), tx); return err })
 	if err != nil {
 		t.Fatal(err)
 	}

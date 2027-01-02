@@ -45,6 +45,7 @@ type dbQueryFilter struct {
 	column int
 	op     Operator
 	value  dbQueryValue
+	last   dbQueryValue // the last bound of "is between"
 }
 
 type dbQuerySort struct {
@@ -59,7 +60,8 @@ type dbQueryRow struct {
 }
 
 // OrderRows filters and sorts a validated, resolved view without changing its
-// inputs. Empty sort values stay last in both directions; ties use position, id.
+// inputs. The view is for one day (see On), so no condition is relative to
+// today any more. Empty sort values stay last in both directions; ties use position, id.
 func OrderRows(s Schema, v ViewDef, rows []RowValues) []ID {
 	properties := make(map[ID]Property, len(s.Properties))
 	for i, p := range s.Properties {
@@ -91,10 +93,20 @@ func OrderRows(s Schema, v ViewDef, rows []RowValues) []ID {
 	for _, key := range v.Sort {
 		sorts = append(sorts, dbQuerySort{column(key.Property.Ref.ID), key.Direction == "desc"})
 	}
-	filters := make([]dbQueryFilter, 0, len(v.Filter))
-	for _, f := range v.Filter {
-		i := column(f.Property.Ref.ID)
-		filters = append(filters, dbQueryFilter{i, f.Op, columns[i].operand(f)})
+	// In each entry one list must hold, and in a list every condition.
+	filters := make([][][]dbQueryFilter, 0, len(v.Filter))
+	for _, entry := range v.Filter {
+		lists := [][]dbQueryFilter{}
+		for _, list := range entry.alternatives() {
+			compiled := make([]dbQueryFilter, len(list))
+			for i, f := range list {
+				at := column(f.Property.Ref.ID)
+				compiled[i] = columns[at].condition(f)
+				compiled[i].column = at
+			}
+			lists = append(lists, compiled)
+		}
+		filters = append(filters, lists)
 	}
 	matching := make([]dbQueryRow, 0, len(rows))
 	for _, row := range rows {
@@ -102,14 +114,9 @@ func OrderRows(s Schema, v ViewDef, rows []RowValues) []ID {
 		for i, c := range columns {
 			values[i] = c.value(row.Cells[c.id])
 		}
-		match := true
-		for _, f := range filters {
-			if !columns[f.column].matches(values[f.column], f) {
-				match = false
-				break
-			}
-		}
-		if match {
+		fails := func(f dbQueryFilter) bool { return !columns[f.column].matches(values[f.column], f) }
+		holds := func(list []dbQueryFilter) bool { return !slices.ContainsFunc(list, fails) }
+		if !slices.ContainsFunc(filters, func(lists [][]dbQueryFilter) bool { return !slices.ContainsFunc(lists, holds) }) {
 			matching = append(matching, dbQueryRow{row.Row, row.Position, values})
 		}
 	}
@@ -224,28 +231,29 @@ func (c dbQueryColumn) value(cell CellValue) dbQueryValue {
 	return v
 }
 
-func (c dbQueryColumn) operand(f Filter) dbQueryValue {
-	if !f.Op.NeedsValue() {
-		return dbQueryValue{}
-	}
-	if c.typ == SelectType || c.typ == MultiSelectType {
-		var targets []Target
-		if f.Op == IsAnyOf {
-			_ = json.Unmarshal(f.Value, &targets)
-		} else {
-			var target Target
-			_ = json.Unmarshal(f.Value, &target)
-			targets = []Target{target}
+// condition prepares f, a valid condition on the property of c.
+func (c dbQueryColumn) condition(f Filter) dbQueryFilter {
+	out := dbQueryFilter{op: f.Op}
+	bound := func(text string) dbQueryValue { return c.value(CellValue{Type: c.typ, Value: text}) }
+	switch f.Op.operand() {
+	case noOperand:
+	case pairOperand:
+		p, _ := parsePair(f.Value)
+		out.value, out.last = bound(p.low), bound(p.high)
+	default:
+		if c.typ == SelectType || c.typ == MultiSelectType {
+			targets, _ := f.options()
+			out.value.ids = make([]ID, len(targets))
+			for i, target := range targets {
+				out.value.ids[i] = target.Ref.ID
+			}
+			break
 		}
-		v := dbQueryValue{ids: make([]ID, len(targets))}
-		for i, target := range targets {
-			v.ids[i] = target.Ref.ID
-		}
-		return v
+		var text string
+		_ = json.Unmarshal(f.Value, &text)
+		out.value = bound(text)
 	}
-	var text string
-	_ = json.Unmarshal(f.Value, &text)
-	return c.value(CellValue{Type: c.typ, Value: text})
+	return out
 }
 
 func (c dbQueryColumn) compare(a, b dbQueryValue) int {
@@ -304,20 +312,22 @@ func (c dbQueryColumn) matches(v dbQueryValue, f dbQueryFilter) bool {
 		}
 	}
 	if c.typ == SelectType || c.typ == MultiSelectType {
-		found := false
-		for _, id := range f.value.ids {
-			if c.typ == SelectType {
-				found = found || v.text == string(id)
-			} else if v.collection != nil {
-				found = found || v.collection.contains(id)
-			} else {
-				found = found || slices.Contains(v.ids, id)
+		has := func(id ID) bool {
+			switch {
+			case c.typ == SelectType:
+				return v.text == string(id)
+			case v.collection != nil:
+				return v.collection.contains(id)
 			}
+			return slices.Contains(v.ids, id)
 		}
-		if f.op == IsNot || f.op == DoesNotContain {
-			return !found
+		switch f.op {
+		case IsNot, DoesNotContain, IsNoneOf, ContainsNoneOf:
+			return !slices.ContainsFunc(f.value.ids, has)
+		case ContainsAllOf:
+			return !slices.ContainsFunc(f.value.ids, func(id ID) bool { return !has(id) })
 		}
-		return found
+		return slices.ContainsFunc(f.value.ids, has)
 	}
 	if v.empty {
 		return f.op == NotEqual
@@ -336,6 +346,8 @@ func (c dbQueryColumn) matches(v dbQueryValue, f dbQueryFilter) bool {
 		return order > 0
 	case GreaterEqual, OnOrAfter:
 		return order >= 0
+	case IsBetween:
+		return order >= 0 && (c.compare(v, f.last) <= 0 || c.typ == DateType && notAfter(v.text, f.last.text))
 	}
 	return false
 }

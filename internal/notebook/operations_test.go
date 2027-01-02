@@ -49,8 +49,8 @@ func TestOperationVariants(t *testing.T) {
 	t.Parallel()
 	for _, browser := range []bool{false, true} {
 		ops := operationFixtures(t, browser)
-		if len(ops) != 30 {
-			t.Fatalf("got %d operation variants, want 30", len(ops))
+		if len(ops) != 32 {
+			t.Fatalf("got %d operation variants, want 32", len(ops))
 		}
 		seen := make(map[string]bool)
 		for _, raw := range ops {

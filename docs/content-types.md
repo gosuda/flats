@@ -970,8 +970,9 @@ A notebook (`type: "notebook"`) is a tree of pages that people and agents
 edit live. Each page holds blocks: paragraphs, headings, lists, to-dos,
 toggles, quotes, callouts, code, dividers, images, links to other pages and
 inline databases. An inline database is a small typed table that people view
-as a table or a kanban board, sorted and filtered. You read and write it as
-structured data.
+as a table or a kanban board, sorted and filtered. Each row can hold blocks
+too, its body, for the text that belongs to one task or record. You read and
+write all of it as structured data.
 
 Choose a notebook for wikis, meeting notes, reading lists and trackers: prose
 and records on the same page, such as a project page with its goals next to a
@@ -1002,9 +1003,17 @@ notebook (`refusal.invalid`); notebook tools refuse other types
    - `{slug, page}` returns that page's blocks with their children, and the
      schema and views of its inline databases. `format: "markdown"` returns
      the page as Markdown instead (Markdown, below).
+   - `{slug, row}` returns a row with its cells and then the blocks of its
+     body, also with `format: "markdown"`. Everywhere else a row only has
+     `"body": true` if its body holds more than empty paragraphs. A page read
+     as Markdown has the warning `row_bodies` for each database with such
+     rows. Read their text before you answer from a table or delete rows.
    - `{slug, database}` returns rows, optionally with an ad-hoc `sort` and
      `filter`, or `{slug, database, view}` returns them through a saved view.
-     Give a view or a sort and filter, not both.
+     Give a view or a sort and filter, not both. If the filter is relative
+     to today, send the user's `today` (`"2026-10-30"`) or `time_zone`
+     (`"Asia/Seoul"`), not both. Without them the day in UTC counts. The
+     result has the day that was used as `today`.
    - A selector is an id (`"p_…"`) or a full reference
      (`{"id": "p_…", "inc": "7"}`), so you can follow a page link or a tree
      entry directly.
@@ -1045,7 +1054,8 @@ its value groups). Ids start with `p_`, `b_`, `d_`, `pr_`, `o_`, `r_` or
   strings.
 - `ver` grows with every change to the item. A page's `ver` covers its
   blocks and inline databases, not its subpages; a database's covers its
-  schema, options, views, rows and cells.
+  schema, options, views, rows, cells and the bodies of its rows; a row's covers
+  its cells and its body.
 - A page-link block and a rich-text page link store only the page id. They
   work again if that page comes back.
 
@@ -1082,15 +1092,18 @@ operations or none, and is one revision.
   read every entry with `get_notebook {slug, op_id, cursor}`, following
   `next`. Keep the mapping until you have it: current content cannot rebuild
   which new id belongs to which name.
-- A placement is `{page, parent, before}` or `{page, parent, after}`. `parent`
+- A placement is `{page, parent, before}` or `{page, parent, after}`. `page` is
+  the page or the row that gets the block: with a row reference, or the `tmp` of
+  a row created earlier in the call, the block goes into its body. `parent`
   is a list item, to-do or toggle block, or `null` for the page level;
   `before: null` means at the end.
 - Items and values you do not name stay as they are. Each write replaces one
-  whole value group: a page's title or place, a block's content or place, a
-  database title, a property's name and type, an option's name and color, an
+  whole value group: a page's title, place or width, a block's content or place,
+  a database title, a property's name and type, an option's name and color, an
   order, one cell, a row's place, or one view's definition.
-- Operations: `create_page`, `set_page_title`, `move_page`, `delete_page`
-  (with its subtree), `duplicate_page`; `create_block`, `set_block`,
+- Operations: `create_page`, `set_page_title`, `set_page_layout`, `move_page`,
+  `delete_page` (with its subtree), `duplicate_page`, `move_page_into_row`;
+  `create_block`, `set_block`,
   `turn_blocks`, `move_blocks`, `delete_blocks`, `duplicate_blocks`;
   `create_database`, `set_database_title`; `create_property`,
   `set_property`, `delete_property`, `set_property_order`; `create_option`,
@@ -1098,6 +1111,12 @@ operations or none, and is one revision.
   `set_cell`, `move_rows`, `delete_rows`; `create_view`, `set_view`,
   `delete_view`, `set_view_order`; and `markdown_to_blocks`. Their exact
   fields are in the tool's input schema.
+- `move_page_into_row {page, row}` moves the blocks of a page to the end of a
+  row's body, with their ids, and deletes the page. It is refused for a page with
+  subpages (`has_subpages`) or an inline database (`database_in_row`).
+- Deleting a row deletes its body, and a copy of a database, a block or a page
+  copies the bodies. A body holds no inline database: an operation that would
+  put one there is refused with the reason `database_in_row`.
 - `op_id` (1 to 128 characters: letters, digits, `.`, `_`, `:`, `-`) is
   required. Resending the same request with the same `op_id` returns the
   first result and applies nothing again, for at least 24 hours after its
@@ -1130,6 +1149,9 @@ recorded; the call itself applied, so do not resend it with a new `op_id`.
   `bold`, `italic`, `strike` and `code`; a link is `{"url": "https://…"}`
   (`http`, `https` or `mailto`) or `{"page": "p_…"}`. Rich text never holds
   HTML.
+- A page fills the window, its texts too. `set_page_layout {page, narrow: true}`
+  keeps the lines of a page that is mostly text short, for everyone. A page that
+  has it reads with `narrow: true`.
 - Pages nest at most 8 levels; blocks nest at most 6 levels below the page,
   and only under list items, to-dos and toggles.
 - `set_block` replaces the block's whole content and can turn a text kind
@@ -1152,19 +1174,44 @@ recorded; the call itself applied, so do not resend it with a new `op_id`.
   first and check with the user before a change that empties values; the earlier
   values stay in the revision recorded before it. Deleting a property or an
   option also removes the sort keys, filter conditions and columns of views
-  that used it, and a kanban grouped by a deleted property becomes a table.
+  that used it. A list of options in a condition loses only the deleted one,
+  and the condition goes with its last option. A kanban grouped by a deleted
+  property becomes a table, and a table loses that grouping.
 - A view is `{name, display, sort, filter}`. `display` is
-  `{layout: "table", visible, widths}` or
-  `{layout: "kanban", group_by, visible, show_empty}` with a select
-  property. Filter conditions all must hold:
+  `{layout: "table", visible, widths}`,
+  `{layout: "table", visible, widths, group_by, show_empty}` or
+  `{layout: "kanban", group_by, visible, show_empty}`, where `group_by` is a
+  select property. A table also takes `wrap`: with `false` each row is one line
+  and a value that does not fit is cut. That suits many rows with long texts. A
+  write replaces the whole view, so a table without `group_by` loses its groups,
+  and one without `wrap` wraps. Send back `wrap: false` if you read it. A group
+  is not a sort: rows read through the view come in its sort order, else in the
+  manual order.
+- A filter is a list of which every entry must hold. An entry is a condition
+  `{property, op, value}` or a group `{"any": [part, part, …]}`, of which at
+  least one part must hold. A part is a condition or
+  `{"all": [condition, condition, …]}`. Nothing nests deeper. The operators:
   - title, text and URL: `contains`, `does not contain`, `is`, `is not`,
     `is empty`, `is not empty`;
-  - number: `=`, `≠`, `<`, `≤`, `>`, `≥`, `is empty`, `is not empty`;
-  - select: `is`, `is not`, `is any of`, `is empty`, `is not empty`;
-  - multi-select: `contains`, `does not contain`, `is empty`, `is not empty`;
+  - number: `=`, `≠`, `<`, `≤`, `>`, `≥`, `is between` (`["1", "5"]`, both
+    count), `is empty`, `is not empty`;
+  - select: `is`, `is not`, `is any of`, `is none of`, `is empty`,
+    `is not empty`;
+  - multi-select: `contains`, `does not contain`, `contains any of`,
+    `contains all of`, `contains none of`, `is empty`, `is not empty`;
   - date: `is`, `before`, `after`, `on or before`, `on or after`,
-    `is empty`, `is not empty`;
+    `is between` (two days, both count), `is relative to today`, `is empty`,
+    `is not empty`;
   - checkbox: `is checked`, `is not checked`.
+- `any of`, `all of` and `none of` take a list of option references. The value
+  of `is relative to today` is `"today"`, `"yesterday"`, `"tomorrow"`,
+  `"this week"`, `"last week"`, `"next week"`, `"this month"`,
+  `"last month"`, `"next month"`, `{"past_days": 7}` or `{"next_days": 7}`
+  (1 to 3,650, today included). A week starts on Monday. People see such a view
+  for the day of their own device.
+- `create_row` with a `view` fills the values of its `is` and `is checked`
+  conditions, but not those in a group, and no day for a condition relative to
+  today. Send that value yourself.
 - A view write is checked against the current schema when it applies. A
   view naming a deleted property or option, or a setting that does not fit
   the property's current type, refuses the whole call.
@@ -1174,10 +1221,11 @@ recorded; the call itself applied, so do not resend it with a new `op_id`.
   image paths map to assets through `asset_refs`
   (`[{"path": "logo.png", "asset": {"tmp": "logo"}}]`).
 
-Limits per notebook: 2,000 pages, 2,000 blocks per page, 8,000 characters
-of rich text per block, 200 inline databases, 5,000 rows, 32 properties and
-10 views per database, 100 options per property, 64 MiB of data per page
-and per database, and 500 operations per call. A write over a limit is
+Limits per notebook: 2,000 pages, 2,000 blocks per page and per row, 8,000
+characters of rich text per block, 200 inline databases, 5,000 rows, 32
+properties and 10 views per database, 100 options per property, 64 MiB of data
+per page and per database, the bodies of its rows included, and 500 operations
+per call. A write over a limit is
 refused with `notebook_capacity`.
 
 ### Markdown
@@ -1189,7 +1237,9 @@ refused with `notebook_capacity`.
   kinds; `> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` and
   `[!CAUTION]` become callouts. A table becomes an inline database: the first
   column the title, the others text properties, and one table view that shows
-  every column.
+  every column. In the body of a row a table becomes code blocks with the
+  language `markdown`, and `warnings` has `table_in_row` with the number of
+  pieces.
 - Nesting deeper than the limit becomes siblings at the deepest level. Raw
   HTML, footnotes and other constructs without a block kind stay as literal
   paragraph text, and `warnings` lists each with its line. Read the warnings
@@ -1197,8 +1247,8 @@ refused with `notebook_capacity`.
 - An image converts only when its path is in `asset_refs`; any other image
   path refuses the whole call with `invalid` and names the path. Nothing is
   fetched from the internet.
-- `get_notebook {slug, page, format: "markdown"}` returns the page as
-  `markdown`, with `<!-- flats:block b_… -->` before each block, and a
+- `get_notebook {slug, page, format: "markdown"}`, or with `row`, returns the
+  page or the body as `markdown`, with `<!-- flats:block b_… -->` before each block, and a
   `references` list mapping each marker to its `ref` and `ver`. Copy those
   references into writes. Toggles, page links, image captions and non-text
   cells come back as readable approximations with warnings: this is a read
@@ -1231,8 +1281,8 @@ refused with `notebook_capacity`.
   per person (closed after 30 s idle or 5 min), and open groups close into a
   revision before your write.
 - Use the shared revision tools, without approval: `list_revisions` (with the
-  pages each revision changed), `get_revision` (with `page` or `database`,
-  read as `get_notebook` reads, or `get_notebook {slug, revision}`),
+  pages each revision changed), `get_revision` (with `page`, `row` or
+  `database`, read as `get_notebook` reads, or `get_notebook {slug, revision}`),
   `rollback_revision` (a new revision equal to that one's whole notebook,
   never refused for the disk quota, applied to open tabs at once) and
   `pin_revision`. When `rollback_revision` answers with a `warning` and no

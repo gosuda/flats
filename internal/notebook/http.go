@@ -303,6 +303,7 @@ func (in *Instance) serveNotebookPaste(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		HTML     *string `json:"html,omitempty"`
 		Markdown *string `json:"markdown,omitempty"`
+		Row      bool    `json:"row,omitempty"` // the place is the body of a row
 	}
 	if err := readNotebookJSON(w, r, &body); err != nil {
 		writeNotebookError(w, err)
@@ -326,7 +327,12 @@ func (in *Instance) serveNotebookPaste(w http.ResponseWriter, r *http.Request) {
 	} else {
 		markdown = *body.Markdown
 	}
-	ops, losses, err := ParseMarkdown(markdown, Placement{}, nil)
+	doc, err := prepareMarkdown(markdown)
+	var ops []Operation
+	var losses []Warning
+	if err == nil {
+		ops, losses, err = doc.convert(Placement{}, nil, 0, body.Row)
+	}
 	if err != nil {
 		writeNotebookError(w, &WriteError{Code: "invalid", Reason: "paste", Detail: err.Error()})
 		return

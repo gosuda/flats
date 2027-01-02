@@ -24,6 +24,14 @@ const (
 	ViewKind     Kind = "view"
 )
 
+// blockOwner is the kind of what holds a list of blocks: a page, or a row
+// with its body.
+const blockOwner Kind = "page or row"
+
+func (k Kind) allows(other Kind) bool {
+	return k == other || k == blockOwner && (other == PageKind || other == RowKind)
+}
+
 var kindPrefixes = map[Kind]string{PageKind: "p_", BlockKind: "b_", DatabaseKind: "d_", PropertyKind: "pr_", OptionKind: "o_", RowKind: "r_", ViewKind: "v_"}
 var idEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 
@@ -60,7 +68,7 @@ func (id ID) ValidateKind(kind Kind) error {
 	if err := id.Validate(); err != nil {
 		return err
 	}
-	if id.Kind() != kind {
+	if !kind.allows(id.Kind()) {
 		return fmt.Errorf("id %q is not %s", id, kind)
 	}
 	return nil

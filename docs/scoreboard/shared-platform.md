@@ -641,7 +641,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| flats list with 100 flats | p95 of 200 ms | 46.9 ms (2026-12-26, `15fea49`) | 100% |
+| flats list with 100 flats | p95 of 200 ms | 46.9 ms (2026-12-26, `15fea49`, older source) | 100% |
 
 Not proven:
 
@@ -659,7 +659,7 @@ Not proven:
 - [docs/surfaces.md](../surfaces.md), the statement "board get \<slug\> \[--outline\] \[--revision n\]" under "CLI": No test reads a board of more than one page with `board get`, or passes --revision to read an earlier revision.
 - [docs/surfaces.md](../surfaces.md), the statement "board apply \<slug\> \<ops.json\> \[--message m\]" under "CLI": No test checks that `board apply` records the --message, or that a body without `op_id` is sent with a random one.
 - [docs/surfaces.md](../surfaces.md), the statement "board import \<slug\> \<file.zip\> \[--replace\] \[--op-id" under "CLI": No test checks that an import without --replace adds the elements under new ids, or that without --op-id a random operation id is printed.
-- [docs/surfaces.md](../surfaces.md), the statement "notebook get \<slug\> \[--page id\\\\\|--database id\]" under "CLI": No test checks that --database, --view, --sort and --filter, or a successful --page read with the structured format, reach the request as given.
+- [docs/surfaces.md](../surfaces.md), the statement "notebook get \<slug\> \[--page id\\\\\|--row id\\\\\|--database id\]" under "CLI": No test checks that --database, --view, --sort and --filter, or a successful --page read with the structured format, reach the request as given.
 - [docs/surfaces.md](../surfaces.md), the statement "notebook apply \<slug\> \<ops.json\> \[--message m\]" under "CLI": No test checks that two `notebook apply` bodies without `op_id` get different, random ids.
 - [docs/surfaces.md](../surfaces.md), the statement "sheet get \<slug\> \[--tab name\] \[--range" under "CLI": No test runs `sheet get` with --include widths and checks the widths in the joined result.
 - [docs/surfaces.md](../surfaces.md), the statement "sheet apply \<slug\> \<ops.json\> \[--state s\]" under "CLI": No test gives a file that already holds an `op_id` and a `message` together with the flags and checks that the flags win, or sends a `guard`.
@@ -686,7 +686,7 @@ Not proven:
 
 | Action | Target | Time | Score |
 | --- | --- | --- | ---: |
-| one get\_flat call | p95 of 200 ms | 0.9 ms (2026-12-26, `15fea49`) | 100% |
+| one get\_flat call | p95 of 200 ms | 0.9 ms (2026-12-26, `15fea49`, older source) | 100% |
 
 Not proven:
 

@@ -17,10 +17,14 @@ func newOperation(name string) Operation {
 		return &CreatePageOp{}
 	case "set_page_title":
 		return &SetPageTitleOp{}
+	case "set_page_layout":
+		return &SetPageLayoutOp{}
 	case "move_page":
 		return &MovePageOp{}
 	case "delete_page":
 		return &DeletePageOp{}
+	case "move_page_into_row":
+		return &MovePageIntoRowOp{}
 	case "duplicate_page":
 		return &DuplicatePageOp{}
 	case "create_block":
@@ -543,6 +547,8 @@ func operationKind(name string) Kind {
 		return RowKind
 	case "view":
 		return ViewKind
+	case "owner":
+		return blockOwner
 	}
 	return ""
 }
@@ -586,23 +592,22 @@ func walkOperationRefs(value reflect.Value, kind Kind, browser bool, visit func(
 	}
 	if value.Type() == reflect.TypeOf(Filter{}) {
 		filter := value.Interface().(Filter)
-		if err := walkOperationRefs(reflect.ValueOf(filter.Property), PropertyKind, browser, visit); err != nil {
+		if err := filter.Validate(); err != nil {
 			return err
 		}
-		switch filter.Op {
-		case Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual:
-			return filter.ValidateFor(NumberType)
-		case Before, After, OnOrBefore, OnOrAfter:
-			return filter.ValidateFor(DateType)
+		for condition := range conditions([]Filter{filter}) {
+			if err := walkOperationRefs(reflect.ValueOf(condition.Property), PropertyKind, browser, visit); err != nil {
+				return err
+			}
+			options, err := condition.options()
+			if err != nil {
+				return err
+			}
+			if err := walkOperationRefs(reflect.ValueOf(options), OptionKind, browser, visit); err != nil {
+				return err
+			}
 		}
-		if len(filter.Value) == 0 {
-			return nil
-		}
-		var operand CellInputValue
-		if err := operand.UnmarshalJSON(filter.Value); err != nil {
-			return err
-		}
-		return walkOperationRefs(reflect.ValueOf(operand), "", browser, visit)
+		return nil
 	}
 	switch value.Kind() {
 	case reflect.Struct:
@@ -880,7 +885,7 @@ func decodeOperationList(raw rawOperations, browser bool, assets []UploadAsset) 
 			if !ok {
 				return fmt.Errorf("unknown or forward temporary name %q", t.Tmp)
 			}
-			if kind != "" && createdKind != kind {
+			if kind != "" && !kind.allows(createdKind) {
 				return fmt.Errorf("temporary name %q has wrong kind", t.Tmp)
 			}
 			return nil

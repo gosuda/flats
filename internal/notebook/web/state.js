@@ -57,11 +57,18 @@ export const byPosition = (x, y) => (x.position < y.position ? -1 : x.position >
 
 export const scopeKey = (s) => (s.kind === 'tree' ? 'tree' : s.kind + ':' + s.id);
 
+// The page field of a block names what holds it: a page, or a database row.
+const isRow = (holder) => !!holder && holder.startsWith('r_');
+
+// inBody tells whether a block stands in the body of a row.
+export const inBody = (block) => isRow(block.page);
+
 // inScope reports whether item belongs to scope, given a lookup for owners.
 function inScope(scope, item, get) {
   switch (scope.kind) {
     case 'tree': return item.kind === 'page';
     case 'page': return pageOf(item, get) === scope.id && item.kind !== 'page' && item.kind !== 'row';
+    case 'row': return item.ref.id === scope.id || (item.kind === 'block' && item.page === scope.id);
     case 'database': {
       if (item.kind === 'database') return item.ref.id === scope.id;
       if (item.kind === 'option') { const p = get(item.property); return !!p && p.database === scope.id; }
@@ -72,7 +79,7 @@ function inScope(scope, item, get) {
 }
 
 // pageOf is the page an item lives on: a block's page, or the page of the
-// block owning its database.
+// block owning its database. For a block in the body of a row it is the row.
 function pageOf(item, get) {
   switch (item.kind) {
     case 'page': return item.ref.id;
@@ -110,15 +117,20 @@ export class Canonical {
 
   // applyDelta applies one complete canonical delta at once.
   applyDelta(d) {
+    const rows = new Set();
     for (const rec of [...(d.tree || []), ...(d.changes || [])]) {
       if (rec.deleted) {
         const deleted = rec.deleted === true ? rec.ref || { id: rec.id } : rec.deleted;
         this.overlay.set(deleted.id, { seq: d.seq, deleted });
+        if (isRow(deleted.id)) rows.add(deleted.id);
       } else {
         const item = readItem(rec);
         this.overlay.set(item.ref.id, { seq: d.seq, item });
       }
     }
+    // The host does not name the blocks that went with their row.
+    if (rows.size) for (const it of [...this.items()]) if (rows.has(it.page)) this.overlay.set(it.ref.id, { seq: d.seq, deleted: it.ref });
+    for (const id of rows) this.installed.delete(scopeKey({ kind: 'row', id })); // a row that comes back is asked for again
     for (const s of d.scopes || []) this.stale.add(scopeKey(s.scope || s));
     for (const [h, ext] of Object.entries(d.assets || {})) this.assets.set(h, ext);
     this.seq = d.seq;
@@ -166,6 +178,12 @@ export class Canonical {
     for (const [h, ext] of Object.entries(assets || {})) this.assets.set(h, ext);
     if (this.seq == null || decGreater(seq, this.seq)) this.seq = seq;
     this.version++;
+  }
+
+  // outdate marks the captured pages and databases stale until their next
+  // capture, because changes to them may have been missed.
+  outdate() {
+    for (const key of this.installed.keys()) if (key !== 'tree') this.stale.add(key);
   }
 
   // loading reports a scope whose capture has not completed.
@@ -265,6 +283,13 @@ export class View {
   pages(parent = null) { return this.kids('p:' + (parent || '')); }
   blocks(page, parent = null) { return this.kids('b:' + page + ':' + (parent || '')); }
 
+  // pageOf is the page that a block, a row or a part of a database stands on.
+  pageOf(id) {
+    const get = (at) => this.get(at);
+    const at = this.get(id) && pageOf(this.get(id), get);
+    return isRow(at) ? this.pageOf(at) : at || null;
+  }
+
   // subtreeSize counts the page's descendant pages.
   subtreeSize(page) { return this.pages(page).reduce((n, p) => n + 1 + this.subtreeSize(p.ref.id), 0); }
 
@@ -280,7 +305,7 @@ export class View {
 
   firstPage() { return this.pages(null)[0] || null; }
 
-  // order lists the page's blocks in document order (depth first).
+  // order lists the blocks of a page or of a row in document order (depth first).
   order(page) {
     const out = [];
     const walk = (parent) => { for (const b of this.blocks(page, parent)) { out.push(b); walk(b.ref.id); } };
@@ -320,6 +345,16 @@ function resolve(t, tmp) {
   return t.id;
 }
 
+// named gives a definition the ids of what its own action creates.
+const named = (definition, tmp) => JSON.parse(JSON.stringify(definition), (_, v) => (v?.tmp ? { id: tmp.get(v.tmp), inc: '0' } : v));
+
+// newOrder is the order that the host makes of the wanted one: what is gone
+// leaves, and what the writer did not know follows in its order of before.
+function newOrder(wanted, current) {
+  const known = wanted.filter((it) => it).map((it) => it.ref.id);
+  return [...known, ...current.filter((id) => !known.includes(id))];
+}
+
 function placeKey(items, place, tmp, movingIds = new Set()) {
   const page = resolve(place.page, tmp), parent = resolve(place.parent, tmp);
   const sibs = [...items.values()].filter((b) => b.kind === 'block' && b.page === page && (b.parent || null) === (parent || null) && !movingIds.has(b.ref.id)).sort(byPosition);
@@ -340,6 +375,15 @@ function pagePlace(items, parent, before, tmp, moving) {
   let i = sibs.length;
   if (before) { const a = sibs.findIndex((p) => p.ref.id === resolve(before, tmp)); if (a >= 0) i = a; }
   return positionBetween(i > 0 ? sibs[i - 1].position : '', i < sibs.length ? sibs[i].position : '');
+}
+
+// rowGap returns the keys on both sides of the place before a row, or of the
+// end, among the rows of a database that do not move.
+function rowGap(items, database, before, moving = new Set()) {
+  const rows = [...items.values()].filter((r) => r.kind === 'row' && r.database === database && !moving.has(r.ref.id)).sort(byPosition);
+  const at = before ? rows.findIndex((r) => r.ref.id === before.ref.id) : -1;
+  const i = at < 0 ? rows.length : at;
+  return [rows[i - 1]?.position ?? '', rows[i]?.position ?? ''];
 }
 
 function blockSubtree(items, id) {
@@ -399,6 +443,12 @@ export function applyLocal(items, op, tmp) {
       return true;
     }
     case 'set_page_title': { const p = get(op.page); if (!p) return false; items.set(p.ref.id, { ...p, title: op.title }); return true; }
+    case 'set_page_layout': {
+      const p = get(op.page); if (!p) return false;
+      const { narrow: _, ...rest } = p; // kept only if it is true
+      items.set(p.ref.id, op.narrow ? { ...rest, narrow: true } : rest);
+      return true;
+    }
     case 'move_page': {
       const p = get(op.page); if (!p) return false;
       const parent = resolve(op.parent, tmp);
@@ -436,6 +486,8 @@ export function applyLocal(items, op, tmp) {
       const list = op.blocks.map(get).filter(Boolean);
       if (!list.length) return false;
       const moving = new Set(list.map((b) => b.ref.id));
+      // The host refuses a table in a row.
+      if (isRow(resolve(op.place.page, tmp)) && list.some((b) => blockSubtree(items, b.ref.id).some((id) => items.get(id).content.kind === 'database'))) return false;
       let place = op.place;
       for (const b of list) {
         const p = placeKey(items, place, tmp, moving);
@@ -457,10 +509,6 @@ export function applyLocal(items, op, tmp) {
       const database = get(op.database); if (!database) return false;
       tmp.set(op.ref, op.proposed_id);
       if (items.has(op.proposed_id)) return true;
-      const rows = [...items.values()].filter((r) => r.kind === 'row' && r.database === database.ref.id).sort(byPosition);
-      const before = get(op.before);
-      let i = before ? rows.findIndex((r) => r.ref.id === before.ref.id) : rows.length;
-      if (i < 0) i = rows.length;
       const cells = {};
       for (const cell of op.cells) {
         const property = get(cell.property);
@@ -468,13 +516,54 @@ export function applyLocal(items, op, tmp) {
       }
       items.set(op.proposed_id, {
         kind: 'row', ref: { id: op.proposed_id, inc: '0' }, ver: '0', v: {}, database: database.ref.id,
-        position: positionBetween(i > 0 ? rows[i - 1].position : '', i < rows.length ? rows[i].position : ''), cells,
+        position: positionBetween(...rowGap(items, database.ref.id, get(op.before))), cells,
       });
+      return true;
+    }
+    case 'move_rows': {
+      const list = op.rows.map(get).filter(Boolean);
+      if (!list.length) return false;
+      let [after, before] = rowGap(items, list[0].database, get(op.before), new Set(list.map((r) => r.ref.id)));
+      for (const r of list) {
+        after = positionBetween(after, before);
+        items.set(r.ref.id, { ...r, position: after });
+      }
       return true;
     }
     case 'set_view': {
       const view = get(op.view); if (!view) return false;
-      items.set(view.ref.id, { ...view, definition: clone(op.definition) });
+      items.set(view.ref.id, { ...view, definition: named(op.definition, tmp) });
+      return true;
+    }
+    case 'create_view': case 'create_property': {
+      const db = get(op.database); if (!db) return false;
+      const [kind, order] = op.op === 'create_view' ? ['view', 'view_order'] : ['property', 'property_order'];
+      const id = op.proposed_id;
+      tmp.set(op.ref, id);
+      if (items.has(id)) return true;
+      items.set(id, { kind, ref: { id, inc: '0' }, ver: '0', v: {}, database: db.ref.id, definition: named(op.definition, tmp), ...(kind === 'property' && { option_order: [] }) });
+      items.set(db.ref.id, { ...db, [order]: [...db[order] ?? [], id] });
+      return true;
+    }
+    case 'set_property': {
+      const prop = get(op.property);
+      if (prop?.definition.type !== op.definition.type) return false; // the host converts the cells first
+      items.set(prop.ref.id, { ...prop, definition: named(op.definition, tmp) });
+      return true;
+    }
+    case 'set_option': {
+      const option = get(op.option); if (!option) return false;
+      items.set(option.ref.id, { ...option, name: op.name, color: op.color });
+      return true;
+    }
+    case 'set_view_order': {
+      const db = get(op.database); if (!db) return false;
+      items.set(db.ref.id, { ...db, view_order: newOrder(op.views.map(get), db.view_order) });
+      return true;
+    }
+    case 'set_option_order': {
+      const prop = get(op.property); if (!prop) return false;
+      items.set(prop.ref.id, { ...prop, option_order: newOrder(op.options.map(get), prop.option_order) });
       return true;
     }
     case 'set_cell': {
@@ -484,9 +573,9 @@ export function applyLocal(items, op, tmp) {
       return true;
     }
     case 'delete_rows': {
-      const list = op.rows.map(get).filter(Boolean);
-      for (const r of list) items.delete(r.ref.id);
-      return list.length > 0;
+      const rows = new Set(op.rows.map(get).filter(Boolean).map((r) => r.ref.id));
+      for (const [id, it] of items) if (rows.has(id) || rows.has(it.page)) items.delete(id);
+      return rows.size > 0;
     }
   }
   return false; // duplicates, schema and other server-computed results wait for the delta
@@ -499,7 +588,7 @@ export class Store {
     this.canonical = new Canonical();
     this.pendingScopesByAction = new WeakMap();
     this.pending = new Pending(() => this.pendingScopes());
-    this.composing = null; // {block, inc} while an input method composes
+    this.composing = null; // {block, page} while an input method composes
     this.cached = null;
     this.cachedAt = null;
   }
@@ -540,7 +629,8 @@ export class Store {
           if (id.startsWith('d_')) add('database', id);
           return;
         }
-        add('page', pageOf(it, get));
+        const holder = pageOf(it, get);
+        add(isRow(holder) ? 'row' : 'page', holder);
         let owner = it;
         if (owner.kind === 'option') owner = get(owner.property);
         if (!owner) return;
@@ -575,11 +665,20 @@ export class Store {
           case 'create_option': create('option', op.proposed_id, { property: resolve(op.property, tmp) }, op.ref); break;
         }
         visit(op);
+        // What moves into a row shows there, and not only as a mark of the row.
+        const into = op.op === 'move_page_into_row' ? op.row : op.place?.page;
+        if (isRow(resolve(into, tmp))) add('row', resolve(into, tmp));
       }
       this.pendingScopesByAction.set(a, touched);
       for (const [key, scope] of touched) scopes.set(key, scope);
     }
     return [...scopes.values()];
+  }
+
+  // bodyOf is the row whose body an action wrote to, or null.
+  bodyOf(a) {
+    for (const s of this.pendingScopesByAction.get(a)?.values() ?? []) if (s.kind === 'row') return s.id;
+    return null;
   }
 
   // unsentText lists the text of every unconfirmed block write, for the

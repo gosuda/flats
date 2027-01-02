@@ -127,8 +127,15 @@ type commandOutcome struct {
 	Error  *WriteError  `json:"error,omitempty"`
 }
 
-// SubmitAction accepts the next action or replays its original bounded ack.
-func (in *Instance) SubmitAction(ctx context.Context, session string, n uint64, a Action) (ack Ack, err error) {
+// SubmitAction accepts the next action or replays its original bounded ack. It
+// is for a page that knows every form of content.
+func (in *Instance) SubmitAction(ctx context.Context, session string, n uint64, a Action) (Ack, error) {
+	return in.submitPageAction(ctx, schemaVersion, session, n, a)
+}
+
+// submitPageAction is SubmitAction for a page that knows the forms of content up
+// to the number page (outdatedPage).
+func (in *Instance) submitPageAction(ctx context.Context, page int, session string, n uint64, a Action) (ack Ack, err error) {
 	defer func() {
 		if err == nil && ack.Summary.Applied == 0 && ack.Summary.Refused > 0 {
 			notebookRejected.Add(1)
@@ -148,7 +155,7 @@ func (in *Instance) SubmitAction(ctx context.Context, session string, n uint64, 
 	if err != nil {
 		return Ack{}, err
 	}
-	r := &actionRequest{session: contentHash([]byte(session)), n: n, action: a, hash: contentHash(raw)}
+	r := &actionRequest{page: page, session: contentHash([]byte(session)), n: n, action: a, hash: contentHash(raw)}
 	if carriesMarkdown(a.Ops) {
 		if err := in.takeMarkdownTurn(ctx); err != nil {
 			return Ack{}, err
@@ -186,6 +193,10 @@ func (in *Instance) applyAction(ctx context.Context, tx *sql.Tx, r *actionReques
 	}
 	if r.n != s.max+1 || r.n == 0 {
 		return Ack{}, &WriteError{Code: "invalid", Reason: "action_gap"}
+	}
+	// The number can have gone up while this action waited for the writer.
+	if err := outdatedPage(ctx, tx, r.page); err != nil {
+		return Ack{}, err
 	}
 	other, valid := in.measure.get()
 	if !valid {
@@ -227,9 +238,6 @@ func (in *Instance) applyAction(ctx context.Context, tx *sql.Tx, r *actionReques
 			result, err = applyEdit(editCtx, tx, opts, r.action.Ops)
 		}
 		if err != nil {
-			return result, err
-		}
-		if err := syncContentFiles(ctx, tx, seq); err != nil {
 			return result, err
 		}
 		if len(result.Records) > 0 {
@@ -370,6 +378,23 @@ func (in *Instance) receiptFootprint(ctx context.Context, tx *sql.Tx, other, pen
 	if err != nil {
 		return err
 	}
+	other, err = in.measure.agentOther(other)
+	if err != nil {
+		return err
+	}
+	fits := func(future int64) (bool, error) {
+		wal, err := in.quotaPendingWAL(ctx, tx, future)
+		if err != nil {
+			return false, err
+		}
+		total, err := quotaUsage(m, in.db.pageSize, used, future, other, pending, wal)
+		return total <= in.b.Limits().DiskQuota, err
+	}
+	// Recording never takes more than the reservation, in the database and in
+	// the log. If twice as much fits, a trial cannot change the decision.
+	if ok, err := fits(2 * future); err == nil && ok {
+		return nil
+	}
 	// Only the eight fixed headroom pages may pay for refusals; dirty
 	// content and its eventual revision must keep their full reservation.
 	future -= 8
@@ -380,19 +405,11 @@ func (in *Instance) receiptFootprint(ctx context.Context, tx *sql.Tx, other, pen
 		}
 		future = max(future, growth)
 	}
-	wal, err := in.quotaPendingWAL(ctx, tx, future)
+	ok, err := fits(future)
 	if err != nil {
 		return err
 	}
-	other, err = in.measure.agentOther(other)
-	if err != nil {
-		return err
-	}
-	total, err := quotaUsage(m, in.db.pageSize, used, future, other, pending, wal)
-	if err != nil {
-		return err
-	}
-	if total > in.b.Limits().DiskQuota {
+	if !ok {
 		return unavailable("receipt_headroom")
 	}
 	return nil
@@ -445,7 +462,7 @@ func (in *Instance) Update(ctx context.Context, u Update, other int64) (result W
 	}
 	prepared := in.prepareOpsMarkdown(u.Ops)
 	var outcomeErr error
-	err = in.write(ctx, func(tx *sql.Tx) error {
+	err = in.edit(ctx, func(tx *sql.Tx) error {
 		var storedHash, storedOutcome string
 		err := tx.QueryRowContext(in.ctx, `SELECT request_hash,outcome FROM commands WHERE op_id=?`, u.OpID).Scan(&storedHash, &storedOutcome)
 		if err == nil {
@@ -528,9 +545,6 @@ func (in *Instance) applyUpdate(ctx context.Context, tx *sql.Tx, u Update, hash 
 		}
 	}
 	if err := setSequence(ctx, tx, seq); err != nil {
-		return result, err
-	}
-	if err := syncContentFiles(ctx, tx, seq); err != nil {
 		return result, err
 	}
 	message := ""

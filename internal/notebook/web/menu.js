@@ -4,8 +4,9 @@
 'use strict';
 
 
-import { h, icon } from './dom.js';
+import { h, icon, placeBelow } from './dom.js';
 import { KIND_NAMES } from './blocks.js';
+import { inBody } from './state.js';
 
 // SLASH_ITEMS: [key, label, description, icon, shortcut]. Text kinds turn
 // the current block; the others create a block.
@@ -60,7 +61,7 @@ export class SlashMenu {
   get open() { return !!this.el; }
 
   show(editable, block, query, range) {
-    this.items = filterSlash(query);
+    this.items = filterSlash(query).filter(([key]) => key !== 'database' || !inBody(block)); // a row holds no table
     if (this.block !== block.ref.id) this.sel = 0;
     this.sel = Math.min(this.sel, Math.max(0, this.items.length - 1));
     this.block = block.ref.id;
@@ -76,7 +77,10 @@ export class SlashMenu {
       }, h('span', { class: 'ic' }, icon(it[3])), h('span', { class: 'lbl' }, it[1], h('small', {}, it[2])), it[4] ? h('kbd', {}, it[4]) : null))
         : h('div', { class: 'mh empty' }, 'No block kinds match'));
     if (this.el) this.el.remove();
-    (editable.closest('.blk') || editable.parentNode).appendChild(list);
+    const host = editable.closest('.blk') || editable.parentNode;
+    host.appendChild(list);
+    placeBelow(list, host, editable);
+    if (!this.el) list.scrollIntoView({ block: 'nearest' });
     this.el = list;
     editable.setAttribute('aria-controls', id);
     editable.setAttribute('aria-expanded', 'true');
@@ -125,8 +129,8 @@ export class SlashMenu {
   }
 }
 
-// actionMenu builds a menu of [label, fn, {disabled, hint}] entries and
-// section headings (strings). Arrow keys move, Enter picks, Escape closes.
+// actionMenu builds a menu of [label, fn, {disabled, hint, checked}] entries and
+// section headings (strings). An entry with checked is on or off. Arrow keys move, Enter picks, Escape closes.
 export function actionMenu(label, entries, onClose) {
   const items = [];
   const m = h('div', { class: 'menu', role: 'menu', 'aria-label': label });
@@ -134,8 +138,8 @@ export function actionMenu(label, entries, onClose) {
   for (const e of entries) {
     if (typeof e === 'string') { m.appendChild(h('div', { class: 'mh', role: 'presentation' }, e)); continue; }
     const [text, fn, opts = {}] = e;
-    const b = h('button', { type: 'button', class: 'mi', role: 'menuitem', tabindex: '-1', disabled: opts.disabled || null, title: opts.hint || null },
-      h('span', { class: 'lbl' }, text, opts.hint ? h('small', {}, opts.hint) : null));
+    const b = h('button', { type: 'button', class: 'mi', role: opts.checked == null ? 'menuitem' : 'menuitemcheckbox', 'aria-checked': opts.checked == null ? null : String(opts.checked), tabindex: '-1', disabled: opts.disabled || null, title: opts.hint || null },
+      h('span', { class: 'lbl' }, text, opts.hint ? h('small', {}, opts.hint) : null), opts.checked ? icon('check') : null);
     b.addEventListener('click', () => { close(); fn(); });
     items.push(b);
     m.appendChild(b);

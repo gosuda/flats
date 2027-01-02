@@ -7,11 +7,14 @@ func notebookReadSchema() map[string]any {
 		"slug":       notebookSchemaString(),
 		"revision":   map[string]any{"type": "integer", "minimum": 1},
 		"page":       notebookSchemaSelector("Page"),
+		"row":        notebookSchemaSelector("Row"),
 		"database":   notebookSchemaSelector("Database"),
 		"view":       notebookSchemaSelector("View"),
 		"format":     notebookSchemaEnum("structured", "markdown"),
 		"sort":       notebookSchemaRef("Sort"),
 		"filter":     notebookSchemaRef("Filter"),
+		"today":      map[string]any{"type": "string", "pattern": "^(19|2[0-9])[0-9]{2}-[0-9]{2}-[0-9]{2}$", "description": "Day that relative dates count from. Without it and time_zone: today in UTC."},
+		"time_zone":  map[string]any{"type": "string", "minLength": 1, "description": "IANA time zone whose current day is today, such as Asia/Seoul; instead of today."},
 		"limit":      map[string]any{"type": "integer", "minimum": 1, "maximum": 2000},
 		"cursor":     map[string]any{"type": "string", "minLength": 1},
 		"op_id":      notebookSchemaOpID(),
@@ -27,22 +30,25 @@ func notebookReadSchema() map[string]any {
 	tree := branch([]string{"slug", "revision", "format", "limit", "retry_hint"}, "revision", "format", "limit", "retry_hint")
 	tree["properties"].(map[string]any)["format"] = notebookSchemaEnum("structured")
 	page := branch([]string{"slug", "revision", "page", "format", "limit", "retry_hint"}, "revision", "format", "limit", "retry_hint")
+	row := branch([]string{"slug", "revision", "row", "format", "limit", "retry_hint"}, "revision", "format", "limit", "retry_hint")
 	database := branch(
-		[]string{"slug", "revision", "database", "format", "sort", "filter", "limit", "retry_hint"},
-		"revision", "format", "sort", "filter", "limit", "retry_hint",
+		[]string{"slug", "revision", "database", "format", "sort", "filter", "today", "time_zone", "limit", "retry_hint"},
+		"revision", "format", "sort", "filter", "today", "time_zone", "limit", "retry_hint",
 	)
-	database["properties"].(map[string]any)["format"] = notebookSchemaEnum("structured")
 	view := branch(
-		[]string{"slug", "revision", "database", "view", "format", "limit", "retry_hint"},
-		"revision", "format", "limit", "retry_hint",
+		[]string{"slug", "revision", "database", "view", "format", "today", "time_zone", "limit", "retry_hint"},
+		"revision", "format", "today", "time_zone", "limit", "retry_hint",
 	)
-	view["properties"].(map[string]any)["format"] = notebookSchemaEnum("structured")
+	for _, rows := range []map[string]any{database, view} {
+		rows["properties"].(map[string]any)["format"] = notebookSchemaEnum("structured")
+		rows["not"] = map[string]any{"required": []string{"today", "time_zone"}}
+	}
 	schema := notebookSchemaObject(
 		properties,
-		"revision", "page", "database", "view", "format", "sort", "filter", "limit", "cursor", "op_id", "retry_hint",
+		"revision", "page", "row", "database", "view", "format", "sort", "filter", "today", "time_zone", "limit", "cursor", "op_id", "retry_hint",
 	)
 	schema["oneOf"] = []any{
-		tree, page, database, view,
+		tree, page, row, database, view,
 		branch([]string{"slug", "cursor"}),
 		branch([]string{"slug", "op_id", "cursor"}),
 	}
@@ -52,14 +58,15 @@ func notebookReadSchema() map[string]any {
 
 func notebookUpdateSchema() map[string]any {
 	defs := notebookSchemaDefinitions(true)
+	holder := notebookSchemaRef("PageOrRowTarget") // "page" names what holds the block
 	defs["Placement"] = notebookSchemaUnion(
 		notebookSchemaObject(map[string]any{
-			"page":   notebookSchemaRef("PageTarget"),
+			"page":   holder,
 			"parent": notebookSchemaNullable(notebookSchemaRef("BlockTarget")),
 			"before": notebookSchemaNullable(notebookSchemaRef("BlockTarget")),
 		}),
 		notebookSchemaObject(map[string]any{
-			"page":   notebookSchemaRef("PageTarget"),
+			"page":   holder,
 			"parent": notebookSchemaNullable(notebookSchemaRef("BlockTarget")),
 			"after":  notebookSchemaRef("BlockTarget"),
 		}),
@@ -140,10 +147,12 @@ func notebookSchemaOperations() map[string]any {
 			"ref": name, "parent": notebookSchemaNullable(page), "before": notebookSchemaNullable(page), "title": text,
 		}),
 		notebookSchemaOperation("set_page_title", map[string]any{"page": page, "title": text}),
+		notebookSchemaOperation("set_page_layout", map[string]any{"page": page, "narrow": map[string]any{"type": "boolean"}}),
 		notebookSchemaOperation("move_page", map[string]any{
 			"page": page, "parent": notebookSchemaNullable(page), "before": notebookSchemaNullable(page),
 		}),
 		notebookSchemaOperation("delete_page", map[string]any{"page": page}),
+		notebookSchemaOperation("move_page_into_row", map[string]any{"page": page, "row": row}),
 		notebookSchemaOperation("duplicate_page", map[string]any{"page": page}),
 		notebookSchemaOperation("create_block", map[string]any{
 			"ref": name, "place": place, "content": notebookSchemaRef("CreateContent"),
@@ -211,7 +220,7 @@ func notebookSchemaDefinitions(temporary bool) map[string]any {
 	}
 	for kind, prefix := range map[string]string{
 		"Page": "p", "Block": "b", "Database": "d", "Property": "pr", "Option": "o", "Row": "r", "View": "v",
-		"Any": "(p|b|d|pr|o|r|v)",
+		"PageOrRow": "(p|r)", "Any": "(p|b|d|pr|o|r|v)",
 	} {
 		defs[kind+"ID"] = map[string]any{"type": "string", "pattern": "^" + prefix + "_[a-z2-7]{25}[aeimquy4]$"}
 		defs[kind+"Ref"] = notebookSchemaObject(map[string]any{
@@ -231,11 +240,19 @@ func notebookSchemaDefinitions(temporary bool) map[string]any {
 		"property":  notebookSchemaRef("PropertyTarget"),
 		"direction": notebookSchemaEnum("asc", "desc"),
 	}))
-	defs["Filter"] = notebookSchemaFilter()
+	defs["FilterCondition"] = notebookSchemaCondition()
+	condition := notebookSchemaRef("FilterCondition")
+	defs["Filter"] = notebookSchemaArray(notebookSchemaUnion(
+		condition,
+		notebookSchemaObject(map[string]any{"any": notebookSchemaList(2, notebookSchemaUnion(
+			condition,
+			notebookSchemaObject(map[string]any{"all": notebookSchemaList(2, condition)}),
+		))}),
+	))
 	return defs
 }
 
-func notebookSchemaFilter() map[string]any {
+func notebookSchemaCondition() map[string]any {
 	condition := func(operators []string, value map[string]any) map[string]any {
 		fields := map[string]any{
 			"property": notebookSchemaRef("PropertyTarget"),
@@ -246,40 +263,52 @@ func notebookSchemaFilter() map[string]any {
 		}
 		return notebookSchemaObject(fields)
 	}
-	return notebookSchemaArray(notebookSchemaUnion(
+	decimal := map[string]any{"type": "string", "pattern": `^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$`}
+	day := map[string]any{"type": "string", "pattern": `^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}:[0-9]{2})?$`}
+	pair := func(bound map[string]any) map[string]any {
+		schema := notebookSchemaList(2, bound)
+		schema["maxItems"] = 2
+		return schema
+	}
+	days := map[string]any{"type": "integer", "minimum": 1, "maximum": 3650}
+	return notebookSchemaUnion(
 		condition([]string{"is empty", "is not empty", "is checked", "is not checked"}, nil),
 		condition([]string{"is", "is not", "contains", "does not contain"}, notebookSchemaUnion(
 			notebookSchemaString(), notebookSchemaRef("OptionTarget"),
 		)),
-		condition([]string{"=", "≠", "<", "≤", ">", "≥"}, map[string]any{
-			"type": "string", "pattern": `^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$`,
-		}),
-		condition([]string{"before", "after", "on or before", "on or after"}, map[string]any{
-			"type": "string", "pattern": `^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}:[0-9]{2})?$`,
-		}),
+		condition([]string{"=", "≠", "<", "≤", ">", "≥"}, decimal),
+		condition([]string{"before", "after", "on or before", "on or after"}, day),
 		condition([]string{"is any of"}, notebookSchemaArray(notebookSchemaRef("OptionTarget"))),
-	))
+		condition([]string{"is none of", "contains any of", "contains all of", "contains none of"},
+			notebookSchemaList(1, notebookSchemaRef("OptionTarget"))),
+		condition([]string{"is between"}, notebookSchemaUnion(pair(decimal), pair(day))),
+		condition([]string{"is relative to today"}, notebookSchemaUnion(
+			notebookSchemaEnum("today", "yesterday", "tomorrow", "this week", "last week", "next week", "this month", "last month", "next month"),
+			notebookSchemaObject(map[string]any{"past_days": days}),
+			notebookSchemaObject(map[string]any{"next_days": days}),
+		)),
+	)
 }
 
 func notebookSchemaView() map[string]any {
 	property := notebookSchemaRef("PropertyTarget")
+	display := func(layout string, fields map[string]any, optional ...string) map[string]any {
+		fields["layout"] = notebookSchemaEnum(layout)
+		fields["visible"] = notebookSchemaArray(property)
+		return notebookSchemaObject(fields, optional...)
+	}
+	widths := notebookSchemaArray(notebookSchemaObject(map[string]any{
+		"property": property,
+		"px":       map[string]any{"type": "integer", "minimum": 80, "maximum": 1200},
+	}))
+	showEmpty := map[string]any{"type": "boolean"}
+	wrap := map[string]any{"type": "boolean"}
 	return notebookSchemaObject(map[string]any{
 		"name": notebookSchemaString(),
 		"display": notebookSchemaUnion(
-			notebookSchemaObject(map[string]any{
-				"layout":  notebookSchemaEnum("table"),
-				"visible": notebookSchemaArray(property),
-				"widths": notebookSchemaArray(notebookSchemaObject(map[string]any{
-					"property": property,
-					"px":       map[string]any{"type": "integer", "minimum": 80, "maximum": 1200},
-				})),
-			}),
-			notebookSchemaObject(map[string]any{
-				"layout":     notebookSchemaEnum("kanban"),
-				"group_by":   property,
-				"visible":    notebookSchemaArray(property),
-				"show_empty": map[string]any{"type": "boolean"},
-			}),
+			display("table", map[string]any{"widths": widths, "wrap": wrap}, "wrap"),
+			display("table", map[string]any{"widths": widths, "wrap": wrap, "group_by": property, "show_empty": showEmpty}, "wrap"),
+			display("kanban", map[string]any{"group_by": property, "show_empty": showEmpty}),
 		),
 		"sort":   notebookSchemaRef("Sort"),
 		"filter": notebookSchemaRef("Filter"),
@@ -371,6 +400,13 @@ func notebookSchemaSelector(kind string) map[string]any {
 
 func notebookSchemaArray(items map[string]any) map[string]any {
 	return map[string]any{"type": "array", "items": items}
+}
+
+// notebookSchemaList is an array of at least minimum items.
+func notebookSchemaList(minimum int, items map[string]any) map[string]any {
+	schema := notebookSchemaArray(items)
+	schema["minItems"] = minimum
+	return schema
 }
 
 func notebookSchemaEnum(values ...string) map[string]any {

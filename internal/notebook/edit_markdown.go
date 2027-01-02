@@ -137,7 +137,7 @@ func (e *edit) markdownToBlocks(op *MarkdownToBlocksOp) error {
 	if err != nil {
 		return &editFailure{Status: "refused", Reason: "markdown", Detail: err.Error()}
 	}
-	ops, warnings, err := doc.convert(place, resolve, depth)
+	ops, warnings, err := doc.convert(place, resolve, depth, place.Page.Ref.ID.Kind() == RowKind)
 	if assetErr != nil {
 		return assetErr
 	}

@@ -15,6 +15,14 @@
     "title": "Renamed"
   },
   {
+    "op": "set_page_layout",
+    "page": {
+      "id": "p_aaaaaaaaaaaaaaaaaaaaaaaaae",
+      "inc": "42"
+    },
+    "narrow": true
+  },
+  {
     "op": "move_page",
     "page": {
       "id": "p_aaaaaaaaaaaaaaaaaaaaaaaaae",
@@ -27,6 +35,17 @@
     "op": "delete_page",
     "page": {
       "id": "p_aaaaaaaaaaaaaaaaaaaaaaaaae",
+      "inc": "42"
+    }
+  },
+  {
+    "op": "move_page_into_row",
+    "page": {
+      "id": "p_aaaaaaaaaaaaaaaaaaaaaaaaae",
+      "inc": "42"
+    },
+    "row": {
+      "id": "r_aaaaaaaaaaaaaaaaaaaaaaaaae",
       "inc": "42"
     }
   },

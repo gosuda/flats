@@ -85,7 +85,7 @@ func TestReaderHistorySchemaTraversalMemory(t *testing.T) {
 			runtime.ReadMemStats(&before)
 			var retained uint64
 			err := store.transaction(t.Context(), func(tx *sql.Tx) error {
-				return importRevisionFile(t.Context(), tx, revisionPath{kind: "schema", database: database}, data, func(_ *sql.Tx, item Item) error {
+				return importRevisionFile(t.Context(), tx, revisionPath{kind: "schema", database: database}, data, &revisionSelection{}, func(_ *sql.Tx, item Item) error {
 					if item.Kind() != PropertyKind {
 						t.Fatalf("first schema item = %s", item.Kind())
 					}
@@ -134,7 +134,7 @@ func TestReaderHistoryRejectsMalformedContainers(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			store, _, _ := spillSource(t, 0, "")
 			err := store.transaction(t.Context(), func(tx *sql.Tx) error {
-				return importRevisionFile(t.Context(), tx, revisionPath{kind: test.kind}, []byte(test.raw), nil)
+				return importRevisionFile(t.Context(), tx, revisionPath{kind: test.kind}, []byte(test.raw), &revisionSelection{}, nil)
 			})
 			if err == nil {
 				t.Fatal("malformed revision container accepted")

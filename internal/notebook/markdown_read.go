@@ -463,6 +463,13 @@ func (c *markdownReadCapture) table(out markdownLines, owner Item, id ID, indent
 	if warn {
 		out.out.warnings = append(out.out.warnings, Warning{Code: "database_display_text", Path: string(owner.ID()), Message: "Non-text database cells become display text in a Markdown table."})
 	}
+	var bodies int
+	if err := c.tx.QueryRowContext(c.ctx, `SELECT count(*) FROM rows r JOIN items i ON i.id=r.id WHERE r.database_id=? AND i.alive=1 AND `+rowHasText, id).Scan(&bodies); err != nil {
+		return err
+	}
+	if bodies > 0 {
+		out.out.warnings = append(out.out.warnings, rowBodies(id, bodies))
+	}
 	out.out.text("\n")
 	out.out.flush()
 	rows, err := c.tx.QueryContext(c.ctx, `SELECT r.id FROM rows r JOIN items i ON i.id=r.id WHERE r.database_id=? AND i.alive=1 ORDER BY r.position,r.id`, id)
@@ -562,8 +569,9 @@ func (c *markdownReadCapture) cell(out markdownLines, row, property ID) error {
 	return out.out.err
 }
 
-func (c *markdownReadCapture) forest(page Item, parent ID, indent string) error {
-	rows, err := c.tx.QueryContext(c.ctx, `SELECT b.id FROM blocks b JOIN items i ON i.id=b.id WHERE b.page=? AND b.parent IS ? AND i.alive=1 ORDER BY b.position,b.id`, page.ID(), nullableID(parent))
+// forest writes the blocks of a page or a row.
+func (c *markdownReadCapture) forest(holder Item, parent ID, indent string) error {
+	rows, err := c.tx.QueryContext(c.ctx, `SELECT b.id FROM blocks b JOIN items i ON i.id=b.id WHERE b.page=? AND b.parent IS ? AND i.alive=1 ORDER BY b.position,b.id`, holder.ID(), nullableID(parent))
 	if err != nil {
 		return err
 	}
@@ -733,7 +741,7 @@ func (c *markdownReadCapture) forest(page Item, parent ID, indent string) error 
 			}
 		}
 		if kind.HoldsChildren() {
-			if err := c.forest(page, id, childIndent); err != nil {
+			if err := c.forest(holder, id, childIndent); err != nil {
 				return err
 			}
 		}

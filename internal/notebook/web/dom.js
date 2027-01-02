@@ -31,6 +31,8 @@ export const replace = (el, ...kids) => { el.replaceChildren(); return append(el
 
 const ICONS = {
   chev: 'M9 6l6 6-6 6',
+  up: 'M6 15l6-6 6 6',
+  down: 'M6 9l6 6 6-6',
   page: 'M6 3h8l4 4v14H6zM14 3v4h4',
   plus: 'M12 5v14M5 12h14',
   grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01',
@@ -42,6 +44,7 @@ const ICONS = {
   menu: 'M4 6h16M4 12h16M4 18h16',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
   close: 'M6 6l12 12M18 6L6 18',
+  wide: 'M4 5v14M20 5v14M7 12h10M10 9l-3 3 3 3M14 9l3 3-3 3',
   link: 'M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1',
   copy: 'M10 8h8a2 2 0 012 2v8a2 2 0 01-2 2h-8a2 2 0 01-2-2v-8a2 2 0 012-2zM16 8V5a1 1 0 00-1-1H5a1 1 0 00-1 1v10a1 1 0 001 1h3',
   download: 'M12 4v11M7 10l5 5 5-5M5 20h14',
@@ -69,6 +72,9 @@ export function icon(name, label) {
   return svg;
 }
 
+// textMark stands at the title of a row that holds text of its own.
+export const textMark = () => h('span', { class: 'has-text', title: 'Has text' }, icon('list', 'Has text'));
+
 export const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 // toast shows a short notice. Toasts with actions stay longer, because an
@@ -86,4 +92,13 @@ export function toast(content, { actions = [], timeout, error = false } = {}) {
   const ms = timeout ?? (actions.length ? 10000 : 4000);
   if (ms) setTimeout(close, ms);
   return t;
+}
+
+// placeBelow puts a popover or a menu right below an element. host is what it
+// stands in, and it keeps end pixels away from the right edge of that.
+export function placeBelow(pop, host, anchor, end = 0) {
+  const a = anchor.getBoundingClientRect();
+  const r = host.getBoundingClientRect();
+  pop.style.left = `${Math.max(0, Math.min(a.left - r.left, r.width - end - (pop.offsetWidth || 0)))}px`;
+  pop.style.top = `${a.bottom - r.top + 4}px`;
 }

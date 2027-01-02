@@ -19,6 +19,7 @@ import (
 
 const notebookPageID = "p_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 const notebookDatabaseID = "d_aaaaaaaaaaaaaaaaaaaaaaaaaa"
+const notebookRowID = "r_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 const notebookViewID = "v_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 const notebookPropertyID = "pr_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 const notebookUpdateBody = `{"op_id":"api-write-1","ops":[{"op":"create_page","ref":"page","parent":null,"before":null,"title":"Notes"}]}`
@@ -43,6 +44,8 @@ func notebookRequest(method, query, body string) *http.Request {
 	return r
 }
 
+const notebookDue = `{"property":{"id":"` + notebookPropertyID + `","inc":"1"},"op":"is relative to today","value":{"past_days":7}}`
+
 func TestNotebookQuery(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -53,8 +56,13 @@ func TestNotebookQuery(t *testing.T) {
 		{"tree", "", 0, `{}`},
 		{"page", "page=" + notebookPageID + "&format=markdown&limit=1&revision=7", 7, `"format":"markdown"`},
 		{"reference", "page=" + url.QueryEscape(`{"id":"`+notebookPageID+`","inc":"7"}`), 0, `"inc":"7"`},
+		{"row", "row=" + notebookRowID + "&format=markdown", 0, `"row":"` + notebookRowID + `"`},
+		{"row reference", "row=" + url.QueryEscape(`{"id":"`+notebookRowID+`","inc":"7"}`) + "&revision=7", 7, `"inc":"7"`},
 		{"database", "database=" + notebookDatabaseID + "&view=" + notebookViewID, 0, `"view":"` + notebookViewID + `"`},
 		{"ad hoc", "database=" + notebookDatabaseID + "&sort=" + url.QueryEscape(`[{"property":{"id":"`+notebookPropertyID+`","inc":"1"},"direction":"asc"}]`) + "&filter=[]", 0, `"direction":"asc"`},
+		{"today", "database=" + notebookDatabaseID + "&view=" + notebookViewID + "&today=2026-07-05", 0, `"today":"2026-07-05"`},
+		{"time zone", "database=" + notebookDatabaseID + "&time_zone=" + url.QueryEscape("Asia/Seoul"), 0, `"time_zone":"Asia/Seoul"`},
+		{"filter group", "database=" + notebookDatabaseID + "&filter=" + url.QueryEscape(`[{"any":[`+notebookDue+`,{"all":[`+notebookDue+`,`+notebookDue+`]}]}]`), 0, `"value":{"past_days":7}`},
 		{"content cursor", "cursor=opaque", 0, `{"cursor":"opaque"}`},
 		{"mapping cursor", "op_id=write-1&cursor=opaque", 0, `"op_id":"write-1"`},
 	} {
@@ -74,6 +82,8 @@ func TestNotebookReadAdmission(t *testing.T) {
 		{"unknown", "bogus=1"}, {"repeat", "limit=1&limit=2"}, {"empty", "page="},
 		{"bad encoding", "page=%zz"}, {"semicolon", "limit=1;page=x"},
 		{"page type", "page=" + notebookDatabaseID}, {"two scopes", "page=" + notebookPageID + "&database=" + notebookDatabaseID},
+		{"row type", "row=" + notebookPageID}, {"row and page", "row=" + notebookRowID + "&page=" + notebookPageID},
+		{"row and database", "row=" + notebookRowID + "&database=" + notebookDatabaseID}, {"row and sort", "row=" + notebookRowID + "&sort=[]"},
 		{"invalid ref", "page=" + url.QueryEscape(`{"id":"`+notebookPageID+`","inc":"0"}`)},
 		{"extra ref field", "page=" + url.QueryEscape(`{"id":"`+notebookPageID+`","inc":"1","extra":true}`)},
 		{"limit zero", "limit=0"}, {"limit large", "limit=2001"}, {"limit decimal", "limit=1.1"},
@@ -83,6 +93,10 @@ func TestNotebookReadAdmission(t *testing.T) {
 		{"view and sort", "database=" + notebookDatabaseID + "&view=" + notebookViewID + "&sort=[]"},
 		{"cursor and limit", "cursor=x&limit=1"}, {"cursor and revision", "cursor=x&revision=1"},
 		{"op without cursor", "op_id=x"}, {"invalid op", "cursor=x&op_id=bad%20id"},
+		{"today without database", "today=2026-07-05"}, {"time zone without database", "page=" + notebookPageID + "&time_zone=UTC"},
+		{"today and time zone", "database=" + notebookDatabaseID + "&today=2026-07-05&time_zone=UTC"},
+		{"filter group of one", "database=" + notebookDatabaseID + "&filter=" + url.QueryEscape(`[{"any":[`+notebookDue+`]}]`)},
+		{"filter group temporary", "database=" + notebookDatabaseID + "&filter=" + url.QueryEscape(`[{"any":[`+notebookDue+`,{"property":{"tmp":"p"},"op":"is empty"}]}]`)},
 		{"sort null", "database=" + notebookDatabaseID + "&sort=null"},
 		{"sort temporary", "database=" + notebookDatabaseID + "&sort=" + url.QueryEscape(`[{"property":{"tmp":"p"},"direction":"asc"}]`)},
 		{"filter unknown", "database=" + notebookDatabaseID + "&filter=" + url.QueryEscape(`[{"property":{"id":"`+notebookPropertyID+`","inc":"1"},"op":"empty","unknown":1}]`)},

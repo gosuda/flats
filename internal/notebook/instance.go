@@ -82,6 +82,8 @@ type Instance struct {
 	spillDir   string
 	live       *liveHub
 	transports sync.WaitGroup
+	// filesCurrent says that the writer knows every row of files to be right.
+	filesCurrent bool
 }
 
 // Open initializes a notebook, or resumes its durable state after a restart.
@@ -182,6 +184,7 @@ func Open(dir string, b Backend, opts Options) (*Instance, bool, error) {
 	}
 	in.spills = manager.forInstance()
 	in.useHistorySpillManager(in.spills)
+	in.filesCurrent = created
 	in.live = newLiveHub()
 	in.measure = newDirectoryMeasure(in)
 	in.workers.Add(2)

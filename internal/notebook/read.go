@@ -27,11 +27,14 @@ const readPartBytes = 128 << 10
 // readQuery is deliberately separate from mutation targets: selectors may be ids.
 type readQuery struct {
 	Page      json.RawMessage `json:"page,omitempty"`
+	Row       json.RawMessage `json:"row,omitempty"`
 	Database  json.RawMessage `json:"database,omitempty"`
 	View      json.RawMessage `json:"view,omitempty"`
 	Format    string          `json:"format,omitempty"`
 	Sort      []Sort          `json:"sort,omitempty"`
 	Filter    []Filter        `json:"filter,omitempty"`
+	Today     *string         `json:"today,omitempty"`
+	TimeZone  *string         `json:"time_zone,omitempty"`
 	Limit     int             `json:"limit,omitempty"`
 	Cursor    string          `json:"cursor,omitempty"`
 	OpID      string          `json:"op_id,omitempty"`
@@ -51,6 +54,8 @@ type readMetadata struct {
 	Pending  bool   `json:"pending"`
 	Outbox   int64  `json:"outbox"`
 	Dirty    bool   `json:"dirty"`
+	// Today is the day that counted, if the rows depend on one.
+	Today CalendarDate `json:"today,omitempty"`
 }
 
 // ReadRevisionBackend resolves an exact captured outbox boundary, not the
@@ -85,8 +90,10 @@ type readResult struct {
 	Pending      *bool              `json:"pending,omitempty"`
 	Tree         *[]json.RawMessage `json:"tree,omitempty"`
 	Page         *readPageData      `json:"page,omitempty"`
+	Row          *readPageData      `json:"row,omitempty"`
 	Schema       *[]json.RawMessage `json:"schema,omitempty"`
 	Rows         *[]json.RawMessage `json:"rows,omitempty"`
+	Today        CalendarDate       `json:"today,omitempty"`
 	Continuation *readContinuation  `json:"continuation,omitempty"`
 	Next         *string            `json:"next"`
 	Complete     bool               `json:"complete"`
@@ -138,7 +145,7 @@ func (in *Instance) Read(ctx context.Context, req []byte, public bool) ([]byte, 
 	if q.Format != "" && q.Format != "structured" && q.Format != "markdown" {
 		return nil, invalidRead("format")
 	}
-	if q.Format == "markdown" && (len(q.Page) == 0 || len(q.Database) != 0) {
+	if q.Format == "markdown" && (len(q.Page) == 0 && len(q.Row) == 0 || len(q.Database) != 0) {
 		return nil, invalidRead("markdown_page")
 	}
 	if q.Limit == 0 {
@@ -157,6 +164,13 @@ func (in *Instance) Read(ctx context.Context, req []byte, public bool) ([]byte, 
 	var err error
 	if len(q.Page) != 0 {
 		scope.Page, selected, err = readSelector(q.Page, PageKind)
+		scope.Tree = false
+	}
+	if len(q.Row) != 0 {
+		if !scope.Tree {
+			return nil, invalidRead("selector")
+		}
+		scope.Row, selected, err = readSelector(q.Row, RowKind)
 		scope.Tree = false
 	}
 	if len(q.Database) != 0 {
@@ -184,6 +198,13 @@ func (in *Instance) Read(ctx context.Context, req []byte, public bool) ([]byte, 
 	if len(q.View) != 0 || q.Sort != nil || q.Filter != nil {
 		scope.View = &ViewDef{}
 	}
+	if scope.Database == "" && (q.Today != nil || q.TimeZone != nil) {
+		return nil, invalidRead("database_query")
+	}
+	today, err := readDay(q.Today, q.TimeZone, in.now())
+	if err != nil {
+		return nil, err
+	}
 	key, err := randomNotebookToken()
 	if err != nil {
 		return nil, err
@@ -200,21 +221,19 @@ func (in *Instance) Read(ctx context.Context, req []byte, public bool) ([]byte, 
 			}
 			var root Item
 			if !scope.Tree {
-				id := scope.Page
-				if id == "" {
-					id = scope.Database
-				}
-				root, err = readPreparedSelection(c, tx, id, selected)
+				root, err = readPreparedSelection(c, tx, scope.wire().ID, selected)
 				if err != nil {
 					return err
 				}
 			}
-			// These owners are outside a page/database capture but still need
+			// These owners are outside a page, row or database capture but still need
 			// mutation-ready references from exactly the capture transaction.
 			var owner *ID
 			switch d := root.Data.(type) {
 			case Page:
 				owner = d.Parent
+			case Row:
+				owner = &d.Database
 			case Database:
 				owner = &d.Block
 			}
@@ -230,7 +249,13 @@ func (in *Instance) Read(ctx context.Context, req []byte, public bool) ([]byte, 
 				if e != nil {
 					return e
 				}
-				*scope.View = v
+				meta.Today = ""
+				if v.relative() {
+					meta.Today = today
+				}
+				if *scope.View, e = v.On(today); e != nil {
+					return e
+				}
 			}
 			return fn(tx, seq)
 		})
@@ -418,7 +443,7 @@ func readQueryView(ctx context.Context, tx *sql.Tx, database, view ID, ref *Ref,
 			return v, err
 		}
 	}
-	for _, f := range filters {
+	for f := range conditions(filters) {
 		p, err := property(f.Property)
 		if err != nil {
 			return v, err
@@ -429,17 +454,9 @@ func readQueryView(ctx context.Context, tx *sql.Tx, database, view ID, ref *Ref,
 		if !f.Op.NeedsValue() || p.Definition.Type != SelectType && p.Definition.Type != MultiSelectType {
 			continue
 		}
-		var options []Target
-		if f.Op == IsAnyOf {
-			if err := json.Unmarshal(f.Value, &options); err != nil {
-				return v, invalidRead("query_filter")
-			}
-		} else {
-			var option Target
-			if err := json.Unmarshal(f.Value, &option); err != nil {
-				return v, invalidRead("query_filter")
-			}
-			options = []Target{option}
+		options, err := f.options()
+		if err != nil {
+			return v, invalidRead("query_filter")
 		}
 		for _, option := range options {
 			if option.Ref == nil {
@@ -719,8 +736,10 @@ func (in *Instance) deliverRead(ctx context.Context, s *Spill, meta readMetadata
 		result.Tree = &items
 	case s.scope.Page != "":
 		result.Page = &readPageData{Items: items}
+	case s.scope.Row != "":
+		result.Row = &readPageData{Items: items}
 	default:
-		result.Schema, result.Rows = &schema, &rows
+		result.Schema, result.Rows, result.Today = &schema, &rows, meta.Today
 	}
 	used := 0
 	for n := 0; n < meta.Limit && p.Record < total; n++ {
@@ -794,6 +813,8 @@ func (in *Instance) deliverRead(ctx context.Context, s *Spill, meta readMetadata
 			items = append(items, data)
 		case s.scope.Page != "":
 			result.Page.Items = append(result.Page.Items, data)
+		case s.scope.Row != "":
+			result.Row.Items = append(result.Row.Items, data)
 		case isRow:
 			rows = append(rows, data)
 		default:
@@ -1391,6 +1412,12 @@ func (r *readConvertedAt) view(out *readConvertedOutput, path string, start, end
 		*keep = end
 		return out.emit(0, int64(len(encoded)), encoded)
 	}
+	// A condition can stand in a group, so its path has any depth.
+	filter, inFilter := strings.CutPrefix(path, "definition.filter.*.")
+	if inFilter && (filter == "property" || strings.HasSuffix(filter, ".property")) {
+		path = "definition.filter.*.property"
+	}
+	value := inFilter && (strings.HasSuffix("."+filter, ".value") || strings.HasSuffix("."+filter, ".value.*"))
 	switch path {
 	case "definition.display.visible.*", "definition.display.group_by", "definition.display.widths.*.property", "definition.sort.*.property", "definition.filter.*.property":
 		var id *ID
@@ -1406,12 +1433,15 @@ func (r *readConvertedAt) view(out *readConvertedOutput, path string, start, end
 	if _, err := r.data.ReadAt(b[:], start); err != nil {
 		return err
 	}
-	if (path == "definition.filter.*.value" || path == "definition.filter.*.value.*") && b[0] == '{' {
+	if value && b[0] == '{' {
 		var option struct {
 			ID ID `json:"option"`
 		}
 		if err := readSmallRange(r.data, start, end, &option); err != nil {
 			return err
+		}
+		if option.ID == "" {
+			return nil // a period
 		}
 		return replace(option.ID)
 	}
@@ -1992,14 +2022,14 @@ func (in *Instance) captureMarkdownRead(ctx context.Context, read func(context.C
 	defer c.releaseOptions()
 	err = read(captureCtx, func(tx *sql.Tx, seq Sequence) error {
 		s.Sequence, c.tx = seq, tx
-		page, err := c.identity(scope.Page)
+		holder, err := c.identity(scope.wire().ID)
 		if err != nil {
 			return err
 		}
-		if err := c.emit("", &page, nil); err != nil {
+		if err := c.emit("", &holder, nil); err != nil {
 			return err
 		}
-		return c.forest(page, "", "")
+		return c.forest(holder, "", "")
 	})
 	if cause := context.Cause(captureCtx); cause != nil {
 		err = cause

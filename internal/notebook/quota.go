@@ -234,8 +234,9 @@ func (in *Instance) checkQuota(ctx context.Context, tx *sql.Tx, other, pending i
 	if usage > quota {
 		return quotaFailure()
 	}
-	// Probe within one more recording reservation of the limit. Outside
-	// this window even another full reservation fits without a probe.
+	// The reservation covers what recording takes. The probe guards against a
+	// reservation that is too small, but only where less than one more of it
+	// is free in the database. The window does not count the log.
 	window, err := quotaMul(future, in.db.pageSize)
 	if err != nil {
 		return err

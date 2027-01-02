@@ -33,10 +33,6 @@ func applyEdit(ctx context.Context, tx *sql.Tx, opts editOptions, ops []Operatio
 	if err := e.checkGuards(opts.Guards); err != nil {
 		return result, err
 	}
-	before, err := measureEditUsage(ctx, tx)
-	if err != nil {
-		return result, err
-	}
 	if _, err := tx.ExecContext(ctx, `SAVEPOINT notebook_action`); err != nil {
 		return result, err
 	}
@@ -70,26 +66,21 @@ func applyEdit(ctx context.Context, tx *sql.Tx, opts editOptions, ops []Operatio
 		for i := start; i < end && failure == nil; i++ {
 			failureIndex = i
 			e.index = i
+			e.startStep()
 			if _, err := tx.ExecContext(ctx, `SAVEPOINT notebook_operation`); err != nil {
 				return rollback(err)
 			}
 			if !databaseResolvesDependencies(ops[i]) {
 				failure = walkOperationRefs(reflect.ValueOf(ops[i]), "", opts.Browser, func(t Target, k Kind) error {
-					record, err := e.resolve(t, k)
-					if err != nil {
-						return err
-					}
-					return e.dbRememberPage(record)
+					_, err := e.resolve(t, k)
+					return err
 				})
 			}
 			if failure == nil {
 				failure = e.apply(ops[i])
 			}
 			if failure == nil {
-				failure = e.validateStructure()
-			}
-			if failure == nil {
-				failure = e.validateDatabases()
+				failure = e.finishStep()
 			}
 			if failure != nil {
 				if _, err := tx.ExecContext(ctx, `ROLLBACK TO notebook_operation`); err != nil {
@@ -155,7 +146,7 @@ func applyEdit(ctx context.Context, tx *sql.Tx, opts editOptions, ops []Operatio
 		}
 		start = end
 	}
-	if err := checkEditUsage(ctx, tx, before, opts.Limits); err != nil {
+	if err := e.finishAction(opts.Limits); err != nil {
 		_, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO notebook_action`)
 		_, releaseErr := tx.ExecContext(ctx, `RELEASE notebook_action`)
 		if rollbackErr != nil || releaseErr != nil || !opts.Browser {
@@ -175,6 +166,9 @@ func applyEdit(ctx context.Context, tx *sql.Tx, opts editOptions, ops []Operatio
 		if err := closeUndoAction(ctx, tx, opts.Session, opts.ActionID); err != nil {
 			return rollback(err)
 		}
+	}
+	if err := e.showMarks(); err != nil {
+		return rollback(err)
 	}
 	if _, err := tx.ExecContext(ctx, `RELEASE notebook_action`); err != nil {
 		return result, err
@@ -231,7 +225,7 @@ func (e *edit) checkStructure(checks []StructureCheck) error {
 		if err != nil {
 			return err
 		}
-		page, err := e.resolve(check.Page, PageKind)
+		page, err := e.resolve(check.Page, blockOwner)
 		if err != nil {
 			return err
 		}
@@ -285,6 +279,15 @@ func (e *edit) apply(op Operation) error {
 		page.Title = op.Title
 		record.Item.Data = page
 		return e.write(record, TitleGroup)
+	case *SetPageLayoutOp:
+		record, err := e.resolve(op.Page, PageKind)
+		if err != nil {
+			return err
+		}
+		page := record.Item.Data.(Page)
+		page.Narrow = op.Narrow
+		record.Item.Data = page
+		return e.write(record, LayoutGroup)
 	case *MovePageOp:
 		record, err := e.resolve(op.Page, PageKind)
 		if err != nil {
@@ -308,6 +311,8 @@ func (e *edit) apply(op Operation) error {
 			return err
 		}
 		return e.deleteSubtrees([]itemRecord{record})
+	case *MovePageIntoRowOp:
+		return e.movePageIntoRow(op)
 	case *DuplicatePageOp:
 		return e.duplicatePage(op)
 	case *CreateBlockOp:
@@ -377,7 +382,7 @@ func (e *edit) apply(op Operation) error {
 }
 
 func (e *edit) blockDestination(place Placement) (ID, *ID, error) {
-	page, err := e.resolve(place.Page, PageKind)
+	page, err := e.resolve(place.Page, blockOwner)
 	if err != nil {
 		return "", nil, err
 	}

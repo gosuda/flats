@@ -71,14 +71,21 @@ export class PageView {
     if (e && e.inc === '0') e.inc = ref.inc;
   }
 
-  // render brings container up to date with page's blocks in view.
+  // clear takes the blocks out. The next render draws them anew.
+  clear() {
+    this.root?.replaceChildren();
+    this.entries.clear();
+    this.page = null;
+  }
+
+  // render brings container up to date with the blocks of a page, or of a
+  // database row, in view.
   render(view, pageId, container) {
+    this.root = container;
     if (this.page !== pageId) {
-      this.entries.clear();
-      container.replaceChildren();
+      this.clear();
       this.page = pageId;
     }
-    this.root = container;
     const composing = this.ctx.composing();
     const seen = new Set();
     const fill = (parentEl, parent, depth) => {
