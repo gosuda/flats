@@ -87,6 +87,7 @@ test('a button that is pressed when its view goes away changes no other view', a
     ['a sort key', named('Sorted by Score, descending. Edit')],
     ['Add filter', named('Add filter')],
     ['a heading', (a) => heading(a, 'title')],
+    ['Add property', named('Add property')],
   ], async (t, find) => assert.equal(await press(t, find), null, 'nothing opens'));
   await t.test('Add view, which is for no view', async (t) => assert.equal(await press(t, named('Add view')), 'New view'));
   await t.test('also when the person opens another view, before that one is drawn', async (t) => {
@@ -132,13 +133,14 @@ test('a menu or form that opens before its view is drawn changes that view', asy
   await each(t, [
     ['Rename', (a) => { fire(a.tab('By score'), 'contextmenu'); pick(a, 'Rename'); typed(a); }, { name: 'Mine' }],
     ['View settings', (a) => { a.tab('By score').click(); named('View settings')(a); typed(a); }, { name: 'Mine' }],
-    ['Add sort', (a) => { a.tab('By score').click(); named('Sort')(a); set(labelled(pop(a), 'Sort by'), P.title); fire(pop(a).querySelector('form'), 'submit'); }, { sort: [P.number, P.title] }],
-    ['Add filter', (a) => { a.tab('By score').click(); named('Add filter')(a); set(labelled(pop(a), 'Property'), P.title); set(labelled(pop(a), 'Condition'), 'is empty'); fire(pop(a).querySelector('form'), 'submit'); }, { filter: [P.select, P.title] }],
+    ['Add sort', (a) => { a.tab('By score').click(); named('Sort')(a); set(labelled(pop(a), 'Sort by'), P.title); fire(pop(a).querySelector('form'), 'submit'); }, { sort: [P.number, P.title] }, 'Only you see this sort.'],
+    ['Add filter', (a) => { a.tab('By score').click(); named('Add filter')(a); set(labelled(pop(a), 'Property'), P.title); set(labelled(pop(a), 'Condition'), 'is empty'); fire(pop(a).querySelector('form'), 'submit'); }, { filter: [P.select, P.title] }, 'Only you see this filter.'],
+    ['Add property', (a) => { a.tab('By score').click(); named('Add property')(a); fire(pop(a).querySelector('form'), 'submit'); }, {}],
     ['a condition of the drawn view', (a) => { a.tab('By score').click(); named('Filter Status is Todo. Edit')(a); }, null],
     ['the × of a condition of the drawn view', (a) => { a.tab('By score').click(); named('Remove filter Status is Todo')(a); }, null],
     ['a heading of the drawn view', (a) => { a.tab('By score').click(); heading(a, 'number').click(); }, null],
     ['a key on a heading of the drawn view', (a) => { a.tab('By score').click(); heading(a, 'number').focus(); a.press(a.active(), 'ArrowRight', { altKey: true }); }, null],
-  ], async (t, act, saved) => {
+  ], async (t, act, saved, own = '') => {
     const a = await open(t, { items: [view('table', { filter }), view('sorted', { filter })] });
     a.queries.slow = true;
     act(a);
@@ -147,7 +149,9 @@ test('a menu or form that opens before its view is drawn changes that view', asy
     a.queries.slow = false;
     a.queries.answer();
     assert.equal(openTab(a).textContent, saved?.name ?? 'By score');
-    a.button('Save for everyone', a.db())?.click(); // a filter and a sort are the person's own until then
+    assert.equal(a.db().querySelector('.db-own').firstChild.textContent, own);
+    if (own) assert.deepEqual(ops(a, 'set_view'), [], 'a filter and a sort are the person\'s own until then');
+    if (own) a.button('Save for everyone', a.db()).click();
     const writes = ops(a, 'set_view').map(({ view, definition: { name, sort, filter } }) => ({ view: view.id, ...plain({ name, sort: sort.map((s) => s.property), filter: filter.map((f) => f.property) }) }));
     assert.deepEqual(writes, saved ? [{ view: V.sorted, name: 'By score', sort: [P.number], filter: [P.select], ...saved }] : []);
   });
@@ -417,7 +421,9 @@ test('a view that the host refuses goes away and says why', async (t) => {
     b.button('Add property', b.db()).click();
     fire(pop(b).querySelector('form'), 'submit');
     assert.equal(columns(b).at(-1), 'Property');
+    heading(b, ops(b, 'create_property')[0].proposed_id).click();
     refuse(b);
+    assert.equal(pop(b), null);
     assert.deepEqual(toasts(), ['The property was not added. The database has reached a limit.']);
     assert.ok(!columns(b).includes('Property'));
     const c = await open(t);
@@ -925,6 +931,89 @@ test('the settings of a property follow the changes of others', async (t) => {
   set(labelled(pop(a), 'Property name'), 'Name');
   assert.match(pop(a).textContent, /Another property already has this name/);
   assert.deepEqual(a.ops(), []);
+});
+
+const restored = (over) => ({ ...property('number', over), ref: { id: P.number, inc: '8' }, ver: '30' });
+
+test('the settings of a property close and say so when it is deleted', async (t) => {
+  const TOLD = ['Property “Points” was deleted.'];
+  const typed = (a, text) => { const el = labelled(pop(a), 'Property name'); el.value = text; return el; };
+  const opened = async (t) => {
+    const a = await open(t);
+    a.app.fetch = async () => ({ ok: true, json: async () => ({ preview: 'p', emptied: 2, options_created: 0 }) });
+    heading(a, 'number').click();
+    a.delta([property('number', { name: 'Points', ver: '20' })]);
+    return a;
+  };
+  await each(t, [
+    ['while nothing is typed', () => {}],
+    ['while a name is typed', (a) => typed(a, 'Mine')],
+    ['while a type is picked', async (a) => { set(labelled(pop(a), 'Type'), 'text'); await settled(); assert.ok(a.button('Change type', pop(a))); }],
+  ], async (t, act) => {
+    const a = await opened(t);
+    await act(a);
+    a.gone(P.number);
+    assert.equal(pop(a), null);
+    assert.deepEqual(toasts(), TOLD);
+    a.delta([restored({ name: 'Back' })]);
+    assert.deepEqual([a.ops(), toasts()], [[], TOLD]);
+  });
+  await t.test('and leave the focus where the person has it', async (t) => {
+    const a = await opened(t);
+    openTab(a).focus();
+    a.gone(P.number);
+    assert.deepEqual([pop(a), toasts()], [null, TOLD]);
+    a.focused(openTab(a));
+  });
+  // A change of others is drawn after the release of a press. Until then the menu is still there.
+  await each(t, [
+    ['a name', (a) => fire(typed(a, 'Mine'), 'change')],
+    ['a format', (a) => set(labelled(pop(a), 'Number format'), 'percent')],
+    ['a type', (a) => set(labelled(pop(a), 'Type'), 'text')],
+    ['nothing', () => {}],
+  ], async (t, act) => {
+    const a = await opened(t);
+    fire(pop(a), 'pointerdown');
+    a.gone(P.number);
+    a.delta([restored({ name: 'Back' }), database()]);
+    act(a);
+    const told = toasts();
+    fire(document.body, 'pointerup');
+    t.mock.timers.tick(told.length ? 5000 : 1); // the text goes, and the table is drawn
+    await settled();
+    assert.equal(pop(a), null);
+    assert.deepEqual([a.ops(), [...told, ...toasts()]], [[], TOLD]);
+  });
+});
+
+test('a heading opens the settings of the property of now', async (t) => {
+  const a = await open(t);
+  const drawn = heading(a, 'number');
+  fire(drawn, 'pointerdown');
+  a.gone(P.number);
+  a.delta([restored(), database()]);
+  fire(document.body, 'pointerup');
+  t.mock.timers.tick(1);
+  assert.equal(heading(a, 'number'), drawn, 'nothing that it shows has changed');
+  drawn.click();
+  set(labelled(pop(a), 'Property name'), 'Mine');
+  assert.deepEqual(ops(a, 'set_property').map((o) => [o.property.inc, o.definition.name]), [['8', 'Mine']]);
+  a.press(pop(a), 'Escape');
+  fire(drawn, 'pointerdown');
+  a.delta([{ deleted: { id: P.number, inc: '8' } }]);
+  drawn.click();
+  assert.equal(pop(a), null, 'the property is gone');
+});
+
+test('the settings of a new property write to it after the host has confirmed it', async (t) => {
+  const a = await open(t);
+  a.button('Add property', a.db()).click();
+  fire(pop(a).querySelector('form'), 'submit');
+  const { proposed_id: id } = ops(a, 'create_property')[0];
+  heading(a, id).click();
+  confirm(a);
+  set(labelled(pop(a), 'Property name'), 'Mine');
+  assert.deepEqual(ops(a, 'set_property').map((o) => [o.property.id, o.property.inc, o.definition.name]), [[id, '9', 'Mine']]);
 });
 
 test('the settings of a property follow a change of its type', async (t) => {

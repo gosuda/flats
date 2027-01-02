@@ -837,9 +837,9 @@ function createDatabaseView(block, el, initial) {
   // newProperty asks for a property, and gives the focus to its column once
   // that is drawn.
   function newProperty(button) {
-    if (!canAddProperty(form)) return;
-    const content = propertyForm(form, (id, list) => {
-      form.close();
+    if (!there() || !canAddProperty(opened)) return;
+    const content = propertyForm(opened, (id, list) => {
+      opened.close();
       arrival = { role: { kind: 'column', property: id }, from: document.activeElement };
       submit(list);
     });
@@ -850,8 +850,10 @@ function createDatabaseView(block, el, initial) {
   // of the property. A reader has only what changes nothing for others. At the
   // press of an item the property can be gone, and the heading can be another
   // element, or none if the view hides the column.
-  function columnMenu(p, button) {
-    if (!stands()) return;
+  // A heading stays when its property goes and comes back between two drawings.
+  function columnMenu({ id }, button) {
+    const p = propertyOf(schema, id);
+    if (!p || !stands()) return;
     const { cols } = laidOut;
     const back = { back: () => focusHeading(p.id, cols) };
     const items = [
@@ -868,9 +870,13 @@ function createDatabaseView(block, el, initial) {
           ? [label, () => { form.close(); orderColumns(moved(form.now().order, p.id, step), p.id); }] : null)),
         p.type === 'title' ? null : ['Hide in this view', () => { form.close(); hideProperties(form, [p.id]); }],
       ]),
-    ].filter(Boolean).map(([label, act]) => [label, () => (propertyOf(schema, p.id) ? act() : form.close())]);
-    if (readOnly()) { openPopover(root, button, p.name, menu(p.name, items), back); return; }
-    const { el, update } = propertyMenu({ now: form.now, onOps: submit, announce, preview: ctx.preview || defaultPreview, losing }, p, { items, close: form.close });
+    ].filter(Boolean);
+    if (readOnly()) {
+      const safe = items.map(([label, act]) => [label, () => (propertyOf(schema, p.id) ? act() : form.close())]);
+      openPopover(root, button, p.name, menu(p.name, safe), back);
+      return;
+    }
+    const { el, update } = propertyMenu({ now: form.now, onOps: submit, announce, tell: form.tell, preview: ctx.preview || defaultPreview, losing }, p, { items, close: (refocus) => closePopover(root, refocus) });
     openPopover(root, button, `${p.name} settings`, el, { ...back, update });
   }
 
@@ -1040,6 +1046,7 @@ function createDatabaseView(block, el, initial) {
     const pop = openPopover(root, anchor, label, content, {
       back: () => {
         if (anchor.isConnected) { anchor.focus(); return; }
+        if (!virtual) { focusCard(r.id); return; } // someone made the table a board
         const there = virtual.indexOf(r.id) >= 0;
         if (there) focus = { row: r.id, col: focus.col, add: false };
         restoreFocus();
@@ -1189,7 +1196,7 @@ function createDatabaseView(block, el, initial) {
   function editDate(r, p, td) {
     let open = true;
     const now = () => rows.get(r.id)?.cells[p.id] ?? null;
-    const follow = () => { if (!entry.typed && now() !== entry.stored) entry.show(now()); };
+    const follow = () => { if (!entry.begun && now() !== entry.stored) entry.show(now()); };
     const finish = (save) => {
       if (!open) return true;
       const end = save ? ending(r, p, entry) : () => {};

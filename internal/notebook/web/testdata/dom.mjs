@@ -87,6 +87,7 @@ class Element extends Node {
     this.listeners = new Map();
     this.style = { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } };
     this.value = '';
+    this.validity = { badInput: false }; // true for a day or a time of which a person typed only a part
     this.checked = false;
     this.dataset = new Proxy({}, {
       get: (_, k) => (typeof k === 'string' ? this.getAttribute('data-' + kebab(k)) ?? undefined : undefined),
