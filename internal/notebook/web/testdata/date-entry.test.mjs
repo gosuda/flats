@@ -298,6 +298,11 @@ test('a time that is picked before its day stays when someone else changes the d
     c.a.press(c.f.time, 'Enter');
     if (show === inPanel) assert.deepEqual(c.f.shows(), ['2030-05-05', '2030-05-05', false, null]);
     assert.deepEqual([b.a.ops(), c.a.ops(), c.a.notices()], [[], [], []], 'a time alone is no date');
+    if (show === inCell) continue;
+    const d = await start();
+    d.a.delta([row('one', { title: 'One', number: '3', select: null, date: '2031-01-01' }, { inc: '40', ver: '40' })]);
+    assert.deepEqual(d.f.shows(), ['2031-01-01', '2031-01-01', false, null], 'the row was deleted and came back');
+    assert.deepEqual(d.a.notices(), []);
   }
 });
 
