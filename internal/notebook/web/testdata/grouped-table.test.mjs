@@ -604,6 +604,32 @@ test('the menu of a row gives the focus back', async (t) => {
   b.focused(b.at('e'), 'the row is gone');
 });
 
+test('the menu and a picker of a row still act when someone makes the table a board', async (t) => {
+  const board = { layout: 'kanban', group_by: P.select, visible: [P.title], show_empty: true };
+  const open = async (t, press) => {
+    const a = await start(t);
+    press(a);
+    assert.ok(a.active().closest('.db-pop'));
+    a.change(grouped({ display: board, ver: String(++version) }));
+    return a;
+  };
+  const [menu, picker] = [(a) => a.handle('c').click(), (a) => { a.at('c', 'select').focus(); a.at('c', 'select').click(); }];
+  const card = (a, x) => a.db().querySelector(`.card[data-row="${rid(x)}"]`);
+  for (const press of [menu, picker]) {
+    const a = await open(t, press);
+    a.press(a.active(), 'Escape');
+    a.focused(card(a, 'c'));
+  }
+  const popover = (a) => a.db().querySelector('.db-pop');
+  const a = await open(t, menu);
+  a.button('Delete row', popover(a)).click();
+  assert.deepEqual(a.ops().map((o) => [o.op, o.rows[0].id]), [['delete_rows', rid('c')]]);
+  const b = await open(t, picker);
+  b.button('Doing', popover(b)).click();
+  assert.deepEqual(b.ops().map((o) => [o.row.id, o.cell.value.id]), [[rid('c'), O.doing]]);
+  b.focused(card(b, 'c'));
+});
+
 test('a text is saved when the window loses the focus, and the row keeps it', async (t) => {
   const a = await start(t);
   a.at('c').focus();

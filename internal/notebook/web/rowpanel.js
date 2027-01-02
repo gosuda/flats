@@ -218,14 +218,14 @@ export class RowPanel {
     if (f.sig !== sig) { f.sig = sig; f.set(f.value); }
   }
 
-  // #refresh shows the newest value unless something is typed over it.
-  #refresh(f) { if (!f.entry.typed) f.entry.show(f.value); }
+  // #refresh shows the newest value unless something is typed or picked over it.
+  #refresh(f) { if (!f.entry.begun) f.entry.show(f.value); }
 
   // #save writes what was typed in f. It returns false when that is not
   // possible now, and the text stays in the field.
   #save(f) {
     if (!f.entry) return true;
-    if (!f.entry.typed) { this.#refresh(f); return true; }
+    if (!f.entry.typed) { f.entry.show(f.value); return true; }
     if (this.model.state !== 'row' || this.model.readOnly) return false;
     const got = f.entry.take();
     if (got.error) return false;

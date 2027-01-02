@@ -813,6 +813,7 @@ function createDatabaseView(block, el, initial) {
     const pop = openPopover(root, anchor, label, content, {
       back: () => {
         if (anchor.isConnected) { anchor.focus(); return; }
+        if (!virtual) { focusCard(r.id); return; } // someone made the table a board
         const there = virtual.indexOf(r.id) >= 0;
         if (there) focus = { row: r.id, col: focus.col, add: false };
         restoreFocus();
@@ -955,7 +956,7 @@ function createDatabaseView(block, el, initial) {
   function editDate(r, p, td) {
     let open = true;
     const now = () => rows.get(r.id)?.cells[p.id] ?? null;
-    const follow = () => { if (!entry.typed && now() !== entry.stored) entry.show(now()); };
+    const follow = () => { if (!entry.begun && now() !== entry.stored) entry.show(now()); };
     const finish = (save) => {
       if (!open) return true;
       const end = save ? ending(r, p, entry) : () => {};
