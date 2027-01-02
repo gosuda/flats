@@ -1288,7 +1288,8 @@ provisional while rows are missing. On completion, base plus overlay equals
 a fresh snapshot at the latest applied sequence. Pending local actions use
 their separate overlay and cannot settle before their canonical effects
 arrive. Navigation keeps pending scopes subscribed until their actions settle.
-A resync invalidates all hydrated scopes, spills, and old-generation parts.
+A resync invalidates every hydrated scope but the tree, all spills, and the
+old-generation parts. The tree stays until its new snapshot is complete.
 A stale window never replaces newer content.
 
 Frames are bounded by encoded UTF-8 bytes. Client frames are at most
@@ -1330,15 +1331,16 @@ later one counts, and what it names in `have` is from before the captures of the
 
 A whole-notebook rollback starts the same `resync` at its own sequence, on
 Private and Public. It takes the place of every change before it that the
-connection has not sent, and it is not the one attempt of a lagging
-connection. Changes after the rollback follow as deltas. The page cannot tell
-the two apart, so after each `resync` it takes back its notice with **Undo** and
-clears the list of changes that only this person sees (section 6.2). A tab
-without a connection at the time of the rollback reads everything again when it
-connects, and gets no `resync` for that. It keeps the notice and the list, and
-the host then answers that there is nothing to undo. Only a tab that goes on with
-an unfinished capture from before the rollback gets the `resync` then, like a
-connected one.
+connection has not sent, and it is not the one attempt of a lagging connection.
+Changes after the rollback follow as deltas. The page cannot tell the two apart,
+so after each `resync` it takes back its notice with **Undo**, also one that
+still waits for the answer of the host, and clears the list of changes that only
+this person sees (section 6.2). A tab without a connection at the time of the
+rollback reads everything again when it connects, and gets no `resync` for that.
+It keeps the notice and the list. If the notice is about a saved change, the
+host answers its **Undo** that there is nothing to undo. Only a tab that goes on
+with an unfinished capture from before the rollback gets the `resync` then, like
+a connected one.
 
 Private send queues are 4 MiB and Public queues are 1 MiB, including in-flight bytes, acks, snapshots, and presence.
 A lagging connection gets one resync attempt, then ends with `fatal`

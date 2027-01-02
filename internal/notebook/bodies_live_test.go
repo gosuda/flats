@@ -928,7 +928,7 @@ func TestLiveOldCaptureCompletesNothing(t *testing.T) {
 
 // A rollback gives a tab everything that it shows as it is then: a page, a table
 // and the text of a row, and nothing of what the rollback took away. It does so
-// also while the tab still gets these.
+// also if the tab has read only the first frame of these.
 func TestLiveRollbackOfWhatATabShows(t *testing.T) {
 	t.Parallel()
 	for _, access := range []string{"private", "public"} {
@@ -1020,8 +1020,13 @@ func TestLiveRollbackBesideAnEdit(t *testing.T) {
 		}
 		frame["type"] = "action"
 		first := n%2 == 0 // the edit, or the rollback, which the tab has not heard of
+		saved := n%4 == 0 // surely before the rollback
 		if first {
+			was := f.sequence(t)
 			liveSend(t, tab.ws, frame)
+			for saved && f.sequence(t) == was {
+				time.Sleep(time.Millisecond)
+			}
 			time.Sleep(time.Duration(n%10) * 200 * time.Microsecond)
 		}
 		if _, err := f.in.Rollback(t.Context(), source, "Person"); err != nil {
@@ -1048,6 +1053,9 @@ func TestLiveRollbackBesideAnEdit(t *testing.T) {
 		got := tab.bodyText(f.rows[0].ID)
 		if !first && !slices.Equal(got, []string{fmt.Sprint(n)}) {
 			t.Fatalf("round %d: the edit after the rollback left %q", n, got)
+		}
+		if saved && len(got) != 0 {
+			t.Fatalf("round %d: the rollback left %q of an edit from before", n, got)
 		}
 		if first && len(got) == 0 {
 			before++
