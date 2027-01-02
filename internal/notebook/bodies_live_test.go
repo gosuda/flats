@@ -32,6 +32,7 @@ type liveTab struct {
 	captured   map[liveScope]Sequence
 	dropped    liveScope // the last one that came for an older watch
 	items      map[ID]map[string]any
+	deltas     map[ID]Sequence // the last one that changed or deleted an item
 	parts      map[string]map[int]string
 	stale      []liveScope // named by the last delta
 	changed    []ID        // by the last delta
@@ -40,7 +41,7 @@ type liveTab struct {
 func newLiveTab(t *testing.T, f writerFixture, access string) *liveTab {
 	t.Helper()
 	ws, _ := liveDial(t, f.in, access, nil)
-	tab := &liveTab{t: t, in: f.in, ws: ws, public: access == "public", generation: 1, complete: map[liveScope]bool{}, captured: map[liveScope]Sequence{}, items: map[ID]map[string]any{}, parts: map[string]map[int]string{}}
+	tab := &liveTab{t: t, in: f.in, ws: ws, public: access == "public", generation: 1, complete: map[liveScope]bool{}, captured: map[liveScope]Sequence{}, items: map[ID]map[string]any{}, deltas: map[ID]Sequence{}, parts: map[string]map[int]string{}}
 	hello := map[string]any{"type": "hello", "version": schemaVersion, "pending": map[string]any{"count": 0}}
 	if !tab.public {
 		hello["session"] = f.session.Token
@@ -75,14 +76,20 @@ func liveItemHolder(item map[string]any) ID {
 	return ""
 }
 
-func (tab *liveTab) install(scope liveScope, items []map[string]any) {
-	for id, item := range tab.items {
-		if (id.Kind() == BlockKind || id.Kind() == RowKind) && liveItemHolder(item) == scope.ID || id == scope.ID {
-			delete(tab.items, id)
-		}
+// install puts one window of a snapshot in the place of what the tab has of its
+// scope. A delta that came before a snapshot from an earlier time is newer, and
+// what it changed or deleted stays as it is.
+func (tab *liveTab) install(scope liveScope, seq Sequence, first bool, items []map[string]any) {
+	if first {
+		maps.DeleteFunc(tab.items, func(id ID, item map[string]any) bool {
+			inside := (id.Kind() == BlockKind || id.Kind() == RowKind) && liveItemHolder(item) == scope.ID || id == scope.ID
+			return inside && tab.deltas[id] <= seq
+		})
 	}
 	for _, item := range items {
-		tab.items[liveItemID(tab.t, item)] = item
+		if id := liveItemID(tab.t, item); tab.deltas[id] <= seq {
+			tab.items[id] = item
+		}
 	}
 }
 
@@ -141,13 +148,7 @@ func (tab *liveTab) receive() string {
 		if err := json.Unmarshal([]byte(text), &data); err != nil {
 			tab.t.Fatal(err)
 		}
-		if window == 0 {
-			tab.install(head.Scope, data.Items)
-		} else {
-			for _, item := range data.Items {
-				tab.items[liveItemID(tab.t, item)] = item
-			}
-		}
+		tab.install(head.Scope, head.Seq, window == 0, data.Items)
 		tab.complete[head.Scope] = head.Window == nil || head.Final
 		tab.captured[head.Scope] = head.Seq
 		tab.seq = max(tab.seq, head.Seq)
@@ -188,6 +189,7 @@ func (tab *liveTab) apply(raw []byte) {
 	tab.stale, tab.changed = delta.Scopes, nil
 	for _, change := range append(delta.Tree, delta.Changes...) {
 		id := liveItemID(tab.t, change)
+		tab.deltas[id] = delta.Seq
 		if content, ok := change["content"].(map[string]any); ok && content["kind"] == string(InlineDatabase) {
 			// A tab reads the page again when it starts to show a table.
 			if page := liveItemHolder(change); tab.items[id] == nil || liveItemHolder(tab.items[id]) != page {
@@ -199,7 +201,13 @@ func (tab *liveTab) apply(raw []byte) {
 		} else {
 			delete(tab.items, id)
 			if id.Kind() == RowKind {
-				maps.DeleteFunc(tab.items, func(_ ID, item map[string]any) bool { return liveItemHolder(item) == id })
+				maps.DeleteFunc(tab.items, func(block ID, item map[string]any) bool {
+					if liveItemHolder(item) != id {
+						return false
+					}
+					tab.deltas[block] = delta.Seq
+					return true
+				})
 			}
 		}
 		if id.Kind() != PageKind {
@@ -462,7 +470,7 @@ func TestLiveResentBodyEditBringsTheRow(t *testing.T) {
 		action := Action{N: Sequence(f.acts), ActionID: tc.name, Ops: []Operation{tc.action}}
 		undoBrowserSubmit(t, f.writerFixture, action)
 		ws, _ := liveDial(t, f.in, "private", nil)
-		tab := &liveTab{t: t, in: f.in, ws: ws, generation: 1, complete: map[liveScope]bool{}, captured: map[liveScope]Sequence{}, items: map[ID]map[string]any{}, parts: map[string]map[int]string{}}
+		tab := &liveTab{t: t, in: f.in, ws: ws, generation: 1, complete: map[liveScope]bool{}, captured: map[liveScope]Sequence{}, items: map[ID]map[string]any{}, deltas: map[ID]Sequence{}, parts: map[string]map[int]string{}}
 		liveSend(t, ws, map[string]any{"type": "hello", "version": schemaVersion, "session": f.session.Token, "page": f.other.ID, "pending": map[string]any{"count": 1, "first_n": fmt.Sprint(f.acts)}})
 		liveUntil(t, ws, "welcome")
 		sendLiveAction(t, ws, action)
