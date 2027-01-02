@@ -327,6 +327,9 @@ export class Net {
   }
 
   #resync(m) {
+    // The host ignores a watch that crossed this message and has its number. It takes a later one,
+    // but that one can name in have what this message made stale.
+    const crossed = this.generation >= m.generation;
     this.generation = Math.max(this.generation, m.generation);
     this.deltaFloor = m.generation;
     this.snapParts.clear();
@@ -334,6 +337,7 @@ export class Net {
     this.lastSeq = m.seq;
     this.arrived.clear();
     this.store.canonical.outdate();
+    if (crossed) this.watch(this.watching.page, this.watching.visible_databases, this.watching.row);
     this.h.changed?.();
   }
 

@@ -1325,6 +1325,11 @@ resync attempt, the server closes the connection. Snapshot parts stream one
 at a time within the queue cap and yield to live deltas. A slow hydration
 does not reserve the full snapshot or accumulate a queue of later deltas.
 
+A `watch` can cross a `resync`. The first one has the generation of that
+`resync`, so the server ignores it. A later one can name in `have` what the
+`resync` made stale. So a client that already sent a `watch` with the generation
+of the `resync` or a higher one sends the watch again.
+
 Private send queues are 4 MiB and Public queues are 1 MiB, including in-flight bytes, acks, snapshots, and presence.
 A lagging connection gets one resync attempt, then ends with `fatal`
 `unavailable` if it remains behind. Admission is 64 Private and 256 Public

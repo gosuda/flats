@@ -255,6 +255,27 @@ test('resync drops partial deltas and snapshots of older generations', () => {
   assert.equal(store.canonical.get(pid('a')).title, 'live');
 });
 
+test('a watch that crossed a resync is sent again and names nothing from before it', () => {
+  const { net, ws } = setup();
+  ws().open();
+  ws().recv({ ...welcome(), type: 'welcome' });
+  const databases = ['d_' + 'd'.repeat(26)], row = 'r_' + 'r'.repeat(26);
+  const watches = () => ws().frames('watch').map((w) => [w.generation, w.page, w.visible_databases, w.row, w.have.map((s) => s.kind)]);
+  const resync = (generation) => ws().recv({ type: 'resync', generation, seq: '20' });
+  net.watch(pid('a'));
+  resync(3);
+  assert.deepEqual(watches(), [[2, pid('a'), [], undefined, []]], 'the host had this watch before its resync');
+  ws().recv(tree('20', [page('a')], 3));
+  net.watch(pid('b'), databases, row); // the host ignores it
+  resync(4);
+  assert.deepEqual(watches().slice(1), [[4, pid('b'), databases, row, ['tree']], [5, pid('b'), databases, row, []]]);
+  ws().recv(tree('20', [page('a')], 5));
+  net.watch(pid('a'), databases, row); // the host ignores it
+  net.watch(pid('a'), databases); // the host takes it, and has sent the list again by then
+  resync(6);
+  assert.deepEqual(watches().slice(3), [[6, pid('a'), databases, row, ['tree']], [7, pid('a'), databases, undefined, ['tree']], [8, pid('a'), databases, undefined, []]]);
+});
+
 test('snapshot parts install only when all parts of one window arrive', () => {
   const { store, ws } = setup();
   ws().open();
