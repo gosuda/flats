@@ -726,6 +726,24 @@
               }
             },
             {
+              "node": "internal/notebook/web/testdata/filter-groups.test.mjs",
+              "tests": [
+                "Or… adds a part and And… a condition, and Apply writes one group in one step",
+                "a new filter can start with several parts or conditions",
+                "a condition of a group goes with its ×, and what is left is written in its simplest form",
+                "what is typed in other conditions stays when one comes or goes",
+                "a value that is wrong in any part stops Apply and gets the focus",
+                "Apply on a filter of any form without a change writes nothing",
+                "a group that someone changed or removed meanwhile is not written",
+                "a group with a new property or option that is gone is not written",
+                "a filter that the host could keep only in part says so"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
               "node": "internal/notebook/web/testdata/date-entry.test.mjs",
               "tests": [
                 "the pickers show the date of the text and nothing for another text",
@@ -841,6 +859,8 @@
       "name": "Table and kanban views",
       "what": "People save table and kanban views of a database with their own sort, filter, visible columns and widths, and schema changes repair the views they break.",
       "paths": [
+        "internal/notebook/day.go",
+        "internal/notebook/filter.go",
         "internal/notebook/query.go",
         "internal/notebook/reader_query.go",
         "internal/notebook/schema.go",
@@ -1012,6 +1032,58 @@
             }
           ],
           "missing": "No check in the repository runs a browser, so real drags, touch and the place of a row on the screen are only checked by hand."
+        },
+        {
+          "id": "filter-groups-and-relative-dates",
+          "page": "docs/spec/notebook.md",
+          "under": "Databases",
+          "rule": "10",
+          "starts": "Views. Each database has at least",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestDBQueryVectors",
+                "TestDBQueryOperatorCoverage",
+                "TestFilterForms",
+                "TestFilterIsOneForm",
+                "TestFilterAllIsNoEntry",
+                "TestPeriodDays",
+                "TestViewOnADay",
+                "TestFilterIsKept"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestNotebookSchemaFilter"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/db-query.test.mjs",
+              "tests": [
+                "the first and the last day of each period",
+                "the day of this device, not of UTC",
+                "a condition on a property that is gone does not count, also in a group"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/filter-groups.test.mjs",
+              "tests": [
+                "another change of the view keeps filters of every form",
+                "a filter relative to today",
+                "the chip names each period and range"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ]
         },
         {
           "id": "one-line-table",
@@ -1187,7 +1259,11 @@
                 "TestDatabaseAgentViewRepairs",
                 "TestLiveHydratedViewNotices",
                 "TestEditDatabaseAdjustedUnitRollback",
-                "TestGroupedTableRepair"
+                "TestGroupedTableRepair",
+                "TestFilterRepair",
+                "TestFilterRepairAfterATypeChange",
+                "TestFilterRepairOfTwoProperties",
+                "TestFilterRepairInOneCall"
               ]
             },
             {
@@ -1220,6 +1296,17 @@
                 "go": "./internal/notebook",
                 "test": "TestWebClient"
               }
+            },
+            {
+              "node": "internal/notebook/web/testdata/filter-groups.test.mjs",
+              "tests": [
+                "a view that this page writes before the host repaired it loses the same conditions",
+                "the notice says what went from a filter and what stayed"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ],
           "missing": "No check shows that a repair notice stays out of revision history."
@@ -1234,7 +1321,8 @@
             {
               "go": "./internal/notebook",
               "tests": [
-                "TestDBRowDefaultsAndManualOrder"
+                "TestDBRowDefaultsAndManualOrder",
+                "TestNewRowInAFilteredView"
               ]
             },
             {
@@ -1272,6 +1360,17 @@
               "tests": [
                 "what a kept row says follows the filter of now",
                 "a row that leaves the filter with its group stays for the person who moved it"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/filter-groups.test.mjs",
+              "tests": [
+                "the values that a filter gives a new row",
+                "a row that the next answer takes away is not marked until then"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -2357,7 +2456,29 @@
                 "TestLiveReadPageAndDatabaseQueries",
                 "TestLiveReadAgentCapExpiryAndCancellation",
                 "TestIntegratedNotebookReadMarkdownPage",
-                "TestIntegratedNotebookReadMarkdownSnapshotAndPublic"
+                "TestIntegratedNotebookReadMarkdownSnapshotAndPublic",
+                "TestReadDay",
+                "TestReadOnADay",
+                "TestFilterComesBackAsItWas"
+              ]
+            },
+            {
+              "go": "./internal/api",
+              "tests": [
+                "TestNotebookQuery",
+                "TestNotebookReadAdmission"
+              ]
+            },
+            {
+              "go": "./internal/cli",
+              "tests": [
+                "TestNotebookCommandRoundTrip"
+              ]
+            },
+            {
+              "go": "./internal/mcpx",
+              "tests": [
+                "TestNotebookFilterAdapters"
               ]
             }
           ],
@@ -3308,7 +3429,8 @@
               "tests": [
                 "TestGroupedTableRaisesTheNumber",
                 "TestGroupedTableIsCopiedWithItsPage",
-                "TestLayoutRaisesTheNumber"
+                "TestLayoutRaisesTheNumber",
+                "TestFilterRaisesTheNumber"
               ]
             }
           ]
@@ -3337,6 +3459,20 @@
               "go": "./internal/notebook",
               "tests": [
                 "TestLayoutRaisesTheNumber"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "number-for-filter-groups",
+          "page": "docs/configuration.md",
+          "under": "Versions > notebook.db",
+          "starts": "4 | A filter with parts of",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestFilterRaisesTheNumber"
               ]
             }
           ]

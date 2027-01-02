@@ -49,17 +49,7 @@ func (c *spillCapture) captureDatabase(ctx context.Context, tx *sql.Tx, scope Sc
 			return rank
 		}
 	}
-	wanted := map[ID]bool{}
-	for _, key := range c.view.Sort {
-		if key.Property.Ref != nil {
-			wanted[key.Property.Ref.ID] = true
-		}
-	}
-	for _, key := range c.view.Filter {
-		if key.Property.Ref != nil {
-			wanted[key.Property.Ref.ID] = true
-		}
-	}
+	wanted := c.view.queried()
 	if err := spillOrder(ctx, tx, scope.Database, PropertyOrderGroup, func(id ID) error {
 		if err := c.addRecord(ctx, tx, id, false); err != nil {
 			return err
@@ -879,13 +869,8 @@ func (c *spillCapture) addRecord(ctx context.Context, tx *sql.Tx, id ID, row boo
 			values.Cells[property] = value
 			return nil
 		}
-		for _, sort := range c.view.Sort {
-			if err := include(sort.Property); err != nil {
-				return err
-			}
-		}
-		for _, filter := range c.view.Filter {
-			if err := include(filter.Property); err != nil {
+		for property := range c.view.keys() {
+			if err := include(property); err != nil {
 				return err
 			}
 		}
@@ -1006,14 +991,7 @@ func (c *spillCapture) row(at int64) (RowValues, error) {
 			return readSmallRange(c.s.data, start, end, &r.Position)
 		case "cells":
 			return newReadJSONRanges(c.s.data, start, end-start).each(true, func(name string, start, end int64) error {
-				wanted := false
-				for _, key := range c.view.Sort {
-					wanted = wanted || key.Property.Ref != nil && key.Property.Ref.ID == ID(name)
-				}
-				for _, key := range c.view.Filter {
-					wanted = wanted || key.Property.Ref != nil && key.Property.Ref.ID == ID(name)
-				}
-				if !wanted {
+				if !c.view.queries(ID(name)) {
 					return nil
 				}
 				raw := func() io.Reader { return io.NewSectionReader(c.s.data, start, end-start) }

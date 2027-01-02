@@ -352,8 +352,8 @@ func TestDBSchemaViewLifecycleAndRepair(t *testing.T) {
 	f.must(&SetViewOrderOp{Database: editTarget(f.database), Views: []Target{editTarget(created), editTarget(f.view)}})
 	f.must(&DeleteOptionOp{Option: editTarget(f.optionA)})
 	board := f.record(created.ID).Item.Data.(View).Definition
-	if len(board.Filter) != 0 || board.Display.Layout != "kanban" {
-		t.Fatal("set operand not removed whole")
+	if len(board.Filter) != 1 || string(board.Filter[0].Value) != `[{"option":"`+string(f.optionB.ID)+`"}]` || board.Display.Layout != "kanban" {
+		t.Fatalf("the list lost more than the deleted option: %+v", board)
 	}
 	f.must(&SetPropertyOp{Property: editTarget(f.property), Definition: PropertyDef{Name: "Value", Type: NumberType}})
 	board = f.record(created.ID).Item.Data.(View).Definition

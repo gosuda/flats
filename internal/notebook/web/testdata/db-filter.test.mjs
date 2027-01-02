@@ -5,45 +5,14 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { open, view, option, property, database, row, keyOf, address, settled, DB, O, P, R, V, NAMES } from './rows.mjs';
+import { open, view, option, property, database, row, keyOf, address, settled, O, P, V, NAMES } from './rows.mjs';
 import { fire } from './dom.mjs';
-import { OPERATORS, needsValue } from '../query-worker.js';
+import { OPERATORS, needsValue, operandOf } from '../query-worker.js';
 import { popoverAnchor } from '../dbschema.js';
-
-const each = async (t, cases, run) => { for (const c of cases) await t.test(c[0], (t) => run(t, ...c.slice(1))); };
-const on = (k, op, value) => ({ property: P[k], op, ...(value === undefined ? {} : { value }) });
-const TODO = on('select', 'is', O.todo), HIGH = on('number', '>', '2'), DUE = on('date', 'after', '2026-01-02');
-const filtered = (...filter) => ({ items: [view('table', { filter })] });
-const sorted = (...sort) => ({ items: [view('table', { sort: sort.map(([k, direction]) => ({ property: P[k], direction })) })] });
-
-const writes = (a) => a.ops().filter((o) => o.op === 'set_view').map((o) => o.definition);
-const plain = (value) => (Array.isArray(value) ? value.map(plain) : value?.id ?? value);
-const filterOf = (def) => def.filter.map((f) => on(keyOf(P, f.property.id), f.op, plain(f.value)));
-const sortOf = (def) => def.sort.map((s) => `${keyOf(P, s.property.id)} ${s.direction}`);
-// saved is the filter of the one write that the test made.
-const saved = (a) => { assert.equal(a.ops().length, 1, 'one write'); return filterOf(writes(a)[0]); };
-const unwritten = (a) => assert.deepEqual(a.ops(), []);
-
-const chips = (a) => a.db().querySelector('.chips').children.filter((c) => !c.classList.contains('chip-fold')).map((c) => (c.classList.contains('pair') ? c.firstChild : c).textContent);
-const chip = (a, label) => a.db().querySelectorAll('.chip-edit').find((b) => b.textContent === label);
-const cross = (a, label) => a.button(`Remove filter ${label}`, a.db());
-const inBar = (a, label) => a.button(label, a.db().querySelector('.chips'));
-const pop = (a) => a.db().querySelector('.db-pop');
-const field = (a, label) => pop(a).querySelectorAll('select').find((s) => s.getAttribute('aria-label') === label);
-const choose = (a, label, value) => { const el = field(a, label); el.value = value; fire(el, 'change'); };
-const mark = (a, name, checked = true) => {
-  const box = pop(a).querySelectorAll('label').find((l) => l.textContent === name).querySelector('input');
-  box.checked = checked;
-  fire(box, 'change');
-};
-const marks = (a) => pop(a).querySelectorAll('.db-value input').filter((i) => i.checked).map((i) => keyOf(O, i.value));
-const apply = (a) => fire(pop(a).querySelector('form'), 'submit');
-const press = (a, label) => a.button(label, pop(a)).click();
-const said = (a) => pop(a)?.querySelector('.db-form-said')?.textContent;
-const wrong = (a) => pop(a).querySelectorAll('.db-error').map((e) => e.textContent).filter(Boolean);
-const offers = () => document.querySelectorAll('.toast').map((x) => x.querySelector('.toast-text').textContent);
-// theirs is the open view after someone else changed it.
-const theirs = (a, over, ver = '20', more = []) => a.delta([view('table', over, { ver }), ...more]);
+import {
+  each, on, TODO, HIGH, DUE, filtered, sorted, writes, plain, filterOf, sortOf, saved, unwritten, chips, chip, cross, inBar, pop,
+  field, choose, mark, bound, marks, apply, press, said, wrong, offers, theirs, heading, menu,
+} from './filters.mjs';
 
 test('a click on a filter opens it and writes nothing, and only its × removes it', async (t) => {
   const a = await open(t, filtered(TODO, HIGH));
@@ -65,11 +34,13 @@ test('a click on a filter opens it and writes nothing, and only its × removes i
 
 test('a filter of every type and operator opens as it is, and Apply without a change writes nothing', async (t) => {
   const VALUES = {
-    title: 'two\nlines ', text: ' a\nb', url: 'https://x.test/a b', number: '-3.50', date: '2026-12-31T09:08:07', multi: O.blue,
+    title: 'two\nlines ', text: ' a\nb', url: 'https://x.test/a b', number: '-3.50', date: '2026-12-31T09:08:07', select: O.doing, multi: O.blue,
   };
+  const SEVERAL = { select: [O.doing, O.todo], multi: [O.blue, O.red], number: ['-3.50', '4'], date: ['2026-12-31T09:08:07', '2026-12-31'] };
+  const valueOf = (k, op) => ({ none: undefined, one: VALUES[k], period: { past_days: 14 } })[operandOf(op)] ?? (needsValue(op) ? SEVERAL[k] : undefined);
   for (const k of Object.keys(NAMES)) {
     for (const op of OPERATORS[k === 'multi' ? 'multi_select' : k]) {
-      const cond = on(k, op, !needsValue(op) ? undefined : k !== 'select' ? VALUES[k] : op === 'is any of' ? [O.doing, O.todo] : O.doing);
+      const cond = on(k, op, valueOf(k, op));
       await t.test(`${k} ${op}`, async (t) => {
         const a = await open(t, filtered(HIGH, cond));
         const edit = a.db().querySelectorAll('.chip-edit')[1];
@@ -77,7 +48,9 @@ test('a filter of every type and operator opens as it is, and Apply without a ch
         assert.deepEqual([field(a, 'Property').value, field(a, 'Condition').value], [P[k], op]);
         if (!needsValue(op)) assert.equal(pop(a).querySelector('.db-value'), null);
         else if (k === 'select' || k === 'multi') assert.deepEqual(marks(a).sort(), [cond.value].flat().map((o) => keyOf(O, o)).sort());
-        else assert.equal(pop(a).querySelector('.cell-input').value, cond.value);
+        else if (operandOf(op) === 'period') assert.deepEqual([field(a, 'Period').value, pop(a).querySelector('.db-days').value], ['past_days', '14']);
+        else assert.deepEqual(pop(a).querySelectorAll('.cell-input').map((i) => i.value), [cond.value].flat());
+        if (operandOf(op) === 'pair') assert.deepEqual(pop(a).querySelectorAll('.db-value').map((box) => [box.getAttribute('aria-label'), box.querySelector('.db-bound').textContent]), (k === 'date' ? ['First day', 'Last day'] : ['From', 'To']).map((x) => [x, x]));
         apply(a);
         assert.equal(pop(a), null, wrong.toString());
         unwritten(a);
@@ -148,21 +121,42 @@ test('the value stays when the property or the condition changes and it still fi
     ['is not to is', on('select', 'is not', O.doing), (a) => choose(a, 'Condition', 'is'), on('select', 'is', O.doing)],
     ['is to a list', TODO, (a) => { choose(a, 'Condition', 'is any of'); mark(a, 'Doing'); }, on('select', 'is any of', [O.todo, O.doing])],
     ['a second option under is', TODO, (a) => { mark(a, 'Doing'); assert.equal(field(a, 'Condition').value, 'is any of'); }, on('select', 'is any of', [O.todo, O.doing])],
+    ['a second option under is not', on('select', 'is not', O.todo), (a) => mark(a, 'Doing'), on('select', 'is none of', [O.todo, O.doing])],
+    ['a second option under contains', on('multi', 'contains', O.blue), (a) => mark(a, 'Red'), on('multi', 'contains any of', [O.red, O.blue])],
+    ['a second option under does not contain', on('multi', 'does not contain', O.blue), (a) => mark(a, 'Red'), on('multi', 'contains none of', [O.red, O.blue])],
+    ['one option of none', on('select', 'is none of', [O.todo, O.doing]), (a) => mark(a, 'Todo', false), on('select', 'is not', O.doing)],
+    ['one option of any', on('multi', 'contains any of', [O.red, O.blue]), (a) => mark(a, 'Blue', false), on('multi', 'contains', O.red)],
+    ['one option of all', on('multi', 'contains all of', [O.red, O.blue]), (a) => mark(a, 'Blue', false), on('multi', 'contains', O.red)],
+    ['one option that none may contain', on('multi', 'contains none of', [O.red, O.blue]), (a) => mark(a, 'Blue', false), on('multi', 'does not contain', O.red)],
+    ['a number to a range', HIGH, (a) => { choose(a, 'Condition', 'is between'); a.type('number', '4.0', bound(a, 1)); }, on('number', 'is between', ['2', '4'])],
+    ['a range of one number', HIGH, (a) => { choose(a, 'Condition', 'is between'); a.type('number', '2.0', bound(a, 1)); }, on('number', 'is between', ['2', '2'])],
+    ['a range to a number', on('number', 'is between', ['1.50', '4']), (a) => choose(a, 'Condition', '≥'), on('number', '≥', '1.50')],
+    ['a day to a range that ends with it', on('date', 'is', '2026-01-02T10:00:00'), (a) => { choose(a, 'Condition', 'is between'); a.type('date', '2026-01-02', bound(a, 1)); }, on('date', 'is between', ['2026-01-02T10:00:00', '2026-01-02'])],
+    ['a day to today', DUE, (a) => choose(a, 'Condition', 'is relative to today'), on('date', 'is relative to today', 'today')],
+    ['today to another period', on('date', 'is relative to today', 'today'), (a) => choose(a, 'Period', 'next week'), on('date', 'is relative to today', 'next week')],
+    ['today to some days', on('date', 'is relative to today', 'today'), (a) => { choose(a, 'Period', 'next_days'); pop(a).querySelector('.db-days').value = ' 30 '; }, on('date', 'is relative to today', { next_days: 30 })],
+    ['a period, a day and back', on('date', 'is relative to today', { past_days: 3 }), (a) => { choose(a, 'Condition', 'before'); assert.equal(text(a), ''); choose(a, 'Condition', 'is relative to today'); choose(a, 'Period', 'next_days'); }, on('date', 'is relative to today', { next_days: 3 })],
     ['an operator without a value', TODO, (a) => choose(a, 'Condition', 'is not empty'), on('select', 'is not empty')],
     ['number to date', HIGH, (a) => { choose(a, 'Property', P.date); assert.equal(text(a), ''); }, NEEDED],
     ['number to text', HIGH, (a) => { choose(a, 'Property', P.text); assert.equal(text(a), ''); }, NEEDED],
     ['two options to one', on('select', 'is any of', [O.todo, O.doing]), (a) => { choose(a, 'Condition', 'is not'); assert.deepEqual(marks(a), []); }, 'Choose an option.'],
     ['options of another property', TODO, (a) => { choose(a, 'Property', P.multi); assert.deepEqual(marks(a), []); }, 'Choose an option.'],
     ['no option left', TODO, (a) => { choose(a, 'Condition', 'is any of'); mark(a, 'Todo', false); }, 'Choose at least one option.'],
+    ['a range without its end', HIGH, (a) => choose(a, 'Condition', 'is between'), NEEDED, 1],
+    ['a range without its start', on('number', 'is between', ['1', '2']), (a) => a.type('number', '', bound(a, 0)), NEEDED],
+    ['a range turned around', on('number', 'is between', ['9', '10']), (a) => a.type('number', '8.9', bound(a, 1)), 'This number is below the first one.', 1],
+    ['days turned around', on('date', 'is between', ['2026-01-02T10:00:00', '2026-01-02']), (a) => a.type('date', '2026-01-02T09:00:00', bound(a, 1)), 'This day is before the first one.', 1],
+    ['a wrong end of a range', on('date', 'is between', ['2026-01-02', '2026-01-03']), (a) => a.type('date', '2026-02-30', bound(a, 1)), 'Enter a date as YYYY-MM-DD, optionally with THH:MM:SS.', 1],
+    ...['0', '3651', '1.5', '-1', '', 'ten', '1e2'].map((days) => [`“${days}” days`, on('date', 'is relative to today', { past_days: 7 }), (a) => { pop(a).querySelector('.db-days').value = days; }, 'Enter a number of days from 1 to 3650.']),
     ['a text that is no number', HIGH, (a) => a.type('number', 'ten', pop(a).querySelector('.cell-input')), 'Enter a number such as 12, -3.5 or 1e3.'],
-  ], async (t, cond, change, expected) => {
+  ], async (t, cond, change, expected, at = 0) => {
     const a = await open(t, filtered(cond));
     a.db().querySelector('.chip-edit').click();
     change(a);
     apply(a);
     if (typeof expected !== 'string') { assert.deepEqual(saved(a), [expected]); return; }
     assert.deepEqual(wrong(a), [expected]);
-    assert.ok(pop(a).querySelector('.db-value').contains(a.active()), 'the focus is on the value');
+    assert.ok(pop(a).querySelectorAll('.db-value')[at].contains(a.active()), 'the focus is on the value');
     unwritten(a);
   });
 });
@@ -176,14 +170,7 @@ test('a new filter on a select starts with a list of its options, and one of the
   assert.equal(field(a, 'Condition').value, 'is any of');
   assert.deepEqual(field(a, 'Condition').children.map((o) => o.value), OPERATORS.select, 'in the usual order');
   assert.deepEqual(pop(a).querySelectorAll('.db-value .opt').map((o) => [o.textContent, o.className]), [['Todo', 'opt gray'], ['Doing', 'opt blue']]);
-  assert.deepEqual(pop(a).querySelectorAll('.db-value input').map((i) => i.getAttribute('type')), ['checkbox', 'checkbox']);
-  choose(a, 'Condition', 'is not');
-  assert.deepEqual(pop(a).querySelectorAll('.db-value input').map((i) => i.getAttribute('type')), ['radio', 'radio']);
-  mark(a, 'Todo');
   mark(a, 'Doing');
-  assert.deepEqual(marks(a), ['todo', 'doing'], 'this DOM keeps no radio group');
-  choose(a, 'Condition', 'is any of');
-  assert.deepEqual(marks(a), ['doing'], 'only the last one was chosen');
   apply(a);
   assert.deepEqual(saved(a), [on('select', 'is', O.doing)]);
   a.focused(chip(a, 'Status is Doing'), 'the new filter');
@@ -584,8 +571,6 @@ test('a sort key that someone removed is not moved or written', async (t) => {
   assert.deepEqual(['Move up', 'Move down'].map((x) => b.button(x, pop(b)).disabled), [true, true], 'the other keys are gone');
 });
 
-const heading = (a, k) => a.db().querySelector(`th[data-prop="${P[k]}"]`);
-const menu = (a, k, item) => { heading(a, k).querySelector('.th-name').click(); if (item) press(a, item); };
 const directions = (a) => a.db().querySelectorAll('th[data-prop]').filter((th) => th.getAttribute('aria-sort')).map((th) => `${th.querySelector('.th-name').textContent} ${th.getAttribute('aria-sort')}`);
 
 test('the menu of a column sorts by it and keeps the other keys behind it', async (t) => {

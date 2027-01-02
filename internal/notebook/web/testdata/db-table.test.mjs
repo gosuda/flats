@@ -284,7 +284,7 @@ test('the filter form offers only the operators of the property type', () => {
   const [prop, op] = form.querySelectorAll('select');
   prop.value = P.status;
   prop.dispatch('change');
-  assert.deepEqual(op.children.map((o) => o.textContent), ['is', 'is not', 'is any of', 'is empty', 'is not empty']);
+  assert.deepEqual(op.children.map((o) => o.textContent), ['is', 'is not', 'is any of', 'is none of', 'is empty', 'is not empty']);
   assert.equal(op.value, 'is any of');
   form.dispatch('submit');
   assert.equal(sent.length, 0, 'an empty option set is refused');
@@ -293,7 +293,7 @@ test('the filter form offers only the operators of the property type', () => {
   assert.deepEqual(sent[0][0].definition.filter[0], { property: { id: P.status, inc: '7' }, op: 'is any of', value: [O.todo, O.doing].map((id) => ({ id, inc: '7' })) });
   prop.value = P.score;
   prop.dispatch('change');
-  assert.deepEqual(op.children.map((o) => o.textContent), ['=', '≠', '<', '≤', '>', '≥', 'is empty', 'is not empty']);
+  assert.deepEqual(op.children.map((o) => o.textContent), ['=', '≠', '<', '≤', '>', '≥', 'is between', 'is empty', 'is not empty']);
   form.querySelector('.db-value input').value = 'ten';
   form.dispatch('submit');
   assert.equal(sent.length, 1, 'a non-number is refused');

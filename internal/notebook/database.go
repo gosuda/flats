@@ -603,11 +603,25 @@ func (e *edit) createRow(op *CreateRowOp) error {
 func (e *edit) dbDefaults(view View) (map[ID]CellValue, error) {
 	defaults := map[ID]CellValue{}
 	conflicts := map[ID]bool{}
-	for _, filter := range view.Definition.Filter {
+	filters := []Filter{}
+	for _, stored := range view.Definition.Filter {
+		// A group says what a row may be and not what it is. The host has no day
+		// for a new row, so a condition on today says nothing here.
+		if stored.Any != nil || stored.Op == IsRelative {
+			continue
+		}
+		filter, err := stored.wire(func(id ID) (Target, error) { return Target{Ref: &Ref{ID: id, Inc: 1}}, nil })
+		if err != nil {
+			return nil, err
+		}
+		filters = append(filters, filter)
+	}
+	for _, filter := range filters {
 		if filter.Op != Is && filter.Op != IsChecked {
 			continue
 		}
-		property, err := loadRecord(e.ctx, e.tx, filter.Property)
+		id := filter.Property.Ref.ID
+		property, err := loadRecord(e.ctx, e.tx, id)
 		if err != nil {
 			return nil, err
 		}
@@ -621,13 +635,11 @@ func (e *edit) dbDefaults(view View) (map[ID]CellValue, error) {
 			}
 			value.Value = text
 		case SelectType:
-			var option struct {
-				Option ID `json:"option"`
-			}
-			if err := json.Unmarshal(filter.Value, &option); err != nil {
+			options, err := filter.options()
+			if err != nil {
 				return nil, err
 			}
-			value.Value = option.Option
+			value.Value = options[0].Ref.ID
 		case DateType:
 			var date CalendarDate
 			if err := json.Unmarshal(filter.Value, &date); err != nil {
@@ -640,25 +652,20 @@ func (e *edit) dbDefaults(view View) (map[ID]CellValue, error) {
 			continue
 		}
 		if value.Validate() != nil {
-			conflicts[filter.Property] = true
+			conflicts[id] = true
 			continue
 		}
-		if _, exists := defaults[filter.Property]; !exists {
-			defaults[filter.Property] = value
+		if _, exists := defaults[id]; !exists {
+			defaults[id] = value
 		}
 	}
 	for property, value := range defaults {
 		column := dbQueryColumn{id: property, typ: value.Type}
-		for _, filter := range view.Definition.Filter {
-			if filter.Property != property {
+		for _, filter := range filters {
+			if filter.Property.Ref.ID != property {
 				continue
 			}
-			raw, err := storedFilterToWire(filter.Value, func(id ID) (Target, error) { return Target{Ref: &Ref{ID: id, Inc: 1}}, nil })
-			if err != nil {
-				return nil, err
-			}
-			wire := Filter{Property: Target{Ref: &Ref{ID: property, Inc: 1}}, Op: filter.Op, Value: raw}
-			if !column.matches(column.value(value), dbQueryFilter{op: wire.Op, value: column.operand(wire)}) {
+			if !column.matches(column.value(value), column.condition(filter)) {
 				conflicts[property] = true
 				break
 			}
@@ -978,22 +985,14 @@ func (e *edit) validateDatabases() error {
 			if err := wire.ValidateSchema(defs); err != nil {
 				return invalidStructure()
 			}
-			for _, filter := range wire.Filter {
+			for filter := range conditions(wire.Filter) {
 				typ := defs[filter.Property.Ref.ID].Type
 				if !filter.Op.NeedsValue() || typ != SelectType && typ != MultiSelectType {
 					continue
 				}
-				targets := []Target{}
-				if filter.Op == IsAnyOf {
-					if err := json.Unmarshal(filter.Value, &targets); err != nil {
-						return err
-					}
-				} else {
-					var target Target
-					if err := json.Unmarshal(filter.Value, &target); err != nil {
-						return err
-					}
-					targets = append(targets, target)
+				targets, err := filter.options()
+				if err != nil {
+					return err
 				}
 				for _, target := range targets {
 					if !options[filter.Property.Ref.ID][target.Ref.ID] {
@@ -1552,12 +1551,11 @@ func (databaseRemapper) Remap(data ItemData, ids map[ID]ID) (ItemData, error) {
 			wire.Sort[i].Property = remapTarget(wire.Sort[i].Property)
 		}
 		for i := range wire.Filter {
-			wire.Filter[i].Property = remapTarget(wire.Filter[i].Property)
-			stored, err := wireFilterToStored(wire.Filter[i].Value, func(target Target) (ID, error) { return id(target.Ref.ID), nil })
+			stored, err := wire.Filter[i].stored(func(target Target) (ID, error) { return id(target.Ref.ID), nil })
 			if err != nil {
 				return nil, err
 			}
-			wire.Filter[i].Value, err = storedFilterToWire(stored, func(source ID) (Target, error) { return Target{Ref: &Ref{ID: source, Inc: 1}}, nil })
+			wire.Filter[i], err = stored.wire(func(source ID) (Target, error) { return Target{Ref: &Ref{ID: source, Inc: 1}}, nil })
 			if err != nil {
 				return nil, err
 			}

@@ -20,7 +20,7 @@ not replace the criterion of a spec that names other conditions.
 
 | Area | Features | Proven requirements | Every target met | A target missed | Not fully measured | No speed score |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [Notebook](notebook.md) | 20 | 18 of 83 | 0 | 0 | 16 | 4 |
+| [Notebook](notebook.md) | 20 | 20 of 85 | 0 | 0 | 16 | 4 |
 | [Sheet](sheet.md) | 20 | 16 of 92 | 0 | 0 | 17 | 3 |
 | [Design and Board](design-and-board.md) | 31 | 30 of 148 | 0 | 0 | 28 | 3 |
 | [Documents](documents.md) | 20 | 20 of 220 | 0 | 0 | 16 | 4 |

@@ -192,7 +192,7 @@ func sheetToolErr(err error, slug string) error {
 func (t *tools) sheetRevisionQuery(ctx context.Context, in RevisionIn) (map[string]json.RawMessage, bool, error) {
 	named := in.Tab != "" || in.Range != "" || in.Include != nil || in.Format == "json" || in.Format == "csv"
 	if !named {
-		other := in.Page != nil || in.Database != nil || in.View != nil || in.Sort != nil || in.Filter != nil || in.Format != ""
+		other := in.Page != nil || in.Database != nil || in.View != nil || in.Sort != nil || in.Filter != nil || in.Today != "" || in.TimeZone != "" || in.Format != ""
 		if other || (in.Cursor == "" && in.Limit == 0) || t.svc == nil {
 			return nil, false, nil
 		}

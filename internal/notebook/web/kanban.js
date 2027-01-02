@@ -5,7 +5,6 @@
 
 
 import { h, ops, newUnit, propertyOf, optionsOf, cellDisplay, titleProperty } from './dbschema.js';
-import { matchesView } from './query-worker.js';
 
 export const COLUMN_PAGE = 100;
 
@@ -49,7 +48,7 @@ export function cardOrder(schema, def, rows, order) {
   return cols.flatMap((c) => byCol.get(c.id).map((r) => r.id));
 }
 
-// renderKanban fills host. m: {schema, view, rows (Map), order, kept,
+// renderKanban fills host. m: {schema, view, rows (Map), order, hidden(row),
 // readOnly, onOps, announce, touched(rowId), limits (Map), focus, setFocus,
 // openRow(rowId)}.
 export function renderKanban(host, m) {
@@ -103,7 +102,7 @@ export function renderKanban(host, m) {
     const list = h('div', { class: 'cards', role: 'list', 'aria-label': col.name });
     visible.forEach((r) => {
       const at = cards.indexOf(r);
-      const hidden = m.kept.has(r.id) && !matchesView(schema, def, r);
+      const hidden = m.hidden(r);
       const card = h('div', {
         class: 'card' + (hidden ? ' hidden-by-filter' : ''), role: 'listitem', tabindex: r.id === stop ? '0' : '-1', 'data-row': r.id,
         draggable: m.readOnly ? null : 'true',

@@ -74,16 +74,16 @@ export const place = () => location.hash.split('?')[0];
 // replaces the rows, and items replaces or adds other parts of the database.
 // The query of a view answers as the worker of a browser does: after the event
 // or message that asks for it. A test that sets slow says itself when, with
-// answer.
-export async function open(t, { hash, state, access = 'private', readOnly = null, width, load = true, inToggle = false, order, rows = ROWS, items: own = [] } = {}) {
+// answer. now is the time on the clock, which then runs by t.mock.timers.
+export async function open(t, { hash, state, access = 'private', readOnly = null, width, load = true, inToggle = false, order, rows = ROWS, items: own = [], now } = {}) {
   t.mock.timers.reset();
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.timers.enable(now ? { apis: ['setTimeout', 'setInterval', 'Date'], now: new Date(now) } : { apis: ['setTimeout'] });
   const { setTimeout } = globalThis;
   globalThis.setTimeout = (fn, ms) => setTimeout(() => task(fn), ms);
   const queries = { slow: false, asked: [], answer() { for (const reply of queries.asked.splice(0)) reply(); } };
   globalThis.Worker = class {
-    postMessage({ id, schema, view, rows, keep }) {
-      queries.asked.push(() => this.onmessage({ data: { id, order: orderRows(schema, view, rows, keep) } }));
+    postMessage({ id, schema, view, rows, keep, today }) {
+      queries.asked.push(() => this.onmessage({ data: { id, order: orderRows(schema, view, rows, keep, today) } }));
       if (!queries.slow) post(queries.answer);
     }
     terminate() {}
@@ -97,7 +97,7 @@ export async function open(t, { hash, state, access = 'private', readOnly = null
   ];
   const pages = [page('a', { title: 'Home', position: 'A' }), page('b', { title: 'Plans', position: 'B' })];
   const a = await startApp({ hash, state, width, access: null, fetch: async () => ({ ok: true, json: async () => ({ revisions: [] }) }) });
-  t.after(() => { for (const m of a.app.databases.values()) m.handle.stop(); a.app.net.stop('test'); });
+  t.after(() => { a.app.net.stop('test'); for (const m of a.app.databases.values()) m.handle.stop(); });
 
   const send = (m) => a.socket().recv(m);
   const { app } = a;

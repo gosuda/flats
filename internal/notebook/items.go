@@ -369,11 +369,6 @@ type StoredSort struct {
 	Property  ID     `json:"property"`
 	Direction string `json:"direction"`
 }
-type StoredFilter struct {
-	Property ID              `json:"property"`
-	Op       Operator        `json:"op"`
-	Value    json.RawMessage `json:"value,omitempty"`
-}
 type StoredView struct {
 	Name    string         `json:"name"`
 	Display StoredDisplay  `json:"display"`
@@ -470,32 +465,6 @@ func (s *StoredSort) UnmarshalJSON(data []byte) error {
 	*s = StoredSort(v)
 	return nil
 }
-func (f *StoredFilter) UnmarshalJSON(data []byte) error {
-	if err := requiredFields(data, "property", "op"); err != nil {
-		return err
-	}
-	type wire StoredFilter
-	var v wire
-	if err := strictDecode(data, &v); err != nil {
-		return err
-	}
-	raw, err := canonicalFilterValue(v.Op, v.Value)
-	if err != nil {
-		return err
-	}
-	v.Value = raw
-	*f = StoredFilter(v)
-	return nil
-}
-func (f StoredFilter) MarshalJSON() ([]byte, error) {
-	raw, err := canonicalFilterValue(f.Op, f.Value)
-	if err != nil {
-		return nil, err
-	}
-	f.Value = raw
-	type wire StoredFilter
-	return json.Marshal(wire(f))
-}
 
 func (s StoredView) Validate() error {
 	_, err := s.Wire(func(id ID) (Ref, error) { return Ref{ID: id, Inc: 1}, nil })
@@ -552,15 +521,11 @@ func (s StoredView) Wire(resolve func(ID) (Ref, error)) (ViewDef, error) {
 		v.Sort = append(v.Sort, Sort{Property: t, Direction: sort.Direction})
 	}
 	for _, f := range s.Filter {
-		t, err := target(f.Property)
+		wire, err := f.wire(target)
 		if err != nil {
 			return v, err
 		}
-		value, err := storedFilterToWire(f.Value, target)
-		if err != nil {
-			return v, err
-		}
-		v.Filter = append(v.Filter, Filter{Property: t, Op: f.Op, Value: value})
+		v.Filter = append(v.Filter, wire)
 	}
 	return v, v.Validate()
 }
@@ -607,111 +572,13 @@ func StoreView(v ViewDef) (StoredView, error) {
 		s.Sort = append(s.Sort, StoredSort{Property: p, Direction: sort.Direction})
 	}
 	for _, f := range v.Filter {
-		p, err := id(f.Property)
+		stored, err := f.stored(id)
 		if err != nil {
 			return s, err
 		}
-		value, err := wireFilterToStored(f.Value, id)
-		if err != nil {
-			return s, err
-		}
-		s.Filter = append(s.Filter, StoredFilter{Property: p, Op: f.Op, Value: value})
+		s.Filter = append(s.Filter, stored)
 	}
 	return s, s.Validate()
-}
-func wireFilterToStored(raw json.RawMessage, id func(Target) (ID, error)) (json.RawMessage, error) {
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	var value any
-	if err := strictDecode(raw, &value); err != nil {
-		return nil, err
-	}
-	convert := func(raw []byte) (any, error) {
-		var t Target
-		if err := strictDecode(raw, &t); err != nil {
-			return nil, err
-		}
-		p, err := id(t)
-		if err != nil {
-			return nil, err
-		}
-		return struct {
-			Option ID `json:"option"`
-		}{p}, nil
-	}
-	switch value.(type) {
-	case map[string]any:
-		v, err := convert(raw)
-		if err != nil {
-			return nil, err
-		}
-		return json.Marshal(v)
-	case []any:
-		var entries []json.RawMessage
-		if err := strictDecode(raw, &entries); err != nil {
-			return nil, err
-		}
-		values := []any{}
-		for _, entry := range entries {
-			v, err := convert(entry)
-			if err != nil {
-				return nil, err
-			}
-			values = append(values, v)
-		}
-		return json.Marshal(values)
-	default:
-		return append(json.RawMessage{}, raw...), nil
-	}
-}
-func storedFilterToWire(raw json.RawMessage, target func(ID) (Target, error)) (json.RawMessage, error) {
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	var value any
-	if err := strictDecode(raw, &value); err != nil {
-		return nil, err
-	}
-	convert := func(raw []byte) (Target, error) {
-		var w struct {
-			Option ID `json:"option"`
-		}
-		if err := requiredFields(raw, "option"); err != nil {
-			return Target{}, err
-		}
-		if err := strictDecode(raw, &w); err != nil {
-			return Target{}, err
-		}
-		if err := w.Option.ValidateKind(OptionKind); err != nil {
-			return Target{}, err
-		}
-		return target(w.Option)
-	}
-	switch value.(type) {
-	case map[string]any:
-		v, err := convert(raw)
-		if err != nil {
-			return nil, err
-		}
-		return json.Marshal(v)
-	case []any:
-		var entries []json.RawMessage
-		if err := strictDecode(raw, &entries); err != nil {
-			return nil, err
-		}
-		values := []Target{}
-		for _, entry := range entries {
-			v, err := convert(entry)
-			if err != nil {
-				return nil, err
-			}
-			values = append(values, v)
-		}
-		return json.Marshal(values)
-	default:
-		return append(json.RawMessage{}, raw...), nil
-	}
 }
 func (s StoredView) MarshalJSON() ([]byte, error) {
 	if err := s.Validate(); err != nil {

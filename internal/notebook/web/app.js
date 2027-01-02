@@ -1506,6 +1506,8 @@ const REMOVED = {
   sort: (n) => `the sort by ${n}`,
   filter: (n) => `the filter on ${n}`,
   'filter-option': (n) => `the filter on ${n}, which named a deleted option`,
+  'filter-value': (n) => `a deleted option in the filter on ${n}`,
+  'filter-part': (n) => `the condition on ${n} in a filter with several conditions`,
   visible: (n) => `${n} from the shown properties`,
   width: (n) => `the column width of ${n}`,
   group_by: (n) => `grouping by ${n}, so the view is now a table`,
@@ -1519,7 +1521,7 @@ const REMOVED = {
 // that still exist.
 function adjustmentText(view, removed) {
   const parts = [];
-  for (const r of removed) {
+  for (const r of new Set(removed)) {
     const at = r.indexOf(':');
     const kind = at < 0 ? r : r.slice(0, at);
     const target = at < 0 ? null : view.get(r.slice(at + 1));

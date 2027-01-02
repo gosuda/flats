@@ -4,7 +4,7 @@
 'use strict';
 
 
-import { needsValue, parseDecimal, isEmpty, fold } from './query-worker.js';
+import { operandOf, partsOf, matcher, indexSchema, parseDecimal, isEmpty, fold } from './query-worker.js';
 import { SAFE_URL } from './richtext.js';
 import { undoKey } from './undo.js';
 import { reconcile } from './virtual.js';
@@ -416,11 +416,27 @@ export function cellToWire(schema, prop, value) {
   return value;
 }
 
-function filterValueToWire(schema, prop, f) {
-  if (!needsValue(f.op)) return undefined;
-  if (prop.type === 'select' && f.op === 'is any of') return f.value.map((id) => optionRef(schema, id)).filter(Boolean);
-  if (prop.type === 'select' || prop.type === 'multi_select') return optionRef(schema, f.value);
-  return f.value;
+// filterToWire gives what stays of a condition or a group if what is gone goes,
+// by the rules of the host (rebuild in filter.go), or null.
+function filterToWire(schema, f) {
+  if (partsOf(f)) {
+    const kept = partsOf(f).map((part) => filterToWire(schema, part)).filter(Boolean);
+    return kept.length > 1 ? { [f.any ? 'any' : 'all']: kept } : kept[0] ?? null;
+  }
+  const p = propertyOf(schema, f.property);
+  if (!p) return null;
+  const out = { property: ref(p), op: f.op };
+  const kind = operandOf(f.op);
+  if (kind === 'none') return out;
+  out.value = f.value;
+  if (kind === 'options') {
+    out.value = f.value.map((id) => optionRef(schema, id)).filter(Boolean);
+    if (f.value.length && !out.value.length) return null;
+  } else if (kind === 'one' && (p.type === 'select' || p.type === 'multi_select')) {
+    out.value = optionRef(schema, f.value);
+    if (!out.value) return null;
+  }
+  return out;
 }
 
 export function defaultWidth(prop) {
@@ -452,13 +468,8 @@ export function viewToWire(schema, view) {
     name: view.name,
     display,
     sort: view.sort.filter((s) => prop(s.property)).map((s) => ({ property: ref(prop(s.property)), direction: s.direction })),
-    filter: view.filter.filter((f) => prop(f.property)).map((f) => {
-      const p = prop(f.property);
-      const out = { property: ref(p), op: f.op };
-      const value = filterValueToWire(schema, p, f);
-      if (value !== undefined) out.value = value;
-      return out;
-    }),
+    // The conditions of an all that is left alone stand in the list, which is one.
+    filter: view.filter.map((f) => filterToWire(schema, f)).flatMap((f) => f?.all ?? f ?? []),
   };
 }
 
@@ -508,16 +519,22 @@ export function definitionOf(prop, changes = {}) {
 }
 
 // filterDefaults gives a new row the values that make it match the view's
-// `is` and `is checked` conditions (rule 11). The server applies the same
-// defaults from create_row's view; the client uses them to know whether the
-// new row will need retaining.
-export function filterDefaults(schema, view) {
+// `is` and `is checked` conditions (rule 11), and none where the conditions on a
+// property contradict each other. The server applies the same defaults from
+// create_row's view; the client uses them to know whether the new row will need
+// retaining. A group says what a row may be, not what it is. Only the page knows
+// the day, which then matches a condition relative to it.
+export function filterDefaults(schema, view, today) {
   const cells = {};
-  for (const f of view.filter) {
-    const p = propertyOf(schema, f.property);
-    if (!p || p.type === 'title') continue;
-    if (f.op === 'is checked') cells[p.id] = true;
-    if (f.op === 'is' && p.type !== 'multi_select') cells[p.id] = f.value;
+  const list = view.filter.filter((f) => propertyOf(schema, f.property)); // a group has none
+  const fits = (id, value, filter) => matcher(indexSchema(schema), { filter }, today)({ cells: { [id]: value } });
+  for (const { op, property: id, value } of list) {
+    if (propertyOf(schema, id).type === 'title' || (op !== 'is' && op !== 'is checked')) continue;
+    const cell = op === 'is' ? value : true;
+    if (fits(id, cell, list.filter((f) => f.property === id && f.op !== 'is relative to today'))) cells[id] = cell;
+  }
+  for (const { op, property: id } of list) {
+    if (op === 'is relative to today' && fits(id, today, list.filter((f) => f.property === id))) cells[id] = today;
   }
   return cells;
 }
