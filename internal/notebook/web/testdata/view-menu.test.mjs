@@ -10,7 +10,6 @@ import { pid } from './page.mjs';
 import { fire } from './dom.mjs';
 import { copyName } from '../dbviews.js';
 import { popoverAnchor } from '../dbschema.js';
-import { orderRows } from '../query-worker.js';
 
 const each = async (t, cases, run) => { for (const [name, ...args] of cases) await t.test(name, (t) => run(t, ...args)); };
 const plain = (x) => (Array.isArray(x) ? x.map(plain) : x && typeof x === 'object' ? (x.id ?? (x.tmp ? { tmp: x.tmp } : Object.fromEntries(Object.entries(x).map(([k, v]) => [k, plain(v)])))) : x);
@@ -91,16 +90,17 @@ test('a button that is pressed when its view goes away changes no other view', a
     ['Add property', named('Add property')],
   ], async (t, find) => assert.equal(await press(t, find), null, 'nothing opens'));
   await t.test('Add view, which is for no view', async (t) => assert.equal(await press(t, named('Add view')), 'New view'));
+  await t.test('also when the person opens another view, before that one is drawn', async (t) => {
+    const a = await open(t, { items: [view('table', { filter, sort })] });
+    a.tab('Open').click();
+    a.queries.slow = true;
+    a.tab('All').click();
+    named('Remove filter Status is Todo')(a).click();
+    assert.deepEqual(a.ops(), []);
+  });
 });
 
 test('a menu or form that opens before its view is drawn changes that view', async (t) => {
-  const asked = [];
-  globalThis.Worker = class {
-    postMessage(m) { asked.push([this, m]); }
-    terminate() {}
-  };
-  t.after(() => { delete globalThis.Worker; });
-  const draw = () => { for (const [worker, { id, schema, view, rows, keep }] of asked.splice(0)) worker.onmessage({ data: { id, order: orderRows(schema, view, rows, keep) } }); };
   const named = (label) => (a) => a.button(label, a.db()).click();
   const typed = (a) => { const el = labelled(pop(a), 'View name'); el.value = 'Mine'; fire(el, 'change'); };
   const filter = [{ property: P.select, op: 'is', value: O.todo }];
@@ -116,13 +116,13 @@ test('a menu or form that opens before its view is drawn changes that view', asy
     ['a key on a heading of the drawn view', (a) => { a.tab('By score').click(); heading(a, 'number').focus(); a.press(a.active(), 'ArrowRight', { altKey: true }); }, null],
   ], async (t, act, saved) => {
     const a = await open(t, { items: [view('table', { filter }), view('sorted', { filter })] });
-    draw();
+    a.queries.slow = true;
     act(a);
     assert.equal(openTab(a).textContent, 'All', 'not drawn yet');
     const writes = ops(a, 'set_view').map(({ view, definition: { name, sort, filter } }) => ({ view: view.id, ...plain({ name, sort: sort.map((s) => s.property), filter: filter.map((f) => f.property) }) }));
     assert.deepEqual(writes, saved ? [{ view: V.sorted, name: 'By score', sort: [P.number], filter: [P.select], ...saved }] : []);
     if (!saved) assert.deepEqual([pop(a), /now column/.test(said(a))], [null, false], 'nothing opens or is told');
-    draw();
+    a.queries.answer();
     assert.equal(openTab(a).textContent, saved?.name ?? 'By score');
   });
 });
@@ -140,7 +140,7 @@ test('the menu of the open tab opens with a click, a key and the right button', 
     act(a);
     assert.equal(openTab(a).textContent, name);
     assert.deepEqual(items(a), expected);
-    assert.ok(popoverAnchor(pop(a).parentNode) === openTab(a), 'it stands at the open tab');
+    assert.equal(popoverAnchor(pop(a).parentNode).textContent, name, 'it stands at the open tab');
     assert.equal(history.length, name === 'All' ? 1 : 2);
     a.focused(pop(a).querySelector('.mi'));
     a.press(a.active(), 'ArrowUp');
@@ -809,7 +809,7 @@ test('the settings of a view follow the changes of others', async (t) => {
   assert.equal(only(a, 'set_view').definition.display.group_by.id, P.select);
   a.ack();
   a.delta([view('board', { display: { layout: 'table', visible: [P.title, P.number], widths: [] } }, { ver: String(++ver) })]);
-  assert.ok(group.closest('[hidden]'), 'the property that grouped it is gone, so it is a table now');
+  assert.deepEqual([group.value, group.children.map((o) => o.textContent)], ['', ['None', 'Stage', 'Status']], 'the property that grouped it is gone, so it is a table now');
 
   const b = await open(t, { order: [V.table] });
   settings(b);

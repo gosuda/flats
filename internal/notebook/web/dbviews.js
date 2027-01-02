@@ -199,7 +199,9 @@ export function viewMenu(ctx, ui) {
   });
   const group = h('select', { 'aria-label': 'Group by', onchange: () => change({ groupBy: group.value }) });
   const empty = h('input', { type: 'checkbox', onchange: () => change({ showEmpty: empty.checked }) });
-  const board = h('div', { class: 'db-menu' }, h('label', {}, 'Group by ', group), h('label', {}, empty, 'Show empty columns'));
+  const by = h('label', {}, 'Group by ', group);
+  const showEmpty = h('label', {}, empty, def.layout === 'kanban' ? 'Show empty columns' : 'Show empty groups');
+  const needs = h('p', { class: 'note' }, 'Grouping needs a select property.');
   const remove = h('button', { type: 'button', class: 'btn danger', onclick: ui.remove }, 'Delete view');
   const only = h('p', { class: 'note' }, 'A database keeps at least one view.');
   let listed = '';
@@ -213,18 +215,21 @@ export function viewMenu(ctx, ui) {
       return { id, name: prop.name, prop, shown: shown.includes(id), locked: prop.type === 'title' && v.def.layout === 'table' };
     }), shown.length);
     const selects = s.properties.filter((p) => p.type === 'select').map((p) => [p.id, p.name]);
-    if (listed !== JSON.stringify(selects)) group.replaceChildren(...selects.map(([id, text]) => h('option', { value: id }, text)));
-    listed = JSON.stringify(selects);
-    group.value = v.def.groupBy;
+    const choices = v.def.layout === 'kanban' ? selects : [['', 'None'], ...selects];
+    if (listed !== JSON.stringify(choices)) group.replaceChildren(...choices.map(([id, text]) => h('option', { value: id }, text)));
+    listed = JSON.stringify(choices);
+    group.value = v.def.groupBy ?? '';
     empty.checked = v.def.showEmpty;
-    board.hidden = v.def.layout !== 'kanban';
+    by.hidden = !selects.length;
+    showEmpty.hidden = !v.def.groupBy;
+    needs.hidden = selects.length > 0;
     remove.disabled = views.length <= 1;
     only.hidden = views.length > 1;
   };
   update();
   const el = h('div', { class: 'db-menu' },
     h('p', { class: 'db-form-head' }, 'View'),
-    name.el, board,
+    name.el, by, showEmpty, needs,
     h('fieldset', { class: 'db-visible' }, h('legend', {}, 'Shown properties'), list,
       h('div', { class: 'db-form-row' },
         h('button', { type: 'button', class: 'btn', onclick: () => showAll(ctx) }, 'Show all'),

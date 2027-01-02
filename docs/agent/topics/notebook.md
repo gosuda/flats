@@ -186,11 +186,16 @@ recorded; the call itself applied, so do not resend it with a new `op_id`.
   first and check with the user before a change that empties values; the earlier
   values stay in the revision recorded before it. Deleting a property or an
   option also removes the sort keys, filter conditions and columns of views
-  that used it, and a kanban grouped by a deleted property becomes a table.
+  that used it. A kanban grouped by a deleted property becomes a table, and a
+  table loses that grouping.
 - A view is `{name, display, sort, filter}`. `display` is
-  `{layout: "table", visible, widths}` or
-  `{layout: "kanban", group_by, visible, show_empty}` with a select
-  property. Filter conditions all must hold:
+  `{layout: "table", visible, widths}`,
+  `{layout: "table", visible, widths, group_by, show_empty}` or
+  `{layout: "kanban", group_by, visible, show_empty}`, where `group_by` is a
+  select property. A write replaces the whole view, so a table without
+  `group_by` loses its groups. A group is not a sort: rows read through the view
+  come in its sort order, else in the manual order. Filter conditions all must
+  hold:
   - title, text and URL: `contains`, `does not contain`, `is`, `is not`,
     `is empty`, `is not empty`;
   - number: `=`, `≠`, `<`, `≤`, `>`, `≥`, `is empty`, `is not empty`;

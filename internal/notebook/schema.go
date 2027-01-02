@@ -753,8 +753,15 @@ func (e *edit) schemaView(database ID, input ViewDef, adjust, stored bool) (Stor
 			if !adjust {
 				return StoredView{}, nil, schemaFailure("view")
 			}
-			removed = append(removed, "group_by:"+targetKey(*input.Display.GroupBy))
-			out.Display.Layout, out.Display.Widths, out.Display.ShowEmpty = "table", []Width{}, false
+			// A kanban becomes a table, and a table only loses its groups.
+			part := "group_by:"
+			if input.Display.Layout == "table" {
+				part = "row_group:"
+			} else {
+				out.Display.Layout, out.Display.Widths = "table", []Width{}
+			}
+			out.Display.ShowEmpty = false
+			removed = append(removed, part+targetKey(*input.Display.GroupBy))
 		}
 	}
 	for _, key := range input.Sort {

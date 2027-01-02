@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { open, view, option, property, database, row, keyOf, address, settled, DB, O, P, R, V, NAMES } from './rows.mjs';
 import { fire } from './dom.mjs';
-import { OPERATORS, needsValue, orderRows } from '../query-worker.js';
+import { OPERATORS, needsValue } from '../query-worker.js';
 import { popoverAnchor } from '../dbschema.js';
 
 const each = async (t, cases, run) => { for (const c of cases) await t.test(c[0], (t) => run(t, ...c.slice(1))); };
@@ -488,24 +488,10 @@ test('a change by someone else does not scroll back to a focused chip or heading
   });
 });
 
-// The query runs in a worker, so a view is drawn again later than its change.
-class QueryWorker {
-  static all = [];
-  constructor() { this.requests = []; QueryWorker.all.push(this); }
-  postMessage(request) { this.requests.push(request); }
-  terminate() {}
-  static flush() {
-    for (const w of QueryWorker.all) for (const { id, schema, view, rows, keep } of w.requests.splice(0)) w.onmessage({ data: { id, order: orderRows(schema, view, rows, keep) } });
-  }
-}
-
 test('the focus goes to the saved filter also when the view is drawn later', async (t) => {
-  globalThis.Worker = QueryWorker;
-  QueryWorker.all = [];
-  t.after(() => { delete globalThis.Worker; });
   const start = async () => {
     const a = await open(t, filtered(HIGH, TODO));
-    QueryWorker.flush();
+    a.queries.slow = true;
     chip(a, 'Score > 2').click();
     choose(a, 'Condition', '<');
     apply(a);
@@ -514,15 +500,15 @@ test('the focus goes to the saved filter also when the view is drawn later', asy
     return a;
   };
   const a = await start();
-  QueryWorker.flush();
+  a.queries.answer();
   a.focused(chip(a, 'Score < 2'));
   cross(a, 'Score < 2').focus();
   a.active().click();
-  QueryWorker.flush();
+  a.queries.answer();
   a.focused(chip(a, 'Status is Todo'));
   const b = await start();
   b.app.titleEl.focus();
-  QueryWorker.flush();
+  b.queries.answer();
   assert.ok(chip(b, 'Score < 2'));
   b.focused(b.app.titleEl, 'the person has gone on');
 });

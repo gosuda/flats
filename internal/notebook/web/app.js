@@ -35,6 +35,7 @@ const STOPPED = {
   receipt_expired: 'The server no longer has the receipt of an earlier edit, so your unsaved edits cannot be sent safely.',
   conflict: 'An unsaved edit conflicts with what the server recorded, so editing stopped.',
   too_large: 'An edit is too large to send.',
+  outdated_page: 'This page is from an earlier release of Flats. Reload it.',
 };
 
 // What to say when the host refuses one of these operations.
@@ -74,6 +75,7 @@ export class App {
     this.entry = null;        // the number of its entry in the browser's history, if it has one
     this.views = new OpenViews();
     this.places = new Map();  // where hidden properties stood in their views (dbviews.js)
+    this.folds = new Map();   // view id -> its folded groups (table.js)
     this.run = null;          // {key, action_id, idle}
     this.flushTimer = null;
     this.focusAfter = null;
@@ -530,7 +532,7 @@ export class App {
       const remote = !(d.from && d.from.session_id === this.net.sessionId);
       if (remote && (d.changes || []).some((c) => (c.ref && c.ref.id === this.run.block) || (c.deleted && c.deleted.id === this.run.block))) this.closeRun();
     }
-    if (d && d.reset) { this.open.clear(); this.selection.clear(); this.#dropOffer(); }
+    if (d && d.reset) { this.open.clear(); this.folds.clear(); this.selection.clear(); this.#dropOffer(); }
     const tree = this.store.canonical.hasScope({ kind: 'tree' });
     if (!this.store.composing) {
       if (!this.page || (this.missing == null && tree && !this.view().get(this.page))) this.#route();
@@ -1408,6 +1410,7 @@ export class App {
       openView: (view, how) => this.openView(id, view, how),
       copyView: (view) => this.#copyLink(null, [view]),
       places: this.places,
+      folds: this.folds,
       tell: (text) => toast(text),
       rows: () => rows,
       loading,
@@ -1487,6 +1490,7 @@ const REMOVED = {
   visible: (n) => `${n} from the shown properties`,
   width: (n) => `the column width of ${n}`,
   group_by: (n) => `grouping by ${n}, so the view is now a table`,
+  row_group: (n) => `the grouping by ${n}`,
   gone: () => 'a reference to a deleted item',
   title_position: () => 'a position other than first for the title column',
   title_visibility: () => 'hiding the title column',

@@ -664,7 +664,7 @@ func TestBrowserMarkdownUsesItsPreparation(t *testing.T) {
 	for source := range prepared {
 		prepared[source] = markdownPreparation{err: errors.New("prepared")}
 	}
-	r := &actionRequest{session: contentHash([]byte(f.session.Token)), n: 1, action: a, hash: contentHash(raw), prepared: prepared}
+	r := &actionRequest{page: schemaVersion, session: contentHash([]byte(f.session.Token)), n: 1, action: a, hash: contentHash(raw), prepared: prepared}
 	if err := f.in.execute(t.Context(), &writerWork{action: r}); err != nil {
 		t.Fatal(err)
 	}

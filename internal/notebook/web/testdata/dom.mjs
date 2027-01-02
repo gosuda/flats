@@ -208,8 +208,25 @@ function fireOwn(target, type, props = {}) {
   return e;
 }
 
+// task runs fn as a browser runs a task: what is posted meanwhile, such as the
+// answer of a worker, waits until fn and everything that it calls has ended.
+let running = 0;
+const posted = [];
+export function task(fn) {
+  running++;
+  try { return fn(); } finally {
+    if (running === 1) while (posted.length) posted.shift()();
+    running--;
+  }
+}
+export function post(fn) {
+  posted.push(fn);
+  if (!running) queueMicrotask(() => task(() => {}));
+}
+
 // fire dispatches a bubbling event at target and returns it.
-export function fire(target, type, props = {}) {
+export const fire = (target, type, props) => task(() => dispatch(target, type, props));
+function dispatch(target, type, props = {}) {
   const e = {
     type, target, bubbles: true, defaultPrevented: false, propagationStopped: false, isComposing: false,
     preventDefault() { this.defaultPrevented = true; },
@@ -305,8 +322,8 @@ export function installDOM() {
   const visit = (i) => {
     const old = entries[at].hash;
     at = i;
-    for (const { fn } of win.listeners.get('popstate') || []) fn({ type: 'popstate', state: entries[at].state });
-    if (entries[at].hash !== old) for (const { fn } of win.listeners.get('hashchange') || []) fn({ type: 'hashchange' });
+    for (const { fn } of win.listeners.get('popstate') || []) task(() => fn({ type: 'popstate', state: entries[at].state }));
+    if (entries[at].hash !== old) for (const { fn } of win.listeners.get('hashchange') || []) task(() => fn({ type: 'hashchange' }));
   };
   const add = (hash, state) => { entries = [...entries.slice(0, at + 1), { hash, state }]; };
   const hashOf = (url) => (url.includes('#') ? url.slice(url.indexOf('#')) : '');

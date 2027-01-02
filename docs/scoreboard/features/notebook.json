@@ -704,6 +704,7 @@
                 "a press on the frame of the popover keeps the date open",
                 "the undo keys take back a picked date first, and then the last edit",
                 "an open date follows its cell, and the undo key shows the date of now",
+                "a time that is picked before its day stays when someone else changes the date",
                 "nothing listens for a press after a date was left",
                 "a date cell that was closed does not close what opens after it",
                 "the panel keeps a date that is typed over the changes of others and offers back what is no date",
@@ -809,6 +810,7 @@
         "internal/notebook/query.go",
         "internal/notebook/reader_query.go",
         "internal/notebook/schema.go",
+        "internal/notebook/web/groups.js",
         "internal/notebook/web/kanban.js",
         "internal/notebook/web/openviews.js",
         "internal/notebook/web/query-worker.js",
@@ -907,6 +909,76 @@
           "missing": "No check asserts that cards and columns follow the visible-property order and the show-empty-columns setting, or that a view change reaches another person and history."
         },
         {
+          "id": "grouped-table",
+          "page": "docs/spec/notebook.md",
+          "under": "Databases",
+          "rule": "10",
+          "starts": "Views. Each database has at least",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestGroupedTableForms",
+                "TestGroupedTableNeedsBothFields",
+                "TestGroupedTableRepair",
+                "TestGroupedTableIsCopiedWithItsPage"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/grouped-table.test.mjs",
+              "tests": [
+                "the lines and their counts",
+                "folding is personal, for a view, until a reload",
+                "a move changes the shared order as little as possible",
+                "with a sort only the group changes",
+                "a new row goes where the person asks for it",
+                "a row that a person is in stays in sight in a folded group",
+                "a filter takes a row away also while a person is in it",
+                "the focus goes to what stands beside a thing that is gone",
+                "the keys go through the lines and the rows",
+                "the open row follows the groups",
+                "the texts of a table say what a drag does",
+                "a line tells its name, its state and its number",
+                "a folded line names who edits in it",
+                "a Public visitor folds and changes nothing",
+                "the settings of a table group it",
+                "a new row waits for its place",
+                "a grouping that goes away under a press",
+                "the menu of a row gives the focus back",
+                "the menu and a picker of a row still act when someone makes the table a board",
+                "a line with the focus stays while the table scrolls",
+                "a dropped row gets the focus, and nothing else on the way",
+                "a drop on a line goes before the first row of now"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/db-table.test.mjs",
+              "tests": [
+                "rows of different heights stay where they are when the order changes"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/state.test.mjs",
+              "tests": [
+                "moved rows are at their new place before the host has confirmed it"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check in the repository runs a browser, so real drags, touch and the place of a row on the screen are only checked by hand."
+        },
+        {
           "id": "address-names-open-views",
           "page": "docs/spec/notebook.md",
           "under": "Viewing",
@@ -959,7 +1031,8 @@
                 "TestDBSchemaBrowserSanitizationAndAgentRefusal",
                 "TestDatabaseAgentViewRepairs",
                 "TestLiveHydratedViewNotices",
-                "TestEditDatabaseAdjustedUnitRollback"
+                "TestEditDatabaseAdjustedUnitRollback",
+                "TestGroupedTableRepair"
               ]
             },
             {
@@ -977,6 +1050,16 @@
               "node": "internal/notebook/web/testdata/view-menu.test.mjs",
               "tests": [
                 "a kanban without its grouping property is a table with a title"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/grouped-table.test.mjs",
+              "tests": [
+                "a deletion of the grouping property says what the view lost"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -1028,6 +1111,17 @@
                 "go": "./internal/notebook",
                 "test": "TestWebClient"
               }
+            },
+            {
+              "node": "internal/notebook/web/testdata/grouped-table.test.mjs",
+              "tests": [
+                "what a kept row says follows the filter of now",
+                "a row that leaves the filter with its group stays for the person who moved it"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ],
           "missing": "No check asserts the default for an is-checked condition, or that the row leaves once the person leaves the view and for other people at once."
@@ -1051,7 +1145,7 @@
         },
         {
           "id": "sort-or-filter",
-          "action": "sort or filter change to updated table, 5,000 rows",
+          "action": "sort, filter, grouping or fold to updated table, 5,000 rows",
           "statistic": "p95",
           "target_ms": 200.0,
           "source": "docs/spec/notebook.md",
@@ -3047,7 +3141,58 @@
         "internal/backup/survey.go",
         "internal/backup/verify.go"
       ],
-      "requirements": [],
+      "requirements": [
+        {
+          "id": "version-goes-up-with-a-new-form",
+          "page": "docs/configuration.md",
+          "under": "Versions > notebook.db",
+          "starts": "A new notebook starts at user_version 1",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestGroupedTableRaisesTheNumber",
+                "TestGroupedTableIsCopiedWithItsPage"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "older-reader-refused",
+          "page": "docs/configuration.md",
+          "under": "Versions > notebook.db",
+          "starts": "An older release that accepts flats.db",
+          "checks": [
+            {
+              "go": "./internal/notebook",
+              "tests": [
+                "TestStoreOpensAGroupedNotebook",
+                "TestLiveOutdatedPage",
+                "TestLiveOutdatedPageCannotUngroup",
+                "TestLiveActionOfAnOutdatedPageStopsIt"
+              ]
+            },
+            {
+              "node": "internal/notebook/web/testdata/grouped-table.test.mjs",
+              "tests": [
+                "a page from an earlier release says so"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check runs a program of an older release on a notebook with a grouped table."
+        },
+        {
+          "id": "older-release-needs-a-backup",
+          "page": "docs/configuration.md",
+          "under": "Versions > notebook.db",
+          "starts": "To run an older release after that",
+          "missing": "No check restores a backup from before the first grouping and serves it with an older release."
+        }
+      ],
       "no_speed": "Safety only: it works or it does not",
       "links": [
         {

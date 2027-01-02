@@ -238,6 +238,9 @@ function textEntry(prop, value, { save, cancel, leave, now }) {
     back() { show(now ? now() : stored); },
     get stored() { return stored; },
     get typed() { return input.value !== shown; },
+    // begun is also true for what was picked and is no text yet. A new value
+    // does not take the place of either.
+    get begun() { return this.typed; },
     // take reads what was typed as {error}, {same: true} or {value}. A text
     // that it accepts counts as shown and stored, so a second call writes
     // nothing and the value before it can be typed again.
@@ -305,12 +308,13 @@ function dateEntry(prop, value, { save, cancel, leave, now }) {
     const [d, t] = parts(input.value);
     return day.value !== d || clock() !== t || day.validity.badInput || time.validity.badInput;
   };
+  const begun = () => text.typed || ahead();
   // The text field answers its own keys and stops them. The undo key on another
   // part first takes back what was typed or picked and not saved.
   box.addEventListener('keydown', (e) => {
     const act = e.key === 'Enter' ? save
       : e.key === 'Escape' ? () => { if (!e.repeat) cancel(); }
-        : undoKey(e) === 'undo' && (text.typed || ahead()) ? () => { text.back(); timed.checked = false; look(); } : null;
+        : undoKey(e) === 'undo' && begun() ? () => { text.back(); timed.checked = false; look(); } : null;
     if (!act) return;
     e.preventDefault();
     act();
@@ -332,6 +336,7 @@ function dateEntry(prop, value, { save, cancel, leave, now }) {
     fault: text.fault,
     get stored() { return text.stored; },
     get typed() { return text.typed; },
+    get begun() { return begun(); },
     take: text.take,
   };
 }
@@ -440,6 +445,7 @@ export function viewToWire(schema, view) {
       visible: visible.map(ref),
       widths: visible.filter((p) => view.widths?.[p.id] != null)
         .map((p) => ({ property: ref(p), px: clampWidth(view.widths[p.id]) })),
+      ...(prop(view.groupBy) ? { group_by: ref(prop(view.groupBy)), show_empty: !!view.showEmpty } : {}),
     };
   return {
     name: view.name,

@@ -4,7 +4,7 @@
 'use strict';
 
 
-import { installDOM, fire, resize } from './dom.mjs';
+import { installDOM, fire, resize, task } from './dom.mjs';
 
 export class FakeSocket {
   static all = [];
@@ -12,7 +12,7 @@ export class FakeSocket {
   send(s) { this.sent.push(JSON.parse(s)); }
   close() { this.closed = true; }
   open() { this.onopen(); return this.sent.at(-1); }
-  recv(m) { this.onmessage({ data: JSON.stringify(m) }); }
+  recv(m) { task(() => this.onmessage({ data: JSON.stringify(m) })); }
   drop() { this.closed = true; this.onclose && this.onclose(); }
   frames(t) { return this.sent.filter((m) => (m.type || m.t) === t); }
 }

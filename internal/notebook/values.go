@@ -342,11 +342,15 @@ func (d Display) Validate() error {
 		}
 		seen[key] = true
 	}
+	if d.GroupBy != nil {
+		if err := d.GroupBy.ValidateKind(PropertyKind); err != nil {
+			return err
+		}
+	} else if d.Layout == "kanban" || d.ShowEmpty {
+		return fmt.Errorf("%s needs group_by", d.Layout)
+	}
 	switch d.Layout {
 	case "table":
-		if d.GroupBy != nil || d.ShowEmpty {
-			return fmt.Errorf("kanban fields on table")
-		}
 		if d.Widths == nil {
 			return fmt.Errorf("widths must be an array")
 		}
@@ -368,10 +372,6 @@ func (d Display) Validate() error {
 		if d.Widths != nil {
 			return fmt.Errorf("table widths on kanban")
 		}
-		if d.GroupBy == nil {
-			return fmt.Errorf("kanban needs group_by")
-		}
-		return d.GroupBy.ValidateKind(PropertyKind)
 	default:
 		return fmt.Errorf("unknown layout %q", d.Layout)
 	}
@@ -384,7 +384,8 @@ func (d Display) MarshalJSON() ([]byte, error) {
 	v := map[string]any{"layout": d.Layout, "visible": d.Visible}
 	if d.Layout == "table" {
 		v["widths"] = d.Widths
-	} else {
+	}
+	if d.GroupBy != nil {
 		v["group_by"] = d.GroupBy
 		v["show_empty"] = d.ShowEmpty
 	}
@@ -408,7 +409,7 @@ func (d *Display) UnmarshalJSON(data []byte) error {
 	}
 	switch layout {
 	case "table":
-		if err := onlyFields(fields, "layout", "visible", "widths"); err != nil {
+		if err := onlyFields(fields, "layout", "visible", "widths", "group_by", "show_empty"); err != nil {
 			return err
 		}
 		if err := requiredFields(data, "widths"); err != nil {
@@ -421,6 +422,10 @@ func (d *Display) UnmarshalJSON(data []byte) error {
 		if err := onlyFields(fields, "layout", "visible", "group_by", "show_empty"); err != nil {
 			return err
 		}
+	default:
+		return fmt.Errorf("unknown layout %q", layout)
+	}
+	if grouped(layout, fields) {
 		if err := requiredFields(data, "group_by", "show_empty"); err != nil {
 			return err
 		}
@@ -432,14 +437,18 @@ func (d *Display) UnmarshalJSON(data []byte) error {
 		if err := strictDecode(fields["show_empty"], &v.ShowEmpty); err != nil {
 			return err
 		}
-	default:
-		return fmt.Errorf("unknown layout %q", layout)
 	}
 	if err := v.Validate(); err != nil {
 		return err
 	}
 	*d = v
 	return nil
+}
+
+// grouped tells whether a display needs group_by and show_empty. A kanban
+// always does, and a table that has one of them needs the other.
+func grouped(layout string, fields map[string]json.RawMessage) bool {
+	return layout == "kanban" || fields["group_by"] != nil || fields["show_empty"] != nil
 }
 func (w *Width) UnmarshalJSON(data []byte) error {
 	if err := requiredFields(data, "property", "px"); err != nil {
@@ -718,7 +727,7 @@ func (v ViewDef) ValidateSchema(properties map[ID]PropertyDef) error {
 			return err
 		}
 		if p.Type != SelectType {
-			return fmt.Errorf("kanban group must be select")
+			return fmt.Errorf("view group must be select")
 		}
 	}
 	for _, s := range v.Sort {

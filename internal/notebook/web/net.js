@@ -13,6 +13,7 @@ export const ACTION_MAX = 8 * 1024 * 1024;
 export const PARTS_MAX = 32;
 const RETRY_MIN = 1000, RETRY_MAX = 30000;
 const PRESENCE_GAP = 50; // at most 20 presence updates a second
+const CONTENT = 2; // the forms of content that this page knows (TECH 12.1)
 
 export class TooLargeError extends Error {}
 
@@ -134,7 +135,7 @@ export class Net {
 
   hello() {
     const p = this.store.pending;
-    const m = { type: 'hello', version: 1, pending: { count: p.size } };
+    const m = { type: 'hello', version: CONTENT, pending: { count: p.size } };
     if (p.size) m.pending.first_n = p.actions[0].n;
     if (this.session) m.session = this.session;
     if (this.lastSeq != null) m.watermark = this.lastSeq;

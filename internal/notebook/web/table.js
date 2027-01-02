@@ -7,6 +7,7 @@
 //   ctx.open     the id of the open view, and ctx.openView(id, {replace, from})
 //                asks for another one (App.openView)
 //   ctx.places   where hidden properties stood (dbviews.js)
+//   ctx.folds    view id -> the groups that this person folded
 //   ctx.tell     shows a notice
 //   ctx.copyView copies the address of a view
 //   ctx.rows()   current rows (captured windows plus overlays)
@@ -33,13 +34,19 @@ import {
   propertyForm, canAddProperty,
 } from './dbviews.js';
 import { filterForm, sortForm, filterLabel, placeOf, removeFilter, clearFilters } from './dbforms.js';
-import { createQuery, indexSchema, matchesView, normalizeRows, normalizeSchema, normalizeView } from './query-worker.js';
+import { compareManual, createQuery, indexSchema, matchesView, normalizeRows, normalizeSchema, normalizeView } from './query-worker.js';
 import { createVirtualRows } from './virtual.js';
-import { renderKanban, cardOrder } from './kanban.js';
+import { renderKanban, cardMoveOps, cardOrder } from './kanban.js';
+import { icon } from './dom.js';
+import { arrowMove, groupsOf, isLine, keepsPlace, lineOf, linesOf } from './groups.js';
 
 export const SORTED_TABLE_NOTE = 'Rows follow this view’s sort, so dragging to reorder is off. Remove the sort to reorder.';
 export const SORTED_KANBAN_NOTE = 'Cards follow this view’s sort, so reordering is off. Moving a card to another column still changes its group.';
 export const HIDDEN_NOTE = 'Hidden by this view’s filter. It stays here until you leave the view.';
+
+const DRAG_ROW = 'Drag a row by its handle, or press Alt and an arrow key,';
+const HELD = 'text/x-notebook-row'; // the row that is dragged
+const rowsText = (n) => `${n} ${n === 1 ? 'row' : 'rows'}`;
 
 // OPEN_KEYS names the key that opens the focused row, for tooltips.
 const OPEN_KEYS = /Mac|iP(hone|ad|od)/.test(globalThis.navigator?.platform ?? '') ? '⌘Enter' : 'Ctrl+Enter';
@@ -60,8 +67,20 @@ function createDatabaseView(block, el, initial) {
   // Rows this tab created or edited in the open view stay visible even when
   // they stop matching (rule 11). Leaving the view forgets them.
   let kept = new Set();
-  let focus = { row: null, col: 0 };
+  // The groups of a table that has them and the property that made them, what
+  // the table lists (the rows, and the line of each group), and the rows that
+  // show in a folded group.
+  let groups = null;
+  let groupedBy = null;
+  let lines = [];
+  let loose = [];
+  // row is a row, or the line of a group. There add tells the button that adds
+  // a row from the one that folds, and col is the column to go on in.
+  let focus = { row: null, col: 0, add: false };
   let editing = null;
+  // The row whose menu or picker is open, and the one that gets the focus next.
+  let popped = null;
+  let coming = null;
   // leaveCell ends the open cell editor. The view calls it when it takes the
   // editor away, because not every browser then fires a blur event.
   let leaveCell = null;
@@ -90,10 +109,45 @@ function createDatabaseView(block, el, initial) {
   const touched = (id) => { kept.add(id); };
   const columns = () => shownIds(schema, { ...view().def, layout: 'table' }).map((id) => propertyOf(schema, id));
 
+  // grouping is the property that groups the rows of a table.
+  const grouping = () => {
+    const { layout, groupBy } = view().def;
+    const p = layout === 'table' ? propertyOf(schema, groupBy) : null;
+    return p?.type === 'select' ? p : null;
+  };
+  // regrouped tells whether the rows have another grouping, or none, since the
+  // groups were made. This is so until the next drawing, which waits while a
+  // button is pressed. What a person does in the old groups gives no value then.
+  const regrouped = () => groupedBy !== (grouping()?.id ?? null);
+  // inGroup is the cell of a new row in a group.
+  const inGroup = (id) => (groups && !regrouped() ? { [groupedBy]: id } : {});
+  // groupOf is the group of a row. The value tells it for a row that is in no
+  // list, because a filter took it while its menu was open.
+  const groupOf = (r) => {
+    const at = groups.find((g) => g.rows.some((x) => x.id === r.id));
+    return (at ? at.id : rows.get(r.id)?.cells[groupedBy]) ?? null;
+  };
+  const folded = () => {
+    if (!ctx.folds.has(viewId)) ctx.folds.set(viewId, new Set());
+    return ctx.folds.get(viewId);
+  };
+
+  // inside lists the rows that a person is in: with the focus, a picker or the
+  // row menu, or on the way to the focus.
+  const inside = () => {
+    const at = document.activeElement;
+    const row = slots.body.contains(at) ? at.closest('tr[data-row]')?.dataset.row : null;
+    return new Set([row, popped, coming]);
+  };
+
   // Row signatures let an update rebuild only rows whose content changed,
   // so a remote edit elsewhere never replaces the row someone is in.
   let signatures = new Map();
   let shared = '';
+  // What the next drawing draws anew, or null for everything. An answer of the
+  // query can stand for more than one update.
+  let stale = new Set();
+  const outdate = (changed) => { stale = stale && changed && new Set([...stale, ...changed]); };
 
   function update(next) {
     ctx = next ?? ctx;
@@ -107,7 +161,11 @@ function createDatabaseView(block, el, initial) {
     const remaining = order.filter((id) => rows.has(id));
     if (remaining.length !== order.length) {
       order = remaining;
-      if (!held) virtual?.setRows(order);
+      if (virtual && !held) {
+        const before = focusInside();
+        list(lines.filter((id) => isLine(id) || rows.has(id)));
+        if (before && !slots.body.contains(document.activeElement)) refocus(before);
+      }
     }
     for (const id of kept) if (!rows.has(id)) kept.delete(id);
     if (!views.length) {
@@ -124,11 +182,11 @@ function createDatabaseView(block, el, initial) {
     }
     signatures = nextSignatures;
     const nextShared = JSON.stringify([ctx.presence || [], view().def, schema.options, !!ctx.readOnly]);
-    const all = nextShared !== shared;
+    outdate(nextShared === shared ? changed : null);
     shared = nextShared;
     query.run(schema, view().def, fresh, [...kept], (ids) => {
       order = ids.filter((id) => rows.has(id));
-      paint(all ? null : changed);
+      paint(new Set());
       ctx.onShown?.();
     });
   }
@@ -143,7 +201,7 @@ function createDatabaseView(block, el, initial) {
     if (inside) arrival = { role: { kind: 'tab' }, from: document.activeElement };
     viewId = id;
     kept = new Set();
-    focus = { row: null, col: 0 };
+    focus = { row: null, col: 0, add: false };
     laidOut = null;
     kanbanLimits.clear();
   }
@@ -165,8 +223,13 @@ function createDatabaseView(block, el, initial) {
 
   // focusRole focuses the button that has a role now. A chip that is gone gives
   // the focus to the condition at its place, else to the button that adds one.
-  function focusRole({ kind, cond, at, part = 'edit', property }, how) {
+  function focusRole({ kind, cond, at, part = 'edit', property, row, col }, how) {
     if (kind === 'column') { heading(property)?.focus(how); return; }
+    if (kind === 'row') {
+      focus = { row, col, add: false };
+      restoreFocus(); // in sight
+      return;
+    }
     const find = (want) => buttonOf({ kind, ...want });
     const el = kind === 'sort' ? find({ property })
       : kind !== 'filter' ? find({})
@@ -320,28 +383,37 @@ function createDatabaseView(block, el, initial) {
   const letGo = (e) => {
     if (e.type === 'pointermove' && e.buttons !== 0) return;
     for (const type of RELEASE) document.removeEventListener(type, letGo, true);
-    setTimeout(() => { const now = held; held = null; if (now?.late) paint(now.changed); }); // the click comes first
+    setTimeout(() => { const now = held; held = null; if (now?.late) paint(new Set()); }); // the click comes first
   };
   root.addEventListener('pointerdown', () => {
-    held ??= { late: false, changed: new Set() };
+    held ??= { late: false };
     for (const type of RELEASE) document.addEventListener(type, letGo, true);
   });
 
   // The focus stays with what stands for the drawn-over element, unless a form
-  // that was saved, or another view, sends it to a button and the person has not
-  // gone on elsewhere.
+  // that was saved, another view, or a row that was added or moved sends it
+  // elsewhere and the person has not gone on. A row can come later.
   function paint(changed = null) {
-    if (held) {
-      held.late = true;
-      held.changed = held.changed && changed && new Set([...held.changed, ...changed]);
-      return;
-    }
+    outdate(changed);
+    if (held) { held.late = true; return; }
     if (!views.length) return;
+    if (editing && !order.includes(editing.row)) {
+      const { row } = editing;
+      leaveCell?.();
+      // What is saved keeps its row (rule 11). The query has been asked again.
+      if (kept.has(row)) return;
+    }
     const at = document.activeElement;
-    const role = at === arrival?.from ? arrival.role : roleOf.get(at);
+    const awaited = at === arrival?.from ? arrival : null;
+    const later = awaited?.role.kind === 'row' && !order.includes(awaited.role.row);
+    const role = awaited && !later ? awaited.role : roleOf.get(at);
     const how = role && scrollFor(at);
-    arrival = null;
-    draw(changed);
+    arrival = later ? awaited : null;
+    coming = role?.row ?? null;
+    const now = stale;
+    stale = new Set();
+    draw(now);
+    coming = null;
     if (role) focusRole(role, how);
     updatePopover(root);
   }
@@ -363,12 +435,15 @@ function createDatabaseView(block, el, initial) {
     slots.notice.replaceChildren(...(notice ? [h('div', { class: 'banner info', role: 'status' }, notice)] : []));
     if (rebuild) slots.chips.replaceChildren(chips());
     slots.loading.replaceChildren(...(ctx.loading ? [h('p', { class: 'note db-loading', role: 'status' }, 'Loading rows. The order may change until every row has arrived.')] : []));
+    const by = grouping();
+    groups = by && groupsOf(schema, v.def, rows, order, kept);
+    groupedBy = by?.id ?? null;
     const shape = isBoard(v) ? 'board' : tableShape(v);
-    if (editing && (laidOut?.shape !== shape || !order.includes(editing.row))) leaveCell?.();
+    if (editing && laidOut?.shape !== shape) leaveCell?.();
     const foot = [];
     if (!readOnly()) {
-      if (v.def.sort.length) foot.push(h('p', { class: 'note db-sorted' }, v.def.layout === 'kanban' ? SORTED_KANBAN_NOTE : SORTED_TABLE_NOTE));
-      else foot.push(h('p', { class: 'note' }, `All views share one row order. ${v.def.layout === 'kanban' ? 'Drag a card, or press Alt and an arrow key, to reorder.' : 'Drag a row by its handle, or press Alt and an arrow key, to reorder.'}`));
+      if (v.def.sort.length) foot.push(h('p', { class: 'note db-sorted' }, by ? `Rows follow this view’s sort. ${DRAG_ROW} to change its ${by.name}.` : v.def.layout === 'kanban' ? SORTED_KANBAN_NOTE : SORTED_TABLE_NOTE));
+      else foot.push(h('p', { class: 'note' }, `All views share one row order. ${v.def.layout === 'kanban' ? 'Drag a card, or press Alt and an arrow key, to reorder.' : `${DRAG_ROW} to reorder${by ? ` it or to change its ${by.name}` : ''}.`}`));
     }
     slots.count.textContent = isBoard(v) || ctx.loading ? '' : countText(v.def);
     if (isBoard(v)) {
@@ -377,6 +452,7 @@ function createDatabaseView(block, el, initial) {
       tableBody = null;
       laidOut = null;
       const before = focusInside();
+      if (isLine(focus.row)) focus.row = lines.slice(lines.indexOf(focus.row)).find((id) => rows.has(id)) ?? null;
       renderKanban(slots.body, {
         schema, view: v, rows, order, kept, readOnly: readOnly(), onOps: submit, announce, touched,
         limits: kanbanLimits, focus: focus.row, setFocus: (id) => { focus.row = id; },
@@ -390,17 +466,47 @@ function createDatabaseView(block, el, initial) {
     if (rebuild) slots.foot.replaceChildren(...foot);
     const at = document.activeElement;
     const before = focusInside();
+    const here = inside();
     const cols = laidOut?.cols;
     if (laidOut?.shape !== shape) slots.body.replaceChildren(tableView(v, shape));
     for (const th of laidOut.wrap.querySelectorAll('th[data-prop]')) {
       const s = v.def.sort.find((x) => x.property === th.dataset.prop);
       if (s) th.setAttribute('aria-sort', s.direction === 'asc' ? 'ascending' : 'descending'); else th.removeAttribute('aria-sort');
     }
-    virtual.setRows(order, changed, editing != null);
-    if (!before || slots.body.contains(document.activeElement)) return;
+    list(groups ? linesOf(groups, folded(), here) : order, groups ? withLines(changed) : changed, editing != null);
+    markStop();
+    loose = groups ? groups.filter((g) => folded().has(g.id)).flatMap((g) => g.rows).map((r) => r.id).filter((id) => here.has(id)) : [];
+    if (coming || !before || slots.body.contains(document.activeElement)) return;
     const column = at.closest('th')?.dataset.prop;
-    if (column && cols) focusHeading(column, cols, { part: at.className, how: before }); else restoreFocus(before);
+    if (column && cols) focusHeading(column, cols, { part: at.className, how: before }); else refocus(before);
   }
+
+  // list draws the lines ids. If the one with the focus is gone, the next one
+  // below that is still there takes its place, else the one above. For the line
+  // of a group that is a line, because its rows went elsewhere.
+  function list(ids, changed, keepFocused) {
+    const old = lines;
+    lines = ids;
+    virtual.setRows(ids, changed, keepFocused);
+    const at = old.indexOf(focus.row);
+    if (at < 0 || virtual.indexOf(focus.row) >= 0) return;
+    const left = [...old.slice(at + 1), ...old.slice(0, at).reverse()].filter((id) => virtual.indexOf(id) >= 0);
+    const row = (isLine(focus.row) && left.find(isLine)) || left[0] || null;
+    focus = { row, col: focus.col, add: false };
+  }
+
+  // refocus gives the focus back to the table, or to what stands beside an
+  // empty one.
+  function refocus(how) {
+    if (lines.length) restoreFocus(how); else (buttonOf({ kind: 'newRow' }) ?? buttonOf(TAB))?.focus(how);
+  }
+
+  // hideLoose folds the rows away that a person has left. It waits for the
+  // place that the focus goes to.
+  const hideLoose = () => {
+    if (loose.length) setTimeout(() => { if (root.isConnected && loose.some((id) => !inside().has(id))) paint(new Set()); });
+  };
+  root.addEventListener('focusout', hideLoose);
 
   // openSpot tells which view is open and at which place its tab stands.
   function openSpot(bar) {
@@ -421,10 +527,9 @@ function createDatabaseView(block, el, initial) {
   // countText tells how many rows there are and how many of them match. A row
   // that only stays in sight does not count.
   function countText(def) {
-    const all = rows.size;
-    const what = all === 1 ? 'row' : 'rows';
-    if (!def.filter.length) return `${all} ${what}`;
-    return `${order.filter((id) => !kept.has(id) || matchesView(schema, def, rows.get(id))).length} of ${all} ${what}`;
+    const all = rowsText(rows.size);
+    if (!def.filter.length) return all;
+    return `${order.filter((id) => !kept.has(id) || matchesView(schema, def, rows.get(id))).length} of ${all}`;
   }
 
   // scrollFor tells how to focus what takes the place of el: without a scroll
@@ -459,14 +564,14 @@ function createDatabaseView(block, el, initial) {
   }
 
   function tableShape(v) {
-    return [v.id, v.def.sort.length > 0, readOnly(), ...columns().map((p) => `${p.id}:${p.name}:${p.type}:${p.format}:${v.def.widths[p.id] ?? ''}`)].join('|');
+    const by = grouping();
+    return [v.id, v.def.sort.length > 0, readOnly(), by && `${by.id}:${by.name}`, ...columns().map((p) => `${p.id}:${p.name}:${p.type}:${p.format}:${v.def.widths[p.id] ?? ''}`)].join('|');
   }
 
   // ---- Table ----
 
   function tableView(v, shape) {
     const cols = columns();
-    const sorted = v.def.sort.length > 0;
     const headRow = h('tr', { 'aria-rowindex': '1' },
       h('th', { scope: 'col', class: 'handle-col' }, h('span', { class: 'sr-only' }, 'Row actions')),
       cols.map((p, ci) => headerCell(v, p, ci)),
@@ -485,10 +590,11 @@ function createDatabaseView(block, el, initial) {
       scroller: wrap,
       body: tableBody,
       // A row that was deleted during a press leaves after the release.
-      renderRow: (id) => (rows.has(id) ? rowElement(v, cols, rows.get(id), sorted) : h('tr')),
+      renderRow: (id) => (isLine(id) ? lineElement(groups.find((g) => g.line === id), cols.length) : rows.has(id) ? rowElement(view(), cols, rows.get(id)) : h('tr', { 'data-row': id })),
       spacer: () => h('tr', { class: 'spacer' }, h('td', { colspan: String(cols.length + 2) })),
       onCount: (n) => table.setAttribute('aria-rowcount', String(n + 1)),
     });
+    wrap.addEventListener('scroll', markStop); // the rows that came into sight are drawn
     laidOut = { shape, wrap, cols: cols.map((p) => p.id) };
     return wrap;
   }
@@ -604,39 +710,128 @@ function createDatabaseView(block, el, initial) {
     return grip;
   }
 
-  function rowElement(v, cols, r, sorted) {
+  function rowElement(v, cols, r) {
+    const by = grouping();
+    const sorted = v.def.sort.length > 0;
+    const fixed = sorted && !by;
+    const drag = [sorted ? '' : ' to reorder', by ? ` to change ${by.name}` : ''].filter(Boolean).join(' or');
     const hidden = kept.has(r.id) && !matchesView(schema, v.def, r);
     const tr = h('tr', { 'data-row': r.id, class: hidden ? 'hidden-by-filter' : null });
     const handle = h('button', {
       type: 'button', class: 'row-handle', tabindex: '-1', 'aria-haspopup': 'menu',
-      'aria-label': `Row ${r.cells[titleProperty(schema).id] || 'Untitled'} actions${sorted ? '' : '. Drag to reorder'}`,
-      draggable: !readOnly() && !sorted ? 'true' : null,
-      title: sorted ? SORTED_TABLE_NOTE : null,
-      onclick: (e) => openPopover(root, e.currentTarget, 'Row actions', rowMenu(r)),
+      'aria-label': `Row ${r.cells[titleProperty(schema).id] || 'Untitled'} actions${drag && `. Drag${drag}`}`,
+      draggable: !readOnly() && !fixed ? 'true' : null,
+      title: fixed ? SORTED_TABLE_NOTE : null,
+      onclick: (e) => rowPopover(r, e.currentTarget, 'Row actions', rowMenu(r)),
     }, '⋮');
     tr.append(h('td', { class: 'handle-col', 'aria-colindex': '1' }, readOnly() ? null : handle));
     if (!readOnly()) {
       handle.addEventListener('dragstart', (e) => {
-        if (sorted) { e.preventDefault(); announce(SORTED_TABLE_NOTE); return; }
-        e.dataTransfer?.setData('text/x-notebook-row', r.id);
+        if (fixed) { e.preventDefault(); announce(SORTED_TABLE_NOTE); return; }
+        e.dataTransfer?.setData(HELD, r.id);
       });
-      tr.addEventListener('dragover', (e) => { if (!sorted) e.preventDefault(); });
+      tr.addEventListener('dragover', (e) => { if (!fixed) e.preventDefault(); });
       tr.addEventListener('drop', (e) => {
         e.preventDefault();
-        if (sorted) { announce(SORTED_TABLE_NOTE); return; }
-        const moved = rows.get(e.dataTransfer?.getData('text/x-notebook-row'));
-        if (moved && moved.id !== r.id) moveRow(moved, r);
+        if (fixed) { announce(SORTED_TABLE_NOTE); return; }
+        const moved = rows.get(e.dataTransfer?.getData(HELD));
+        if (!moved || moved.id === r.id) return;
+        if (groups) dropIn(moved, { to: groupOf(r), before: r }); else moveRow(moved, r);
       });
     }
     cols.forEach((p, ci) => { tr.append(cellElement(v, r, p, ci, hidden)); });
     return tr;
   }
 
+  // drawn holds what the line of each group shows. withLines adds the lines
+  // that show something else now to the rows that changed. A change of the
+  // options draws everything again.
+  const drawn = new Map();
+  function withLines(changed) {
+    const out = changed && new Set(changed);
+    for (const g of groups) {
+      const sig = JSON.stringify([!!ctx.loading, g.count, folded().has(g.id), editorsIn(g)]);
+      if (drawn.get(g.line) !== sig) out?.add(g.line);
+      drawn.set(g.line, sig);
+    }
+    return out;
+  }
+
+  // editorsIn names who edits in a folded group, where no cell shows it.
+  function editorsIn(g) {
+    if (!folded().has(g.id)) return [];
+    return [...new Set((ctx.presence || []).filter((e) => g.rows.some((r) => r.id === e.edit?.row?.id)).map((e) => e.label))];
+  }
+
+  function lineElement(g, cols) {
+    const open = !folded().has(g.id);
+    const who = editorsIn(g);
+    const part = (add, attrs, ...kids) => {
+      const el = h('button', { type: 'button', tabindex: '-1', ...attrs }, kids);
+      el.addEventListener('focus', () => { focus = { row: g.line, col: focus.col, add }; virtual.focused = g.line; });
+      el.addEventListener('keydown', (e) => lineKey(e, g.line));
+      return el;
+    };
+    const line = h('div', { class: 'group-line' },
+      part(false, {
+        class: 'fold', 'aria-expanded': String(open), 'aria-label': ctx.loading ? g.name : `${g.name}, ${rowsText(g.count)}`,
+        onclick: (e) => {
+          e.currentTarget.focus(); // not every browser does it at a press
+          if (open) folded().add(g.id); else folded().delete(g.id);
+          paint(new Set());
+        },
+      }, icon('chev'), h('span', { class: `opt ${g.color}` }, g.name), ctx.loading ? null : h('span', { class: 'count' }, String(g.count))),
+      readOnly() ? null : part(true, { class: 'group-add', 'aria-label': `New row in ${g.name}`, onclick: () => createRow(inGroup(g.id), null, true) }, '+'),
+      who.length ? h('span', { class: 'presence' }, `${who.join(', ')} editing`) : null);
+    const tr = h('tr', { class: 'group', 'data-group': g.id ?? '' }, h('td', { colspan: String(cols + (readOnly() ? 1 : 2)), 'aria-colindex': '1' }, line));
+    if (readOnly()) return tr;
+    tr.addEventListener('dragover', (e) => e.preventDefault());
+    tr.addEventListener('drop', (e) => {
+      e.preventDefault();
+      const moved = rows.get(e.dataTransfer?.getData(HELD));
+      if (moved) dropIn(moved, { to: g.id, before: groups.find((x) => x.id === g.id).rows[0] });
+    });
+    return tr;
+  }
+
+  // lineKey moves from the line of a group, whose buttons are its two ends.
+  function lineKey(e, line) {
+    const i = lines.indexOf(line);
+    const last = lines.length - 1;
+    const to = {
+      ArrowDown: [i + 1], ArrowUp: [i - 1], PageDown: [Math.min(last, i + 10)], PageUp: [Math.max(0, i - 10)],
+      Home: [e.ctrlKey ? 0 : i], End: e.ctrlKey ? [last] : [i, true], ArrowLeft: [i], ArrowRight: [i, true],
+    }[e.key];
+    if (!to || e.altKey || e.metaKey) return;
+    e.preventDefault();
+    go(to[0], focus.col, to[1]);
+  }
+
+  // rowPopover opens the menu or a picker of a row. The focus goes back to
+  // where it was opened, which can be drawn again or gone meanwhile.
+  function rowPopover(r, anchor, label, content, { closed, ...how } = {}) {
+    const pop = openPopover(root, anchor, label, content, {
+      back: () => {
+        if (anchor.isConnected) { anchor.focus(); return; }
+        if (!virtual) { focusCard(r.id); return; } // someone made the table a board
+        const there = virtual.indexOf(r.id) >= 0;
+        if (there) focus = { row: r.id, col: focus.col, add: false };
+        restoreFocus();
+        // A pick brings back a row that a filter took away meanwhile.
+        if (!there && kept.has(r.id)) arrival = { role: { kind: 'row', row: r.id, col: focus.col }, from: document.activeElement };
+      },
+      ...how,
+      closed: () => { popped = null; closed?.(); hideLoose(); },
+    });
+    popped = focus.row = r.id;
+    return pop;
+  }
+
   function rowMenu(r) {
     return h('div', { class: 'db-menu', role: 'menu' },
       ctx.openRow ? h('button', { type: 'button', role: 'menuitem', class: 'mi', onclick: () => { closePopover(root); ctx.openRow(r.id); } }, 'Open') : null,
-      h('button', { type: 'button', role: 'menuitem', class: 'mi', onclick: () => { closePopover(root); createRow({}, r); } }, 'Insert row above'),
-      h('button', { type: 'button', role: 'menuitem', class: 'mi danger', onclick: () => { closePopover(root); deleteRow(r); } }, 'Delete row'));
+      h('button', { type: 'button', role: 'menuitem', class: 'mi', onclick: () => { closePopover(root); createRow(inGroup(groups && groupOf(r)), r, true); } }, 'Insert row above'),
+      h('button', { type: 'button', role: 'menuitem', class: 'mi danger', onclick: () => { closePopover(root, true); deleteRow(r); } }, 'Delete row'));
   }
 
   const deleteRow = (r) => submit([ops.deleteRows([r])], 'Row deleted.');
@@ -653,7 +848,7 @@ function createDatabaseView(block, el, initial) {
     const value = r.cells[p.id];
     const others = presenceFor(r, p);
     const td = h('td', {
-      'data-prop': p.id, 'aria-colindex': String(ci + 2), tabindex: tabStop(r.id, ci) ? '0' : '-1',
+      'data-prop': p.id, 'aria-colindex': String(ci + 2), tabindex: '-1',
       class: [p.type === 'number' ? 'num' : '', p.type === 'title' ? 'title' : '', others.length ? 'has-presence' : ''].filter(Boolean).join(' ') || null,
     });
     if (p.type === 'checkbox') {
@@ -668,7 +863,7 @@ function createDatabaseView(block, el, initial) {
     if (p.type === 'title' && hidden) td.append(h('span', { class: 'note' }, HIDDEN_NOTE));
     if (p.type === 'title' && ctx.openRow) td.append(openButton(r, value));
     if (others.length) td.append(h('span', { class: 'presence' }, `${others.join(', ')} editing`));
-    td.addEventListener('focus', () => { focus = { row: r.id, col: ci }; if (virtual) virtual.focused = r.id; });
+    td.addEventListener('focus', () => { focus = { row: r.id, col: ci, add: false }; if (virtual) virtual.focused = r.id; });
     td.addEventListener('keydown', (e) => cellKey(e, r, p, ci, td));
     td.addEventListener('dblclick', () => startEdit(r, p, td));
     td.addEventListener('click', () => {
@@ -685,10 +880,19 @@ function createDatabaseView(block, el, initial) {
     }, 'Open');
   }
 
-  // One cell is the table's tab stop: the focused one, else the first.
-  function tabStop(id, ci) {
-    const current = focus.row != null && virtual?.indexOf(focus.row) >= 0;
-    return current ? focus.row === id && focus.col === ci : ci === 0 && virtual?.ids[0] === id;
+  // markStop makes one cell or button of a line the table's tab stop: the one
+  // that has or had the focus, else the first. A column can be gone.
+  function markStop() {
+    const id = virtual.indexOf(focus.row) >= 0 ? focus.row : lines[0];
+    const tr = virtual.element(id);
+    const cells = [...(tr?.querySelectorAll('td[data-prop]') ?? [])];
+    const el = isLine(id)
+      ? (focus.add && tr?.querySelector('.group-add')) || tr?.querySelector('.fold')
+      : cells[focus.col] ?? cells.at(-1);
+    if (!el) return null;
+    for (const other of tableBody.querySelectorAll('[tabindex="0"]')) if (other !== el) other.setAttribute('tabindex', '-1');
+    el.setAttribute('tabindex', '0');
+    return el;
   }
 
   function setCell(r, p, value) {
@@ -710,18 +914,18 @@ function createDatabaseView(block, el, initial) {
   function startEdit(r, p, td) {
     if (readOnly()) return;
     // Updates rebuild the schema, so p may be an older copy: match by id.
-    focus = { row: r.id, col: columns().findIndex((c) => c.id === p.id) };
+    focus = { row: r.id, col: columns().findIndex((c) => c.id === p.id), add: false };
     if (virtual) virtual.focused = r.id;
     if (p.type === 'checkbox') { setCell(r, p, r.cells[p.id] !== true); return; }
     if (p.type === 'select' || p.type === 'multi_select') {
-      openPopover(root, td, p.name, optionPicker({ ...ctx, onOps: (list) => { touched(r.id); submit(list); } }, schema, p, r, r.cells[p.id], () => closePopover(root, true)));
+      rowPopover(r, td, p.name, optionPicker({ ...ctx, onOps: (list) => { touched(r.id); submit(list); } }, schema, p, r, r.cells[p.id], () => closePopover(root, true)));
       return;
     }
     if (!TYPED.has(p.type)) return;
     if (p.type === 'date') { editDate(r, p, td); return; }
     editing = { row: r.id, prop: p.id };
     let done = false;
-    const finish = (save) => {
+    const finish = (save, back = true) => {
       if (done) return true;
       const end = save ? ending(r, p, entry) : () => {};
       if (!end) return false;
@@ -731,12 +935,15 @@ function createDatabaseView(block, el, initial) {
       editing = null;
       if (rows.has(r.id)) {
         virtual?.rerender(new Set([r.id]), false);
-        restoreFocus();
+        if (back) restoreFocus(); else hideLoose();
       }
       return true;
     };
-    leaveCell = () => { if (!finish(true)) finish(false); };
-    const entry = valueEntry(p, r.cells[p.id], { save: () => finish(true), cancel: () => finish(false), leave: () => leaveCell?.() });
+    // A person who leaves for another place stays there. When only the window
+    // loses the focus, the field still has it.
+    leaveCell = (back) => finish(true, back) || finish(false, back);
+    const leave = () => leaveCell?.(document.activeElement === entry.input);
+    const entry = valueEntry(p, r.cells[p.id], { save: () => finish(true), cancel: () => finish(false), leave });
     td.replaceChildren(...entry.nodes);
     entry.input.focus();
   }
@@ -749,7 +956,7 @@ function createDatabaseView(block, el, initial) {
   function editDate(r, p, td) {
     let open = true;
     const now = () => rows.get(r.id)?.cells[p.id] ?? null;
-    const follow = () => { if (!entry.typed && now() !== entry.stored) entry.show(now()); };
+    const follow = () => { if (!entry.begun && now() !== entry.stored) entry.show(now()); };
     const finish = (save) => {
       if (!open) return true;
       const end = save ? ending(r, p, entry) : () => {};
@@ -766,26 +973,34 @@ function createDatabaseView(block, el, initial) {
       now,
     });
     // The names of the row and the property tell others what is edited.
-    const pop = openPopover(root, td, p.name, h('div', { 'data-row': r.id, 'data-prop': p.id }, entry.nodes), { back: restoreFocus, closed: () => finish(true) || finish(false), update: follow });
+    const pop = rowPopover(r, td, p.name, h('div', { 'data-row': r.id, 'data-prop': p.id }, entry.nodes), { closed: () => finish(true) || finish(false), update: follow });
     // A press on the frame leaves the focus where it is, so it is no leaving.
     pop.addEventListener('mousedown', (e) => { if (e.target === pop) e.preventDefault(); });
     editing = { row: r.id, prop: p.id };
     leaveCell = () => closePopover(root, true);
   }
 
+  // go moves the focus to a cell of a row or to a button of a line.
+  function go(i, col, add = false) {
+    if (i < 0 || i >= lines.length) return;
+    focus = { row: lines[i], col: Math.max(0, Math.min(columns().length - 1, col)), add };
+    virtual.reveal(i);
+    restoreFocus();
+  }
+
   function cellKey(e, r, p, ci, td) {
     const cols = columns();
     const i = virtual.indexOf(r.id);
-    const go = (row, col) => {
-      if (row < 0 || row >= virtual.ids.length) return;
-      focus = { row: virtual.ids[row], col: Math.max(0, Math.min(cols.length - 1, col)) };
-      virtual.reveal(row);
-      restoreFocus();
-    };
     if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       e.preventDefault();
       if (readOnly()) return;
-      if (view().def.sort.length) { announce(SORTED_TABLE_NOTE); return; }
+      const sorted = view().def.sort.length > 0;
+      if (groups) {
+        const move = arrowMove(groups, manual(), r, e.key === 'ArrowUp' ? -1 : 1, sorted);
+        if (move) regroup(r, move);
+        return;
+      }
+      if (sorted) { announce(SORTED_TABLE_NOTE); return; }
       const ids = virtual.ids;
       if (e.key === 'ArrowUp' && i > 0) moveRow(r, rows.get(ids[i - 1]));
       if (e.key === 'ArrowDown' && i < ids.length - 1) moveRow(r, ids[i + 2] ? rows.get(ids[i + 2]) : null);
@@ -811,10 +1026,31 @@ function createDatabaseView(block, el, initial) {
     }
   }
 
+  const manual = () => [...rows.values()].sort(compareManual);
+
+  // dropIn moves a row that was dropped on a line or a row of a group.
+  function dropIn(r, { to, before }) {
+    const sorted = view().def.sort.length > 0;
+    if (sorted && groupOf(r) === to) announce(SORTED_TABLE_NOTE); else regroup(r, { to, before: sorted ? undefined : before });
+  }
+
+  // regroup makes a move (groups.js) as one step, and the focus goes with the
+  // row, also into a folded group.
+  function regroup(r, { to, before }) {
+    if (regrouped()) return;
+    const { def } = view();
+    const from = groupOf(r);
+    const move = cardMoveOps(schema, def, rows.get(r.id), to, before, keepsPlace(manual(), r, before));
+    if (!move.length) return;
+    touched(r.id);
+    arrival = { role: { kind: 'row', row: r.id, col: focus.col }, from: document.activeElement };
+    submit(move);
+    if (from !== to) announce(`Moved “${r.cells[titleProperty(schema).id] || 'Untitled'}” to ${groups.find((g) => g.id === to)?.name}. ${grouping().name} changed for everyone.`);
+  }
+
   function moveRow(r, before) {
     touched(r.id);
     focus.row = r.id;
-    if (virtual) virtual.focused = r.id;
     submit([ops.moveRows([r], before)]);
   }
 
@@ -822,24 +1058,25 @@ function createDatabaseView(block, el, initial) {
     if (!virtual || focus.row == null) return;
     const i = virtual.indexOf(focus.row);
     if (i < 0) return;
-    const tr = virtual.element(focus.row) || virtual.reveal(i);
-    const td = tr?.querySelectorAll('td')[focus.col + 1];
-    if (!td) return;
-    for (const other of tableBody.querySelectorAll('td[tabindex="0"]')) if (other !== td) other.setAttribute('tabindex', '-1');
-    td.setAttribute('tabindex', '0');
-    td.focus(how);
+    if (!virtual.element(focus.row)) virtual.reveal(i);
+    markStop()?.focus(how);
   }
 
   // createRow adds a row with the view's matching defaults; the row stays
-  // visible to its creator even if those defaults cannot make it match.
-  function createRow(cells, before = null) {
+  // visible to its creator even if those defaults cannot make it match, and in a
+  // group that was folded. enter sends the focus to its title.
+  function createRow(cells, before = null, enter = false) {
     if (readOnly()) return null;
     const v = view();
     const values = { ...filterDefaults(schema, v.def), ...cells };
     const { op, id } = ops.createRow(schema, v, values, before);
     kept.add(id);
-    focus = { row: id, col: 0 };
-    if (virtual) virtual.focused = id;
+    if (groups) folded().delete(values[v.def.groupBy] ?? null);
+    if (enter) arrival = { role: { kind: 'row', row: id, col: 0 }, from: document.activeElement };
+    else {
+      focus = { row: id, col: 0, add: false };
+      if (virtual) virtual.focused = id;
+    }
     submit([op]);
     return id;
   }
@@ -852,18 +1089,21 @@ function createDatabaseView(block, el, initial) {
     get kept() { return new Set(kept); },
     get editing() { return editing; },
     createRow,
-    // shown lists the rows in the order of the view, card by card for a board.
-    get shown() { return isBoard(view()) ? cardOrder(schema, view().def, rows, order) : order; },
+    // shown lists the rows in the order of the view, group by group.
+    get shown() { return isBoard(view()) || grouping() ? cardOrder(schema, view().def, rows, order) : order; },
     touched,
-    // focusRow focuses the title cell or the card of a row. If the view does
-    // not show the row, it takes the first one, else the selected view tab.
+    // focusRow focuses the title cell or the card of a row, or the line of its
+    // folded group. If the view does not show the row, it takes the first one,
+    // else the selected view tab.
     focusRow(id) {
       const list = this.shown;
       const at = list.includes(id) ? id : list[0];
       if (!at) focusRole(TAB);
       else if (isBoard(view())) focusCard(at);
       else {
-        focus = { row: at, col: Math.max(0, columns().indexOf(titleProperty(schema))) };
+        const group = groups && groupOf({ id: at });
+        const col = Math.max(0, columns().indexOf(titleProperty(schema)));
+        focus = { row: groups && folded().has(group) ? lineOf(group) : at, col, add: false };
         restoreFocus();
       }
     },

@@ -53,8 +53,8 @@ export function reconcile(body, kids) {
 }
 
 // createVirtualRows renders rows into body (a tbody or list element) inside
-// the scrolling element scroller. renderRow(id, index) returns a fresh row
-// element; the list sets its aria-rowindex (header rows come first).
+// the scrolling element scroller. renderRow(id) returns a fresh row element;
+// the list sets its aria-rowindex (header rows come first).
 export function createVirtualRows({ scroller, body, renderRow, spacer, headerRows = 1, estimate = ROW_ESTIMATE, overscan = OVERSCAN, onCount }) {
   let ids = [];
   let index = new Map();
@@ -67,6 +67,7 @@ export function createVirtualRows({ scroller, body, renderRow, spacer, headerRow
   top.setAttribute('aria-hidden', 'true');
   bottom.setAttribute('aria-hidden', 'true');
 
+  const height = () => scroller.clientHeight || estimate * 20;
   const heightOf = (id) => heights.get(id) ?? estimate;
   const relayout = () => {
     offsets = new Array(ids.length + 1);
@@ -75,7 +76,7 @@ export function createVirtualRows({ scroller, body, renderRow, spacer, headerRow
   };
 
   function paint() {
-    const viewport = scroller.clientHeight || estimate * 20;
+    const viewport = height();
     const { start, end } = windowFor(offsets, scroller.scrollTop || 0, viewport, overscan);
     const want = [];
     for (let i = start; i < end; i++) want.push(i);
@@ -95,8 +96,7 @@ export function createVirtualRows({ scroller, body, renderRow, spacer, headerRow
       const id = ids[i];
       let el = rendered.get(id);
       if (!el) {
-        el = renderRow(id, i);
-        el.dataset.row = id;
+        el = renderRow(id);
         rendered.set(id, el);
       }
       el.setAttribute('aria-rowindex', String(i + 1 + headerRows));
@@ -111,6 +111,7 @@ export function createVirtualRows({ scroller, body, renderRow, spacer, headerRow
     kids.push(bottom);
     reconcile(body, kids);
     measure();
+    if (scroller.clientHeight > viewport) paint(); // the rows made the box taller
   }
 
   function gap(px) {
@@ -136,9 +137,11 @@ export function createVirtualRows({ scroller, body, renderRow, spacer, headerRow
   // screen, unless the focused row is visible, which then stays put instead.
   function setRows(next, changed, keepFocused = true) {
     const scrollTop = scroller.scrollTop || 0;
-    let anchor = focusedId != null && rendered.has(focusedId) ? focusedId : null;
+    const at = index.get(focusedId);
+    let anchor = offsets[at + 1] > scrollTop && offsets[at] < scrollTop + height() ? focusedId : null;
     if (anchor == null && ids.length) anchor = ids[windowFor(offsets, scrollTop, 1, 0).start];
     const delta = anchor != null && index.has(anchor) ? offsets[index.get(anchor)] - scrollTop : 0;
+    const stood = heightAt(anchor);
     // Removing a focused row can blur its editor and synchronously repaint.
     ids = [...next];
     index = new Map(ids.map((id, i) => [id, i]));
@@ -152,12 +155,24 @@ export function createVirtualRows({ scroller, body, renderRow, spacer, headerRow
     if (anchor != null && index.has(anchor)) scroller.scrollTop = Math.max(0, offsets[index.get(anchor)] - delta);
     onCount?.(ids.length);
     paint();
+    // Rows that were not measured before can have another height.
+    const stands = heightAt(anchor);
+    if (stood != null && stands != null && Math.abs(stands - stood) > 0.5) {
+      scroller.scrollTop += stands - stood;
+      paint();
+    }
+  }
+
+  // heightAt is where a row stands in the box.
+  function heightAt(id) {
+    const el = rendered.get(id);
+    return el ? el.getBoundingClientRect().top - scroller.getBoundingClientRect().top : null;
   }
 
   // reveal materializes row i and scrolls just enough to show it.
   function reveal(i) {
     if (i < 0 || i >= ids.length) return null;
-    const viewport = scroller.clientHeight || estimate * 20;
+    const viewport = height();
     const st = scroller.scrollTop || 0;
     if (offsets[i] < st) scroller.scrollTop = offsets[i];
     else if (offsets[i + 1] > st + viewport) scroller.scrollTop = offsets[i + 1] - viewport;

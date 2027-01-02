@@ -173,7 +173,7 @@ test('Esc closes a picker that the focus has left before anything else', async (
 
 test('a picker closes when its value can no longer be changed', async (t) => {
   await each(t, [
-    ['the tab stops taking edits', (a) => a.app.net.stop('session_expired')],
+    ['the tab stops taking edits', (a) => a.stop()],
     ['the property has another type', (a) => a.delta([property('select', { type: 'text' })])],
   ], async (t, change) => {
     const a = await open(t, { hash: address('one') });
@@ -192,7 +192,7 @@ test('a picker closes when its value can no longer be changed', async (t) => {
     const a = await open(t);
     a.press(a.cell('one', 'select'), 'Enter');
     assert.ok(a.db().querySelector('.db-pop').contains(a.active()));
-    a.app.net.stop('session_expired');
+    a.stop();
     assert.equal(a.db().querySelector('.db-pop'), null);
   });
 });
@@ -274,7 +274,7 @@ test('a value of a row, a property or a type that is gone is offered back once w
     ['someone changes its type', (a, k) => a.delta([property(k, { type: 'checkbox', format: undefined })]), null],
     ['the row was deleted and restored', (a) => a.delta([{ ...ROWS[0], ref: { id: R.one, inc: '12' }, ver: '12' }]), null],
     ['the property was deleted and restored', (a, k) => a.delta([{ ...property(k), ref: { id: P[k], inc: '12' }, ver: '12' }]), null],
-    ['the tab stops taking edits', (a) => a.app.net.stop('session_expired'), null],
+    ['the tab stops taking edits', (a) => a.stop(), null],
     ['the notebook is full', (a) => a.reconnect({ session: undefined, session_id: undefined, read_only: 'disk_quota' }), null],
   ], async (t, change, message) => {
     for (const k of Object.keys(TYPED)) {
@@ -297,7 +297,7 @@ test('a value of a row, a property or a type that is gone is offered back once w
     ['someone deletes the row', (a) => a.gone(R.one), 'The row you were editing was deleted.'],
     ['someone deletes the property', (a, k) => a.delta([{ deleted: { id: P[k], inc: '5' } }]), 'The property you were editing was deleted.'],
     ['someone changes its type', (a, k) => a.delta([property(k, { type: 'checkbox', format: undefined })]), null],
-    ['the tab stops taking edits', (a) => a.app.net.stop('session_expired'), null],
+    ['the tab stops taking edits', (a) => a.stop(), null],
     ['the notebook is full', (a) => a.reconnect({ session: undefined, session_id: undefined, read_only: 'disk_quota' }), null],
   ], async (t, change, message) => {
     for (const tells of [true, false]) for (const k of ['title', 'number', 'date', 'url']) {
@@ -320,7 +320,7 @@ test('a value of a row, a property or a type that is gone is offered back once w
     a.press(a.cell('one'), 'Enter');
     a.press(a.type('title', 'draft', a.active()), 'Escape');
     a.press(a.cell('one', 'number'), 'Enter');
-    a.app.net.stop('session_expired');
+    a.stop();
     assert.deepEqual(a.notices(), []);
   });
   await t.test('an empty field is not offered', async (t) => {

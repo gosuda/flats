@@ -2,9 +2,10 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dataTransfer } from './db-dom.mjs';
+import { dataTransfer, installDOM, mount } from './db-dom.mjs';
 import { setup, schema, views, id, V, P, O, row, cellOf, renderedRows } from './db-fixture.mjs';
 import { SORTED_TABLE_NOTE } from '../table.js';
+import { createVirtualRows } from '../virtual.js';
 
 const labelled = (el, tag, label) => el.querySelectorAll(tag).find((n) => n.getAttribute('aria-label') === label) ?? null;
 const NOTES = id('pr_', 9);
@@ -853,4 +854,91 @@ test('user text is rendered as text, never markup', () => {
   const cell = cellOf(el, row(0), P.title);
   assert.equal(cell.textContent, '<img src=x onerror=alert(1)>');
   assert.equal(cell.querySelector('img'), null);
+});
+
+test('the first row takes the tab stop again after a scroll away and back', () => {
+  const { el } = setup({ count: 500 });
+  const scroller = el.querySelector('.tablewrap');
+  const stops = () => el.querySelectorAll('tbody td').filter((td) => td.getAttribute('tabindex') === '0');
+  for (const top of [36 * 300, 0]) {
+    scroller.scrollTop = top;
+    scroller.dispatch('scroll');
+  }
+  assert.deepEqual(stops(), [cellOf(el, row(0), P.title)]);
+});
+
+test('a box that grows with its rows shows as many as fit', () => {
+  installDOM();
+  const box = mount();
+  const body = document.createElement('tbody');
+  box.append(body);
+  const element = (id) => { const el = document.createElement('tr'); el.className = id ? '' : 'spacer'; if (id) el.dataset.row = id; return el; };
+  const drawn = () => body.children.filter((c) => c.dataset.row).length;
+  // The box is as tall as its content, but at most 400 px.
+  Object.defineProperty(box, 'clientHeight', { get: () => Math.min(400, 30 + body.children.reduce((sum, c) => sum + (c.offsetHeight || parseFloat(c.style.height) || 0), 0)) });
+  const list = createVirtualRows({ scroller: box, body, renderRow: element, spacer: () => element() });
+  list.setRows(Array.from({ length: 14 }, (_, i) => `r${i}`));
+  assert.equal(drawn(), 14);
+  list.setRows(Array.from({ length: 200 }, (_, i) => `r${i}`));
+  assert.ok(drawn() < 30, 'and no more');
+});
+
+test('rows of different heights stay where they are when the order changes', () => {
+  // In this list every third row is tall. The box and the rows get real places.
+  const ids = Array.from({ length: 120 }, (_, i) => `r${i}`);
+  const heightOf = (id) => (Number(id.slice(1)) % 3 ? 36 : 150);
+  const build = () => {
+    installDOM();
+    const box = mount(400);
+    const body = document.createElement('tbody');
+    box.append(body);
+    box.clientHeight = 400;
+    const heightIn = (el) => (el.dataset.row ? heightOf(el.dataset.row) : parseFloat(el.style.height) || 0);
+    const above = (el) => body.children.slice(0, body.children.indexOf(el)).reduce((sum, c) => sum + heightIn(c), 0);
+    let top = 0;
+    Object.defineProperty(box, 'scrollTop', { get: () => top, set: (v) => { top = Math.max(0, Math.min(v, body.children.reduce((sum, c) => sum + heightIn(c), 0) - 400)); } });
+    const element = (id) => {
+      const el = document.createElement('tr');
+      if (id) el.dataset.row = id;
+      Object.defineProperty(el, 'offsetHeight', { get: () => heightIn(el) });
+      el.getBoundingClientRect = () => ({ top: above(el) - top });
+      return el;
+    };
+    const list = createVirtualRows({ scroller: box, body, renderRow: element, spacer: () => element() });
+    list.setRows(ids);
+    const y = (id) => list.element(id)?.getBoundingClientRect().top;
+    // The row r60 has the focus and stands in the middle of the box.
+    list.reveal(60);
+    for (let i = 0; i < 5; i++) { box.scrollTop += y('r60') - 180; list.paint(); }
+    assert.equal(y('r60'), 180);
+    return { list, y };
+  };
+  const without = (id) => ids.filter((x) => x !== id);
+
+  // The focused row goes up or down over rows that were never drawn.
+  for (const to of [20, 100]) {
+    const { list, y } = build();
+    list.setRows(without('r60').toSpliced(to, 0, 'r60'));
+    assert.ok(Math.abs(y('r60') - 180) <= 1, `${to}: ${y('r60')}`);
+  }
+  // At an end the box cannot scroll that far, and the row is in sight.
+  for (const to of [0, 119]) {
+    const { list, y } = build();
+    list.setRows(without('r60').toSpliced(to, 0, 'r60'));
+    assert.ok(y('r60') >= 0 && y('r60') + heightOf('r60') <= 400, `${to}: ${y('r60')}`);
+  }
+  // A focused row that is out of sight moves nothing, wherever it goes.
+  for (const [id, to] of [['r2', 30], ['r2', 100], ['r110', 100], ['r110', 20]]) {
+    const { list, y } = build();
+    list.focused = id;
+    list.paint();
+    const before = y('r59');
+    list.setRows(without(id).toSpliced(to, 0, id));
+    assert.ok(Math.abs(y('r59') - before) <= 1, `${to}: ${y('r59')}, not ${before}`);
+  }
+  // A focused row that goes away moves nothing.
+  const { list, y } = build();
+  const before = y('r57');
+  list.setRows(without('r60'));
+  assert.equal(y('r57'), before);
 });

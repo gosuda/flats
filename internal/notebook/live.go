@@ -96,6 +96,7 @@ type liveConn struct {
 	hydration          context.CancelFunc
 	hydrationWG        sync.WaitGroup
 	resynced           bool
+	page               int // the highest number of a notebook.db that the page knows
 	presence           livePresence
 	presencePending    bool
 	welcomed           bool
@@ -305,7 +306,7 @@ func (in *Instance) serveLive(w http.ResponseWriter, r *http.Request, public boo
 	}
 	_ = ws.NetConn().SetReadDeadline(time.Time{})
 	var hello liveHello
-	if err := strictDecode([]byte(raw), &hello); err != nil || hello.Type != "hello" || hello.Version != 1 || hello.Pending.Count < 0 || hello.NextWindow < 0 || len(hello.PendingScopes) > 128 {
+	if err := strictDecode([]byte(raw), &hello); err != nil || hello.Type != "hello" || hello.Version < baseSchema || hello.Version > schemaVersion || hello.Pending.Count < 0 || hello.NextWindow < 0 || len(hello.PendingScopes) > 128 {
 		c.fatal("protocol")
 		return
 	}
@@ -322,6 +323,14 @@ func (in *Instance) serveLive(w http.ResponseWriter, r *http.Request, public boo
 			c.fatal("protocol")
 			return
 		}
+	}
+	c.page = hello.Version
+	if err := in.ReadTx(ctx, func(tx *sql.Tx, seq Sequence) error {
+		c.seq, c.baseSeq = seq, seq
+		return outdatedPage(ctx, tx, c.page)
+	}); err != nil {
+		c.fatal(liveErrorCode(err))
+		return
 	}
 	if !public {
 		if hello.Session != "" {
@@ -358,10 +367,6 @@ func (in *Instance) serveLive(w http.ResponseWriter, r *http.Request, public boo
 			c.fatal(liveErrorCode(err))
 			return
 		}
-	}
-	if err := in.ReadTx(ctx, func(_ *sql.Tx, seq Sequence) error { c.seq = seq; c.baseSeq = seq; return nil }); err != nil {
-		c.fatal("unavailable")
-		return
 	}
 	welcome := map[string]any{"access": "public"}
 	if !public {
@@ -427,6 +432,22 @@ func (c *liveConn) resumeCoverage(watermark Sequence) bool {
 		return false
 	}
 	return count == uint64(c.seq-watermark)
+}
+
+// outdatedPage refuses a page that does not know a form of content that the
+// notebook holds. Such a page would show it wrong, and take it away with its
+// next edit.
+func outdatedPage(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, page int) error {
+	if page >= schemaVersion {
+		return nil
+	}
+	needs, err := readSchema(ctx, q)
+	if err == nil && needs > page {
+		err = &WriteError{Code: "conflict", Reason: "outdated_page"}
+	}
+	return err
 }
 
 // liveErrorCode returns the code of the fatal frame for err. The page stops
@@ -574,11 +595,15 @@ func (c *liveConn) readLoop() {
 				c.reject(invalidRead("action"), n)
 				continue
 			}
-			ack, err := c.in.SubmitAction(c.ctx, c.session.Token, uint64(action.N), action)
+			ack, err := c.in.submitPageAction(c.ctx, c.page, c.session.Token, uint64(action.N), action)
 			if err != nil {
 				var failure *WriteError
 				if errors.As(err, &failure) && failure.Reason == "action_gap" {
 					c.fatal("protocol")
+					return
+				}
+				if failure != nil && failure.Reason == "outdated_page" {
+					c.fatal(failure.Reason)
 					return
 				}
 				c.reject(err, action.N)
@@ -1019,6 +1044,9 @@ func (c *liveConn) deliverDeltas() error {
 	current := Sequence(n)
 	if current <= c.seq {
 		return nil
+	}
+	if err := outdatedPage(c.ctx, c.in.readers, c.page); err != nil {
+		return err
 	}
 	oldest, err := parseDBDecimal(minRaw)
 	if err != nil {
