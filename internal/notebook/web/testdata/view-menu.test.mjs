@@ -145,15 +145,16 @@ test('a menu or form that opens before its view is drawn changes that view', asy
     a.queries.slow = true;
     act(a);
     assert.equal(openTab(a).textContent, 'All', 'not drawn yet');
-    if (!saved) assert.deepEqual([pop(a), /now column/.test(said(a))], [null, false], 'nothing opens or is told');
+    const writes = () => ops(a, 'set_view').map(({ view, definition: { name, sort, filter } }) => ({ view: view.id, ...plain({ name, sort: sort.map((s) => s.property), filter: filter.map((f) => f.property) }) }));
+    const expected = saved ? [{ view: V.sorted, name: 'By score', sort: [P.number], filter: [P.select], ...saved }] : [];
+    assert.deepEqual(writes(), own ? [] : expected, 'what is for everyone is written before the view is drawn');
+    assert.deepEqual([!!pop(a), /now column/.test(said(a))], [!!saved?.name, false], 'only the settings stay open, and no move is told');
     a.queries.slow = false;
     a.queries.answer();
     assert.equal(openTab(a).textContent, saved?.name ?? 'By score');
     assert.equal(a.db().querySelector('.db-own').firstChild.textContent, own);
-    if (own) assert.deepEqual(ops(a, 'set_view'), [], 'a filter and a sort are the person\'s own until then');
-    if (own) a.button('Save for everyone', a.db()).click();
-    const writes = ops(a, 'set_view').map(({ view, definition: { name, sort, filter } }) => ({ view: view.id, ...plain({ name, sort: sort.map((s) => s.property), filter: filter.map((f) => f.property) }) }));
-    assert.deepEqual(writes, saved ? [{ view: V.sorted, name: 'By score', sort: [P.number], filter: [P.select], ...saved }] : []);
+    a.button('Save for everyone', a.db())?.click(); // a filter and a sort are the person's own until then
+    assert.deepEqual(writes(), expected);
   });
 });
 

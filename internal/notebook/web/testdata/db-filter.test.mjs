@@ -628,6 +628,20 @@ test('the menu of a column that was deleted only closes', async (t) => {
   }
 });
 
+test('the menu of a column that was deleted only closes for a reader', async (t) => {
+  for (const item of ['Sort ascending', 'Filter by this property']) {
+    const a = await open(t, { readOnly: 'disk_quota' });
+    menu(a, 'number');
+    fire(pop(a), 'pointerdown');
+    a.gone(P.number);
+    press(a, item);
+    assert.equal(pop(a), null, item);
+    assert.deepEqual([offers(), chips(a)], [[], ['Add filter', 'Sort']], item);
+    fire(document.body, 'pointerup');
+    t.mock.timers.tick(1000);
+  }
+});
+
 test('the filter form of a column opens at the heading that is there', async (t) => {
   const a = await open(t);
   menu(a, 'number');
