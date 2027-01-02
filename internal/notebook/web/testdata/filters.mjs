@@ -3,6 +3,7 @@
 'use strict';
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { view, keyOf, O, P } from './rows.mjs';
 import { fire } from './dom.mjs';
 
@@ -14,14 +15,33 @@ export const TODO = on('select', 'is', O.todo), HIGH = on('number', '>', '2'), D
 export const filtered = (...filter) => ({ items: [view('table', { filter })] });
 export const sorted = (...sort) => ({ items: [view('table', { sort: sort.map(([k, direction]) => ({ property: P[k], direction })) })] });
 
+// repairs are the cases of filter_repairs.json: what is left of a filter when a
+// property or an option is gone.
+const names = { Name: P.title, Score: P.number, Status: P.select, Tags: P.multi, A: O.todo, B: O.doing, X: O.red, Y: O.blue };
+const named = (f) => {
+  if (f.any || f.all) return Object.fromEntries(Object.entries(f).map(([kind, list]) => [kind, list.map(named)]));
+  const optional = ['Status', 'Tags'].includes(f.property) && 'value' in f;
+  return { ...f, property: names[f.property], ...(optional ? { value: Array.isArray(f.value) ? f.value.map((o) => names[o]) : names[f.value] } : {}) };
+};
+export const repairs = JSON.parse(readFileSync(new URL('../../testdata/filter_repairs.json', import.meta.url)))
+  .map(({ name, filter, gone, want }) => ({ name, filter: filter.map(named), gone: names[gone], want: want.map(named) }));
+
 export const writes = (a) => a.ops().filter((o) => o.op === 'set_view').map((o) => o.definition);
 export const plain = (value) => (Array.isArray(value) ? value.map(plain) : value?.id ?? value);
 const entryOf = (f) => (f.any ? any(...f.any.map(entryOf)) : f.all ? all(...f.all.map(entryOf)) : on(keyOf(P, f.property.id), f.op, plain(f.value)));
 export const filterOf = (def) => def.filter.map(entryOf);
 export const sortOf = (def) => def.sort.map((s) => `${keyOf(P, s.property.id)} ${s.direction}`);
-// saved is the filter of the one write that the test made.
-export const saved = (a) => { assert.equal(a.ops().length, 1, 'one write'); return filterOf(writes(a)[0]); };
 export const unwritten = (a) => assert.deepEqual(a.ops(), []);
+// share saves what the person changed for everyone.
+export const share = (a) => a.button('Save for everyone', a.db()).click();
+// written is the filter of the one write that the test made.
+export const written = (a) => { assert.equal(a.ops().length, 1, 'one write'); return filterOf(writes(a)[0]); };
+// saved is that filter after the person has saved it for everyone. The change
+// before that wrote nothing.
+export const saved = (a) => { unwritten(a); share(a); return written(a); };
+// ownLine is what the line about the person's own filter and sort says.
+export const ownLine = (a) => a.db().querySelector('.db-own').firstChild.textContent;
+export const undoIn = (a, text) => document.querySelectorAll('.toast').find((x) => x.querySelector('.toast-text').textContent === text).querySelector('button').click();
 
 export const chips = (a) => a.db().querySelector('.chips').children.filter((c) => !c.classList.contains('chip-fold')).map((c) => (c.classList.contains('pair') ? c.firstChild : c).textContent);
 export const chip = (a, label) => a.db().querySelectorAll('.chip-edit').find((b) => b.textContent === label);

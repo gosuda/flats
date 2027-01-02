@@ -4,7 +4,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dataTransfer, installDOM, mount } from './db-dom.mjs';
 import { setup, schema, views, id, V, P, O, row, cellOf, renderedRows } from './db-fixture.mjs';
-import { SORTED_TABLE_NOTE } from '../table.js';
+import { sortedTableNote } from '../table.js';
+
+const SORTED_TABLE_NOTE = sortedTableNote('this view’s');
 import { createVirtualRows } from '../virtual.js';
 
 const labelled = (el, tag, label) => el.querySelectorAll(tag).find((n) => n.getAttribute('aria-label') === label) ?? null;
@@ -273,6 +275,7 @@ test('the filter form refuses an empty value', () => {
   op.dispatch('change');
   assert.equal(form.querySelector('.db-value'), null);
   form.dispatch('submit');
+  button(el, 'Save for everyone').click();
   assert.equal(sent.length, 1);
   assert.deepEqual(sent[0][0].definition.filter, [{ property: { id: P.title, inc: '7' }, op: 'is empty' }]);
 });
@@ -290,6 +293,7 @@ test('the filter form offers only the operators of the property type', () => {
   assert.equal(sent.length, 0, 'an empty option set is refused');
   for (const box of form.querySelectorAll('.db-value input').slice(0, 2)) { box.checked = true; box.dispatch('change'); }
   form.dispatch('submit');
+  button(el, 'Save for everyone').click();
   assert.deepEqual(sent[0][0].definition.filter[0], { property: { id: P.status, inc: '7' }, op: 'is any of', value: [O.todo, O.doing].map((id) => ({ id, inc: '7' })) });
   prop.value = P.score;
   prop.dispatch('change');
@@ -841,8 +845,7 @@ test('a loading database says so', () => {
 
 test('read-only views render no editing controls', () => {
   const { el } = setup({ readOnly: true });
-  assert.equal(button(el, 'Add filter'), undefined);
-  assert.equal(button(el, 'New row'), undefined);
+  for (const label of ['View settings', 'Add view', 'New row', 'Add property']) assert.equal(button(el, label), undefined, label);
   assert.equal(el.querySelector('.col-resize'), null);
   assert.equal(el.querySelector('.row-handle'), null);
 });

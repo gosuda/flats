@@ -6,6 +6,14 @@
 //   ctx.views    saved views in view order
 //   ctx.open     the id of the open view, and ctx.openView(id, {replace, from})
 //                asks for another one (App.openView)
+//   ctx.own      the filters and sorts that only this person sees (ownviews.js)
+//   ctx.onOwn(act, text)  runs act, which changes them, and shows the notice
+//                text with Undo
+//   ctx.onSave(view, op, unsaved)  sends the operation that saves those of a view
+//                for everyone. unsaved(def) tells what is missing in def, which
+//                the host stored, or gives null.
+//   ctx.stored(id)  the definition of a view that the host has
+//   ctx.searches the text of the quick search of each database
 //   ctx.places   where hidden properties stood (dbviews.js)
 //   ctx.folds    view id -> the groups that this person folded
 //   ctx.chips    the views whose chips this person unfolded at phone width
@@ -15,12 +23,13 @@
 //   ctx.onOps    submits browser operations as one action, with the notice
 //                that offers Undo (App.queue)
 //   ctx.presence other editors: [{label, edit: {database, row, property}}]
-// and optionally ctx.loading (rows still streaming), ctx.readOnly,
+// and optionally ctx.loading (rows still streaming), ctx.outdated (changes
+// of others can be missing), ctx.readOnly, ctx.isPublic
+// (a visitor, who finds out nothing about what the view hides),
 // ctx.notices (view id -> removal notice), ctx.preview (conversion preview
 // request), ctx.openRow (opens a row in the row panel), ctx.offer (offers back
-// the typed text of a cell that cannot be saved), ctx.definitionOf (what a view
-// is now, also after the page was left) and ctx.onShown (the shown rows, their
-// order or the view may have changed). It returns
+// the typed text of a cell that cannot be saved) and ctx.onShown (the shown rows,
+// their order or the view may have changed). It returns
 // {update(ctx), resized(), stop()} and what the row panel asks of the view.
 'use strict';
 
@@ -34,25 +43,31 @@ import {
   shownIds, dropped, hideProperties, forgetPlaces, tabBar, sortable, menu, viewMenu, duplicateView, addViewMenu, canAddView,
   propertyForm, canAddProperty,
 } from './dbviews.js';
-import { filterForm, sortForm, filterLabel, placeOf, removeFilter, clearFilters } from './dbforms.js';
-import { compareManual, createQuery, dayOf, indexSchema, isRelative, matcher, normalizeRows, normalizeSchema, normalizeView } from './query-worker.js';
+import { filterForm, sortForm, filterLabel, placeOf, removeFilter, removeSort, clearFilters, unsavedText } from './dbforms.js';
+import { searchField } from './dbsearch.js';
+import { compareManual, conditionsOf, createQuery, dayOf, indexSchema, isRelative, matcher, normalizeRows, normalizeSchema, normalizeView } from './query-worker.js';
 import { createVirtualRows } from './virtual.js';
 import { renderKanban, cardMoveOps, cardOrder } from './kanban.js';
 import { icon, plural } from './dom.js';
 import { PHONE } from './theme.js';
 import { arrowMove, groupsOf, isLine, keepsPlace, lineOf, linesOf } from './groups.js';
 
-export const SORTED_TABLE_NOTE = 'Rows follow this view’s sort, so dragging to reorder is off. Remove the sort to reorder.';
-export const SORTED_KANBAN_NOTE = 'Cards follow this view’s sort, so reordering is off. Moving a card to another column still changes its group.';
-export const HIDDEN_NOTE = 'Hidden by this view’s filter. It stays here until you leave the view.';
+// The notes name whose filter or sort it is: “your” or “this view’s”.
+export const sortedTableNote = (whose) => `Rows follow ${whose} sort, so dragging to reorder is off. Remove the sort to reorder.`;
+export const sortedKanbanNote = (whose) => `Cards follow ${whose} sort, so reordering is off. Moving a card to another column still changes its group.`;
+export const hiddenNote = (whose) => `Hidden by ${whose} filter. It stays here until you leave the view.`;
+export const NOT_FOUND_NOTE = 'Does not match your search.';
 
 const DRAG_ROW = 'Drag a row by its handle, or press Alt and an arrow key,';
 const HELD = 'text/x-notebook-row'; // the row that is dragged
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
+const NOT_OFFERED = 'This property was deleted or hidden. Nothing was changed.';
 const rowsText = (n) => `${n} ${n === 1 ? 'row' : 'rows'}`;
 
 // OPEN_KEYS names the key that opens the focused row, for tooltips.
 const OPEN_KEYS = /Mac|iP(hone|ad|od)/.test(globalThis.navigator?.platform ?? '') ? '⌘Enter' : 'Ctrl+Enter';
+
+const databaseOf = (ctx) => normalizeSchema(ctx.schema).database?.id;
 
 export function renderDatabase(block, el, ctx) {
   const db = createDatabaseView(block, el, ctx);
@@ -64,6 +79,7 @@ function createDatabaseView(block, el, initial) {
   let ctx = initial;
   let schema = null;
   let views = [];
+  let seen = null; // the open view as this person sees it (OwnViews.look)
   let rows = new Map();
   let order = [];
   let viewId = null;
@@ -75,6 +91,14 @@ function createDatabaseView(block, el, initial) {
   let today = null;
   let matches = null;
   const hidden = (r) => kept.has(r.id) && !matches(r);
+  // What the quick search looks for. found has what to say about a row (answer in
+  // query-worker.js). The rows that this tab created or edited since the text
+  // changed stay too. fresh is on until the rows of a new text are drawn.
+  let sought = '';
+  let found = new Map();
+  let edited = new Set();
+  let fresh = false;
+  const counts = (r) => !hidden(r) && found.get(r.id) !== null;
   // The groups of a table that has them and the property that made them, what
   // the table lists (the rows, and the line of each group), and the rows that
   // show in a folded group.
@@ -118,7 +142,8 @@ function createDatabaseView(block, el, initial) {
     const next = change(current.def);
     if (next) submit([ops.setView(schema, current, next)]);
   };
-  const touched = (id) => { kept.add(id); };
+  const touched = (id) => { kept.add(id); edited.add(id); };
+  const whose = (part) => (seen[part] ? 'your' : 'this view’s');
   const columns = () => shownIds(schema, { ...view().def, layout: 'table' }).map((id) => propertyOf(schema, id));
 
   // grouping is the property that groups the rows of a table.
@@ -172,14 +197,14 @@ function createDatabaseView(block, el, initial) {
     forgetPlaces(ctx.places, views);
     const open = views.some((v) => v.id === ctx.open) ? ctx.open : views[0]?.id ?? null;
     if (open !== viewId) enter(open);
-    const fresh = normalizeRows(ctx.rows());
-    rows = new Map(fresh.map((r) => [r.id, r]));
+    const list = normalizeRows(ctx.rows());
+    rows = new Map(list.map((r) => [r.id, r]));
     const remaining = order.filter((id) => rows.has(id));
     if (remaining.length !== order.length) {
       order = remaining;
       if (virtual && !held) {
         const before = focusInside();
-        list(lines.filter((id) => isLine(id) || rows.has(id)));
+        setLines(lines.filter((id) => isLine(id) || rows.has(id)));
         if (before && !slots.body.contains(document.activeElement)) refocus(before);
       }
     }
@@ -189,33 +214,64 @@ function createDatabaseView(block, el, initial) {
       slots.body.append(h('p', { class: 'note' }, 'This database has no views.'));
       return;
     }
+    seen = ctx.own.look(schema, view(), { loading: !!ctx.loading, shared: ctx.stored(viewId) });
     today = dayOf();
-    matches = matcher(schema, view().def, today);
+    matches = matcher(schema, seen.def, today);
     watchDay();
     const changed = new Set(kept);
     const nextSignatures = new Map();
-    for (const r of fresh) {
+    for (const r of list) {
       const sig = r.inc + JSON.stringify(r.cells);
       nextSignatures.set(r.id, sig);
       if (signatures.get(r.id) !== sig) changed.add(r.id);
     }
     signatures = nextSignatures;
-    const nextShared = JSON.stringify([ctx.presence || [], view().def, schema.options, !!ctx.readOnly]);
+    const nextShared = JSON.stringify([ctx.presence || [], seen, schema.properties, schema.options, !!ctx.readOnly]);
     outdate(nextShared === shared ? changed : null);
     shared = nextShared;
-    query.run(schema, view().def, fresh, [...kept], today, (ids) => {
-      order = ids.filter((id) => rows.has(id));
-      paint(new Set());
+    query.run({ schema, view: seen.def, rows: list, keep: [...kept], today, search: searched() }, (answer) => {
+      order = answer.order.filter((id) => rows.has(id));
+      const says = [...new Set([...found.keys(), ...answer.found.keys()])].filter((id) => String(found.get(id)) !== String(answer.found.get(id)));
+      found = answer.found;
+      paint(new Set(says));
       ctx.onShown?.();
     });
   }
+
+  // openIds are the properties that the view shows or groups by. A public visitor
+  // searches, filters and sorts only by these (rule 57).
+  const openIds = () => new Set([titleProperty(schema).id, ...shownIds(schema, view().def), view().def.groupBy]);
+  const offered = () => (ctx.isPublic ? schema.properties.filter((p) => openIds().has(p.id)) : schema.properties);
+  // refused says so if a form or a menu names a property that went meanwhile.
+  const refused = (ids) => {
+    const known = new Set(offered().map((p) => p.id));
+    const wrong = !ids.every((id) => known.has(id));
+    if (wrong) ctx.tell(NOT_OFFERED);
+    return wrong;
+  };
+
+  function searched() {
+    if (!sought) return null;
+    const shown = [...openIds()];
+    return { text: sought, shown, hidden: ctx.isPublic ? [] : schema.properties.map((p) => p.id).filter((id) => !shown.includes(id)), keep: [...edited] };
+  }
+
+  const search = searchField(ctx.searches.get(databaseOf(ctx)) ?? '', (value, text) => {
+    ctx.searches.set(databaseOf(ctx), value);
+    if (text === sought) return;
+    sought = text;
+    edited = new Set();
+    fresh = true;
+    update();
+  });
+  sought = search.text;
 
   // On another day a condition relative to today selects other rows. A timer to
   // midnight would be late after the computer slept, so a view with such a
   // condition looks at the clock.
   let clock = null;
   const look = () => { if (today !== dayOf()) update(); };
-  function watchDay(on = isRelative(view().def)) {
+  function watchDay(on = isRelative(seen.def)) {
     if (on === !!clock) return;
     if (on) clock = setInterval(look, 60_000); else { clearInterval(clock); clock = null; }
     document[on ? 'addEventListener' : 'removeEventListener']('visibilitychange', look);
@@ -253,6 +309,7 @@ function createDatabaseView(block, el, initial) {
 
   // focusRole focuses the button that has a role now. A chip that is gone gives
   // the focus to the condition at its place, else to the button that adds one.
+  // Save and Reset never give it to each other: a key would do the other thing.
   function focusRole({ kind, entry, at, part = 'edit', property, row, col }, how) {
     if (kind === 'column') { heading(property)?.focus(how); return; }
     if (kind === 'row') {
@@ -260,11 +317,12 @@ function createDatabaseView(block, el, initial) {
       restoreFocus(); // in sight
       return;
     }
+    if (kind === 'own') { (buttonOf({ kind, part }) ?? buttonOf(besideLine()))?.focus(how); return; }
     if (kind === 'filter' || kind === 'sort') openChips();
     const find = (want) => buttonOf({ kind, ...want });
     const el = kind === 'sort' ? find({ property })
       : kind !== 'filter' ? find({})
-        : find({ part, at: entry ? placeOf(view().def.filter, entry, at) : at }) ?? find({ part: 'edit', at });
+        : find({ part, at: entry ? placeOf(seen.def.filter, entry, at) : at }) ?? find({ part: 'edit', at }) ?? find({ part: 'remove', at });
     (el ?? find({ part: 'add' }))?.focus(how);
   }
 
@@ -337,29 +395,72 @@ function createDatabaseView(block, el, initial) {
   // changes only the view with the id that of gives.
   const own = newUnit();
   const formOf = (of) => ({
-    // order lists the shown properties as the view shows them.
-    now: () => ({ schema, views, view: view(), def: view().def, order: shownIds(schema, view().def) }),
+    // view is the shared one, and every write starts from it. def is what the
+    // person sees of it. order lists the shown properties as the view shows them.
+    now: () => ({ schema, views, view: view(), def: seen.def, order: shownIds(schema, view().def), offered: offered() }),
     close: () => closePopover(root, true),
     write: (def) => { if (stands(of())) submit([ops.setView(schema, view(), def)]); },
+    get shares() { return !readOnly(); },
     onOps: submit,
     own,
     announce,
     tell: (text) => ctx.tell(text),
     openView: (id, how) => ctx.openView(id, how),
     get places() { return ctx.places; },
-    save(def, role, undoable) {
-      closePopover(root, true);
+    change(content, sets, role, text) {
+      if (role) closePopover(root, true);
       if (!stands(of())) return;
-      arrival = { role, from: document.activeElement };
-      const { id } = view(); // the answer of the host can come after the person opened another view or page
-      const late = (adjusted) => undoable(adjusted, ctx.definitionOf(id));
-      submit([ops.setView(schema, view(), def)], typeof undoable === 'function' ? late : undoable);
+      if (refused(conditionsOf(sets).map((one) => one.property))) return;
+      if (role) arrival = { role, from: document.activeElement };
+      pressed = !byKey;
+      ctx.onOwn(() => ctx.own.change(schema, view(), content), text);
     },
   });
   // The buttons belong to the drawn view. A menu or form belongs to the open one,
   // which is drawn later, after its rows are sorted, and closes with it.
   const form = formOf(() => drawnId);
   const opened = formOf(() => viewId);
+
+  // ---- What only this person sees (rule 10) ----
+
+  const both = (parts) => parts.join(' and ');
+
+  // ownLine tells about the personal filter and sort, and has the buttons that
+  // end them. A save writes the whole view, so it waits until the page has what
+  // others changed. It keeps the focus meanwhile.
+  function ownLine() {
+    const { own, changed, lost } = seen;
+    const said = [
+      own.length && `Only you see this ${both(own)}.`,
+      changed.length && 'The shared one has changed since.',
+      lost.length && `Something in your ${both(lost)} was deleted or changed.`,
+    ].filter(Boolean).join(' ');
+    slots.said.textContent = said;
+    slots.own.replaceChildren(...(said ? [
+      own.length && !readOnly() ? button({ kind: 'own', part: 'save' }, { class: 'btn', 'aria-disabled': ctx.outdated ? 'true' : null, onclick: saveOwn }, 'Save for everyone') : '',
+      button({ kind: 'own', part: 'reset' }, { class: 'btn', onclick: resetOwn }, 'Reset'),
+    ] : []));
+  }
+
+  // The line goes, so the focus comes to what stays in the bar.
+  const besideLine = () => (phone() ? { kind: 'chips' } : ADD_FILTER);
+  const leaveLine = () => { arrival = { role: besideLine(), from: document.activeElement }; };
+
+  function saveOwn() {
+    if (!stands() || readOnly() || ctx.outdated) return;
+    leaveLine();
+    pressed = !byKey;
+    const { def } = seen;
+    ctx.onSave(view(), ops.setView(schema, view(), def), (stored) => unsavedText(def, stored));
+  }
+
+  function resetOwn() {
+    if (!stands()) return;
+    leaveLine();
+    pressed = !byKey;
+    const parts = both(['filter', 'sort'].filter((part) => seen[part]));
+    ctx.onOwn(() => ctx.own.reset(viewId), `Your ${parts} ${parts.includes(' ') ? 'were' : 'was'} reset.`);
+  }
 
   const phone = () => globalThis.matchMedia(PHONE).matches;
 
@@ -373,35 +474,36 @@ function createDatabaseView(block, el, initial) {
   const openChips = () => { if (phone() && !ctx.chips.has(viewId)) foldChips(true); };
 
   function chips() {
-    const { sort, filter } = view().def;
+    const { sort, filter } = seen.def;
     const open = ctx.chips.has(viewId);
     const bar = h('div', { class: open ? 'chips open' : 'chips' });
     const said = [[filter, 'filter'], [sort, 'sort']].filter(([list]) => list.length).map(([list, one]) => plural(list.length, one)).join(', ');
-    if (said || !readOnly()) {
-      bar.append(button({ kind: 'chips' }, { class: 'chip-fold', 'aria-expanded': String(open), onclick: () => foldChips(!ctx.chips.has(viewId)) }, said || 'Filter and sort'));
-    }
+    bar.append(button({ kind: 'chips' }, { class: 'chip-fold', 'aria-expanded': String(open), onclick: () => foldChips(!ctx.chips.has(viewId)) }, said || 'Filter and sort'));
     const opens = (role, label, content, ready = stands) => ({
       'aria-haspopup': 'dialog', onclick: (e) => { if (ready()) openPopover(root, e.currentTarget, label, content(), { back: () => focusRole(role) }); },
     });
+    // A visitor can only take away what names a property that is not offered.
+    const editable = new Set(offered().map((p) => p.id));
+    const pair = (label, cross) => h('span', { class: 'chip on pair' }, label, cross);
     for (const s of sort) {
       const p = propertyOf(schema, s.property);
       if (!p) continue;
       const role = { kind: 'sort', property: p.id };
-      bar.append(button(role, {
-        class: 'chip on', disabled: readOnly(),
-        'aria-label': `Sorted by ${p.name}, ${s.direction === 'asc' ? 'ascending' : 'descending'}${readOnly() ? '' : '. Edit'}`,
-        ...opens(role, 'Sort', () => sortForm(form, p.id)),
-      }, `${p.name} ${s.direction === 'asc' ? '↑' : '↓'}`));
+      const label = `${p.name} ${s.direction === 'asc' ? '↑' : '↓'}`;
+      const said = `Sorted by ${p.name}, ${s.direction === 'asc' ? 'ascending' : 'descending'}`;
+      bar.append(editable.has(p.id)
+        ? button(role, { class: 'chip on', 'aria-label': `${said}. Edit`, ...opens(role, 'Sort', () => sortForm(form, p.id)) }, label)
+        : pair(h('span', { class: 'chip-edit', title: said }, label), button(role, { class: 'chip-x', 'aria-label': `Remove sort by ${p.name}`, onclick: () => removeSort(form, p.id) }, '×')));
     }
     filter.forEach((f, at) => {
       const label = filterLabel(schema, f);
-      if (readOnly()) { bar.append(h('span', { class: 'chip on' }, label)); return; }
       const role = { kind: 'filter', entry: f, at, part: 'edit' };
-      bar.append(h('span', { class: 'chip on pair' },
-        button(role, { class: 'chip-edit', title: label, 'aria-label': `Filter ${label}. Edit`, ...opens(role, 'Edit filter', () => filterForm(form, { entry: f, at })) }, label),
+      bar.append(pair(
+        conditionsOf([f]).every(({ property }) => editable.has(property))
+          ? button(role, { class: 'chip-edit', title: label, 'aria-label': `Filter ${label}. Edit`, ...opens(role, 'Edit filter', () => filterForm(form, { entry: f, at })) }, label)
+          : h('span', { class: 'chip-edit', title: label }, label),
         button({ ...role, part: 'remove' }, { class: 'chip-x', 'aria-label': `Remove filter ${label}`, onclick: () => removeFilter(form, f, at) }, '×')));
     });
-    if (readOnly()) return bar;
     if (filter.length > 1) bar.append(button({ kind: 'filter', part: 'clear' }, { class: 'chip', onclick: () => clearFilters(form) }, 'Clear all'));
     const addSort = { kind: 'sort', part: 'add' };
     bar.append(
@@ -413,10 +515,10 @@ function createDatabaseView(block, el, initial) {
   // The root keeps fixed slots so a repaint never detaches the table, which
   // would drop focus from a cell or an open editor.
   const slots = {
-    head: h('div', {}), notice: h('div', {}), chips: h('div', {}), loading: h('div', {}),
+    head: h('div', {}), notice: h('div', {}), chips: h('div', {}), said: h('span', { role: 'status' }), own: h('span', {}), loading: h('div', {}),
     body: h('div', { class: 'db-body' }), foot: h('div', {}), count: h('p', { class: 'note db-count' }),
   };
-  root.append(slots.head, slots.notice, slots.chips, slots.loading, slots.body, h('div', { class: 'db-foot' }, slots.foot, slots.count), live);
+  root.append(h('div', { class: 'db-bar' }, slots.head, search.el), slots.notice, slots.chips, h('div', { class: 'note db-own' }, slots.said, slots.own), slots.loading, slots.body, h('div', { class: 'db-foot' }, slots.foot, slots.count), live);
 
   // The view bar, chips and footer are rebuilt only when what they show
   // changed, so a focused tab, chip or button survives a row change.
@@ -459,21 +561,21 @@ function createDatabaseView(block, el, initial) {
     coming = role?.row ?? null;
     const now = stale;
     stale = new Set();
-    const seen = role ? !how.preventScroll : focusInside()?.preventScroll === false;
+    const inSight = role ? !how.preventScroll : focusInside()?.preventScroll === false;
     const quiet = pressed;
     pressed = false;
     const columnsBefore = laidOut?.widths;
     draw(now);
     coming = null;
     if (role) focusRole(role, how);
-    if (seen && !quiet && laidOut?.widths !== columnsBefore) showFocus();
+    if (inSight && !quiet && laidOut?.widths !== columnsBefore) showFocus();
     updatePopover(root);
   }
 
   function draw(changed) {
-    const v = view();
+    const v = seen;
     drawnId = v.id;
-    const sig = JSON.stringify([v.id, v.inc, views.map((x) => [x.id, x.def.name]), v.def, readOnly(), ctx.schema.title ?? '', schema.properties, schema.options]);
+    const sig = JSON.stringify([v, views.map((x) => [x.id, x.def.name]), readOnly(), !!ctx.isPublic, !!ctx.loading, !!ctx.outdated, ctx.schema.title ?? '', schema.properties, schema.options]);
     const rebuild = sig !== chrome;
     chrome = sig;
     if (rebuild) {
@@ -485,19 +587,21 @@ function createDatabaseView(block, el, initial) {
     }
     const notice = ctx.notices?.get?.(v.id);
     slots.notice.replaceChildren(...(notice ? [h('div', { class: 'banner info', role: 'status' }, notice)] : []));
-    if (rebuild) slots.chips.replaceChildren(chips());
+    if (rebuild) { slots.chips.replaceChildren(chips()); ownLine(); }
     slots.loading.replaceChildren(...(ctx.loading ? [h('p', { class: 'note db-loading', role: 'status' }, 'Loading rows. The order may change until every row has arrived.')] : []));
     const by = grouping();
-    groups = by && groupsOf(schema, v.def, rows, order, (r) => !hidden(r));
+    groups = by && groupsOf(schema, v.def, rows, order, counts);
     groupedBy = by?.id ?? null;
     const shape = isBoard(v) ? 'board' : tableShape(v);
     if (editing && laidOut?.shape !== shape) leaveCell?.();
     const foot = [];
     if (!readOnly()) {
-      if (v.def.sort.length) foot.push(h('p', { class: 'note db-sorted' }, by ? `Rows follow this view’s sort. ${DRAG_ROW} to change its ${by.name}.` : v.def.layout === 'kanban' ? SORTED_KANBAN_NOTE : SORTED_TABLE_NOTE));
+      if (v.def.sort.length) foot.push(h('p', { class: 'note db-sorted' }, by ? `Rows follow ${whose('sort')} sort. ${DRAG_ROW} to change its ${by.name}.` : (v.def.layout === 'kanban' ? sortedKanbanNote : sortedTableNote)(whose('sort'))));
       else foot.push(h('p', { class: 'note' }, `All views share one row order. ${v.def.layout === 'kanban' ? 'Drag a card, or press Alt and an arrow key, to reorder.' : `${DRAG_ROW} to reorder${by ? ` it or to change its ${by.name}` : ''}.`}`));
     }
-    slots.count.textContent = isBoard(v) || ctx.loading ? '' : countText(v.def);
+    const counted = order.filter((id) => counts(rows.get(id))).length;
+    slots.count.textContent = isBoard(v) || ctx.loading ? '' : `${v.def.filter.length || sought ? `${counted} of ` : ''}${rowsText(rows.size)}`;
+    search.count(sought && !ctx.loading ? `${counted} of ${rows.size}` : '');
     if (isBoard(v)) {
       if (rebuild) slots.foot.replaceChildren(...foot);
       virtual = null;
@@ -506,7 +610,7 @@ function createDatabaseView(block, el, initial) {
       const before = focusInside();
       if (isLine(focus.row)) focus.row = lines.slice(lines.indexOf(focus.row)).find((id) => rows.has(id)) ?? null;
       renderKanban(slots.body, {
-        schema, view: v, rows, order, hidden, readOnly: readOnly(), onOps: submit, announce, touched,
+        schema, view: v, rows, order, counts, notesOf, whose: whose('sort'), readOnly: readOnly(), onOps: submit, announce, touched,
         limits: kanbanLimits, focus: focus.row, setFocus: (id) => { focus.row = id; },
         focusCard,
         repaint: () => paint(), createRow, openRow: ctx.openRow,
@@ -524,12 +628,18 @@ function createDatabaseView(block, el, initial) {
     // first sort and a new grouping start at the top.
     const stood = laidOut && laidOut.shape !== shape ? { place: laidOut.way === way(v) && virtual.place(), left: laidOut.wrap.scrollLeft, focused: virtual.focused } : null;
     if (laidOut?.shape !== shape) slots.body.replaceChildren(tableView(v, shape));
+    if (fresh) focus.row = virtual.focused = null;
     if (stood) virtual.focused = stood.focused;
     for (const th of laidOut.wrap.querySelectorAll('th[data-prop]')) {
       const s = v.def.sort.find((x) => x.property === th.dataset.prop);
       if (s) th.setAttribute('aria-sort', s.direction === 'asc' ? 'ascending' : 'descending'); else th.removeAttribute('aria-sort');
     }
-    list(groups ? linesOf(groups, folded(), here) : order, groups ? withLines(changed) : changed, editing != null);
+    setLines(groups ? linesOf(groups, folded(), here) : order, groups ? withLines(changed) : changed, editing != null);
+    if (fresh) {
+      fresh = false;
+      laidOut.wrap.scrollTop = 0;
+      virtual.paint();
+    }
     if (stood) {
       laidOut.wrap.scrollLeft = stood.left;
       if (stood.place) virtual.scrollTo(stood.place);
@@ -541,10 +651,10 @@ function createDatabaseView(block, el, initial) {
     if (column && cols) focusHeading(column, cols, { part: at.className, how: before }); else refocus(before);
   }
 
-  // list draws the lines ids. If the one with the focus is gone, the next one
+  // setLines draws the lines ids. If the one with the focus is gone, the next one
   // below that is still there takes its place, else the one above. For the line
   // of a group that is a line, because its rows went elsewhere.
-  function list(ids, changed, keepFocused) {
+  function setLines(ids, changed, keepFocused) {
     const old = lines;
     lines = ids;
     virtual.setRows(ids, changed, keepFocused);
@@ -584,12 +694,15 @@ function createDatabaseView(block, el, initial) {
     bar.scrollLeft = openSpot(bar) === spot ? left : Math.min(start, Math.max(left, start + tab.offsetWidth - bar.clientWidth));
   }
 
-  // countText tells how many rows there are and how many of them match. A row
-  // that only stays in sight does not count.
-  function countText(def) {
-    const all = rowsText(rows.size);
-    if (!def.filter.length) return all;
-    return `${order.filter((id) => !hidden(rows.get(id))).length} of ${all}`;
+  // notesOf tells why a row is in sight that does not match, and in which hidden
+  // properties the search found one.
+  function notesOf(r) {
+    const at = found.get(r.id);
+    return [
+      hidden(r) && hiddenNote(whose('filter')),
+      at === null && NOT_FOUND_NOTE,
+      at && `Found in ${at.map((id) => propertyOf(schema, id)?.name).join(', ')}`,
+    ].filter(Boolean);
   }
 
   // scrollFor tells how to focus what takes the place of el: without a scroll
@@ -689,7 +802,7 @@ function createDatabaseView(block, el, initial) {
       scroller: wrap,
       body: tableBody,
       // A row that was deleted during a press leaves after the release.
-      renderRow: (id) => (isLine(id) ? lineElement(groups.find((g) => g.line === id), cols.length) : rows.has(id) ? rowElement(view(), cols, rows.get(id)) : h('tr', { 'data-row': id })),
+      renderRow: (id) => (isLine(id) ? lineElement(groups.find((g) => g.line === id), cols.length) : rows.has(id) ? rowElement(seen, cols, rows.get(id)) : h('tr', { 'data-row': id })),
       spacer: () => h('tr', { class: 'spacer' }, h('td', { colspan: String(cols.length + 2) })),
       onCount: (n) => table.setAttribute('aria-rowcount', String(n + 1)),
     });
@@ -701,16 +814,16 @@ function createDatabaseView(block, el, initial) {
   function headerCell(v, p, ci) {
     const width = v.def.widths[p.id] ?? defaultWidth(p);
     return h('th', { scope: 'col', class: p.type === 'title' ? 'title' : null, 'data-prop': p.id, 'aria-colindex': String(ci + 2) },
-      readOnly()
-        ? h('span', {}, p.name)
-        : h('button', {
-          type: 'button', class: 'th-name', draggable: 'true', 'aria-haspopup': 'dialog', 'aria-label': `${p.name}, ${TYPE_NAMES[p.type]}. Sort, filter and settings`,
-          onclick: (e) => columnMenu(p, e.currentTarget),
-          onkeydown: (e) => {
-            const step = e.altKey && { ArrowLeft: -1, ArrowRight: 1 }[e.key];
-            if (step) { e.preventDefault(); orderColumns(moved(form.now().order, p.id, step), p.id); } // never a page of the browser
-          },
-        }, p.name),
+      h('button', {
+        type: 'button', class: 'th-name', draggable: readOnly() ? null : 'true', 'aria-haspopup': 'dialog', 'aria-label': `${p.name}, ${TYPE_NAMES[p.type]}. Sort${readOnly() ? ' and filter' : ', filter and settings'}`,
+        onclick: (e) => columnMenu(p, e.currentTarget),
+        onkeydown: (e) => {
+          const step = e.altKey && { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+          if (!step || readOnly()) return;
+          e.preventDefault(); // never a page of the browser
+          orderColumns(moved(form.now().order, p.id, step), p.id);
+        },
+      }, p.name),
       readOnly() ? null : resizeHandle(v, p, width));
   }
 
@@ -724,19 +837,20 @@ function createDatabaseView(block, el, initial) {
   // newProperty asks for a property, and gives the focus to its column once
   // that is drawn.
   function newProperty(button) {
-    if (!there() || !canAddProperty(form)) return;
-    const content = propertyForm(form, (id, list) => {
-      form.close();
+    if (!there() || !canAddProperty(opened)) return;
+    const content = propertyForm(opened, (id, list) => {
+      opened.close();
       arrival = { role: { kind: 'column', property: id }, from: document.activeElement };
       submit(list);
     });
     openPopover(root, button, 'New property', content, { back: () => laidOut?.wrap.querySelector('.add-col button')?.focus() }).querySelector('input').select();
   }
 
-  // columnMenu holds what the open view does with a property, above the
-  // settings of the property. At the press of an item the heading can be another
-  // element, or none if the view hides the column.
-  // A heading stays when its property goes and comes back between two drawings.
+  // columnMenu holds what the open view does with a property, above the settings
+  // of the property. A reader has only what changes nothing for others. At the
+  // press of an item the heading can be another element, or none if the view
+  // hides the column. A heading stays when its property goes and comes back
+  // between two drawings.
   function columnMenu({ id }, button) {
     const p = propertyOf(schema, id);
     if (!p || !stands()) return;
@@ -746,14 +860,21 @@ function createDatabaseView(block, el, initial) {
       ['Sort ascending', () => sortBy(p.id, 'asc')],
       ['Sort descending', () => sortBy(p.id, 'desc')],
       ['Filter by this property', () => {
+        if (refused([p.id])) { form.close(); return; }
         const at = heading(p.id);
         if (!at) openChips();
         openPopover(root, at ?? buttonOf(ADD_FILTER), 'Add filter', filterForm(form, { property: p.id }), at ? back : { back: () => focusRole(ADD_FILTER) });
       }],
-      ...[['Move left', -1], ['Move right', 1]].map(([label, step]) => (moved(form.now().order, p.id, step)
-        ? [label, () => { form.close(); orderColumns(moved(form.now().order, p.id, step), p.id); }] : null)),
-      p.type === 'title' ? null : ['Hide in this view', () => { form.close(); hideProperties(form, [p.id]); }],
+      ...(readOnly() ? [] : [
+        ...[['Move left', -1], ['Move right', 1]].map(([label, step]) => (moved(form.now().order, p.id, step)
+          ? [label, () => { form.close(); orderColumns(moved(form.now().order, p.id, step), p.id); }] : null)),
+        p.type === 'title' ? null : ['Hide in this view', () => { form.close(); hideProperties(form, [p.id]); }],
+      ]),
     ].filter(Boolean);
+    if (readOnly()) {
+      openPopover(root, button, p.name, menu(p.name, items.map(([label, act]) => [label, () => (propertyOf(schema, p.id) ? act() : form.close())])), back);
+      return;
+    }
     const { el, update } = propertyMenu({ now: form.now, onOps: submit, announce, tell: form.tell, preview: ctx.preview || defaultPreview, losing }, p, { items, close: (refocus) => closePopover(root, refocus) });
     openPopover(root, button, `${p.name} settings`, el, { ...back, update });
   }
@@ -763,7 +884,8 @@ function createDatabaseView(block, el, initial) {
     const { def } = form.now();
     form.close();
     if (def.sort[0]?.property === property && def.sort[0].direction === direction) return;
-    form.write({ ...def, sort: [{ property, direction }, ...def.sort.filter((s) => s.property !== property)] });
+    const key = { property, direction };
+    form.change({ sort: [key, ...def.sort.filter((s) => s.property !== property)] }, [key]);
   }
 
   // Resizing changes the column locally while the pointer moves and writes
@@ -826,31 +948,30 @@ function createDatabaseView(block, el, initial) {
     const sorted = v.def.sort.length > 0;
     const fixed = sorted && !by;
     const drag = [sorted ? '' : ' to reorder', by ? ` to change ${by.name}` : ''].filter(Boolean).join(' or');
-    const out = hidden(r);
-    const tr = h('tr', { 'data-row': r.id, class: out ? 'hidden-by-filter' : null });
+    const tr = h('tr', { 'data-row': r.id, class: counts(r) ? null : 'hidden-by-filter' });
     const handle = h('button', {
       type: 'button', class: 'row-handle', tabindex: '-1', 'aria-haspopup': 'menu',
       'aria-label': `Row ${r.cells[titleProperty(schema).id] || 'Untitled'} actions${drag && `. Drag${drag}`}`,
       draggable: !readOnly() && !fixed ? 'true' : null,
-      title: fixed ? SORTED_TABLE_NOTE : null,
+      title: fixed ? sortedTableNote(whose('sort')) : null,
       onclick: (e) => rowPopover(r, e.currentTarget, 'Row actions', rowMenu(r)),
     }, '⋮');
     tr.append(h('td', { class: 'handle-col', 'aria-colindex': '1' }, readOnly() ? null : handle));
     if (!readOnly()) {
       handle.addEventListener('dragstart', (e) => {
-        if (fixed) { e.preventDefault(); announce(SORTED_TABLE_NOTE); return; }
+        if (fixed) { e.preventDefault(); announce(sortedTableNote(whose('sort'))); return; }
         e.dataTransfer?.setData(HELD, r.id);
       });
       tr.addEventListener('dragover', (e) => { if (!fixed) e.preventDefault(); });
       tr.addEventListener('drop', (e) => {
         e.preventDefault();
-        if (fixed) { announce(SORTED_TABLE_NOTE); return; }
+        if (fixed) { announce(sortedTableNote(whose('sort'))); return; }
         const moved = rows.get(e.dataTransfer?.getData(HELD));
         if (!moved || moved.id === r.id) return;
         if (groups) dropIn(moved, { to: groupOf(r), before: r }); else moveRow(moved, r);
       });
     }
-    cols.forEach((p, ci) => { tr.append(cellElement(v, r, p, ci, out)); });
+    cols.forEach((p, ci) => { tr.append(cellElement(r, p, ci)); });
     return tr;
   }
 
@@ -955,7 +1076,7 @@ function createDatabaseView(block, el, initial) {
     return (ctx.presence || []).filter((e) => e.edit && e.edit.row?.id === r.id && e.edit.property?.id === p.id).map((e) => e.label);
   }
 
-  function cellElement(v, r, p, ci, hidden) {
+  function cellElement(r, p, ci) {
     const value = r.cells[p.id];
     const others = presenceFor(r, p);
     const td = h('td', {
@@ -971,7 +1092,7 @@ function createDatabaseView(block, el, initial) {
       const shown = cellDisplay(schema, p, value);
       td.append(shown == null ? h('span', { class: 'empty' }, 'Empty') : shown);
     }
-    if (p.type === 'title' && hidden) td.append(h('span', { class: 'note' }, HIDDEN_NOTE));
+    if (p.type === 'title') td.append(...notesOf(r).map((text) => h('span', { class: 'note' }, text)));
     const open = p.type === 'title' && ctx.openRow ? openButton(r, value) : null;
     const who = others.length ? h('span', { class: 'presence' }, `${others.join(', ')} editing`) : null;
     if (open || who) td.append(h('span', { class: 'cell-end' }, open, who));
@@ -1111,13 +1232,13 @@ function createDatabaseView(block, el, initial) {
     if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       e.preventDefault();
       if (readOnly()) return;
-      const sorted = view().def.sort.length > 0;
+      const sorted = seen.def.sort.length > 0;
       if (groups) {
         const move = arrowMove(groups, manual(), r, e.key === 'ArrowUp' ? -1 : 1, sorted);
         if (move) regroup(r, move);
         return;
       }
-      if (sorted) { announce(SORTED_TABLE_NOTE); return; }
+      if (sorted) { announce(sortedTableNote(whose('sort'))); return; }
       const ids = virtual.ids;
       if (e.key === 'ArrowUp' && i > 0) moveRow(r, rows.get(ids[i - 1]));
       if (e.key === 'ArrowDown' && i < ids.length - 1) moveRow(r, ids[i + 2] ? rows.get(ids[i + 2]) : null);
@@ -1147,8 +1268,8 @@ function createDatabaseView(block, el, initial) {
 
   // dropIn moves a row that was dropped on a line or a row of a group.
   function dropIn(r, { to, before }) {
-    const sorted = view().def.sort.length > 0;
-    if (sorted && groupOf(r) === to) announce(SORTED_TABLE_NOTE); else regroup(r, { to, before: sorted ? undefined : before });
+    const sorted = seen.def.sort.length > 0;
+    if (sorted && groupOf(r) === to) announce(sortedTableNote(whose('sort'))); else regroup(r, { to, before: sorted ? undefined : before });
   }
 
   // regroup makes a move (groups.js) as one step, and the focus goes with the
@@ -1184,11 +1305,12 @@ function createDatabaseView(block, el, initial) {
   // group that was folded. enter sends the focus to its title.
   function createRow(cells, before = null, enter = false) {
     if (readOnly()) return null;
-    const v = view();
-    const values = { ...filterDefaults(schema, v.def, dayOf()), ...cells };
-    const { op, id } = ops.createRow(schema, v, values, before);
-    kept.add(id);
-    if (groups) folded().delete(values[v.def.groupBy] ?? null);
+    // The host fills a row from the filter of the view that the operation names.
+    // It does not know a personal one.
+    const values = { ...filterDefaults(schema, seen.def, dayOf()), ...cells };
+    const { op, id } = ops.createRow(schema, seen.filter ? null : view(), values, before);
+    touched(id);
+    if (groups) folded().delete(values[seen.def.groupBy] ?? null);
     if (enter) arrival = { role: { kind: 'row', row: id, col: 0 }, from: document.activeElement };
     else {
       focus = { row: id, col: 0, add: false };

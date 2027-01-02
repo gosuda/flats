@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { startApp, page, block, para, pid, bid, FakeSocket } from './page.mjs';
 import { fire, post, task } from './dom.mjs';
-import { orderRows } from '../query-worker.js';
+import { answer } from '../query-worker.js';
 
 const id = (prefix, tag) => prefix + tag.padEnd(25, 'q') + 'a';
 export const DB = id('d_', 'd');
@@ -75,15 +75,15 @@ export const place = () => location.hash.split('?')[0];
 // The query of a view answers as the worker of a browser does: after the event
 // or message that asks for it. A test that sets slow says itself when, with
 // answer. now is the time on the clock, which then runs by t.mock.timers.
-export async function open(t, { hash, state, access = 'private', readOnly = null, width, load = true, inToggle = false, order, rows = ROWS, items: own = [], now } = {}) {
+export async function open(t, { hash, state, storage, access = 'private', readOnly = null, width, load = true, inToggle = false, order, rows = ROWS, items: own = [], now } = {}) {
   t.mock.timers.reset();
   t.mock.timers.enable(now ? { apis: ['setTimeout', 'setInterval', 'Date'], now: new Date(now) } : { apis: ['setTimeout'] });
   const { setTimeout } = globalThis;
   globalThis.setTimeout = (fn, ms) => setTimeout(() => task(fn), ms);
   const queries = { slow: false, asked: [], answer() { for (const reply of queries.asked.splice(0)) reply(); } };
   globalThis.Worker = class {
-    postMessage({ id, schema, view, rows, keep, today }) {
-      queries.asked.push(() => this.onmessage({ data: { id, order: orderRows(schema, view, rows, keep, today) } }));
+    postMessage({ id, request }) {
+      queries.asked.push(() => this.onmessage({ data: { id, ...answer(request) } }));
       if (!queries.slow) post(queries.answer);
     }
     terminate() {}
@@ -96,7 +96,7 @@ export async function open(t, { hash, state, access = 'private', readOnly = null
     block('db', 'a', { kind: 'database', database: DB }, { position: 'C', parent: inToggle ? 'fold' : null }),
   ];
   const pages = [page('a', { title: 'Home', position: 'A' }), page('b', { title: 'Plans', position: 'B' })];
-  const a = await startApp({ hash, state, width, access: null, fetch: async () => ({ ok: true, json: async () => ({ revisions: [] }) }) });
+  const a = await startApp({ hash, state, storage, width, access: null, fetch: async () => ({ ok: true, json: async () => ({ revisions: [] }) }) });
   t.after(() => { a.app.net.stop('test'); for (const m of a.app.databases.values()) m.handle.stop(); });
 
   const send = (m) => a.socket().recv(m);
@@ -110,7 +110,8 @@ export async function open(t, { hash, state, access = 'private', readOnly = null
     stop: () => task(() => app.net.stop('session_expired')),
     welcome: (more = {}) => send({ t: 'welcome', access, ...(readOnly ? { read_only: readOnly } : { session: 'tok', session_id: 'me' }), me: { label: 'Ann', verified: true }, ...more }),
     tree: (list = pages) => snapshot({ kind: 'tree' }, list),
-    page: (list = blocks) => snapshot({ kind: 'page', id: pid('a') }, list),
+    // The host sends a page with the schema of its databases, and without rows.
+    page: (list = [...blocks, ...items]) => snapshot({ kind: 'page', id: pid('a') }, list),
     window: (window, list, final, db = DB) => snapshot({ kind: 'database', id: db }, list, { window, rows: list.filter((i) => i.kind === 'row').length, final_window: final, spill_part: window }),
     schema: () => a.window(0, items, false),
     rows: (list = rows) => a.window(1, list, true),

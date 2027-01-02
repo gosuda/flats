@@ -5,6 +5,7 @@
 
 import { installDOM, mount } from './db-dom.mjs';
 import { renderDatabase } from '../table.js';
+import { OwnViews } from '../ownviews.js';
 
 const A = 'abcdefghijklmnopqrstuvwxyz234567';
 export const id = (prefix, n) => prefix + 'a'.repeat(23) + A[Math.floor(n / 32) % 32] + A[n % 32] + 'a';
@@ -90,6 +91,11 @@ export function setup({ view = V.table, count = 6, clientHeight = 360, ...extra 
     presence: [],
     open: view,
     openView: (id) => { ctx.open = id; db.update(ctx); },
+    own: new OwnViews(() => null),
+    onOwn: (act) => { act(); db.update(ctx); },
+    onSave: (view, op) => sent.push([op]),
+    stored: () => undefined,
+    searches: new Map(),
     places: new Map(),
     folds: new Map(),
     chips: new Set(),

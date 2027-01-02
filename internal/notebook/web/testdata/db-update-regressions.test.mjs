@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setup, schema, V, P, O, row, id, cellOf, renderedRows } from './db-fixture.mjs';
-import { orderRows } from '../query-worker.js';
+import { answer } from '../query-worker.js';
 
 const button = (el, text) => el.querySelectorAll('button').find((b) => b.textContent === text || b.getAttribute('aria-label') === text);
 const labelled = (el, tag, label) => el.querySelectorAll(tag).find((n) => n.getAttribute('aria-label') === label);
@@ -33,6 +33,13 @@ function mounted(t, options) {
 
 function expectWrite(f, expected, view = V.table) {
   assert.deepEqual(f.sent.at(-1), [{ op: 'set_view', view: ref(view), definition: expected }]);
+}
+
+// A filter and a sort are written when the person saves them for everyone.
+function expectSaved(f, expected, view) {
+  assert.equal(f.sent.length, 0);
+  button(f.el, 'Save for everyone').click();
+  expectWrite(f, expected, view);
 }
 
 test('keyboard resize preserves a filter saved after the header was mounted', (t) => {
@@ -155,7 +162,7 @@ test('an open filter form appends to the latest filters without reverting other 
   const expected = structuredClone(definition(f.ctx));
   expected.filter.push({ property: ref(P.title), op: 'contains', value: 'Task' });
   form.dispatch('submit');
-  expectWrite(f, expected);
+  expectSaved(f, expected);
 });
 
 test('an open add-sort form preserves intervening sort keys, filters and widths', (t) => {
@@ -170,7 +177,7 @@ test('an open add-sort form preserves intervening sort keys, filters and widths'
   const expected = structuredClone(definition(f.ctx));
   expected.sort.push({ property: ref(P.due), direction: 'asc' });
   form.dispatch('submit');
-  expectWrite(f, expected);
+  expectSaved(f, expected);
 });
 
 for (const remove of [false, true]) {
@@ -189,7 +196,7 @@ for (const remove of [false, true]) {
       expected.sort[1].direction = 'asc';
       form.dispatch('submit');
     }
-    expectWrite(f, expected, V.sorted);
+    expectSaved(f, expected, V.sorted);
   });
 }
 
@@ -215,10 +222,10 @@ test('a combined row and option deletion repaints only surviving rows and stays 
 class QueryWorker {
   static current;
   constructor() { QueryWorker.current = this; }
-  postMessage(request) { this.request = request; }
+  postMessage(message) { this.message = message; }
   flush() {
-    const { id, schema, view, rows, keep } = this.request;
-    this.onmessage({ data: { id, order: orderRows(schema, view, rows, keep) } });
+    const { id, request } = this.message;
+    this.onmessage({ data: { id, ...answer(request) } });
   }
   terminate() {}
 }

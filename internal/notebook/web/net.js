@@ -334,6 +334,7 @@ export class Net {
     if (this.ws) { const ws = this.ws; this.ws = null; ws.onclose = null; ws.close(); }
     this.#reset();
     this.start();
+    this.h.status?.();
   }
 
   #confirmCreation(op, seq) {

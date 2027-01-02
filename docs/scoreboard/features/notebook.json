@@ -712,10 +712,11 @@
                 "a filter whose new property or option is gone is not written, and the old one stays",
                 "a filter that the host could not keep says so and offers Undo",
                 "a form closes with its view",
-                "a sort key moves up and down, one write for each step",
+                "a sort key moves up and down, and nothing is written",
                 "a sort key that someone removed is not moved or written",
                 "the menu of a column sorts by it and keeps the other keys behind it",
                 "the menu of a column that was deleted only closes",
+                "the menu of a column that was deleted only closes for a reader",
                 "the filter form of a column opens at the heading that is there",
                 "the menu of a column filters by it",
                 "a long list of options can be narrowed, and keeps the chosen ones"
@@ -864,10 +865,12 @@
         "internal/notebook/query.go",
         "internal/notebook/reader_query.go",
         "internal/notebook/schema.go",
+        "internal/notebook/web/dbsearch.js",
         "internal/notebook/web/fill.js",
         "internal/notebook/web/groups.js",
         "internal/notebook/web/kanban.js",
         "internal/notebook/web/openviews.js",
+        "internal/notebook/web/ownviews.js",
         "internal/notebook/web/query-worker.js",
         "internal/notebook/web/table.js",
         "internal/notebook/web/virtual.js"
@@ -1084,6 +1087,77 @@
               }
             }
           ]
+        },
+        {
+          "id": "own-filter-and-sort",
+          "page": "docs/spec/notebook.md",
+          "under": "Databases",
+          "rule": "10",
+          "starts": "Views. Each database has at least",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/own-views.test.mjs",
+              "tests": [
+                "a changed filter or sort is for this person until it is saved for everyone",
+                "what is not saved stays with this person",
+                "a change before the answer stays",
+                "a save tells what the host left out",
+                "a personal filter or sort stays when others change the view",
+                "the same filter in another order of its options is no other filter",
+                "a personal filter lives in the storage of the tab",
+                "a browser that refuses the storage keeps the personal parts until a reload",
+                "an entry that cannot be read is ignored",
+                "a new view and a copy have the shared filter and sort",
+                "another change of the view keeps the shared filter and sort",
+                "the notes say whose filter and sort it is",
+                "the line stays in sight at phone width and takes no room without a text",
+                "after a save the own filter compares with what the host stored",
+                "an own filter relative to today follows the day",
+                "a sort form that is open while its key goes changes nothing"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check in the repository runs a browser, so a second person and a real reload are only checked by hand."
+        },
+        {
+          "id": "quick-search",
+          "page": "docs/spec/notebook.md",
+          "under": "Databases",
+          "rule": "10",
+          "starts": "Views. Each database has at least",
+          "checks": [
+            {
+              "node": "internal/notebook/web/testdata/search.test.mjs",
+              "tests": [
+                "a text is looked for in what a row shows",
+                "a number is found as it is shown, and without its commas",
+                "a row that matches only in hidden properties names them",
+                "a search applies after the filter and keeps the order",
+                "the field narrows the rows for everyone who sees the page",
+                "the count is what matches the filter and the search",
+                "the count is empty while rows load",
+                "a composed syllable counts, and a single letter on the way to one does not",
+                "Esc clears the field, but not during a composition",
+                "the field is not touched while others edit",
+                "the text stays with the database on this page",
+                "a text is looked for again when the view or a value changes",
+                "a row found in a hidden property says so",
+                "groups and columns count what matches",
+                "Previous and Next go through the rows that show",
+                "a row is moved among the rows that show",
+                "a new text starts at the first row"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            }
+          ],
+          "missing": "No check in the repository runs a browser, so a real input method is not checked."
         },
         {
           "id": "one-line-table",
@@ -1307,6 +1381,21 @@
                 "go": "./internal/notebook",
                 "test": "TestWebClient"
               }
+            },
+            {
+              "node": "internal/notebook/web/testdata/own-views.test.mjs",
+              "tests": [
+                "a personal filter loses what is deleted, and gets it back",
+                "a personal filter or sort names what was deleted from it",
+                "a personal condition on a property with another type",
+                "nothing is deleted while the database loads",
+                "a personal sort stays when a property gets another type",
+                "a change while the database loads keeps what is not there yet"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
             }
           ],
           "missing": "No check shows that a repair notice stays out of revision history."
@@ -1371,6 +1460,28 @@
               "tests": [
                 "the values that a filter gives a new row",
                 "a row that the next answer takes away is not marked until then"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/own-views.test.mjs",
+              "tests": [
+                "a new row takes its values from the filter that the person sees"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/search.test.mjs",
+              "tests": [
+                "a row that this person edits stays until the text changes",
+                "a new row stays too, and gets no value from the text",
+                "a row kept for the filter and one kept for the search are two things"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -1967,6 +2078,22 @@
                 "a deletion during a restore offers no Undo, because the restore may be the last action",
                 "the answer to an earlier deletion offers no Undo while a later one waits",
                 "the Undo notice stays for ten seconds and over a reconnect of the same session"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/own-views.test.mjs",
+              "tests": [
+                "the undo keys take back a personal change before an edit",
+                "an edit is newer than the personal changes before it",
+                "a change of the redo keys ends with the next personal change",
+                "what went says so and offers Undo",
+                "a notice with Undo stands for the newest change",
+                "the undo keys go over the views and the pages",
+                "a reader has the undo keys for the own filter and sort"
               ],
               "via": {
                 "go": "./internal/notebook",
@@ -2820,6 +2947,17 @@
               "node": "internal/notebook/web/testdata/row-address.test.mjs",
               "tests": [
                 "a Public visitor sees only the properties that the view shows"
+              ],
+              "via": {
+                "go": "./internal/notebook",
+                "test": "TestWebClient"
+              }
+            },
+            {
+              "node": "internal/notebook/web/testdata/search.test.mjs",
+              "tests": [
+                "a visitor searches only what the view shows",
+                "a visitor chooses only among what the view shows"
               ],
               "via": {
                 "go": "./internal/notebook",

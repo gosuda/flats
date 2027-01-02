@@ -144,7 +144,7 @@ test('without a Worker the query runs on the calling thread', () => {
   const q = createQuery();
   const c = vectors[0];
   let got = null;
-  q.run(normalizeSchema(c.schema), normalizeView(c.view), normalizeRows(c.rows), [], undefined, (ids) => { got = ids; });
+  q.run({ schema: normalizeSchema(c.schema), view: normalizeView(c.view), rows: normalizeRows(c.rows) }, ({ order }) => { got = order; });
   assert.deepEqual(got, c.want);
   q.stop();
 });

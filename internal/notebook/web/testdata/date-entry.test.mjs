@@ -355,6 +355,8 @@ test('a filter takes a date from the pickers', async (t) => {
   assert.deepEqual(f.shows(), [WHEN, '2026-12-31', true, '09:08:07']);
   f.pick(f.day, '2027-02-03');
   a.press(f.day, 'Enter');
+  assert.deepEqual(a.ops(), []);
+  a.button('Save for everyone', a.db()).click();
   assert.deepEqual(a.ops().map((o) => o.definition.filter[0].value), ['2027-02-03T09:08:07']);
   assert.equal(pop(a), null);
 });

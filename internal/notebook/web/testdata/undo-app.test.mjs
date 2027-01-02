@@ -170,7 +170,6 @@ const deletions = [
   ['a property', (a) => confirmed(a, 'Status, Select. Sort, filter and settings', 'Delete property'), 'delete_property', 'Property “Status” deleted.', 'adjusted'],
   ['an option', (a) => confirmed(a, 'Status, Select. Sort, filter and settings', 'Delete option Todo'), 'delete_option', 'Option “Todo” deleted.', 'adjusted'],
   ['a view', (a) => { a.button('View settings').click(); a.button('Delete view').click(); }, 'delete_view', 'View “Table” deleted.'],
-  ['a filter', (a) => a.db().querySelector('.chip-x').click(), 'set_view', 'Filter “Status is Todo” removed.'],
 ];
 
 test('a deletion in a database offers Undo once the host has applied it', async (t) => {
@@ -244,6 +243,16 @@ test('the Undo notice goes away when it would undo something else or nothing', a
       assert.equal(a.notice(), null);
     });
   }
+});
+
+test('a page restore is newer than an own filter or sort', async (t) => {
+  const a = await open(t);
+  a.button('Remove filter Status is Todo').click();
+  await restore(a);
+  await a.restored(true);
+  a.press(document.body, 'z', { ctrlKey: true });
+  assert.deepEqual(a.steps(), ['undo']);
+  assert.equal(a.button('Remove filter Status is Todo'), undefined, 'the own filter stays');
 });
 
 test('the Undo notice stays for ten seconds and over a reconnect of the same session', async (t) => {
