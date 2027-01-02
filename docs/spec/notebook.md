@@ -633,8 +633,8 @@ Editing is available on Private routes only.
     - Each tab has its own history. A reload or a whole-notebook rollback
       clears it. A tab that cannot keep up gets everything again. It then loses
       the notice, and the keys no longer take back its changes of the own filter
-      and sort. A tab that had no connection during a rollback can still take
-      these back.
+      and sort. A tab that had no connection during a rollback can usually still
+      take these back.
 
 ## Collaboration
 
