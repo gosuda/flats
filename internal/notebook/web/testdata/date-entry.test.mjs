@@ -354,9 +354,34 @@ test('the undo key in a filter takes back what was typed or picked, and then the
   start = f.shows();
   assert.equal(start[0], '');
   undone(f, start, () => f.pick(f.day, '2027-02-03'), f.day);
-  assert.deepEqual(a.ops(), []);
+  undone(f, start, () => { f.tick(true); f.pick(f.time, '10:20'); }, f.time);
+  undone(f, start, () => f.pick(f.day, '0002-02-03'), f.day);
+  for (const el of [f.day, f.time]) {
+    el.validity.badInput = true;
+    assert.equal(a.press(el, 'z', { metaKey: true }).defaultPrevented, true);
+    assert.deepEqual(a.ops(), []);
+    el.validity.badInput = false; // the browser empties the field with its value
+  }
   a.press(f.day, 'z', { metaKey: true });
   assert.deepEqual(a.ops().map((o) => o.op), ['undo']);
+});
+
+test('the undo key on a picker whose value is saved reverses the last edit', async (t) => {
+  const a = await open(t, { ...at('2026-12-31T09:08:07'), hash: address('one') });
+  const f = inPanel(a);
+  f.pick(f.time, '10:20');
+  a.press(f.time, 'Enter');
+  assert.deepEqual(written(a), ['2026-12-31T10:20:00']);
+  const undoes = () => {
+    const before = a.ops().length;
+    a.press(f.day, 'z', { metaKey: true });
+    assert.deepEqual(a.ops().slice(before).map((o) => o.op), ['undo']);
+  };
+  undoes();
+  a.ack();
+  a.delta([row('one', { title: 'One', date: null }, { inc: '5', ver: '20' })]);
+  assert.deepEqual(f.shows(), ['', '', true, ''], 'the Time box stays ticked when someone empties the date');
+  undoes();
 });
 
 test('others see which date is edited', async (t) => {
