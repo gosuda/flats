@@ -901,6 +901,8 @@ test('the settings of a property follow the changes of others', async (t) => {
   assert.deepEqual(a.ops(), []);
 });
 
+const restored = (over) => ({ ...property('number', over), ref: { id: P.number, inc: '8' }, ver: '30' });
+
 test('the settings of a property write nothing to one that was deleted and came back', async (t) => {
   const a = await open(t);
   a.app.fetch = async () => ({ ok: true, json: async () => ({ preview: 'p', emptied: 0, options_created: 0 }) });
@@ -909,14 +911,35 @@ test('the settings of a property write nothing to one that was deleted and came 
   name.value = 'Mine';
   fire(name, 'input');
   a.gone(P.number);
-  const back = { ...property('number', { name: 'Back' }), ref: { id: P.number, inc: '8' }, ver: '30' };
-  a.delta([back]);
-  for (const [label, value] of [['Property name', 'Mine'], ['Number format', 'percent'], ['Type', 'text']]) {
-    const field = pop(a) && labelled(pop(a), label);
-    if (field) set(field, value);
+  a.delta([restored({ name: 'Back' })]);
+  const why = [];
+  for (const [label, value, place] of [['Property name', 'Mine', '.db-error'], ['Number format', 'percent', '.db-status'], ['Type', 'text', '.db-status']]) {
+    pop(a).querySelector('.db-status').textContent = '';
+    set(labelled(pop(a), label), value);
+    await settled();
+    why.push(pop(a).querySelector(place).textContent);
   }
-  await settled();
   assert.deepEqual(a.ops(), []);
+  assert.deepEqual(why, Array(3).fill('This property was deleted.'));
+});
+
+test('a heading opens the settings of the property of now', async (t) => {
+  const a = await open(t);
+  const drawn = heading(a, 'number');
+  fire(drawn, 'pointerdown');
+  a.gone(P.number);
+  a.delta([restored(), database()]);
+  fire(document.body, 'pointerup');
+  t.mock.timers.tick(1);
+  assert.equal(heading(a, 'number'), drawn, 'nothing that it shows has changed');
+  drawn.click();
+  set(labelled(pop(a), 'Property name'), 'Mine');
+  assert.deepEqual(ops(a, 'set_property').map((o) => [o.property.inc, o.definition.name]), [['8', 'Mine']]);
+  a.press(pop(a), 'Escape');
+  fire(drawn, 'pointerdown');
+  a.delta([{ deleted: { id: P.number, inc: '8' } }]);
+  drawn.click();
+  assert.equal(pop(a), null, 'the property is gone');
 });
 
 test('the settings of a new property write to it after the host has confirmed it', async (t) => {

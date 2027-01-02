@@ -828,10 +828,15 @@ export function propertyMenu(ctx, prop, ui) {
     if (p && inc === '0') inc = p.inc; // the host has confirmed it
     return p?.inc === inc ? p : undefined;
   };
-  const set = (changes) => { const p = now(); if (p) ctx.onOps([ops.setProperty(p, definitionOf(p, changes))]); };
   const named = () => (now() ?? prop).name;
+  const GONE = 'This property was deleted.';
   const status = h('p', { class: 'db-status', role: 'status' });
   const question = questions(status);
+  const set = (changes) => {
+    const p = now();
+    if (p) ctx.onOps([ops.setProperty(p, definitionOf(p, changes))]);
+    else status.textContent = GONE;
+  };
   // The type can have changed since the menu opened, so only the value counts.
   const holds = (value) => value != null && value !== '' && value !== false && !(Array.isArray(value) && !value.length);
   // An answer can come after the menu closed, and then another one may be open.
@@ -861,7 +866,7 @@ export function propertyMenu(ctx, prop, ui) {
       const p = now();
       if (!p || p.inc === '0') { // the host counts what a change would empty
         typeSel.value = type;
-        asked.say('The property is not saved yet.');
+        asked.say(p ? 'The property is not saved yet.' : GONE);
         return;
       }
       changeType(ctx, now, typeSel.value, asked).then((done) => {
@@ -877,6 +882,7 @@ export function propertyMenu(ctx, prop, ui) {
     Object.entries(FORMATS).map(([k, v]) => h('option', { value: k }, v)));
   const head = h('p', { class: 'db-form-head' });
   const name = nameInput('Property name', prop.name, (v) => {
+    if (!now()) return GONE;
     if (ctx.now().schema.properties.some((p) => p.name === v)) return 'Another property already has this name.';
     set({ name: v });
     return null;

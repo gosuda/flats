@@ -531,8 +531,10 @@ function createDatabaseView(block, el, initial) {
   // columnMenu holds what the open view does with a property, above the
   // settings of the property. At the press of an item the property can be gone,
   // and the heading can be another element, or none if the view hides the column.
-  function columnMenu(p, button) {
-    if (!stands()) return;
+  // A heading stays when its property goes and comes back between two drawings.
+  function columnMenu({ id }, button) {
+    const p = propertyOf(schema, id);
+    if (!p || !stands()) return;
     const { cols } = laidOut;
     const back = { back: () => focusHeading(p.id, cols) };
     const items = [
