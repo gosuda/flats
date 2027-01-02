@@ -275,7 +275,8 @@ function dateEntry(prop, value, { save, cancel, leave, now }) {
   const box = h('div', { class: 'date-entry', tabindex: '-1' }, text.nodes, h('div', { class: 'date-parts' }, day, h('label', {}, timed, 'Time'), time));
   // A browser reports 0002, 0020 and 0202 while a person types the year 2026.
   const picked = () => (day.value.length === 10 && day.value >= '1000' ? day.value : '');
-  const put = (d, t) => text.put(d + (t && 'T' + t + (t.length === 5 ? ':00' : '')));
+  const clock = () => time.value + (time.value.length === 5 ? ':00' : '');
+  const put = (d, t) => text.put(d + (t && 'T' + t));
   const look = () => {
     const [d, t] = parts(input.value);
     if (d) timed.checked = t !== '';
@@ -285,10 +286,10 @@ function dateEntry(prop, value, { save, cancel, leave, now }) {
     time.value = t;
   };
   input.addEventListener('input', look);
-  day.addEventListener('input', () => { if (picked()) put(picked(), time.value); });
+  day.addEventListener('input', () => { if (picked()) put(picked(), clock()); });
   time.addEventListener('input', () => {
     const [d] = parts(input.value);
-    if (d && time.value) put(d, time.value);
+    if (d && time.value) put(d, clock());
   });
   timed.addEventListener('change', () => {
     time.hidden = !timed.checked;
@@ -297,12 +298,19 @@ function dateEntry(prop, value, { save, cancel, leave, now }) {
     const [d] = parts(input.value);
     if (d) put(d, '');
   });
+  // ahead tells whether a picker holds what the text does not have, such as a
+  // time without a day, or a part of a year. The Time box holds nothing: it
+  // stays ticked when the date goes.
+  const ahead = () => {
+    const [d, t] = parts(input.value);
+    return day.value !== d || clock() !== t || day.validity.badInput || time.validity.badInput;
+  };
   // The text field answers its own keys and stops them. The undo key on another
   // part first takes back what was typed or picked and not saved.
   box.addEventListener('keydown', (e) => {
     const act = e.key === 'Enter' ? save
       : e.key === 'Escape' ? () => { if (!e.repeat) cancel(); }
-        : undoKey(e) === 'undo' && text.typed ? () => { text.back(); look(); } : null;
+        : undoKey(e) === 'undo' && (text.typed || ahead()) ? () => { text.back(); timed.checked = false; look(); } : null;
     if (!act) return;
     e.preventDefault();
     act();
@@ -852,15 +860,34 @@ function optionsEditor(ctx, prop, remove) {
 export function propertyMenu(ctx, prop, ui) {
   const isTitle = prop.type === 'title';
   // The property can have changed, or have been confirmed, since the menu opened.
-  const now = () => propertyOf(ctx.now().schema, prop.id);
-  const set = (changes) => { const p = now(); if (p) ctx.onOps([ops.setProperty(p, definitionOf(p, changes))]); };
-  const named = () => (now() ?? prop).name;
+  // One that was deleted and came back is another one: what was typed or picked
+  // here was not meant for it.
+  let { inc } = prop;
+  const now = () => {
+    const p = propertyOf(ctx.now().schema, prop.id);
+    if (p && inc === '0') inc = p.inc; // the host has confirmed it
+    return p?.inc === inc ? p : undefined;
+  };
+  let shown = prop; // the last one that the menu has shown
+  const named = () => (now() ?? shown).name;
   const status = h('p', { class: 'db-status', role: 'status' });
   const question = questions(status);
+  const set = (changes) => {
+    const p = now();
+    if (p) ctx.onOps([ops.setProperty(p, definitionOf(p, changes))]); else gone();
+  };
   // The type can have changed since the menu opened, so only the value counts.
   const holds = (value) => value != null && value !== '' && value !== false && !(Array.isArray(value) && !value.length);
   // An answer can come after the menu closed, and then another one may be open.
-  const close = () => { if (el.isConnected) ui?.close?.(); };
+  const close = (refocus = true) => { if (el.isConnected) ui?.close?.(refocus); };
+  // Nothing in the menu works without its property. What the host refused has its own message.
+  let over = false;
+  const gone = () => {
+    if (over) return;
+    over = true;
+    close(el.contains(document.activeElement));
+    if (inc !== '0') ctx.tell(`Property “${named()}” was deleted.`);
+  };
   const remove = async (e) => {
     if (!(await confirmLoss(named, () => ctx.losing((cells) => holds(cells[prop.id])), question.ask('Delete', e.currentTarget)))) return;
     ctx.onOps([ops.deleteProperty(prop)], `Property “${named()}” deleted.`);
@@ -884,7 +911,8 @@ export function propertyMenu(ctx, prop, ui) {
       const pick = ++picks;
       const asked = question.ask('Change type', typeSel, () => `The type of “${named()}” was not changed.`);
       const p = now();
-      if (!p || p.inc === '0') { // the host counts what a change would empty
+      if (!p) { gone(); return; }
+      if (p.inc === '0') { // the host counts what a change would empty
         typeSel.value = type;
         asked.say('The property is not saved yet.');
         return;
@@ -909,7 +937,8 @@ export function propertyMenu(ctx, prop, ui) {
   const options = optionsEditor(ctx, prop, removeOption);
   const update = () => {
     const p = now();
-    if (!p) return;
+    if (!p) { gone(); return; }
+    shown = p;
     head.textContent = p.name;
     name.show(p.name);
     // A type that the person has picked and not confirmed stays in the field.
@@ -925,7 +954,7 @@ export function propertyMenu(ctx, prop, ui) {
   const el = h('div', { class: 'db-menu' },
     head,
     ui?.items ? [
-      h('div', { class: 'db-actions' }, ui.items.map(([label, action]) => h('button', { type: 'button', class: 'mi', onclick: action }, label))),
+      h('div', { class: 'db-actions' }, ui.items.map(([label, action]) => h('button', { type: 'button', class: 'mi', onclick: () => (now() ? action() : gone()) }, label))),
       h('p', { class: 'note' }, 'Everyone sees this view’s sort and filter.'),
     ] : null,
     name.el,
