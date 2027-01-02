@@ -539,7 +539,9 @@ Editing is available on Private routes only.
     drag rows (table, without sort or into another group) and cards (kanban),
     and resize columns.
     - A table that a person adds, with its database or as a new view, starts
-      with **Wrap text** off. A copy keeps the setting of its original.
+      with **Wrap text** off. A copy keeps the setting of its original. A
+      table that comes in as Markdown or HTML, also by a paste, starts with it
+      on.
     - A resize of the title starts at its stored width or at the limit of rule
       10, whichever is less, and stops at that limit. Only a resize saves a
       width.
