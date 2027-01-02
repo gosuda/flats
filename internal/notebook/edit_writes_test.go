@@ -713,7 +713,7 @@ func (g *editGenerator) cell(database ID) (CellInput, bool) {
 
 // condition is a filter on a property, with an operator of its type.
 func (g *editGenerator) condition(property itemRecord) Filter {
-	filter := Filter{Property: editTarget(property.Item.Ref), Op: IsEmpty}
+	filter := Filter{Property: editTarget(property.Item.Ref), Op: []Operator{IsEmpty, IsNotEmpty}[g.random.IntN(2)]}
 	pick := func(value any, ops ...Operator) {
 		filter.Op, filter.Value = ops[g.random.IntN(len(ops))], schemaRaw(value)
 	}
@@ -721,13 +721,25 @@ func (g *editGenerator) condition(property itemRecord) Filter {
 	several := g.random.IntN(2) == 0
 	switch typ := property.Item.Data.(Property).Definition.Type; typ {
 	case TitleType, TextType, URLType:
-		pick(g.word(6), Is, IsNot, Contains)
+		if several {
+			pick(g.word(6), Is, IsNot, Contains, DoesNotContain)
+		}
 	case NumberType:
-		pick([]string{"1", "50000"}, IsBetween)
+		pick("50000", Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual)
+		if several {
+			pick([]string{"1", "50000"}, IsBetween)
+		}
 	case DateType:
-		pick(map[string]int{"past_days": 1 + g.random.IntN(30)}, IsRelative)
+		switch g.random.IntN(3) {
+		case 0:
+			pick("2027-01-05", Is, Before, After, OnOrBefore, OnOrAfter)
+		case 1:
+			pick([]string{"2027-01-02", "2027-01-05"}, IsBetween)
+		default:
+			pick(map[string]int{"past_days": 1 + g.random.IntN(30)}, IsRelative)
+		}
 	case CheckboxType:
-		filter.Op = IsChecked
+		filter.Op = []Operator{IsChecked, IsNotChecked}[g.random.IntN(2)]
 	case SelectType, MultiSelectType:
 		switch {
 		case len(options) == 0:

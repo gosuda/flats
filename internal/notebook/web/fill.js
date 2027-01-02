@@ -1,5 +1,5 @@
-// The last table of a page takes the rest of the window (rule 12), so its foot
-// stands at the bottom and only the table scrolls.
+// The last table of a page can take the rest of the window (rule 12). The foot
+// of a long one stands at the bottom, and only the table scrolls.
 'use strict';
 
 
