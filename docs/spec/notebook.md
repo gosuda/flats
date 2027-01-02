@@ -495,7 +495,9 @@ Editing is available on Private routes only.
     drag rows (table, without sort or into another group) and cards (kanban),
     and resize columns.
     - A table that a person adds, with its database or as a new view, starts
-      with **Wrap text** off. A copy keeps the setting of its original.
+      with **Wrap text** off. A copy keeps the setting of its original. A
+      table that comes in as Markdown or HTML, also by a paste, starts with it
+      on.
     - A resize of the title starts at its stored width or at the limit of rule
       10, whichever is less, and stops at that limit. Only a resize saves a
       width.
@@ -793,8 +795,8 @@ unchanged.
       earlier revisions and assets that exist only in earlier revisions are
       not reachable.
     - The row panel lists only the properties that the open view shows, and
-      the one that groups its cards. This is layout and not protection: the
-      route sends the values of hidden properties too.
+      the one that groups its rows or cards. This is layout and not
+      protection: the route sends the values of hidden properties too.
     - When the notebook returns to Private, its route stops, or it is renamed
       or deleted, open Public connections close at once.
 58. **Disk quota.** A notebook follows the existing
