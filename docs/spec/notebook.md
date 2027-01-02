@@ -631,7 +631,8 @@ Editing is available on Private routes only.
       saved, or only in part, because someone deleted the property or option at
       that moment.
     - Each tab has its own history. A reload or a whole-notebook rollback
-      clears it.
+      clears it. A tab that had no connection during the rollback can still take
+      back its own changes of a filter or sort from before.
 
 ## Collaboration
 
