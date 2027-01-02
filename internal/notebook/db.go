@@ -32,13 +32,27 @@ const (
 const (
 	baseSchema         = 1 // a new notebook.db
 	groupedTableSchema = 2 // a table can group its rows
-	schemaVersion      = groupedTableSchema
+	layoutSchema       = 3 // a page can be narrow, and a table can show one line
+	schemaVersion      = layoutSchema
 )
 
 // schemaOf returns the lowest number whose readers know the content of item.
 func schemaOf(item Item) int {
-	if v, ok := item.Data.(View); ok && v.Definition.Display.Layout == "table" && v.Definition.Display.GroupBy != nil {
-		return groupedTableSchema
+	switch d := item.Data.(type) {
+	case Page:
+		// An earlier build does not know the group either, also if the page
+		// fills the window again.
+		if _, written := item.V[LayoutGroup]; written || d.Narrow {
+			return layoutSchema
+		}
+	case View:
+		display := d.Definition.Display
+		if display.Wrap != nil {
+			return layoutSchema
+		}
+		if display.Layout == "table" && display.GroupBy != nil {
+			return groupedTableSchema
+		}
 	}
 	return baseSchema
 }

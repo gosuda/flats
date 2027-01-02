@@ -342,6 +342,7 @@ export function normalizeView(raw) {
     widths,
     groupBy: group == null ? null : idOf(group),
     showEmpty: !!pick(d, 'show_empty', 'ShowEmpty'),
+    wrap: pick(d, 'wrap', 'Wrap') !== false,
     sort: (pick(def, 'sort', 'Sort') ?? []).map((s) => ({ property: idOf(pick(s, 'property', 'Property')), direction: pick(s, 'direction', 'Direction') })),
     filter: (pick(def, 'filter', 'Filter') ?? []).map((f) => {
       const out = { property: idOf(pick(f, 'property', 'Property')), op: pick(f, 'op', 'Op') };

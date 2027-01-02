@@ -151,6 +151,7 @@ export function installDOM() {
   doc.querySelector = (s) => doc.root.querySelector(s);
   doc.querySelectorAll = (s) => doc.root.querySelectorAll(s);
   globalThis.document = doc;
+  globalThis.matchMedia = () => ({ matches: false }); // a wide window
   return doc;
 }
 

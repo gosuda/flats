@@ -8,7 +8,7 @@
   --presence: #a0367a;
   --body: -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --pad: 56px; --gap: 4px; --fs: 15px; --lh: 1.6;
+  --pad: 48px; --gap: 4px; --fs: 15px; --lh: 1.6;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -80,7 +80,11 @@ svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
 
 .view { position: relative; flex: 1; min-height: 0; display: flex; }
 .scroll { flex: 1; min-width: 0; overflow: auto; overflow-x: hidden; }
-.page { position: relative; max-width: 860px; margin: 0 auto; padding: 36px var(--pad) 120px; }
+/* The handles of the blocks need the padding at the left. */
+.page { position: relative; margin: 0 auto; padding: 36px 32px 120px var(--pad); }
+.page.narrow { max-width: 828px; }
+/* A last table that fills the window (fill.js) leaves 24px below it. */
+.page.filled { padding-bottom: 24px; }
 .ptitle { font-size: 34px; line-height: 1.2; font-weight: 700; margin: 16px 0 18px; outline: none; white-space: pre-wrap; }
 .ptitle:empty::before { content: attr(data-ph); color: var(--faint); }
 .subs { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
@@ -162,10 +166,11 @@ section.db { position: relative; margin: 0; }
 .vtab:hover { color: var(--fg); background: var(--panel); }
 .vtab[aria-selected="true"] { color: var(--fg); background: var(--panel); font-weight: 600; box-shadow: inset 0 -2px 0 var(--fg); border-radius: 6px 6px 0 0; }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
-.chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; font-size: 13px; background: var(--bg); cursor: pointer; white-space: nowrap; }
-.chip:hover { border-color: var(--faint); }
+.chip, .chip-fold { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; font-size: 13px; background: var(--bg); cursor: pointer; white-space: nowrap; }
+.chip:hover, .chip-fold:hover { border-color: var(--faint); }
 .chip.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 .chip:disabled, span.chip { cursor: default; }
+.chip-fold { display: none; }
 /* A chip with two buttons: its text opens the form and the x removes it. */
 .chip.pair { gap: 0; padding: 0; max-width: 100%; }
 .chip-edit, .chip-x { border: 0; background: none; color: inherit; font: inherit; line-height: inherit; cursor: pointer; }
@@ -173,25 +178,36 @@ section.db { position: relative; margin: 0; }
 .chip-x { flex: none; min-width: 26px; padding: 2px 8px 2px 4px; border-radius: 0 999px 999px 0; }
 .chip-edit:hover, .chip-x:hover { color: var(--fg); }
 .db-loading { color: var(--muted); }
-.db-body { min-width: 0; }
-.tablewrap { overflow-x: auto; overflow-y: auto; max-height: 70vh; border-top: 1px solid var(--line); outline: none; }
-table.dbt { border-collapse: collapse; table-layout: fixed; width: max-content; min-width: 100%; font-size: 14px; }
-.dbt th { position: sticky; top: 0; z-index: 1; background: var(--bg); text-align: left; font-weight: 500; color: var(--muted); padding: 6px 10px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.db-body { min-width: 0; container-type: inline-size; }
+/* --free is set where the box fills the window (fill.js). */
+.tablewrap { --title-most: 60cqw; overflow-x: auto; overflow-y: auto; max-height: var(--free, 70vh); border-top: 1px solid var(--line); outline: none; }
+/* The width is only a start: a table with a fixed layout is as wide as its
+   columns. Collapsed borders would not move with a fixed column. */
+table.dbt { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: 1px; min-width: 100%; font-size: 14px; }
+.dbt th { position: sticky; top: 0; z-index: 2; background: var(--bg); text-align: left; font-weight: 500; color: var(--muted); padding: 6px 10px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dbt th:last-child, .dbt td:last-child { border-right: 0; }
 .th-name { border: 0; background: none; padding: 0; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; color: inherit; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .th-name:hover { color: var(--fg); }
 .col-resize { position: absolute; top: 0; right: -3px; width: 7px; height: 100%; cursor: col-resize; z-index: 2; }
 .col-resize:hover, .col-resize:focus-visible { background: var(--accent); outline: none; border-radius: 0; }
 .dbt td { padding: 6px 10px; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); vertical-align: middle; overflow: hidden; text-overflow: ellipsis; outline: none; white-space: pre-wrap; }
+/* The handles and the title stay in sight while the other columns scroll. The
+   title stops at the edge of the box that it would leave, with a line at each
+   side. */
+.dbt :is(.handle-col, .title) { position: sticky; left: 0; z-index: 1; background: var(--under, var(--bg)); }
+.dbt th:is(.handle-col, .title) { z-index: 3; background: var(--bg); }
+.dbt .title { left: 32px; right: 0; box-shadow: -1px 0 0 var(--line); }
+.dbt td.title { font-weight: 500; }
 .dbt td:focus { box-shadow: inset 0 0 0 2px var(--accent); }
-.dbt td.title { position: relative; font-weight: 500; }
 .row-open { position: absolute; top: 4px; right: 4px; opacity: 0; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); color: var(--muted); padding: 0 8px; font-size: 12px; line-height: 22px; cursor: pointer; }
 .row-open:hover { border-color: var(--faint); color: var(--fg); }
 .dbt tr:hover .row-open, .dbt tr:focus-within .row-open { opacity: 1; }
 .dbt td.num, .dbt th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .dbt td input[type="checkbox"] { margin: 3px 0 0; accent-color: var(--accent); width: 16px; height: 16px; }
 .dbt td.has-presence { box-shadow: inset 3px 0 0 var(--presence); }
-.dbt tr.hidden-by-filter td { background: var(--warn-soft); }
+.dbt tr.hidden-by-filter { --under: var(--warn-soft); }
+.dbt tr.hidden-by-filter td { background: var(--under); }
+.blk.sel { --under: var(--sel); }
 .dbt tr.spacer td { padding: 0; border: 0; }
 /* The line of a group keeps its content in sight while the columns scroll. */
 .dbt tr.group td { padding: 0; background: var(--panel); overflow: visible; }
@@ -210,6 +226,20 @@ table.dbt { border-collapse: collapse; table-layout: fixed; width: max-content; 
 .row-handle:hover { background: var(--line); color: var(--fg); }
 .row-handle:not([draggable]) { cursor: pointer; }
 .empty { color: var(--faint); }
+/* An empty cell is blank until a person is there. A screen reader reads it. */
+.dbt td:not(:focus, :hover) > .empty { opacity: 0; }
+.cell-end { display: contents; }
+/* Without wrapping, a cell shows one line and the rows are low. What an editor or
+   a filter adds keeps its own rules. */
+.oneline :is(th, td) { padding-block: 3px; }
+.oneline td { white-space: nowrap; }
+.oneline td > .note { white-space: normal; }
+.oneline .opts { display: inline; }
+.oneline .opt { max-width: 100%; margin-right: 4px; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
+.oneline td.has-presence:not(.title) { position: relative; }
+.oneline .cell-end { position: absolute; top: 3px; right: 4px; display: flex; align-items: center; gap: 4px; }
+.oneline .row-open { position: static; }
+.oneline .presence { margin: 0; background: var(--bg); }
 .presence { display: inline-block; margin-left: 6px; font-size: 12px; font-weight: 600; padding: 0 5px; border-radius: 4px; border: 1.5px solid var(--presence); white-space: nowrap; }
 .cell-input { width: 100%; min-width: 0; border: 1px solid var(--accent); border-radius: 4px; padding: 2px 6px; background: var(--bg); }
 /* The copy of the text in ::after gives the textarea its height. */
@@ -223,6 +253,11 @@ table.dbt { border-collapse: collapse; table-layout: fixed; width: max-content; 
 .opts { display: inline-flex; flex-wrap: wrap; gap: 2px 4px; }
 .addrow { border: 0; background: none; color: var(--muted); padding: 6px 10px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; font-size: 14px; }
 .addrow:hover { color: var(--fg); }
+/* The foot of a database is one line if it fits. */
+.db-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; }
+.db-foot > div { display: contents; }
+.db-foot .addrow { order: -1; }
+.db-foot .db-count { margin-left: auto; }
 .db-count { padding: 0 10px; }
 .db-count:empty { display: none; }
 .db-sorted { color: var(--muted); }
@@ -241,6 +276,7 @@ table.dbt { border-collapse: collapse; table-layout: fixed; width: max-content; 
 .card .prop-name { color: var(--faint); }
 .kanban .addrow, .btn.more { align-self: flex-start; }
 .db-pop { position: absolute; z-index: 25; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, .14); width: 300px; max-width: calc(100vw - 24px); padding: 10px; max-height: 420px; overflow: auto; font-size: 14px; }
+.db-pop-end { position: absolute; width: 1px; height: 1px; visibility: hidden; }
 .db-pop select, .db-pop input:not([type="checkbox"], [type="radio"]), .date-parts input:not([type="checkbox"]) { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; min-width: 0; max-width: 100%; }
 .db-pop label { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
 .db-menu, .db-form { display: flex; flex-direction: column; gap: 8px; align-items: stretch; margin: 0; }
@@ -434,6 +470,9 @@ body:not(.editing) .priv-only, body:not(.editing) .blk > .h { display: none; }
   .db-head { gap: 4px; }
   .db-title { flex-basis: 100%; }
   .views { flex: 1 1 0; }
+  .chip-fold { display: inline-flex; }
+  .chips:not(.open) > :not(.chip-fold) { display: none; }
+  .tablewrap { --title-most: 50cqw; }
   .kanban { flex-direction: column; overflow-x: visible; align-items: stretch; }
   .kanban .col { width: auto; }
   .row-handle { opacity: 1; }

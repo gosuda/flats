@@ -285,6 +285,15 @@ func (e *edit) apply(op Operation) error {
 		page.Title = op.Title
 		record.Item.Data = page
 		return e.write(record, TitleGroup)
+	case *SetPageLayoutOp:
+		record, err := e.resolve(op.Page, PageKind)
+		if err != nil {
+			return err
+		}
+		page := record.Item.Data.(Page)
+		page.Narrow = op.Narrow
+		record.Item.Data = page
+		return e.write(record, LayoutGroup)
 	case *MovePageOp:
 		record, err := e.resolve(op.Page, PageKind)
 		if err != nil {

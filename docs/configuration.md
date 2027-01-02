@@ -1134,17 +1134,26 @@ was taken.
 
 ### notebook.db
 
-A new notebook starts at `user_version` 1. The number goes to 2 when someone
-first groups the rows of a table, with **Group by** in the view settings or
-through an agent. An upgrade does not change it.
+A new notebook starts at `user_version` 1. The number goes up when a person or
+an agent first stores something that an earlier release cannot read. An upgrade
+does not change it.
+
+| Number | What first needs it |
+|---|---|
+| 2 | A table that groups its rows (**Group by** in the view settings) |
+| 3 | A page whose width was set (**Full width** in the page menu), or a table with **Wrap text** off |
+
+A table that a person adds starts with **Wrap text** off, so the first new table
+or database takes the notebook to 3. A table that a person pastes as Markdown or
+HTML starts with it on and does not change the number.
 
 An older release that accepts `flats.db` opens a notebook with a number that it
 knows. It refuses a notebook with a greater one before it writes anything, and
-goes on to serve the other flats. The number stays when the grouping is taken
-away, because the revisions keep it.
+goes on to serve the other flats. The number stays when the setting is taken
+back, because the revisions keep it.
 
-To run an older release after that, restore a full backup from before the first
-grouping ([What to back up](#what-to-back-up)). If the older release also does
+To run an older release after that, restore a full backup from before the number
+went up ([What to back up](#what-to-back-up)). If the older release also does
 not know the `user_version` of `flats.db`, the backup must be from before that
 upgrade. Restore `flats.db` and the flat directories together, because a
 `notebook.db` alone does not match what `flats.db` records of it. Every change

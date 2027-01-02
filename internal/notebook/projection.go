@@ -21,6 +21,9 @@ func writePublicItem(w io.Writer, item Item) error {
 		fields["title"] = data.Title
 		fields["parent"] = data.Parent
 		fields["position"] = data.Position
+		if data.Narrow {
+			fields["narrow"] = true
+		}
 	case Block:
 		fields["page"] = data.Page
 		fields["parent"] = data.Parent
@@ -87,6 +90,7 @@ func (r *spillColumnReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
+// spillContentFields lists the fields that every item of a kind has.
 func spillContentFields(kind Kind) []string {
 	switch kind {
 	case PageKind:
@@ -107,6 +111,12 @@ func spillContentFields(kind Kind) []string {
 	return nil
 }
 
+// optionalField tells whether an item of a kind can also have a field. A page
+// tells its width only if it is narrow.
+func optionalField(kind Kind, name string) bool {
+	return kind == PageKind && name == "narrow"
+}
+
 // Only the listed content fields can cross the Public boundary. The stored
 // object comes from putRecord; nested values are copied without token decoding.
 func streamSpillFields(w *bufio.Writer, source io.Reader, kind Kind) error {
@@ -119,13 +129,14 @@ func streamSpillFields(w *bufio.Writer, source io.Reader, kind Kind) error {
 		return fmt.Errorf("invalid stored content object")
 	}
 	fields := spillContentFields(kind)
-	for n := 0; ; n++ {
+	left := len(fields)
+	for {
 		b, err = r.ReadByte()
 		if err != nil {
 			return err
 		}
 		if b == '}' {
-			if n != len(fields) {
+			if left != 0 {
 				return fmt.Errorf("missing stored content field")
 			}
 			return nil
@@ -154,7 +165,9 @@ func streamSpillFields(w *bufio.Writer, source io.Reader, kind Kind) error {
 		for _, field := range fields {
 			found = found || name == field
 		}
-		if !found {
+		if found {
+			left--
+		} else if !optionalField(kind, name) {
 			return fmt.Errorf("unexpected stored content field %q", name)
 		}
 		b, err = r.ReadByte()
@@ -199,7 +212,7 @@ func streamSpillFields(w *bufio.Writer, source io.Reader, kind Kind) error {
 			}
 		}
 		if b == '}' {
-			if n+1 != len(fields) {
+			if left != 0 {
 				return fmt.Errorf("missing stored content field")
 			}
 			return nil

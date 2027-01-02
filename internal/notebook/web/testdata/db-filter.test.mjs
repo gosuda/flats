@@ -24,7 +24,7 @@ const sortOf = (def) => def.sort.map((s) => `${keyOf(P, s.property.id)} ${s.dire
 const saved = (a) => { assert.equal(a.ops().length, 1, 'one write'); return filterOf(writes(a)[0]); };
 const unwritten = (a) => assert.deepEqual(a.ops(), []);
 
-const chips = (a) => a.db().querySelector('.chips').children.map((c) => (c.classList.contains('pair') ? c.firstChild : c).textContent);
+const chips = (a) => a.db().querySelector('.chips').children.filter((c) => !c.classList.contains('chip-fold')).map((c) => (c.classList.contains('pair') ? c.firstChild : c).textContent);
 const chip = (a, label) => a.db().querySelectorAll('.chip-edit').find((b) => b.textContent === label);
 const cross = (a, label) => a.button(`Remove filter ${label}`, a.db());
 const inBar = (a, label) => a.button(label, a.db().querySelector('.chips'));
@@ -700,7 +700,7 @@ test('a reader sees the filters without anything to change them', async (t) => {
   for (const more of [{ access: 'public' }, { readOnly: 'disk_quota' }]) {
     const a = await open(t, { ...filtered(TODO, HIGH), ...more });
     assert.deepEqual(chips(a), ['Status is Todo', 'Score > 2']);
-    assert.deepEqual(a.db().querySelectorAll('.chips button').map((b) => b.textContent), []);
+    assert.deepEqual(a.db().querySelectorAll('.chips button').map((b) => b.textContent), ['2 filters'], 'only what unfolds the chips on a phone');
     assert.equal(heading(a, 'number').querySelector('button'), null);
   }
 });

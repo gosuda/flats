@@ -514,7 +514,7 @@ func importRevisionItem(ctx context.Context, tx *sql.Tx, p revisionPath, kind Ki
 	switch kind {
 	case PageKind:
 		d := &Page{}
-		data, targets = d, map[string]any{"title": &d.Title, "parent": &d.Parent, "position": &d.Position}
+		data, targets = d, map[string]any{"title": &d.Title, "parent": &d.Parent, "position": &d.Position, "narrow": &d.Narrow}
 	case BlockKind:
 		d := &Block{}
 		data, targets = d, map[string]any{"page": &d.Page, "parent": &d.Parent, "position": &d.Position, "content": &d.Content}
@@ -556,6 +556,9 @@ func importRevisionItem(ctx context.Context, tx *sql.Tx, p revisionPath, kind Ki
 			return err
 		}
 		value, exists := fields[key]
+		if !exists && optionalField(kind, key) {
+			continue
+		}
 		if !exists || key != "parent" && bytes.Equal(value, []byte("null")) {
 			return fmt.Errorf("missing %s", key)
 		}

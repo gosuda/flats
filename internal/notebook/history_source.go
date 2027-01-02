@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -546,7 +547,7 @@ func (c *spillCapture) streamRevisionItem(ctx context.Context, tx *sql.Tx, p rev
 	}
 	output := bufio.NewWriterSize(&c.writer, spillChunk)
 	err := s.walk(true, func(key string) error {
-		if !slices.Contains(append([]string{"id"}, revisionItemFields(kind)...), key) {
+		if !slices.Contains(append([]string{"id"}, revisionItemFields(kind)...), key) && !optionalField(kind, key) {
 			return fmt.Errorf("unknown revision field %q", key)
 		}
 		if _, ok := fields[key]; ok {
@@ -622,6 +623,18 @@ func revisionItemFields(kind Kind) []string {
 	return fields
 }
 
+// presentFields adds the optional fields that an item has to the ones that every
+// item of its kind has.
+func presentFields(kind Kind, fields map[string]revisionRange) []string {
+	keys := revisionItemFields(kind)
+	for _, key := range slices.Sorted(maps.Keys(fields)) {
+		if optionalField(kind, key) {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
 // Canonical revision names use fixed-size keys in the metadata-only name index.
 func revisionNameKey(ctx context.Context, field revisionRange) (string, error) {
 	if field.size <= spillChunk {
@@ -672,7 +685,7 @@ func importRevisionRangeItem(ctx context.Context, tx *sql.Tx, p revisionPath, ki
 	// Only small structural metadata enters the temporary relational store. The
 	// original field ranges, not these query placeholders, supply capture output.
 	compact := map[string]json.RawMessage{}
-	for _, key := range revisionItemFields(kind) {
+	for _, key := range presentFields(kind, fields) {
 		field, ok := fields[key]
 		if !ok {
 			return fmt.Errorf("missing %s", key)
@@ -819,7 +832,7 @@ func writeRevisionRangeItem(w io.Writer, item Item, fields map[string]revisionRa
 	if _, err := fmt.Fprintf(w, `{"kind":%q,"ref":{"id":%q,"inc":"1"},"ver":"1","v":{}`, item.Kind(), item.ID()); err != nil {
 		return err
 	}
-	for _, key := range revisionItemFields(item.Kind()) {
+	for _, key := range presentFields(item.Kind(), fields) {
 		if _, err := fmt.Fprintf(w, ",%q:", key); err != nil {
 			return err
 		}

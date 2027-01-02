@@ -445,6 +445,7 @@ export function viewToWire(schema, view) {
       visible: visible.map(ref),
       widths: visible.filter((p) => view.widths?.[p.id] != null)
         .map((p) => ({ property: ref(p), px: clampWidth(view.widths[p.id]) })),
+      ...(view.wrap === false ? { wrap: false } : {}),
       ...(prop(view.groupBy) ? { group_by: ref(prop(view.groupBy)), show_empty: !!view.showEmpty } : {}),
     };
   return {
@@ -535,12 +536,33 @@ export function openPopover(host, anchor, label, content, { back, closed, update
   pop.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } });
   host.append(pop);
   placePopover(pop, host, anchor);
-  const outside = (e) => { if (!pop.contains(e.target) && !anchor.contains?.(e.target)) closePopover(host); };
+  const outside = (e) => {
+    if (pop.contains(e.target) || anchor.contains?.(e.target)) return;
+    keepLength(host, pop);
+    closePopover(host);
+  };
   document.addEventListener('pointerdown', outside, true);
   host._dbPop = { pop, anchor, outside, back, closed, update };
   const first = pop.querySelector('input, select, button');
   if (first) first.focus();
   return pop;
+}
+
+const RELEASE = ['pointerup', 'pointercancel'];
+
+// A popover at the end of the page makes the page longer. keepLength keeps that
+// length for the press that closes the popover, else the page could move under
+// the pointer and the click would be lost or hit something else. The click of a
+// touch comes a moment after the release.
+function keepLength(host, pop) {
+  const end = h('div', { class: 'db-pop-end' });
+  end.style.top = `${pop.offsetTop + pop.offsetHeight - 1}px`;
+  host.append(end);
+  const release = () => {
+    for (const type of RELEASE) document.removeEventListener(type, release, true);
+    setTimeout(() => end.remove(), 300);
+  };
+  for (const type of RELEASE) document.addEventListener(type, release, true);
 }
 
 export function closePopover(host, refocus = false) {

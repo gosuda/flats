@@ -140,6 +140,7 @@ func notebookSchemaOperations() map[string]any {
 			"ref": name, "parent": notebookSchemaNullable(page), "before": notebookSchemaNullable(page), "title": text,
 		}),
 		notebookSchemaOperation("set_page_title", map[string]any{"page": page, "title": text}),
+		notebookSchemaOperation("set_page_layout", map[string]any{"page": page, "narrow": map[string]any{"type": "boolean"}}),
 		notebookSchemaOperation("move_page", map[string]any{
 			"page": page, "parent": notebookSchemaNullable(page), "before": notebookSchemaNullable(page),
 		}),
@@ -263,21 +264,22 @@ func notebookSchemaFilter() map[string]any {
 
 func notebookSchemaView() map[string]any {
 	property := notebookSchemaRef("PropertyTarget")
-	display := func(layout string, fields map[string]any) map[string]any {
+	display := func(layout string, fields map[string]any, optional ...string) map[string]any {
 		fields["layout"] = notebookSchemaEnum(layout)
 		fields["visible"] = notebookSchemaArray(property)
-		return notebookSchemaObject(fields)
+		return notebookSchemaObject(fields, optional...)
 	}
 	widths := notebookSchemaArray(notebookSchemaObject(map[string]any{
 		"property": property,
 		"px":       map[string]any{"type": "integer", "minimum": 80, "maximum": 1200},
 	}))
 	showEmpty := map[string]any{"type": "boolean"}
+	wrap := map[string]any{"type": "boolean"}
 	return notebookSchemaObject(map[string]any{
 		"name": notebookSchemaString(),
 		"display": notebookSchemaUnion(
-			display("table", map[string]any{"widths": widths}),
-			display("table", map[string]any{"widths": widths, "group_by": property, "show_empty": showEmpty}),
+			display("table", map[string]any{"widths": widths, "wrap": wrap}, "wrap"),
+			display("table", map[string]any{"widths": widths, "wrap": wrap, "group_by": property, "show_empty": showEmpty}, "wrap"),
 			display("kanban", map[string]any{"group_by": property, "show_empty": showEmpty}),
 		),
 		"sort":   notebookSchemaRef("Sort"),

@@ -17,6 +17,8 @@ func newOperation(name string) Operation {
 		return &CreatePageOp{}
 	case "set_page_title":
 		return &SetPageTitleOp{}
+	case "set_page_layout":
+		return &SetPageLayoutOp{}
 	case "move_page":
 		return &MovePageOp{}
 	case "delete_page":

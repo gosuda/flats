@@ -97,6 +97,7 @@ func PageChanges(entry OutboxEntry, prev []File, read func(context.Context, stri
 			Title    string `json:"title"`
 			Parent   *ID    `json:"parent"`
 			Position string `json:"position"`
+			Narrow   bool   `json:"narrow"`
 		}
 		if err := strictDecode(data, &value); err != nil {
 			return nil, err

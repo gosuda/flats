@@ -325,6 +325,8 @@ type Display struct {
 	Widths    []Width  `json:"-"`
 	GroupBy   *Target  `json:"-"`
 	ShowEmpty bool     `json:"-"`
+	// Wrap is false for a table whose cells show one line, and nil otherwise.
+	Wrap *bool `json:"-"`
 }
 
 func (d Display) Validate() error {
@@ -348,6 +350,9 @@ func (d Display) Validate() error {
 		}
 	} else if d.Layout == "kanban" || d.ShowEmpty {
 		return fmt.Errorf("%s needs group_by", d.Layout)
+	}
+	if d.Wrap != nil && (*d.Wrap || d.Layout != "table") {
+		return fmt.Errorf("wrap is only for a table that does not wrap")
 	}
 	switch d.Layout {
 	case "table":
@@ -385,6 +390,9 @@ func (d Display) MarshalJSON() ([]byte, error) {
 	if d.Layout == "table" {
 		v["widths"] = d.Widths
 	}
+	if d.Wrap != nil {
+		v["wrap"] = d.Wrap
+	}
 	if d.GroupBy != nil {
 		v["group_by"] = d.GroupBy
 		v["show_empty"] = d.ShowEmpty
@@ -409,7 +417,7 @@ func (d *Display) UnmarshalJSON(data []byte) error {
 	}
 	switch layout {
 	case "table":
-		if err := onlyFields(fields, "layout", "visible", "widths", "group_by", "show_empty"); err != nil {
+		if err := onlyFields(fields, "layout", "visible", "widths", "wrap", "group_by", "show_empty"); err != nil {
 			return err
 		}
 		if err := requiredFields(data, "widths"); err != nil {
@@ -418,6 +426,11 @@ func (d *Display) UnmarshalJSON(data []byte) error {
 		if err := strictDecode(fields["widths"], &v.Widths); err != nil {
 			return err
 		}
+		wrap, err := wrapOf(data, fields)
+		if err != nil {
+			return err
+		}
+		v.Wrap = wrap
 	case "kanban":
 		if err := onlyFields(fields, "layout", "visible", "group_by", "show_empty"); err != nil {
 			return err
@@ -443,6 +456,22 @@ func (d *Display) UnmarshalJSON(data []byte) error {
 	}
 	*d = v
 	return nil
+}
+
+// wrapOf reads the optional wrap of a table. A table without it wraps, so true
+// is not kept.
+func wrapOf(data []byte, fields map[string]json.RawMessage) (*bool, error) {
+	if fields["wrap"] == nil {
+		return nil, nil
+	}
+	if err := requiredFields(data, "wrap"); err != nil {
+		return nil, err
+	}
+	var wrap bool
+	if err := strictDecode(fields["wrap"], &wrap); err != nil || wrap {
+		return nil, err
+	}
+	return &wrap, nil
 }
 
 // grouped tells whether a display needs group_by and show_empty. A kanban

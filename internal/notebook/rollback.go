@@ -302,8 +302,11 @@ func historyChangedOwners(item Item, pages, databases map[ID]bool) {
 func historyGroup(item Item, g GroupKey) any {
 	switch d := item.Data.(type) {
 	case Page:
-		if g == TitleGroup {
+		switch g {
+		case TitleGroup:
 			return d.Title
+		case LayoutGroup:
+			return PageLayout{d.Narrow}
 		}
 		return PagePlace{d.Parent, d.Position}
 	case Block:

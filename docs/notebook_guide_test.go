@@ -35,7 +35,7 @@ func TestNotebookTopicIsRoutedAndReferenced(t *testing.T) {
 func TestNotebookTopicCoversOperationsAndRefusals(t *testing.T) {
 	md, _ := Topic("notebook")
 	for _, op := range []string{
-		"create_page", "set_page_title", "move_page", "delete_page", "duplicate_page",
+		"create_page", "set_page_title", "set_page_layout", "move_page", "delete_page", "duplicate_page",
 		"create_block", "set_block", "turn_blocks", "move_blocks", "delete_blocks", "duplicate_blocks",
 		"create_database", "set_database_title", "create_property", "set_property", "delete_property",
 		"set_property_order", "create_option", "set_option", "delete_option", "set_option_order",

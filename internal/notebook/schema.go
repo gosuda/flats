@@ -685,7 +685,7 @@ func (e *edit) schemaView(database ID, input ViewDef, adjust, stored bool) (Stor
 	if err := input.Validate(); err != nil {
 		return StoredView{}, nil, schemaFailure("definition")
 	}
-	out := ViewDef{Name: input.Name, Display: Display{Layout: input.Display.Layout, Visible: []Target{}, ShowEmpty: input.Display.ShowEmpty}, Sort: []Sort{}, Filter: []Filter{}}
+	out := ViewDef{Name: input.Name, Display: Display{Layout: input.Display.Layout, Visible: []Target{}, ShowEmpty: input.Display.ShowEmpty, Wrap: input.Display.Wrap}, Sort: []Sort{}, Filter: []Filter{}}
 	removed := []string{}
 	resolve := func(t Target, kind Kind) (itemRecord, error) {
 		if stored {
