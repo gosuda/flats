@@ -3181,6 +3181,7 @@ const minutesEdit = { ...minutes, public_access: 'edit', public_presence: { gues
   // the kind, with the warning for the Private kind and no separate switch.
   let px = await mountSettings(['networks', 'proxy']);
   assert.equal(byId(px, 'set-proxy_url_template').value, 'https://{host}.site.example.org');
+  assert.equal(byId(px, 'set-proxy_public_url_template'), undefined, 'shared mode shows no separate public template');
   assert.ok(byId(px, 'proxy-listener').textContent.includes('http://127.0.0.1:7880'));
   assert.ok(byId(px, 'proxy-listener').textContent.includes('flats config set proxy.addr'));
   assert.equal(byId(px, 'proxy-kind').value, 'proxy');
@@ -3378,6 +3379,63 @@ const minutesEdit = { ...minutes, public_access: 'edit', public_presence: { gues
   stopProxyStatus();
   routes['GET /console/api/flats/blog'] = blog;
 
+  // Split listeners: the Private and Public proxies have their own templates
+  // and addresses, and either kind can be on without the other.
+  const splitConfig = { ...CONFIG, etag: 'etag-split',
+    proxy: { addr: '127.0.0.1:7880' }, proxy_public: { addr: '127.0.0.1:7881' },
+    keys: { ...CONFIG.keys, proxy_url_template: 'proxy.url_template', proxy_public_url_template: 'proxy-public.url_template' } };
+  const splitSettings = { ...settingsRoute(splitConfig), settings: { ...SETTINGS, proxy_url_template: 'https://{host}.site.example.org', proxy_public_url_template: 'https://{host}.pub.example.org' } };
+  const splitPrivate = { ...proxyOn, address: '127.0.0.1:7880', template: 'https://{host}.site.example.org' };
+  const splitPublic = { ...proxyOff('proxy-public', 'public'), enabled: true, configured: true, address: '127.0.0.1:7881', template: 'https://{host}.pub.example.org' };
+  routes['GET /console/api/settings'] = splitSettings;
+  routes['GET /console/api/providers'] = withProxy(splitPrivate, splitPublic);
+  px = await mountSettings(['networks', 'proxy-public']);
+  assert.equal(byId(px, 'set-proxy_url_template').value, 'https://{host}.site.example.org');
+  assert.equal(byId(px, 'set-proxy_public_url_template').value, 'https://{host}.pub.example.org');
+  assert.equal(byId(px, 'proxy-kind-proxy').value, 'on');
+  assert.equal(byId(px, 'proxy-kind-proxy-public').value, 'on');
+  const splitListener = byId(px, 'proxy-listener').textContent;
+  assert.ok(splitListener.includes('127.0.0.1:7880'), splitListener);
+  assert.ok(splitListener.includes('127.0.0.1:7881'), splitListener);
+  assert.ok(splitListener.includes('flats config set proxy-public.addr'), splitListener);
+  assert.ok(splitListener.includes('can be on at the same time'), splitListener);
+  assert.equal(byId(px, 'proxy-kind'), undefined, 'split mode shows no shared kind select');
+
+  // Turning Public off alone asks first and leaves the Private kind on alone.
+  routes['PUT /console/api/providers/proxy-public'] = { providers: [] };
+  const splitPublicPuts = calls.filter((c) => c.key === 'PUT /console/api/providers/proxy-public').length;
+  const splitProxyPuts = calls.filter((c) => c.key === 'PUT /console/api/providers/proxy').length;
+  byId(px, 'proxy-kind-proxy-public').value = '';
+  byId(px, 'proxy-kind-proxy-public').dispatch('change');
+  await tick();
+  const turnOffPublic = openDialogs().pop();
+  assert.ok(turnOffPublic.textContent.includes('Turn off Reverse proxy (public)?'), turnOffPublic.textContent);
+  turnOffPublic.close('ok');
+  await tick();
+  assert.equal(calls.filter((c) => c.key === 'PUT /console/api/providers/proxy-public').length, splitPublicPuts + 1, 'turning Public off alone sends one Public proxy PUT');
+  assert.deepEqual(JSON.parse(calls.filter((c) => c.key === 'PUT /console/api/providers/proxy-public').at(-1).body), { enabled: false });
+  assert.equal(calls.filter((c) => c.key === 'PUT /console/api/providers/proxy').length, splitProxyPuts, 'turning Public off alone sends no Private proxy PUT');
+
+  // Changing only the Public template asks first and saves only that template.
+  px = await mountSettings(['networks', 'proxy']);
+  putCount = puts().length;
+  byId(px, 'set-proxy_public_url_template').value = 'https://{host}.public.example.org';
+  byId(px, 'proxy-template-form').dispatch('input');
+  byId(px, 'proxy-template-form').dispatch('submit');
+  await tick();
+  const changeTemplates = openDialogs().pop();
+  assert.ok(changeTemplates.textContent.includes('Change the address templates?'), changeTemplates.textContent);
+  assert.ok(changeTemplates.textContent.includes('https://{host}.public.example.org'), changeTemplates.textContent);
+  assert.ok(!changeTemplates.textContent.includes('https://{host}.site.example.org'), changeTemplates.textContent);
+  changeTemplates.close('ok');
+  await tick();
+  assert.equal(puts().length, putCount + 1, 'changing only the Public template sends one settings PUT');
+  assert.deepEqual(JSON.parse(puts().at(-1).body), { proxy_public_url_template: 'https://{host}.public.example.org' });
+
+  delete routes['PUT /console/api/providers/proxy-public'];
+  routes['GET /console/api/settings'] = withTemplate('https://{host}.site.example.org');
+  routes['GET /console/api/providers'] = withProxy(proxyOff('proxy', 'private'), proxyOff('proxy-public', 'public'));
+
   // Open menus and links name the networks; proxy-public is a public route.
   const both = { ...blog, visibility: 'public', live_version: 1, endpoints: [ep('local', 'http://blog.localhost:7879/'),
     ep('proxy', 'https://blog.site.example.org/'), ep('proxy-public', 'https://blog.public.example.org/')] };
@@ -3399,6 +3457,8 @@ const minutesEdit = { ...minutes, public_access: 'edit', public_presence: { gues
   assert.equal(ui.extLink('http://blog.localhost:7879/', 'Open').getAttribute('title'), ui.SERVER_ONLY);
   ui.setHostProviders(withProxy(proxyOff('proxy', 'private'), { ...proxyOff('proxy-public', 'public'), enabled: true }).providers);
   assert.ok(ui.SERVER_ONLY.includes('Reverse proxy (public) under Public'), ui.SERVER_ONLY);
+  ui.setHostProviders(withProxy(proxyOn, { ...proxyOff('proxy-public', 'public'), enabled: true }).providers);
+  assert.ok(ui.SERVER_ONLY.includes('Reverse proxy in this flat’s Settings → Networks → Private') && ui.SERVER_ONLY.includes('Reverse proxy (public) under Public'), ui.SERVER_ONLY);
   // The share dialog names the proxy for a private proxy link.
   ui.setHostProviders(withProxy(proxyOn).providers);
   shareDialog({ ...proxied, live_version: 1 });

@@ -101,7 +101,22 @@ func boundProxies(h *Host) func() []*proxy.Net {
 func (h *Host) proxyBackend() any {
 	h.pmu.Lock()
 	defer h.pmu.Unlock()
-	return h.proxyNet
+	if n := h.proxyNets[provider.Proxy]; n != nil {
+		return n
+	}
+	if n := h.proxyNets[provider.ProxyPublic]; n != nil {
+		return n
+	}
+	return nil
+}
+
+func (h *Host) proxyBackendFor(id provider.ID) any {
+	h.pmu.Lock()
+	defer h.pmu.Unlock()
+	if n := h.proxyNets[id]; n != nil {
+		return n
+	}
+	return nil
 }
 
 // deploySite saves html as slug's Draft and makes it the live version,
@@ -579,7 +594,7 @@ func TestProxyTemplateOnlyConsoleSettings(t *testing.T) {
 			t.Fatalf("agent turned a proxy provider on at %s", path)
 		}
 	}
-	if h.Svc.ProxyConfig().Template.String() != "" || h.Providers.HostAllows("proxy") {
+	if h.Svc.ProxyConfig(core.ProviderProxy).Template.String() != "" || h.Providers.HostAllows("proxy") {
 		t.Fatal("an agent changed the proxy configuration")
 	}
 }
@@ -795,5 +810,55 @@ func TestProxyOfflineConfigChecks(t *testing.T) {
 				t.Fatalf("a refused set changed config.json:\n%s", after)
 			}
 		})
+	}
+}
+
+// An approval claimed as applying before a shutdown resumes on restart even
+// when the proxy bind fails at restart: it ends approved rather than failed
+// or stale, and its version becomes the flat's latest version.
+func TestProxyFailedBindApprovalResumesOnRestart(t *testing.T) {
+	ctx := context.Background()
+	path := proxyConfig(t, "proxy.addr", "127.0.0.1:0", "proxy.url_template", testProxyTemplate, "network.permitted", "proxy")
+	h, _ := startConfigHost(t, path)
+	if _, err := h.Svc.SaveVersion(ctx, "resume", []bundle.File{{Path: "index.html", Data: []byte("<p>resume</p>")}}, core.SaveMeta{}, core.ViaMCP); err != nil {
+		t.Fatal(err)
+	}
+	res, err := h.Svc.Publish(ctx, "resume", 0, "", core.ViaAPI)
+	if err != nil || res.Approval == nil {
+		t.Fatalf("publish: %v %+v", err, res)
+	}
+	approvalID := res.Approval.ID
+	// Claiming the approval authorized leaves it applying, as if the host
+	// stopped after the claim but before the approval completed.
+	if err := h.Store.ClaimApprovalAuthorized(ctx, approvalID, "operator fixture", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Close(); err != nil {
+		t.Fatal(err)
+	}
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	takenAddr := taken.Addr().String()
+	setConfig(t, path, "proxy.addr", takenAddr)
+	h, client := startConfigHost(t, path)
+	if p := providerByID(t, h, client, "proxy"); !strings.Contains(p.BindError, takenAddr) {
+		t.Fatalf("proxy after restart over a taken address: %+v, want a bind error containing %s", p, takenAddr)
+	}
+	a, err := h.Svc.GetApproval(ctx, approvalID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Status != "approved" {
+		t.Fatalf("approval after a restart whose proxy bind failed: %+v", a)
+	}
+	f, err := h.Svc.GetFlat(ctx, "resume")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.LatestVersion != 1 {
+		t.Fatalf("flat after the resumed approval: latest version %d, want 1 (%+v)", f.LatestVersion, f)
 	}
 }

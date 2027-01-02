@@ -40,7 +40,10 @@ table; a key's bucket follows the table's Applies column.
    file with the same rules a start applies: strict parsing, per-key checks,
    the documented cross-key checks (proxy address uniqueness,
    external-origins versus proxy-template overlap, default providers within
-   the permitted set, at most one of `proxy` and `proxy-public`), and the
+   the permitted set, at most one of `proxy` and `proxy-public` in shared mode
+   (`proxy-public.addr` unset), and in split mode (`proxy-public.addr`
+   set) distinct `proxy.addr` and `proxy-public.addr` bind addresses and
+   template hostnames that cannot coincide), and the
    host binding (`host.instance_id` and `host.data_dir` must match the
    running host; they never change on a live host) and the values a legacy
    service flag pins (requirement 9). The host refuses an
@@ -74,8 +77,8 @@ table; a key's bucket follows the table's Applies column.
      route of each Public flat without sign-in, and turning it off opens the
      stopped routes again ([Portal require_auth](portal-require-auth.md),
      rules 16 to 18).
-   - `proxy.url_template` and `console.external_origins` affect new
-     requests.
+   - `proxy.url_template`, and in split mode `proxy-public.url_template`,
+     and `console.external_origins` affect new requests.
    - `console.preferred_host` enters the adopted document; a preference
      whose name is not listed is not in effect, as the console save path
      already defines.
@@ -109,13 +112,16 @@ table; a key's bucket follows the table's Applies column.
    flat's provider permission and visibility in `flats.db` stay, and nothing
    is published or unpublished. A later reload removes the grant once no
    flat allows the provider, and one that lists the provider again leaves
-   its grant and routes as they are. The two reverse proxy kinds share one
-   listener and are never on together, by their host grants: a reload
-   applies removals before additions, and while a removed kind stays on
-   because flats allow it, the other kind is not turned on, which the
-   reload logs. It is turned on once the first kind is off, by a later
-   reload or at the next start; the console refuses to turn it on until
-   then. A removed kind whose route is still registered, such as one a flat
+   its grant and routes as they are. While `proxy-public.addr` is unset,
+   the two reverse proxy kinds share one listener and are never on
+   together, by their host grants: a reload applies removals before
+   additions, and while a removed kind stays on because flats allow it,
+   the other kind is not turned on, which the reload logs. It is turned
+   on once the first kind is off, by a later reload or at the next start;
+   the console refuses to turn it on until then. With `proxy-public.addr`
+   set, each kind is reconciled independently on its own listener, so one
+   kind staying on does not block the other kind. A removed kind whose
+   route is still registered, such as one a flat
    allowed while the reload ran, also stays on with its listener, as the
    console's turn-off refuses then. Likewise, while private routes run on
    Tailscale, a reload does not remove Tailscale's grant: the
@@ -154,7 +160,8 @@ table; a key's bucket follows the table's Applies column.
    `portal.relays`, `portal.discovery`, `portal.max_active_relays`,
    `portal.name_suffix`,
    `zrok.environment`, `zrok.namespace`, `netbird.management_url`,
-   `proxy.addr`, and the deprecated `credentials.tailscale_authkey_file`.
+   `proxy.addr`, `proxy-public.addr`, and the deprecated
+   `credentials.tailscale_authkey_file`.
    `host.instance_id` and `host.data_dir` never change on a live host
    (requirement 2), and `credentials.operator_file` stays ignored. The
    running host keeps its current values and logs each changed key that

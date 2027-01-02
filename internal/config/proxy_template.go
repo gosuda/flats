@@ -10,6 +10,9 @@ import (
 // ProxyTemplateKey is the address pattern a reverse proxy serves flats under.
 const ProxyTemplateKey = "proxy.url_template"
 
+// ProxyPublicTemplateKey is the address pattern the public reverse proxy serves flats under on its own listener.
+const ProxyPublicTemplateKey = "proxy-public.url_template"
+
 const (
 	templateHost = "{host}"
 	// maxRouteLabel is the longest route host: a preview of a 54-character
@@ -38,13 +41,21 @@ type Template struct {
 // a dot and a lowercase DNS name of at most 189 characters, with an optional
 // port other than the scheme's default and nothing else.
 func ParseTemplate(s string) (Template, error) {
+	return parseTemplate(s, ProxyTemplateKey)
+}
+
+// parseTemplate validates a template value for key, such as
+// https://{host}.site.example.org: an http or https URL whose host is {host},
+// a dot and a lowercase DNS name of at most 189 characters, with an optional
+// port other than the scheme's default and nothing else.
+func parseTemplate(s, key string) (Template, error) {
 	const hint = "use http:// or https:// followed by {host}. and a lowercase DNS name, such as https://{host}.site.example.org"
 	scheme, rest, ok := strings.Cut(s, "://")
 	if !ok || (scheme != "http" && scheme != "https") ||
 		!strings.HasPrefix(rest, templateHost+".") || strings.Count(s, templateHost) != 1 {
-		return Template{}, fieldErr(ProxyTemplateKey, hint, "%q must start with http://{host}. or https://{host}.", s)
+		return Template{}, fieldErr(key, hint, "%q must start with http://{host}. or https://{host}.", s)
 	}
-	_, host, port, err := checkOriginURL(strings.Replace(s, templateHost, templateLabel, 1), ProxyTemplateKey)
+	_, host, port, err := checkOriginURL(strings.Replace(s, templateHost, templateLabel, 1), key)
 	if err != nil {
 		var fe *FieldError
 		if errors.As(err, &fe) {
@@ -54,12 +65,12 @@ func ParseTemplate(s string) (Template, error) {
 	}
 	suffix := strings.TrimPrefix(host, templateLabel+".")
 	if len(suffix) > maxTemplateSuffix {
-		return Template{}, fieldErr(ProxyTemplateKey, "use a shorter domain",
+		return Template{}, fieldErr(key, "use a shorter domain",
 			"the domain after {host}. is %d characters; at most %d leave room for a %d-character flat address",
 			len(suffix), maxTemplateSuffix, maxRouteLabel)
 	}
 	if port == defaultPortOf(scheme) {
-		return Template{}, fieldErr(ProxyTemplateKey, "omit the port; browsers leave it out of the address",
+		return Template{}, fieldErr(key, "omit the port; browsers leave it out of the address",
 			"port %s is the default for %s", port, scheme)
 	}
 	return Template{scheme: scheme, suffix: suffix, port: port}, nil
@@ -67,11 +78,21 @@ func ParseTemplate(s string) (Template, error) {
 
 // checkURLTemplate accepts "" (no template) or a valid template.
 func checkURLTemplate(v any) (any, error) {
+	return checkTemplate(v, ProxyTemplateKey)
+}
+
+// checkProxyPublicTemplate accepts "" (no template) or a valid template.
+func checkProxyPublicTemplate(v any) (any, error) {
+	return checkTemplate(v, ProxyPublicTemplateKey)
+}
+
+// checkTemplate accepts "" (no template) or a valid template under key.
+func checkTemplate(v any, key string) (any, error) {
 	s := v.(string)
 	if s == "" {
 		return s, nil
 	}
-	if _, err := ParseTemplate(s); err != nil {
+	if _, err := parseTemplate(s, key); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -124,9 +145,8 @@ func (t Template) Label(host string) (string, bool) {
 	return label, true
 }
 
-// produces reports whether host is one DNS label followed by the template's
-// domain, an address the template can produce.
-func (t Template) produces(host string) bool {
+// Produces reports whether host is one DNS label followed by the template's domain, an address the template can produce.
+func (t Template) Produces(host string) bool {
 	label, ok := strings.CutSuffix(host, "."+t.suffix)
 	return t.suffix != "" && ok && label != "" && !strings.Contains(label, ".")
 }

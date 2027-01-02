@@ -1398,7 +1398,8 @@ func (s *Service) ensureLifecycle(ctx context.Context, f store.Flat, ln Lifecycl
 		if signIn = s.portalSignIn(ctx, f.Slug); signIn.On() {
 			permitted = withoutSignInExcluded(permitted)
 		}
-		res, err := ln.ServeExposure(ctx, ExposureRequest{Slug: f.Slug, Host: f.Slug, Visibility: "private", Audience: AudienceCurrent, Handler: s.siteHandler(f.Slug, false), Permitted: privateProviders(permitted)})
+		private := privatePreflightProviders(permitted)
+		res, err := ln.ServeExposure(ctx, ExposureRequest{Slug: f.Slug, Host: f.Slug, Visibility: "private", Audience: AudienceCurrent, Handler: s.siteHandler(f.Slug, false), Permitted: private})
 		if privateRegistrationOpened(res, f.Slug, AudienceCurrent) {
 			lf.privateServed = true
 		}
@@ -1801,6 +1802,14 @@ func (s *Service) migrateLegacyDrafts(ctx context.Context) error {
 		// reuses the number; the new current snapshot has its own immutable copy.
 	}
 	return nil
+}
+
+func privatePreflightProviders(ids []ProviderID) []ProviderID {
+	private := privateProviders(ids)
+	if !slices.Contains(ids, ProviderProxyPublic) {
+		return private
+	}
+	return slices.DeleteFunc(private, func(id ProviderID) bool { return id == ProviderProxy })
 }
 
 func privateProviders(ids []ProviderID) []ProviderID {

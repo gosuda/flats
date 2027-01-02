@@ -56,13 +56,13 @@ func newProxyHost(t *testing.T, kind provider.ID) *proxyHost {
 		t.Fatal(err)
 	}
 	h := &proxyHost{st: st}
-	n, err := proxy.Listen("127.0.0.1:0", func() config.Template { return h.svc.ProxyConfig().Template })
+	n, err := proxy.Listen("127.0.0.1:0", func() config.Template { return h.svc.ProxyConfig(kind).Template })
 	if err != nil {
 		t.Fatal(err)
 	}
 	h.net = &stoppableProxy{Net: n}
-	mgr, err := provider.New(filepath.Join(dir, "providers"), provider.Options{Local: loop, Proxy: h.net,
-		ProxyTemplate: func() string { return h.svc.ProxyConfig().Template.String() },
+	mgr, err := provider.New(filepath.Join(dir, "providers"), provider.Options{Local: loop, Proxies: map[provider.ID]provider.ProxyNet{kind: h.net},
+		ProxyTemplate: func(id provider.ID) string { return h.svc.ProxyConfig(id).Template.String() },
 		Grants:        &provider.File{Permitted: []provider.ID{kind}}})
 	if err != nil {
 		t.Fatal(err)
@@ -300,7 +300,7 @@ func TestProxyTemplateReadsDoNotWaitForSaves(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer svc.Close()
-	template := func() config.Template { return src.Proxy().Template }
+	template := func() config.Template { return src.Proxy(core.ProviderProxy).Template }
 	n, err := proxy.Listen("127.0.0.1:0", template)
 	if err != nil {
 		t.Fatal(err)
@@ -314,8 +314,8 @@ func TestProxyTemplateReadsDoNotWaitForSaves(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer loop.Close()
-	mgr, err := provider.New(filepath.Join(dir, "providers"), provider.Options{Local: loop, Proxy: n,
-		ProxyTemplate: func() string { return template().String() }, Grants: &provider.File{Permitted: []provider.ID{provider.Proxy}}})
+	mgr, err := provider.New(filepath.Join(dir, "providers"), provider.Options{Local: loop, Proxies: map[provider.ID]provider.ProxyNet{provider.Proxy: n},
+		ProxyTemplate: func(provider.ID) string { return template().String() }, Grants: &provider.File{Permitted: []provider.ID{provider.Proxy}}})
 	if err != nil {
 		t.Fatal(err)
 	}

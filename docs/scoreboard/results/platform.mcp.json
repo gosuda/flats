@@ -23,21 +23,21 @@
         ]
       },
       "comparison": {
-        "content": "sha256:eadfc7c2c978d6550d1e43058b491286ba3580beca7c75507bfba62000f25419",
+        "content": "sha256:1712775986ec7d1579f135f9b3de272070d607860491652e5edf425214de8e7a",
         "environment": {
           "chip": "Intel(R) Xeon(R) Processor",
           "cores": 8,
           "memory_gb": 31,
           "os": "Linux 6.8.0",
           "power": "ac",
-          "load": [2.5, 2.6]
+          "load": [2.6, 2.5]
         },
         "pairs_ms": [
-          [4.87, 2.47],
-          [2.35, 1.94],
-          [1.93, 2.18],
-          [1.71, 2.7],
-          [1.99, 1.8]
+          [2.23, 2.03],
+          [1.99, 1.63],
+          [1.8, 1.74],
+          [1.75, 1.47],
+          [1.68, 1.83]
         ]
       }
     }

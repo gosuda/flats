@@ -154,9 +154,9 @@ type NetbirdNet interface {
 	Close() error
 }
 
-// ProxyNet is the listener an operator's reverse proxy forwards to. One
-// backend serves the proxy or the proxy-public provider, whichever the host
-// grants. A non-nil value is not permission.
+// ProxyNet is the listener an operator's reverse proxy forwards to. A
+// backend serves only the provider it is attached for, never the other
+// proxy kind. A non-nil value is not permission.
 type ProxyNet interface {
 	Serve(ctx context.Context, host string, h http.Handler) (string, error)
 	Stop(host string) error
@@ -187,11 +187,11 @@ type Options struct {
 	Zrok      ZrokNet
 	CFQuick   QuickNet
 	Netbird   NetbirdNet
-	Proxy     ProxyNet
-	// ProxyTemplate returns proxy.url_template as it is in effect. The
-	// approval policy names it while a proxy provider is granted, because it
-	// decides the addresses an approval shows.
-	ProxyTemplate func() string
+	Proxies   map[ID]ProxyNet
+	// ProxyTemplate returns the url_template in effect for id. The
+	// approval policy names it while that proxy provider is granted,
+	// because it decides the addresses an approval shows.
+	ProxyTemplate func(ID) string
 	// NetbirdStateDir holds the NetBird port records (default <dir>/netbird).
 	// Manager reads it through the linked driver when no backend is attached,
 	// so deleting a flat while NetBird is off still releases its ports.
@@ -238,7 +238,7 @@ type Manager struct {
 	zrok    ZrokNet
 	cfquick QuickNet
 	netbird NetbirdNet
-	proxy   ProxyNet
+	proxies map[ID]ProxyNet
 	zmu     sync.RWMutex // read-held across a zrok open; DetachZrok holds it to write
 	xmu     sync.RWMutex // read-held across a proxy open; DetachProxy holds it to write
 	// gates serialize each slug's opens against its retirement:
@@ -248,7 +248,7 @@ type Manager struct {
 	// it) or starts after StopSlug returned. Other slugs are not held up.
 	gateMu        sync.Mutex
 	gates         map[string]*slugGate
-	proxyTemplate func() string
+	proxyTemplate func(ID) string
 	tailscaleDir  string
 	zrokDir       string
 	cfquickDir    string
@@ -336,7 +336,7 @@ func New(dir string, opts Options) (*Manager, error) {
 		portal:         opts.Portal,
 		zrok:           opts.Zrok,
 		netbird:        opts.Netbird,
-		proxy:          opts.Proxy,
+		proxies:        proxyBackends(opts.Proxies),
 		proxyTemplate:  opts.ProxyTemplate,
 		tailscaleDir:   tailscaleDir,
 		retirementDir:  filepath.Join(dir, "network-retirements"),
@@ -353,28 +353,57 @@ func (m *Manager) portalNet() PortalNet   { return loadBackend(&m.bmu, &m.portal
 func (m *Manager) zrokNet() ZrokNet       { return loadBackend(&m.bmu, &m.zrok) }
 func (m *Manager) quickNet() QuickNet     { return loadBackend(&m.bmu, &m.cfquick) }
 func (m *Manager) netbirdNet() NetbirdNet { return loadBackend(&m.bmu, &m.netbird) }
-func (m *Manager) proxyNet() ProxyNet     { return loadBackend(&m.bmu, &m.proxy) }
+func (m *Manager) proxyNet(id ID) ProxyNet {
+	m.bmu.RLock()
+	defer m.bmu.RUnlock()
+	return m.proxies[id]
+}
+
+func proxyBackends(in map[ID]ProxyNet) map[ID]ProxyNet {
+	out := map[ID]ProxyNet{}
+	for _, id := range []ID{Proxy, ProxyPublic} {
+		if p := in[id]; p != nil {
+			out[id] = p
+		}
+	}
+	return out
+}
 
 // AttachProxy configures the reverse proxy backend, for a proxy provider the
 // operator turns on while the host runs. It does not grant the provider and
 // keeps a backend already attached.
-func (m *Manager) AttachProxy(p ProxyNet) { attachBackend(&m.bmu, &m.proxy, p) }
+func (m *Manager) AttachProxy(id ID, p ProxyNet) {
+	if p == nil || (id != Proxy && id != ProxyPublic) {
+		return
+	}
+	m.bmu.Lock()
+	defer m.bmu.Unlock()
+	if m.proxies == nil {
+		m.proxies = map[ID]ProxyNet{}
+	}
+	if m.proxies[id] == nil {
+		m.proxies[id] = p
+	}
+}
 
 // DetachProxy removes the reverse proxy backend, for a proxy provider turned
-// off while the host runs. It refuses while any proxy route is registered.
-func (m *Manager) DetachProxy() bool {
+// off while the host runs. It refuses while any route for id is registered.
+func (m *Manager) DetachProxy(id ID) bool {
+	if id != Proxy && id != ProxyPublic {
+		return false
+	}
 	m.xmu.Lock() // waits for proxy opens in flight
 	defer m.xmu.Unlock()
 	m.mu.Lock()
 	for _, r := range m.routes {
-		if r.provider == Proxy || r.provider == ProxyPublic {
+		if r.provider == id {
 			m.mu.Unlock()
 			return false
 		}
 	}
 	m.mu.Unlock()
 	m.bmu.Lock()
-	m.proxy = nil
+	delete(m.proxies, id)
 	m.bmu.Unlock()
 	return true
 }
@@ -610,19 +639,20 @@ func (m *Manager) ExposurePolicy(ctx context.Context) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// proxyPolicy is the proxy part of the policy token: the granted kind and
-// the template in effect, or "" while no proxy provider is granted.
+// proxyPolicy is the proxy part of the policy token: every granted kind
+// and its template in effect, or "" while no proxy provider is granted.
 func (m *Manager) proxyPolicy(f File) string {
-	template := ""
-	if m.proxyTemplate != nil {
-		template = m.proxyTemplate()
-	}
+	var parts []string
 	for _, id := range []ID{Proxy, ProxyPublic} {
 		if f.Allows(id) {
-			return string(id) + ":" + template
+			template := ""
+			if m.proxyTemplate != nil {
+				template = m.proxyTemplate(id)
+			}
+			parts = append(parts, string(id)+":"+template)
 		}
 	}
-	return ""
+	return strings.Join(parts, ";")
 }
 
 // ExposureStatus reports observed routes, refreshing backend readiness without
@@ -823,9 +853,11 @@ func (m *Manager) servePublic(ctx context.Context, req ExposureRequest) (Exposur
 		mesh, err := m.retainPrivate(ctx, privateReq, Netbird)
 		eps, errs = collectOpen(eps, errs, mesh, err)
 	}
+	var proxyErr error
 	if listed(req.Permitted, Proxy) {
 		proxy, err := m.retainPrivate(ctx, privateReq, Proxy)
-		eps, errs = collectOpen(eps, errs, proxy, err)
+		eps = append(eps, proxy)
+		proxyErr = err
 	}
 	opened := 0
 	var refusals []error // routes that portal.require_auth refuses, which fail no other provider
@@ -838,7 +870,13 @@ func (m *Manager) servePublic(ctx context.Context, req ExposureRequest) (Exposur
 		}
 		if err == nil && (ep.State == stateReady || ep.State == stateStarting || ep.State == "needs-login" || ep.State == "key-expiring") {
 			opened++
+			if id == ProxyPublic && errors.Is(proxyErr, core.ErrProviderNotReady) {
+				proxyErr = nil
+			}
 		}
+	}
+	if proxyErr != nil {
+		errs = append(errs, proxyErr)
 	}
 	if opened == 0 {
 		// When no public route opens, the refusal is the reason, with the text that names the next action.
@@ -850,7 +888,10 @@ func (m *Manager) servePublic(ctx context.Context, req ExposureRequest) (Exposur
 	}
 	// A sibling that was itself permitted may be up while another failed.
 	// The error stays attached so the caller can see the failure; nothing
-	// unpermitted was started in its place.
+	// unpermitted was started in its place. The only exception is the retained
+	// private proxy failure dropped above: only an opened public proxy makes
+	// its private sibling's bind failure nonfatal, and that endpoint still
+	// reports it.
 	return ExposureResult{Endpoints: eps}, errors.Join(errs...)
 }
 
@@ -872,7 +913,7 @@ func (m *Manager) retainPrivate(ctx context.Context, req ExposureRequest, id ID)
 			}
 			return refused(Netbird, "netbird is not configured"), fmt.Errorf("%w: netbird", ErrNotConfigured)
 		case Proxy:
-			if p := m.proxyNet(); p != nil {
+			if p := m.proxyNet(Proxy); p != nil {
 				return fromStatus(Proxy, p.Status(), host, p.URL(host)), nil
 			}
 			return refused(Proxy, "the reverse proxy is not configured"), fmt.Errorf("%w: proxy", ErrNotConfigured)
@@ -940,7 +981,7 @@ func (m *Manager) openProxy(ctx context.Context, req ExposureRequest, id ID) (Ex
 	// Hold the open against DetachProxy from Serve through registration.
 	m.xmu.RLock()
 	defer m.xmu.RUnlock()
-	p := m.proxyNet()
+	p := m.proxyNet(id)
 	if p == nil {
 		return unconfiguredRefusal(id, "the reverse proxy is permitted but not configured", string(id))
 	}
@@ -1474,7 +1515,7 @@ func (m *Manager) StopPublicRoutes(ctx context.Context, slug string) (PublicStop
 	// The listener is local: a route is gone once it leaves the route map.
 	if hadProxy {
 		m.stopRoutedPublic(&res, slug, proxyHost, ProxyPublic, func() error {
-			p := m.proxyNet()
+			p := m.proxyNet(ProxyPublic)
 			if p == nil {
 				return ErrNotConfigured
 			}
@@ -1526,6 +1567,17 @@ func (m *Manager) hasFunnelRoute(host string) bool {
 	return false
 }
 
+func (m *Manager) stopProxyHost(id ID, host string) error {
+	p := m.proxyNet(id)
+	if p == nil {
+		return nil
+	}
+	if err := p.Stop(host); err != nil {
+		return fmt.Errorf("%w: %s %s: %w", core.ErrPublicStopUnconfirmed, id, host, err)
+	}
+	return nil
+}
+
 // StopSlug authoritatively retires every registered route and tailnet node
 // owned by slug. It is the delete/redirect-expiry operation: unlike
 // StopPublicRoutes it retires Funnel-only nodes after their public listener is
@@ -1555,7 +1607,7 @@ func (m *Manager) StopSlug(ctx context.Context, slug string) error {
 	m.mu.Unlock()
 
 	type hostRoutes struct {
-		local, tailscale, funnel, portal, zrok, cfquick, netbird, expose, proxy bool
+		local, tailscale, funnel, portal, zrok, cfquick, netbird, expose, proxy, proxyPublic bool
 	}
 	byHost := make(map[string]*hostRoutes)
 	// Current and redirect tsnet identities use the exact lifecycle slug as
@@ -1592,8 +1644,10 @@ func (m *Manager) StopSlug(ctx context.Context, slug string) error {
 			h.netbird = true
 		case NetbirdExpose:
 			h.expose = true
-		case Proxy, ProxyPublic:
+		case Proxy:
 			h.proxy = true
+		case ProxyPublic:
+			h.proxyPublic = true
 		}
 	}
 	hosts := make([]string, 0, len(byHost))
@@ -1770,13 +1824,11 @@ func (m *Manager) StopSlug(ctx context.Context, slug string) error {
 
 	// Reverse proxy routes have no remote side and no state on disk.
 	for _, host := range hosts {
-		if !byHost[host].proxy {
-			continue
+		if byHost[host].proxy {
+			errs = append(errs, m.stopProxyHost(Proxy, host))
 		}
-		if p := m.proxyNet(); p != nil {
-			if err := p.Stop(host); err != nil {
-				errs = append(errs, fmt.Errorf("%w: proxy %s: %w", core.ErrPublicStopUnconfirmed, host, err))
-			}
+		if byHost[host].proxyPublic {
+			errs = append(errs, m.stopProxyHost(ProxyPublic, host))
 		}
 	}
 	if err := errors.Join(errs...); err != nil {

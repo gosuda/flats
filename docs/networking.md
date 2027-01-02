@@ -32,9 +32,10 @@ flat only when both of these are on:
    Settings tab.
 
 Permitting Tailscale does not permit Funnel, and permitting NetBird does not
-permit NetBird Expose. The two reverse proxy kinds share one listener, so the
-host turns on at most one of them. Neither permission publishes a
-version or changes visibility.
+permit NetBird Expose. While `proxy-public.addr` is unset the two reverse
+proxy kinds share one listener, so the host turns on at most one of them;
+with it set, each kind has its own listener and both can be on. Neither
+permission publishes a version or changes visibility.
 
 On a running Public flat, allowing another public provider starts its route
 immediately, while existing addresses keep serving. Its endpoint shows
@@ -196,10 +197,12 @@ existing loopback and provider-domain behavior.
 The reverse proxy providers serve flats through a reverse proxy you run, under
 a domain of yours. `proxy` is a Private provider for a proxy that controls who
 gets in; `proxy-public` is a Public provider for a proxy open to the internet.
-Both use one listener, `proxy.addr` (default `127.0.0.1:7880`), and one
-address template, `proxy.url_template`, so the host turns on one of them at a
-time. The console, the management API, MCP and `/metrics` are never served on
-that listener.
+While `proxy-public.addr` is unset, both kinds share `proxy.addr` (default
+`127.0.0.1:7880`) and `proxy.url_template`, so only one of them is on at a
+time. With `proxy-public.addr` set offline while Flats is stopped,
+`proxy-public` has its own listener at that address and its own
+`proxy-public.url_template`, and both kinds can be on at once. The console,
+the management API, MCP and `/metrics` are never served on either listener.
 
 To set it up:
 
@@ -207,10 +210,13 @@ To set it up:
    give the proxy a certificate for it. Each flat is one DNS label under it,
    so a single-label wildcard certificate covers every flat, preview and
    rename redirect.
-2. Have the proxy forward requests to `proxy.addr` with the original `Host`.
-3. Under **Settings → Networks → Reverse proxy**, save the address template,
-   for example `https://{host}.site.example.org`, and choose the kind:
-   Private or Public.
+2. Have the proxy forward each name to its kind's listener (`proxy.addr` for
+   Private, `proxy-public.addr` for Public in split mode) with the original
+   `Host`.
+3. Under **Settings → Networks → Reverse proxy**, save the Private address
+   template, for example `https://{host}.site.example.org`, and, in split
+   mode, save the Public template separately. Choose each kind independently;
+   in shared mode keep the single Private-or-Public choice.
 4. Allow **Reverse proxy** (or **Reverse proxy (public)**) on each flat that
    should use it, under Networks on the flat's Settings tab. A flat created
    while `network.default_private` is `proxy` (or `network.default_public` is
@@ -253,13 +259,14 @@ server {
 **Who gets in.** With the Private kind, whoever the proxy lets through has
 Private access: they can open Drafts through previews and edit documents,
 designs and boards, as on Local or Tailscale. Flats does not check who the
-visitor is. Your proxy's authentication or network restrictions are the only
-access control, so set one up before you turn on `proxy`. With the
-Public kind, the listener serves only Public flats that allow `proxy-public`,
+visitor is. Flats authenticates nobody on either listener; any sign-in is the
+operator proxy's own. Your proxy's authentication or network restrictions are
+the only access control, so set one up before you turn on `proxy`. With the
+Public kind, the listener serves only Public flats allowing `proxy-public`,
 with their public access level and notice, and never a Draft, a preview or a
-Private flat. Keep `proxy.addr` on loopback: a client that reaches the
-listener directly skips your proxy, and Flats logs a warning at start when the
-address is not loopback.
+Private flat. Keep each set proxy address on loopback (`proxy.addr`, and
+`proxy-public.addr` when set): a direct client skips the proxy, and Flats
+warns at start for a non-loopback address.
 
 **Routing.** The listener accepts a request only when its `Host`, compared
 without case and without a port or trailing dot, is one label followed by the
@@ -282,24 +289,31 @@ Flats cannot check that the proxy reaches it." Check the address yourself.
 
 **Changes.**
 
-- A template change applies at once to routing and to every reported address;
-  the old addresses get 404 from then on, and Flats does not redirect them.
-  While a kind is on, changing the template or the kind makes every pending
-  approval stale, including version deployments and visibility changes,
-  because an approval shows the addresses it was granted for. The console
-  asks before either change.
-- `proxy.addr` changes only with `flats config set proxy.addr` while Flats is
-  stopped. It applies the next time the listener binds: at start, or when a
-  kind is turned on. It does not affect pending approvals.
-- Turning a kind on checks the template and the other kind, binds the
-  listener and then saves. A taken address refuses the change and saves
-  nothing. Flats refuses to turn a kind off while a flat allows it; once no
-  flat does, Flats saves the change and closes the listener.
-- At start, a permitted kind binds its listener before flats are served. If
-  the address is taken, the host still starts, every proxy route reports
-  `error` with the bind error, and Settings shows it. A restart retries.
-- To switch kinds, remove the current kind from every flat, turn it off, turn
-  the other kind on and allow it per flat. A Public flat that allows
+- A kind's template change applies at once to that kind's routing and to every
+  reported address; the old addresses get 404 from then on, and Flats does not
+  redirect them. In split mode each template is changed and confirmed
+  separately. While a kind is on, changing its template or the kind makes
+  every pending approval stale, including version deployments and visibility
+  changes, because an approval shows the addresses it was granted for. The
+  console asks before either change.
+- `proxy.addr` and `proxy-public.addr` change only with
+  `flats config set proxy.addr` or `flats config set proxy-public.addr`
+  respectively, while Flats is stopped (offline only). Each applies the next
+  time its listener binds: at start, or when its kind is turned on — for
+  `proxy-public.addr`, when the public listener next binds. Neither affects
+  pending approvals.
+- Turning a kind on checks that kind's template (and, only in shared mode,
+  that the other kind is off), binds that kind's listener and then saves. A
+  taken address refuses the change and saves nothing. Flats refuses to turn a
+  kind off while a flat allows it; once no flat does, Flats saves the change
+  and closes that kind's listener.
+- At start, each permitted kind binds its own listener before flats are
+  served. If a kind's address is taken, the host still starts, a bind error
+  names that kind's address, every proxy route for that kind reports `error`
+  with the bind error, and Settings shows it. A restart retries.
+- In shared mode, to switch kinds, remove the current kind from every flat,
+  turn it off, turn the other kind on and allow it per flat. In split mode,
+  remove and turn off only the kind being switched. A Public flat that allows
   `proxy-public` needs an approved change to Private before you can remove it.
 
 **Cookies.** Flats under one parent domain, such as `*.site.example.org`,

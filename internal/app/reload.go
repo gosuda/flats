@@ -27,6 +27,7 @@ func (h *Host) ReloadConfig(ctx context.Context) error {
 	h.reloadWG.Add(1)
 	h.reloadMu.Unlock()
 	defer h.reloadWG.Done()
+	h.refreshRetainedProxyTemplates()
 	rep, err := h.Svc.ReloadConfig(ctx)
 	if err != nil {
 		h.logf("config.json reload refused: %v", err)
@@ -94,7 +95,7 @@ func (h *Host) logReload(rep *core.ConfigReload) {
 // grant, and then a newly permitted provider gets its host grant and its
 // backend. A removed provider that flats still allow keeps its grant and
 // routes until the next start, as the console refuses to turn it off, and so
-// does Tailscale while it is the private backend. A reverse proxy kind is
+// does Tailscale while it is the private backend. In shared mode a reverse proxy kind is
 // not turned on while the other kind's grant stays on. A reload never changes a provider a legacy
 // service flag pins: it refuses such a file before adopting it.
 //
@@ -147,8 +148,7 @@ func (h *Host) reconcileProviders(ctx context.Context, rep *core.ConfigReload) {
 		if h.Providers.HostAllows(id) {
 			continue
 		}
-		if proxyKind(id) && h.Providers.HostAllows(otherProxyKind(id)) {
-			// The two kinds share one listener and are never on together.
+		if proxyKind(id) && !h.Svc.SplitProxy() && h.Providers.HostAllows(otherProxyKind(id)) {
 			h.logf("config reload: network.permitted: %s is not turned on while %s stays on; a later reload or the next start turns it on once %s is off", id, otherProxyKind(id), otherProxyKind(id))
 			continue
 		}
@@ -172,14 +172,11 @@ func (h *Host) reconcileStopped(ctx context.Context) bool {
 // providerOnReloadLocked grants id and starts its backend, as the console
 // turning it on does. h.pmu is held.
 func (h *Host) providerOnReloadLocked(id provider.ID) {
-	if proxyKind(id) && h.proxyNet == nil {
-		n, err := listenProxy(h.Svc.ProxyConfig().Addr, h.proxyTemplate)
-		if err != nil {
+	if proxyKind(id) && h.proxyNets[id] == nil {
+		if _, err := h.bindProxyLocked(id); err != nil {
 			h.logf("config reload: %s: bind the reverse proxy listener: %v", id, err)
 			return
 		}
-		h.proxyNet = n
-		h.Providers.AttachProxy(n)
 	}
 	if err := h.attachLocked(id); err != nil {
 		h.logf("config reload: %s: start the backend: %v", id, err)
@@ -200,21 +197,21 @@ func (h *Host) providerOffReloadLocked(id provider.ID) {
 		h.logf("config reload: %s: remove the host grant: %v; retried at the next reload or start", id, err)
 		return
 	}
-	if proxyKind(id) && h.proxyNet != nil &&
-		!h.Providers.HostAllows(provider.Proxy) && !h.Providers.HostAllows(provider.ProxyPublic) {
+	if proxyKind(id) && h.proxyNets[id] != nil {
 		// A route still registered, such as one a flat allowed after the
 		// reload listed the flats, keeps the kind on with its listener, as
 		// the console refuses to turn it off then; the other kind is then
 		// not turned on beside it.
-		if !h.Providers.DetachProxy() {
+		if !h.Providers.DetachProxy(id) {
 			h.restoreGrantLocked(id, was)
 			h.logf("config reload: network.permitted: %s stays on until a later reload or the next start, because a reverse proxy route is still registered", id)
 			return
 		}
-		if err := h.proxyNet.Close(); err != nil {
+		if err := h.proxyNets[id].Close(); err != nil {
 			h.logf("reverse proxy listener shutdown: %v", err)
 		}
-		h.proxyNet = nil
+		delete(h.proxyNets, id)
+		h.clearProxyTemplateHolder(id)
 	}
 	h.providerChangedLocked(id, false, "", "by config reload")
 }

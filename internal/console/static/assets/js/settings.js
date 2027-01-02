@@ -38,7 +38,7 @@ const LABELS = Object.fromEntries([...FIELDS.map((f) => [f.key, f.label]),
   ['portal_relays', 'Relay list'], ['portal_discovery', 'Discover more relays'], ['portal_hide', 'Hide public flats from relay listings'],
   ['portal_require_auth', 'Serve flats on Portal only with sign-in'], ['portal_name_suffix', 'Add a random suffix to Portal names'],
   ['default_private_provider', 'Private network for new flats'], ['default_public_provider', 'Public network for new flats'],
-  ['external_origins', 'External origins'], ['preferred', 'Address for links'], ['proxy_url_template', 'Address template']]);
+  ['external_origins', 'External origins'], ['preferred', 'Address for links'], ['proxy_url_template', 'Address template'], ['proxy_public_url_template', 'Public address template']]);
 
 // Lower values of these settings remove data at the next pruning.
 const RETENTION = ['events_keep', 'preview_ttl_seconds'];
@@ -809,8 +809,9 @@ function portalForm(data, saved, reload, notice, page) {
 
 // --- reverse proxy ---
 
-// The two reverse proxy providers share one listener and one address
-// template, so the host turns on one of them at a time.
+// The two reverse proxy providers share one listener and template
+// while proxy-public.addr is unset; with it set each kind has its
+// own listener and template and both can be on.
 const PROXY_KINDS = ['proxy', 'proxy-public'];
 const isProxy = (id) => PROXY_KINDS.includes(id);
 
@@ -827,67 +828,140 @@ const PROXY_PRIVATE_ACCESS = 'Whoever your proxy lets through has Private access
 // kind is Off, Private (turns on proxy) or Public (turns on proxy-public).
 function proxySection(providers, data, saved, reload, page) {
   const kinds = providers.filter((x) => isProxy(x.id));
-  const on = kinds.find((x) => x.enabled) || null;
+  const onKinds = kinds.filter((x) => x.enabled);
+  const on = onKinds[0] || null;
   const current = on ? on.id : '';
+  const split = !!(data.config && data.config.proxy_public && data.config.proxy_public.addr);
   const template = (data.settings || {}).proxy_url_template || '';
+  const publicTemplate = split ? ((data.settings || {}).proxy_public_url_template || '') : template;
+  const templateFor = (id) => id === 'proxy-public' ? publicTemplate : template;
   const etag = data.config ? data.config.etag : '';
+  const addressOf = (k) => (k && k.address) || (data.config && ((k && k.id === 'proxy-public' ? data.config.proxy_public : data.config.proxy) || {}).addr) || '';
   const address = (on || kinds[0] || {}).address || '';
+
+  const fields = split ? [
+    { key: 'proxy_url_template', kind: 'text', label: 'Private address template', placeholder: 'https://{host}.site.example.org',
+      help: 'http:// or https:// followed by {host}. and your domain, with an optional port. Flats puts a flat’s slug, or a preview’s name, in place of {host}. Point a wildcard DNS name and certificate for the domain at your proxy. Private flats and their previews are served under this template. Whoever your proxy lets through has Private access.' },
+    { key: 'proxy_public_url_template', kind: 'text', label: 'Public address template', placeholder: 'https://{host}.pub.example.org',
+      help: 'http:// or https:// followed by {host}. and your domain, with an optional port. Flats puts a flat’s slug in place of {host}. Point a wildcard DNS name and certificate for the domain at your proxy. This template serves only Public flats that allow Reverse proxy (public). Flats does not sign visitors in on this listener.' },
+  ] : [
+    { key: 'proxy_url_template', kind: 'text', label: 'Address template', placeholder: 'https://{host}.site.example.org',
+      help: 'http:// or https:// followed by {host}. and your domain, with an optional port. Flats puts a flat’s slug, or a preview’s name, in place of {host}. Point a wildcard DNS name and certificate for the domain at your proxy.' },
+  ];
 
   const form = stagedForm({
     id: 'proxy-template', data, saved, reload, page, notice: page.notice, scopeSaved: true, inlineActions: true, barLabel: 'Address template changes',
     confirmSave: async (out) => {
-      if (!on) return true;
+      if (!onKinds.length) return true;
+      if (split) {
+        const body = [];
+        if ('proxy_url_template' in out && onKinds.some((k) => k.id === 'proxy')) {
+          body.push(h('p', null, 'Flats serves and reports every Private reverse proxy address under ', h('code', { text: out.proxy_url_template || '(none)' }), ' at once. The old Private addresses stop working.'));
+        }
+        if ('proxy_public_url_template' in out && onKinds.some((k) => k.id === 'proxy-public')) {
+          body.push(h('p', null, 'Flats serves and reports every Public reverse proxy address under ', h('code', { text: out.proxy_public_url_template || '(none)' }), ' at once. The old Public addresses stop working.'));
+        }
+        if (!body.length) return true;
+        body.push(h('p', { text: PROXY_STALE }));
+        return confirmDialog({ title: 'Change the address templates?', confirmLabel: 'Save templates', body });
+      }
       return confirmDialog({ title: 'Change the address template?', confirmLabel: 'Save template',
         body: [h('p', null, 'Flats serves and reports every reverse proxy address under ', h('code', { text: out.proxy_url_template || '(none)' }), ' at once. The old addresses stop working.'),
           h('p', { text: PROXY_STALE })] });
     },
-    groups: [['proxy-template', 'Address template', 'Where your proxy serves each flat.', [
-      { key: 'proxy_url_template', kind: 'text', label: 'Address template', placeholder: 'https://{host}.site.example.org',
-        help: 'http:// or https:// followed by {host}. and your domain, with an optional port. Flats puts a flat’s slug, or a preview’s name, in place of {host}. Point a wildcard DNS name and certificate for the domain at your proxy.' },
-    ]]],
+    groups: [['proxy-template', split ? 'Address templates' : 'Address template', split ? 'Where your proxy serves Private flats, and where it serves Public flats.' : 'Where your proxy serves each flat.', fields]],
   });
 
-  const select = h('select', { id: 'proxy-kind', 'aria-describedby': 'proxy-kind-help' },
-    [['', 'Off'], ['proxy', 'Private'], ['proxy-public', 'Public']].map(([value, text]) => h('option', { value, text, selected: value === current })));
-  select.value = current;
-  // Turning a kind on needs a template; the server checks this too.
-  const blocked = !on && !template ? 'Save an address template first.' : '';
-  if (blocked) select.disabled = true;
-  select.addEventListener('change', async () => {
-    const next = select.value;
-    const target = kinds.find((x) => x.id === (next || current));
-    select.disabled = true;
-    // The other kind cannot be turned on while one is on: explain the
-    // switch instead of sending a change the server refuses.
-    if (on && next) {
-      await infoDialog(`Turn off ${infoOf(current).label} first`, h('p', { text:
-        `${infoOf(current).label} and ${infoOf(next).label} share one listener, so only one of them can be on. To switch, stop allowing ${infoOf(current).label} on every flat, choose Off here, then choose ${next === 'proxy' ? 'Private' : 'Public'}.` }));
-      select.value = current;
-      select.disabled = false;
-      return;
-    }
-    const notes = [next === 'proxy' ? h('p', { class: 'alert alert-warn', text: PROXY_PRIVATE_ACCESS }) : null, h('p', { text: PROXY_STALE })];
-    if (target && await setHostProvider(target, infoOf(target.id), !!next, etag, notes)) {
-      await reload();
-      return;
-    }
+  function kindSelect(k) {
+    if (!k) return null;
+    const select = h('select', { id: `proxy-kind-${k.id}`, 'aria-describedby': `proxy-kind-${k.id}-help` },
+      [['', 'Off'], ['on', 'On']].map(([value, text]) => h('option', { value, text, selected: value === 'on' ? !!k.enabled : !k.enabled })));
+    select.value = k.enabled ? 'on' : '';
+    // Turning a kind on needs its template; the server checks this too.
+    if (!k.enabled && !templateFor(k.id)) select.disabled = true;
+    select.addEventListener('change', async () => {
+      const next = select.value === 'on';
+      if (next && !templateFor(k.id)) {
+        await infoDialog(k.id === 'proxy-public' ? 'Save a public address template first' : 'Save a private address template first',
+          h('p', { text: k.id === 'proxy-public' ? 'Save a public address template first.' : 'Save a private address template first.' }));
+        select.value = k.enabled ? 'on' : '';
+        select.disabled = !k.enabled && !templateFor(k.id);
+        return;
+      }
+      select.disabled = true;
+      const notes = [k.id === 'proxy' && next ? h('p', { class: 'alert alert-warn', text: PROXY_PRIVATE_ACCESS }) : null, h('p', { text: PROXY_STALE })];
+      if (await setHostProvider(k, infoOf(k.id), next, etag, notes)) {
+        await reload();
+        return;
+      }
+      select.value = k.enabled ? 'on' : '';
+      select.disabled = !k.enabled && !templateFor(k.id);
+    });
+    return select;
+  }
+
+  let rows;
+  if (split) {
+    const privateKind = kinds.find((x) => x.id === 'proxy');
+    const publicKind = kinds.find((x) => x.id === 'proxy-public');
+    const privateAddress = addressOf(privateKind);
+    const publicAddress = addressOf(publicKind);
+    rows = list(
+      row({ title: 'Private listener address', desc: ['Point your proxy here, forwarding the original Host. Change it with ', h('code', { text: 'flats config set proxy.addr' }),
+        ' while Flats is stopped; it applies when the listener next binds.'], ctl: privateAddress ? h('code', { text: privateAddress }) : null }),
+      row({ title: 'Private', labelFor: 'proxy-kind-proxy',
+        desc: h('span', { id: 'proxy-kind-proxy-help', text: 'Private serves every flat that allows Reverse proxy, with its previews.' }),
+        meta: privateKind && !privateKind.enabled && !templateFor(privateKind.id) ? 'Save a private address template first.' : null,
+        ctl: privateKind ? kindSelect(privateKind) : null }),
+      row({ title: 'Public listener address', desc: ['Point your proxy here, forwarding the original Host. Change it with ', h('code', { text: 'flats config set proxy-public.addr' }),
+        ' while Flats is stopped; it applies when the listener next binds.'], ctl: publicAddress ? h('code', { text: publicAddress }) : null }),
+      row({ title: 'Public', labelFor: 'proxy-kind-proxy-public',
+        desc: h('span', { id: 'proxy-kind-proxy-public-help', text: 'Public serves only Public flats that allow Reverse proxy (public). Flats does not sign visitors in on this listener.' }),
+        meta: publicKind && !publicKind.enabled && !templateFor(publicKind.id) ? 'Save a public address template first.' : null,
+        ctl: publicKind ? kindSelect(publicKind) : null }));
+  } else {
+    const select = h('select', { id: 'proxy-kind', 'aria-describedby': 'proxy-kind-help' },
+      [['', 'Off'], ['proxy', 'Private'], ['proxy-public', 'Public']].map(([value, text]) => h('option', { value, text, selected: value === current })));
     select.value = current;
-    select.disabled = !!blocked;
-  });
+    // Turning a kind on needs a template; the server checks this too.
+    const blocked = !on && !template ? 'Save an address template first.' : '';
+    if (blocked) select.disabled = true;
+    select.addEventListener('change', async () => {
+      const next = select.value;
+      const target = kinds.find((x) => x.id === (next || current));
+      select.disabled = true;
+      // The other kind cannot be turned on while one is on: explain the
+      // switch instead of sending a change the server refuses.
+      if (on && next) {
+        await infoDialog(`Turn off ${infoOf(current).label} first`, h('p', { text:
+          `${infoOf(current).label} and ${infoOf(next).label} share one listener, so only one of them can be on. To switch, stop allowing ${infoOf(current).label} on every flat, choose Off here, then choose ${next === 'proxy' ? 'Private' : 'Public'}.` }));
+        select.value = current;
+        select.disabled = false;
+        return;
+      }
+      const notes = [next === 'proxy' ? h('p', { class: 'alert alert-warn', text: PROXY_PRIVATE_ACCESS }) : null, h('p', { text: PROXY_STALE })];
+      if (target && await setHostProvider(target, infoOf(target.id), !!next, etag, notes)) {
+        await reload();
+        return;
+      }
+      select.value = current;
+      select.disabled = !!blocked;
+    });
 
-  const rows = list(
-    row({ title: 'Listener address', desc: ['Point your proxy here, forwarding the original Host. Change it with ', h('code', { text: 'flats config set proxy.addr' }),
-      ' while Flats is stopped; it applies when the listener next binds.'], ctl: address ? h('code', { text: address }) : null }),
-    row({ title: 'Kind', labelFor: 'proxy-kind',
-      desc: h('span', { id: 'proxy-kind-help', text: 'Private serves every flat that allows Reverse proxy, with its previews. Public serves only Public flats that allow Reverse proxy (public). To switch, stop allowing the current kind on every flat and turn it off first.' }),
-      meta: blocked || null, ctl: select }));
+    rows = list(
+      row({ title: 'Listener address', desc: ['Point your proxy here, forwarding the original Host. Change it with ', h('code', { text: 'flats config set proxy.addr' }),
+        ' while Flats is stopped; it applies when the listener next binds.'], ctl: address ? h('code', { text: address }) : null }),
+      row({ title: 'Kind', labelFor: 'proxy-kind',
+        desc: h('span', { id: 'proxy-kind-help', text: 'Private serves every flat that allows Reverse proxy, with its previews. Public serves only Public flats that allow Reverse proxy (public). To switch, stop allowing the current kind on every flat and turn it off first.' }),
+        meta: blocked || null, ctl: select }));
+  }
   return [
     form,
-    group('proxy-listener', 'Listener and kind', 'Both kinds share one listener and one address template, so one of them is on at a time.', rows),
-    on && on.bind_error ? callout('err', h('strong', { text: 'The listener did not start: ' }), on.bind_error,
-      '. Every reverse proxy route reports this error until Flats binds the address at a restart. Free the address, or change proxy.addr while Flats is stopped.') : null,
+    group('proxy-listener', 'Listener and kind', split ? 'proxy-public.addr is set, so Private and Public each have their own listener and address template and can be on at the same time.' : 'Both kinds share one listener and one address template, so one of them is on at a time.', rows),
+    ...onKinds.filter((k) => k.bind_error).map((k) => callout('err', h('strong', { text: 'The listener did not start: ' }), k.bind_error,
+      `. Every reverse proxy route reports this error until Flats binds the address at a restart. Free the address, or change ${split && k.id === 'proxy-public' ? 'proxy-public.addr' : 'proxy.addr'} while Flats is stopped.`)),
     // The Private kind's warning, while it is on or can be chosen.
-    current === 'proxy-public' ? null : callout('warn', h('strong', { text: 'Private kind. ' }), PROXY_PRIVATE_ACCESS),
+    split || current !== 'proxy-public' ? callout('warn', h('strong', { text: 'Private kind. ' }), PROXY_PRIVATE_ACCESS) : null,
   ];
 }
 

@@ -280,6 +280,21 @@ func TestProxyCrossKeyChecks(t *testing.T) {
 		{"origin with a numeric label", []func(*Document) error{
 			sets(ProxyTemplateKey, "http://{host}.flats.internal", ExternalOriginsKey, "http://1.flats.internal"),
 		}, ExternalOriginsKey + "[0]"},
+		{"split both kinds", []func(*Document) error{sets(ProxyTemplateKey, tmpl, "proxy-public.addr", "127.0.0.1:7881", ProxyPublicTemplateKey, "https://{host}.pub.example.org", "network.permitted", "proxy,proxy-public")}, ""},
+		{"split nested domain", []func(*Document) error{sets(ProxyTemplateKey, tmpl, "proxy-public.addr", "127.0.0.1:7881", ProxyPublicTemplateKey, "https://{host}.example.org", "network.permitted", "proxy,proxy-public")}, ""},
+		{"public only dedicated", []func(*Document) error{sets("proxy-public.addr", "127.0.0.1:7881", ProxyPublicTemplateKey, "https://{host}.pub.example.org", "network.permitted", "proxy-public")}, ""},
+		{"split same hostname other scheme and port", []func(*Document) error{sets(ProxyTemplateKey, tmpl, "proxy-public.addr", "127.0.0.1:7881", ProxyPublicTemplateKey, "http://{host}.site.example.org:8080", "network.permitted", "proxy,proxy-public")}, ProxyPublicTemplateKey},
+		{"split same bind address", []func(*Document) error{sets(ProxyTemplateKey, tmpl, "proxy-public.addr", "127.0.0.1:7880", ProxyPublicTemplateKey, "https://{host}.pub.example.org", "network.permitted", "proxy,proxy-public")}, "proxy-public.addr"},
+		{"split public address of the console", []func(*Document) error{sets(ProxyPublicTemplateKey, "https://{host}.pub.example.org", "proxy-public.addr", "127.0.0.1:7878", "network.permitted", "proxy-public")}, "proxy-public.addr"},
+		{"split public address of local", []func(*Document) error{sets(ProxyPublicTemplateKey, "https://{host}.pub.example.org", "proxy-public.addr", "127.0.0.1:7879", "network.permitted", "proxy-public")}, "proxy-public.addr"},
+		{"split other host same port", []func(*Document) error{sets(ProxyTemplateKey, tmpl, "proxy-public.addr", "0.0.0.0:7880", ProxyPublicTemplateKey, "https://{host}.pub.example.org", "network.permitted", "proxy,proxy-public")}, ""},
+		{"split ephemeral public ports", []func(*Document) error{sets(ProxyTemplateKey, tmpl, "proxy.addr", "127.0.0.1:0", "proxy-public.addr", "127.0.0.1:0", ProxyPublicTemplateKey, "https://{host}.pub.example.org", "network.permitted", "proxy,proxy-public")}, ""},
+		{"split public without template", []func(*Document) error{sets("proxy-public.addr", "127.0.0.1:7881", "network.permitted", "proxy-public")}, ProxyPublicTemplateKey},
+		{"split private without template", []func(*Document) error{sets("proxy-public.addr", "127.0.0.1:7881", ProxyPublicTemplateKey, "https://{host}.pub.example.org", "network.permitted", "proxy,proxy-public")}, ProxyTemplateKey},
+		{"public template while shared", []func(*Document) error{sets(ProxyPublicTemplateKey, "https://{host}.pub.example.org")}, "proxy-public.addr"},
+		{"public template while shared and on", []func(*Document) error{sets(ProxyTemplateKey, tmpl, ProxyPublicTemplateKey, "https://{host}.pub.example.org", "network.permitted", "proxy-public")}, "proxy-public.addr"},
+		{"origin overlapping the public template", []func(*Document) error{sets(ProxyTemplateKey, tmpl, "proxy-public.addr", "127.0.0.1:7881", ProxyPublicTemplateKey, "https://{host}.pub.example.org", ExternalOriginsKey, "https://flats.pub.example.org")}, ExternalOriginsKey + "[0]"},
+		{"origin on another level of the public template", []func(*Document) error{sets(ProxyTemplateKey, tmpl, "proxy-public.addr", "127.0.0.1:7881", ProxyPublicTemplateKey, "https://{host}.pub.example.org", ExternalOriginsKey, "https://pub.example.org,https://a.b.pub.example.org,https://flats.example.org")}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := saveSteps(t, tc.steps...)
@@ -294,5 +309,82 @@ func TestProxyCrossKeyChecks(t *testing.T) {
 				t.Fatalf("err = %v, want a refusal of %s", err, tc.path)
 			}
 		})
+	}
+}
+
+func TestProxyPublicSplitKeys(t *testing.T) {
+	d, err := New(testID, "/var/lib/flats")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := d.Effective(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ProxyPublic != (ProxyConfig{}) {
+		t.Fatalf("default ProxyPublic = %+v, want zero value", c.ProxyPublic)
+	}
+	if got := c.ProxyFor("proxy-public"); got != c.Proxy {
+		t.Errorf("ProxyFor(%q) = %+v, want shared Proxy %+v", "proxy-public", got, c.Proxy)
+	}
+	if got := c.ProxyFor("proxy"); got != c.Proxy {
+		t.Errorf("ProxyFor(%q) = %+v, want Proxy %+v", "proxy", got, c.Proxy)
+	}
+	err = d.Set(ProxyPublicTemplateKey, "https://{host}.example.org:443")
+	var fe *FieldError
+	if !errors.As(err, &fe) || fe.Path != ProxyPublicTemplateKey {
+		t.Fatalf("Set(ProxyPublicTemplateKey, default port) err = %v, want a refusal of %s", err, ProxyPublicTemplateKey)
+	}
+	if err := d.Set("proxy-public.addr", "127.0.0.1"); err == nil {
+		t.Fatal("Set accepted a proxy-public address without a port")
+	}
+	if err := d.Set("proxy-public.addr", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, kv := range [][2]string{
+		{ProxyTemplateKey, "https://{host}.site.example.org"},
+		{"proxy-public.addr", "127.0.0.1:7881"},
+		{ProxyPublicTemplateKey, "https://{host}.pub.example.org"},
+		{"network.permitted", "proxy,proxy-public"},
+	} {
+		if err := d.Set(kv[0], kv[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !strings.Contains(string(d.Encode()), "\"proxy-public\": {\n    \"url_template\": \"https://{host}.pub.example.org\",\n    \"addr\": \"127.0.0.1:7881\"\n  }") {
+		t.Errorf("encoded:\n%s", d.Encode())
+	}
+	loaded, err := Parse(d.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err = loaded.Doc.Effective(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSite, err := ParseTemplate("https://{host}.site.example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPub, err := ParseTemplate("https://{host}.pub.example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := c.ProxyFor("proxy"), (ProxyConfig{Template: wantSite, Addr: "127.0.0.1:7880"}); got != want {
+		t.Errorf("ProxyFor(%q) = %+v, want %+v", "proxy", got, want)
+	}
+	if got, want := c.ProxyFor("proxy-public"), (ProxyConfig{Template: wantPub, Addr: "127.0.0.1:7881"}); got != want {
+		t.Errorf("ProxyFor(%q) = %+v, want %+v", "proxy-public", got, want)
+	}
+	hand := Config{
+		Proxy:       ProxyConfig{Template: wantSite, Addr: "127.0.0.1:7880"},
+		ProxyPublic: ProxyConfig{Template: wantPub},
+	}
+	if got := hand.ProxyFor("proxy-public"); got != hand.Proxy {
+		t.Errorf("hand-built ProxyFor(%q) with empty Addr = %+v, want shared Proxy %+v", "proxy-public", got, hand.Proxy)
+	}
+	hand.ProxyPublic.Addr = "127.0.0.1:7881"
+	if got := hand.ProxyFor("proxy-public"); got != hand.ProxyPublic {
+		t.Errorf("hand-built ProxyFor(%q) with Addr set = %+v, want ProxyPublic %+v", "proxy-public", got, hand.ProxyPublic)
 	}
 }
