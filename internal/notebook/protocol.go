@@ -116,7 +116,7 @@ func (w liveWatch) held(public bool) (map[Scope]Sequence, error) {
 		if err != nil {
 			return nil, err
 		}
-		if s.Seq == 0 {
+		if s.Seq == 0 { // a notebook starts at 1
 			return nil, invalidRead("watch")
 		}
 		held[scope] = s.Seq
