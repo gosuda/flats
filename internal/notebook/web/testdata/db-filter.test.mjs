@@ -738,6 +738,18 @@ test('hiding a column gives the focus to the next heading, else to the one befor
   }
 });
 
+test('the focus stays in its column when someone adds one before it or moves it', async (t) => {
+  await each(t, [
+    ['one is added', [P.title, P.text, P.number, P.select, P.date, P.url]],
+    ['it is moved', [P.title, P.select, P.date, P.url, P.number]],
+  ], async (t, visible) => {
+    const a = await open(t);
+    a.cell('one', 'number').focus();
+    theirs(a, { display: { layout: 'table', visible, widths: [] } });
+    a.focused(a.cell('one', 'number'));
+  });
+});
+
 test('the focus stays on a heading, or its resize handle, when the table is drawn again', async (t) => {
   const a = await open(t);
   for (const part of ['th-name', 'col-resize']) {

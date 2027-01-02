@@ -447,6 +447,16 @@ test('a date cell stays open when someone else changes the table around it', asy
     assert.deepEqual(a.edits(), [['one', 'date', '2027-02-03T10:20:00']]);
     a.focused(a.cell('one', 'date'));
   });
+  await t.test('and at its place while its row is scrolled out of sight', async (t) => {
+    const a = await open(t, at(null));
+    inCell(a);
+    Object.assign(pop(a).style, { left: '7px', top: '7px' });
+    const any = Object.getPrototypeOf(a.cell('one'));
+    const rect = any.getBoundingClientRect;
+    t.mock.method(any, 'getBoundingClientRect', function () { return this.tagName === 'TD' ? { ...rect.call(this), top: -100, bottom: -76 } : rect.call(this); });
+    a.delta([view('table', { display: { layout: 'table', visible: shown, widths: [{ property: P.title, px: 400 }] } }, { ver: '20' })]);
+    assert.deepEqual([pop(a)?.style.left, pop(a)?.style.top], ['7px', '7px']);
+  });
   await t.test('but not when its column gets another type', async (t) => {
     const a = await open(t, at(null));
     inCell(a);
