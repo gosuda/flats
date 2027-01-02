@@ -120,13 +120,16 @@ say({ times: { [names + own + (process.env.FLATS_URL === prepare.api) + (process
 		"a host that is silent": {"#!/bin/sh\n", answers + `await next();`, "the host ended: it printed nothing"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			dir := testDir(t)
-			h, err := newHost(script(t, dir, "flats", c.host), filepath.Join(dir, "1"))
+			flats := script(t, dir, "flats", c.host)
+			script(t, dir, driverFile, "'use strict';\n"+c.driver)
+			// A fork for one process can inherit another program's writable
+			// descriptor. Close-on-exec then races that program's own exec.
+			t.Parallel()
+			h, err := newHost(flats, filepath.Join(dir, "1"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			script(t, dir, driverFile, "'use strict';\n"+c.driver)
 			s, err := openSide(t.Context(), h, dir, "unused.mjs", false)
 			got := message(err)
 			if err == nil {
