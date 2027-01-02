@@ -90,6 +90,7 @@ export class Net {
     this.sessionId = null;
     this.name = null;
     this.generation = 0;       // watch and snapshot generation of this socket
+    this.arrived = new Set();  // keys of the scopes that came whole on this connection, since its last resync
     this.deltaFloor = 0;       // delta_part generations below this are stale
     this.lastSeq = null;       // last delta sequence applied on any socket
     this.snapParts = new Map(); // generation|scope|seq|window -> {parts, got}
@@ -149,15 +150,17 @@ export class Net {
 
   // watch selects the page, its visible databases and the open row. A new
   // generation makes older snapshot parts stale; scopes touched by pending
-  // actions stay subscribed until those actions settle. have names what this
-  // tab holds, so the host need not send it again.
+  // actions stay subscribed until those actions settle. have names what came
+  // whole on this connection, so the host need not send it again. Older content
+  // does not count: the host may have just sent the newer one, in a generation
+  // that this watch ends.
   watch(page, databases = [], row = null) {
     this.watching = { page, visible_databases: [...databases], row };
     if (!this.open) return;
     this.generation++;
     const pending = this.store.pendingScopes();
     const shown = [{ kind: 'tree' }, page && { kind: 'page', id: page }, row && { kind: 'row', id: row }, ...databases.map((id) => ({ kind: 'database', id }))].filter(Boolean);
-    const have = [...new Map([...shown, ...pending].map((s) => [scopeKey(s), s])).values()].filter((s) => this.store.canonical.hasScope(s));
+    const have = [...new Map([...shown, ...pending].map((s) => [scopeKey(s), s])).values()].filter((s) => this.arrived.has(scopeKey(s)) && this.store.canonical.hasScope(s));
     this.#send({ type: 'watch', generation: this.generation, page, ...(row && { row }), visible_databases: this.watching.visible_databases, pending_scopes: pending, have });
   }
 
@@ -282,6 +285,7 @@ export class Net {
     }
     const final = m.window == null || !!m.final_window;
     this.store.canonical.install(m.scope, m.seq, items, { window: m.window ?? null, final, assets });
+    if (final) this.arrived.add(scopeKey(m.scope));
     if (m.scope.kind === 'database') this.spill = final ? null : { spill: m.spill, next_window: m.window + 1 };
     if (this.lastSeq == null) this.lastSeq = m.seq;
     this.h.changed?.();
@@ -328,6 +332,7 @@ export class Net {
     this.snapParts.clear();
     this.deltaParts = null;
     this.lastSeq = m.seq;
+    this.arrived.clear();
     this.store.canonical.outdate();
     this.h.changed?.();
   }
@@ -402,6 +407,7 @@ export class Net {
     this.deltaFloor = 0;
     this.snapParts.clear();
     this.deltaParts = null;
+    this.arrived.clear();
     this.timers.clearTimeout(this.retryTimer);
     this.retryTimer = null;
   }

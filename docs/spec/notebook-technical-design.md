@@ -1249,12 +1249,15 @@ it gets the invalidation and reads it again.
 A `watch` has a generation, selected page, visible database ids, and pending
 scopes. Alone it makes the host send each of them again, which for a step from one
 row to the next would be the whole table. So a `watch` can name in `have` the
-scopes that the tab holds completely and that nothing has marked stale. The host
-leaves out such a scope only if this connection has delivered it to the end and
-has watched it since. A wrong `have` can therefore never leave a tab without
-content that the host did not deliver. A page that got an inline database from
-another page counts as not delivered, because the delta has no schema, and so does a
-row that came back, because the delta has no blocks. That holds too if the host is
+scopes that came to the tab completely on this connection, since its last
+`resync`, and that nothing has marked stale. Content from before does not count:
+the host may have just sent the newer one, and the tab drops that, because its
+generation ends with this `watch`. The host leaves out such a scope only if this
+connection has delivered it to the end and has watched it since. A wrong `have`
+can therefore never leave a tab without content that the host did not deliver. A
+page that got an inline database from another page counts as not delivered,
+because the delta has no schema, and so does a row that came back, because the
+delta has no blocks. That holds too if the host is
 still sending the scope as it was before the change.
 
 The shared snapshot reader in section 16.1 streams the selected
@@ -1896,9 +1899,10 @@ The panel shows the cells of a row at once, because they came with the table, an
 asks for the body with a `watch`. It asks for the first row at once, and then at
 most once in 300 ms, for the row that is open at that time. So a person who steps
 through the rows sends few requests, and a Public visitor stays below the limit
-of section 13. Each `watch` names in `have` what the tab holds completely and
-without a mark as stale. The mark `body` of a row tells the panel if it has to
-wait: without the mark the body counts as empty and can be written at once.
+of section 13. Each `watch` names in `have` what came completely on this
+connection and has no mark as stale. The mark `body` of a row tells the panel if
+it has to wait: without the mark the body counts as empty and can be written at
+once.
 
 `move_page_into_row` and the mark `body` are not computed before the host
 answers. The page stays where it is until the delta with the moved blocks comes.
