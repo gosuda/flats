@@ -351,6 +351,18 @@ test('an unfinished database capture is resumed with its spill and next window',
   assert.deepEqual(again([]), [pid('a'), undefined, undefined], 'the host would send the rest of the table and not the page');
 });
 
+test('a resync ends an unfinished database capture', () => {
+  const { net, ws } = setup();
+  ws().open();
+  ws().recv(welcome());
+  ws().recv({ t: 'snapshot', generation: 0, seq: '10', scope: { kind: 'database', id: 'd_' + 'd'.repeat(26) }, spill: 'sp', window: 0, spill_part: 0, part: 0, parts: 1, data: { items: [] } });
+  ws().recv({ t: 'resync', generation: 1, seq: '20' });
+  ws().drop();
+  net.start();
+  const hello = ws().open();
+  assert.deepEqual([hello.watermark, hello.spill, hello.next_window], ['20', undefined, undefined]);
+});
+
 test('an oversized action is split into zero-based parts within the frame limit', () => {
   const big = 'x한😀"\\'.repeat(60000);
   const frames = actionFrames({ n: '7', action_id: 'a', ops: [{ op: 'set_page_title', page: { id: pid('a'), inc: '5' }, title: big }] });

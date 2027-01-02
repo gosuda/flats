@@ -235,10 +235,10 @@ for (const op of databaseOps) {
   });
 }
 
-test('reset and retry keep pending scopes; permanent refusal releases them', (t) => {
+test('resync and retry keep pending scopes; permanent refusal releases them', (t) => {
   const { store, net, sockets } = connection(t);
   const a = store.pending.push({ action_id: 'edit', ops: [databaseOps.find((op) => op.op === 'set_cell')] });
-  store.canonical.reset();
+  sockets[0].recv({ t: 'resync', generation: net.generation + 1, seq: '30' });
   net.watch(pid('b'));
   expectScopes(sockets[0].frames('watch').at(-1).pending_scopes);
   sockets[0].recv({ t: 'reject', n: a.n, code: 'unavailable', retry: true, detail: {} });

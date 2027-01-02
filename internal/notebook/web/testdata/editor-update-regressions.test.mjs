@@ -74,17 +74,56 @@ for (const [name, changes] of Object.entries(structuralCases)) {
   });
 }
 
-test('reset leaves composition attached until its text can be recovered', async () => {
-  const { app, doc, socket } = await startApp({ pages: [page('a')], blocks: [block('child', 'a', para('base'))] });
+// rollback sends what the host sends after a whole-notebook rollback: a resync, and then the tree and the open page as they are now.
+function rollback({ app, socket }, pages, blocks) {
+  const generation = app.net.generation + 1;
+  socket().recv({ type: 'resync', generation, seq: '11' });
+  const snapshot = (scope, items) => socket().recv({ type: 'snapshot', generation, seq: '11', scope, spill: 's2', spill_part: 0, part: 0, parts: 1, data: { items } });
+  snapshot({ kind: 'tree' }, pages);
+  snapshot({ kind: 'page', id: pages[0].ref.id }, blocks);
+}
+
+test('a rollback replaces the open page and leaves the person in a block that stays', async () => {
+  const t = await startApp({ pages: [page('a', { title: 'New' }), page('b')], blocks: [block('child', 'a', para('new'), { position: 'A' }), block('later', 'a', para('later'), { position: 'B' })] });
+  const { app, doc, socket, timers } = t;
+  const el = caretAt(app, 'child', 3);
+  rollback(t, [page('a', { title: 'Old' })], [block('child', 'a', para('old'), { position: 'A', v: { content: '11' } }), block('back', 'a', para('back'), { position: 'B', inc: '11' })]);
+  assert.equal(app.titleEl.textContent, 'Old');
+  assert.deepEqual(app.pageEl.querySelectorAll('[contenteditable]').map((e) => e.textContent), ['old', 'back']);
+  assert.deepEqual(app.view().pages().map((p) => p.title), ['Old']);
+  assert.equal(doc.activeElement, el);
+  assert.equal(doc.querySelector('#announce').textContent, '', 'nobody says that the block was removed');
+  socket().recv({ type: 'delta', generation: app.net.generation, seq: '12', tree: [page('a', { title: 'Later' })], scopes: [], changes: [] });
+  assert.equal(app.view().get(app.page).title, 'Later', 'later changes follow');
+  el.textContent = 'old!';
+  fire(el, 'input', { inputType: 'insertText' });
+  timers.advance(200);
+  assert.deepEqual(socket().frames('action')[0].ops[0].block, { id: bid('child'), inc: '5' });
+});
+
+test('a rollback leaves a composition attached and offers its text when its block is gone', async () => {
+  const t = await startApp({ pages: [page('a')], blocks: [block('child', 'a', para('base'))] });
+  const { app, doc, socket } = t;
   const el = caretAt(app, 'child', 4);
   fire(el, 'compositionstart');
   el.textContent = 'base한';
-  socket().recv({ t: 'delta', generation: app.net.generation, seq: '11', tree: [], scopes: [], changes: [], reset: true });
+  rollback(t, [page('a')], []);
   assert.equal(el.isConnected, true);
   assert.equal(doc.activeElement, el);
   fire(el, 'compositionend');
   assert.equal(app.notices[0].content.text.map((r) => r.text).join(''), 'base한');
   assert.equal(socket().frames('action').length, 0);
+});
+
+test('a rollback leaves a toggle as this person opened it', async () => {
+  const blocks = [block('fold', 'a', { ...para('More', 'toggle'), open_default: false }, { position: 'A' }), block('child', 'a', para('text'), { parent: 'fold' })];
+  const t = await startApp({ pages: [page('a')], blocks });
+  const kids = () => t.app.pageView.entryOf(bid('fold')).kids;
+  assert.equal(kids().hidden, true);
+  t.app.pageView.ctx.toggleOpen(bid('fold'));
+  assert.equal(kids().hidden, false);
+  rollback(t, [page('a')], blocks);
+  assert.equal(kids().hidden, false);
 });
 
 const pointerCases = [

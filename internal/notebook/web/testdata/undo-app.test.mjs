@@ -224,7 +224,7 @@ const endings = [
   ['typing in a block', (a) => { const el = caretAt(a.app, 'x', 5); fire(el, 'beforeinput', { inputType: 'insertText', data: '!', getTargetRanges: () => [] }); }],
   ['typing in the page title', (a) => { a.app.titleEl.textContent = 'New name'; fire(a.app.titleEl, 'input'); }],
   ['an undo key', (a) => a.press(document.body, 'z', { ctrlKey: true })],
-  ['a rollback', (a) => a.socket().recv({ t: 'delta', generation: a.app.net.generation, seq: '11', reset: true, tree: [], changes: [] })],
+  ['a rollback', (a) => a.socket().recv({ t: 'resync', generation: a.app.net.generation + 1, seq: '11' })],
   ['a page restore that is sent', restore],
   ['a new session', (a) => { reconnect(a); session(a, 'other'); }],
   ['a session that can no longer write', (a) => { reconnect(a); a.socket().recv({ t: 'welcome', access: 'private', read_only: 'disk_quota', me: { label: 'Ann', verified: true } }); }],

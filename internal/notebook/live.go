@@ -1062,9 +1062,9 @@ func (c *liveConn) streamSpillSelected(ctx context.Context, generation int, s *S
 
 // The durable log is the delta queue: wakeups coalesce, but committed sequences do not.
 func (c *liveConn) deliverDeltas() error {
-	var currentRaw, minRaw string
+	var currentRaw, resetRaw, minRaw string
 	var bytesBehind int64
-	err := c.in.readers.QueryRowContext(c.ctx, `SELECT seq,(SELECT coalesce(min(seq),'0') FROM deltas),(SELECT coalesce(sum(bytes),0) FROM deltas WHERE seq>?) FROM meta WHERE singleton=1`, sequenceString(c.seq)).Scan(&currentRaw, &minRaw, &bytesBehind)
+	err := c.in.readers.QueryRowContext(c.ctx, `SELECT seq,reset_seq,(SELECT coalesce(min(seq),'0') FROM deltas),(SELECT coalesce(sum(bytes),0) FROM deltas WHERE seq>?) FROM meta WHERE singleton=1`, sequenceString(c.seq)).Scan(&currentRaw, &resetRaw, &minRaw, &bytesBehind)
 	if err != nil {
 		return err
 	}
@@ -1079,6 +1079,9 @@ func (c *liveConn) deliverDeltas() error {
 	if err := outdatedPage(c.ctx, c.in.readers, c.page); err != nil {
 		return err
 	}
+	if _, err := c.rolledBack(resetRaw); err != nil {
+		return err
+	}
 	oldest, err := parseDBDecimal(minRaw)
 	if err != nil {
 		return err
@@ -1088,14 +1091,21 @@ func (c *liveConn) deliverDeltas() error {
 		cap = livePublicQueue
 	}
 	if oldest == 0 || oldest > uint64(c.seq)+1 || bytesBehind > cap {
-		return c.resync(current)
+		return c.catchUp(current)
 	}
 	for c.seq < current {
 		target := c.seq + 1
 		var effects, source string
 		err := c.in.readers.QueryRowContext(c.ctx, `SELECT effects,source FROM deltas WHERE seq=?`, sequenceString(target)).Scan(&effects, &source)
 		if errors.Is(err, sql.ErrNoRows) {
-			return c.resync(current)
+			// A rollback since the read above took the changes away too.
+			if err := c.in.readers.QueryRowContext(c.ctx, `SELECT reset_seq FROM meta WHERE singleton=1`).Scan(&resetRaw); err != nil {
+				return err
+			}
+			if rolledBack, err := c.rolledBack(resetRaw); rolledBack || err != nil {
+				return err
+			}
+			return c.catchUp(current)
 		} else if err != nil {
 			return err
 		}
@@ -1116,18 +1126,35 @@ func (c *liveConn) deliverDeltas() error {
 	return nil
 }
 
-// resync sends everything again, because the changes since c.seq are gone or
-// too many.
-func (c *liveConn) resync(current Sequence) error {
+// rolledBack starts again from the rollback at resetRaw if that is newer than
+// what the tab has. A rollback replaces the whole notebook. Its delta does not
+// say with what, and the changes before it no longer matter.
+func (c *liveConn) rolledBack(resetRaw string) (bool, error) {
+	reset, err := parseDBDecimal(resetRaw)
+	if err != nil || Sequence(reset) <= c.seq {
+		return false, err
+	}
+	return true, c.resync(Sequence(reset))
+}
+
+// catchUp gives up on the changes since c.seq, because they are gone or too
+// many. A connection that needs this twice closes.
+func (c *liveConn) catchUp(current Sequence) error {
 	if c.resynced {
 		return unavailable("live_backpressure")
 	}
 	c.resynced = true
+	return c.resync(current)
+}
+
+// resync drops what is on its way to the tab and sends everything again, as it
+// is at seq or later.
+func (c *liveConn) resync(seq Sequence) error {
 	c.generation++
-	c.seq = current
-	c.baseSeq = current
+	c.seq = seq
+	c.baseSeq = seq
 	clear(c.delivered)
-	if err := c.send(mustLiveEnvelope("resync", map[string]any{"generation": c.generation, "seq": current})); err != nil {
+	if err := c.send(mustLiveEnvelope("resync", map[string]any{"generation": c.generation, "seq": seq})); err != nil {
 		return err
 	}
 	c.startHydration(nil, 0)
@@ -1273,18 +1300,12 @@ func (c *liveConn) lacks(scope Scope, seq Sequence) {
 
 func (c *liveConn) projectDelta(seq Sequence, effects []byte, source string) ([]byte, error) {
 	var payload struct {
-		Reset     bool                 `json:"reset"` // of the whole notebook
 		Changes   []json.RawMessage    `json:"changes"`
 		Overwrote []json.RawMessage    `json:"overwrote"`
 		Locations map[ID]deltaLocation `json:"locations"`
 	}
 	if err := json.Unmarshal(effects, &payload); err != nil {
 		return nil, err
-	}
-	if payload.Reset {
-		for _, s := range c.scopes {
-			c.lacks(s, seq)
-		}
 	}
 	tree, changes, scopes := []json.RawMessage{}, []json.RawMessage{}, []any{}
 	noticed := map[ID]bool{}

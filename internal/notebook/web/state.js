@@ -189,16 +189,6 @@ export class Canonical {
   // loading reports a scope whose capture has not completed.
   loading(scope) { const s = this.installed.get(scopeKey(scope)); return !s || !s.complete; }
 
-  // reset drops everything: a rollback or an unknown watermark (rule 35).
-  reset() {
-    this.base.clear();
-    this.overlay.clear();
-    this.installed.clear();
-    this.stale.clear();
-    this.seq = null;
-    this.version++;
-  }
-
   hasScope(scope) {
     const s = this.installed.get(scopeKey(scope));
     return !!s && s.complete && !this.stale.has(scopeKey(scope));
@@ -617,7 +607,7 @@ export class Store {
     const items = new Map([...this.canonical.items()].map((it) => [it.ref.id, it]));
     const get = (id) => items.get(id);
     for (const a of this.pending.actions) {
-      // Remember ownership before a delta or reset removes its lookup chain.
+      // Remember ownership before a delta or a resync removes its lookup chain.
       const touched = new Map(this.pendingScopesByAction.get(a));
       const tmp = new Map();
       const add = (kind, id) => { if (id) { const s = { kind, id }; touched.set(scopeKey(s), s); } };

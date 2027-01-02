@@ -863,10 +863,13 @@ test('what a kept row says follows the filter of now', async (t) => {
   assert.ok(!a.at('c').textContent.includes(HIDDEN_NOTE));
 });
 
-test('a rollback opens every group again', async (t) => {
+test('a group stays folded when the host sends everything again', async (t) => {
   const a = await start(t, { fold: ['doing'] });
-  a.delta([], { reset: true });
-  assert.equal(a.app.folds.size, 0);
+  const before = shown(a);
+  assert.match(before, /Doing \d+ folded/);
+  a.resync();
+  a.all();
+  assert.equal(shown(a), before);
 });
 
 test('a press on a fold button holds while others change rows', async (t) => {

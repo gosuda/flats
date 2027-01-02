@@ -32,6 +32,7 @@ type liveTab struct {
 	captured   map[liveScope]Sequence
 	dropped    liveScope // the last one that came for an older watch
 	items      map[ID]map[string]any
+	deltas     map[ID]Sequence // the last one that changed or deleted an item
 	parts      map[string]map[int]string
 	stale      []liveScope // named by the last delta
 	changed    []ID        // by the last delta
@@ -40,7 +41,7 @@ type liveTab struct {
 func newLiveTab(t *testing.T, f writerFixture, access string) *liveTab {
 	t.Helper()
 	ws, _ := liveDial(t, f.in, access, nil)
-	tab := &liveTab{t: t, in: f.in, ws: ws, public: access == "public", generation: 1, complete: map[liveScope]bool{}, captured: map[liveScope]Sequence{}, items: map[ID]map[string]any{}, parts: map[string]map[int]string{}}
+	tab := &liveTab{t: t, in: f.in, ws: ws, public: access == "public", generation: 1, complete: map[liveScope]bool{}, captured: map[liveScope]Sequence{}, items: map[ID]map[string]any{}, deltas: map[ID]Sequence{}, parts: map[string]map[int]string{}}
 	hello := map[string]any{"type": "hello", "version": schemaVersion, "pending": map[string]any{"count": 0}}
 	if !tab.public {
 		hello["session"] = f.session.Token
@@ -75,14 +76,20 @@ func liveItemHolder(item map[string]any) ID {
 	return ""
 }
 
-func (tab *liveTab) install(scope liveScope, items []map[string]any) {
-	for id, item := range tab.items {
-		if (id.Kind() == BlockKind || id.Kind() == RowKind) && liveItemHolder(item) == scope.ID || id == scope.ID {
-			delete(tab.items, id)
-		}
+// install puts one window of a snapshot in the place of what the tab has of its
+// scope. A delta that came before a snapshot from an earlier time is newer, and
+// what it changed or deleted stays as it is.
+func (tab *liveTab) install(scope liveScope, seq Sequence, first bool, items []map[string]any) {
+	if first {
+		maps.DeleteFunc(tab.items, func(id ID, item map[string]any) bool {
+			inside := (id.Kind() == BlockKind || id.Kind() == RowKind) && liveItemHolder(item) == scope.ID || id == scope.ID
+			return inside && tab.deltas[id] <= seq
+		})
 	}
 	for _, item := range items {
-		tab.items[liveItemID(tab.t, item)] = item
+		if id := liveItemID(tab.t, item); tab.deltas[id] <= seq {
+			tab.items[id] = item
+		}
 	}
 }
 
@@ -141,13 +148,7 @@ func (tab *liveTab) receive() string {
 		if err := json.Unmarshal([]byte(text), &data); err != nil {
 			tab.t.Fatal(err)
 		}
-		if window == 0 {
-			tab.install(head.Scope, data.Items)
-		} else {
-			for _, item := range data.Items {
-				tab.items[liveItemID(tab.t, item)] = item
-			}
-		}
+		tab.install(head.Scope, head.Seq, window == 0, data.Items)
 		tab.complete[head.Scope] = head.Window == nil || head.Final
 		tab.captured[head.Scope] = head.Seq
 		tab.seq = max(tab.seq, head.Seq)
@@ -188,6 +189,7 @@ func (tab *liveTab) apply(raw []byte) {
 	tab.stale, tab.changed = delta.Scopes, nil
 	for _, change := range append(delta.Tree, delta.Changes...) {
 		id := liveItemID(tab.t, change)
+		tab.deltas[id] = delta.Seq
 		if content, ok := change["content"].(map[string]any); ok && content["kind"] == string(InlineDatabase) {
 			// A tab reads the page again when it starts to show a table.
 			if page := liveItemHolder(change); tab.items[id] == nil || liveItemHolder(tab.items[id]) != page {
@@ -199,7 +201,13 @@ func (tab *liveTab) apply(raw []byte) {
 		} else {
 			delete(tab.items, id)
 			if id.Kind() == RowKind {
-				maps.DeleteFunc(tab.items, func(_ ID, item map[string]any) bool { return liveItemHolder(item) == id })
+				maps.DeleteFunc(tab.items, func(block ID, item map[string]any) bool {
+					if liveItemHolder(item) != id {
+						return false
+					}
+					tab.deltas[block] = delta.Seq
+					return true
+				})
 			}
 		}
 		if id.Kind() != PageKind {
@@ -462,7 +470,7 @@ func TestLiveResentBodyEditBringsTheRow(t *testing.T) {
 		action := Action{N: Sequence(f.acts), ActionID: tc.name, Ops: []Operation{tc.action}}
 		undoBrowserSubmit(t, f.writerFixture, action)
 		ws, _ := liveDial(t, f.in, "private", nil)
-		tab := &liveTab{t: t, in: f.in, ws: ws, generation: 1, complete: map[liveScope]bool{}, captured: map[liveScope]Sequence{}, items: map[ID]map[string]any{}, parts: map[string]map[int]string{}}
+		tab := &liveTab{t: t, in: f.in, ws: ws, generation: 1, complete: map[liveScope]bool{}, captured: map[liveScope]Sequence{}, items: map[ID]map[string]any{}, deltas: map[ID]Sequence{}, parts: map[string]map[int]string{}}
 		liveSend(t, ws, map[string]any{"type": "hello", "version": schemaVersion, "session": f.session.Token, "page": f.other.ID, "pending": map[string]any{"count": 1, "first_n": fmt.Sprint(f.acts)}})
 		liveUntil(t, ws, "welcome")
 		sendLiveAction(t, ws, action)
@@ -885,11 +893,6 @@ func TestLiveOldCaptureCompletesNothing(t *testing.T) {
 			"a table came from another page": {func(f *bodyFixture) Scope { return Scope{Page: f.other.ID} }, func(f *bodyFixture) {
 				f.update(t, &MoveBlocksOp{Blocks: []Target{editTarget(f.table)}, Place: Placement{Page: editTarget(f.other)}})
 			}},
-			"a rollback": {func(f *bodyFixture) Scope { return Scope{Database: f.database.ID} }, func(f *bodyFixture) {
-				if _, err := f.in.Rollback(t.Context(), historySource(t, f.in, 1), "Person"); err != nil {
-					t.Fatal(err)
-				}
-			}},
 		} {
 			t.Run(fmt.Sprintf("%s, public %t", name, public), func(t *testing.T) {
 				f := newBodyFixture(t)
@@ -929,6 +932,144 @@ func TestLiveOldCaptureCompletesNothing(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A rollback gives a tab everything that it shows as it is then: a page, a table
+// and the text of a row, and nothing of what the rollback took away. It does so
+// also if the tab has read only the first frame of these.
+func TestLiveRollbackOfWhatATabShows(t *testing.T) {
+	t.Parallel()
+	for _, access := range []string{"private", "public"} {
+		for _, stays := range []bool{true, false} {
+			for _, settled := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s, stays %t, settled %t", access, stays, settled), func(t *testing.T) {
+					t.Parallel()
+					f := newBodyFixture(t)
+					var clock atomic.Int64
+					f.in.live.now = func() time.Time { return time.Unix(clock.Add(1), 0) }
+					f.update(t, textIn(f.rows[0], "a", "old"))
+					source := historySource(t, f.in, 1)
+					page, row, database := f.page, f.rows[0], f.database
+					if stays {
+						f.update(t, textIn(row, "b", "new"), textIn(page, "c", "new"), &DeleteRowsOp{Rows: []Target{editTarget(f.rows[1])}})
+					} else {
+						refs := f.update(t, &CreatePageOp{CreateFields: CreateFields{Ref: "page"}, Title: "New"},
+							&CreateDatabaseOp{CreateFields: CreateFields{Ref: "db"}, BlockRef: "table", Place: Placement{Page: Target{Tmp: "page"}}, Title: "New"},
+							&CreateRowOp{CreateFields: CreateFields{Ref: "row"}, Database: Target{Tmp: "db"}, Cells: []CellInput{}})
+						page, row, database = refs["page"], refs["row"], refs["db"]
+						f.update(t, textIn(row, "b", "new"))
+					}
+					tab := newLiveTab(t, f.writerFixture, access)
+					if settled {
+						tab.watch(page.ID, row.ID, database.ID)
+					} else {
+						tab.ask(page.ID, row.ID, database.ID)
+						tab.receive() // the host has the watch
+					}
+					if _, err := f.in.Rollback(t.Context(), source, "Person"); err != nil {
+						t.Fatal(err)
+					}
+					for tab.receive() != "resync" {
+					}
+					tab.settle()
+					for _, scope := range tab.watched {
+						if scope.ID == database.ID && !stays { // the store has no table to compare with
+							if item := tab.items[database.ID]; item != nil {
+								t.Errorf("the tab still has the table: %v", item)
+							}
+						} else if err := tab.check(scope); err != nil {
+							t.Error(err)
+						}
+					}
+					want := map[bool][]string{true: {"old"}}[stays]
+					if got := tab.bodyText(row.ID); !slices.Equal(got, want) {
+						t.Errorf("the text of the row is %q, want %q", got, want)
+					}
+					rows := 0
+					for id, item := range tab.items {
+						if id.Kind() == RowKind && liveItemHolder(item) == database.ID {
+							rows++
+						}
+					}
+					if want := map[bool]int{true: 3}[stays]; rows != want {
+						t.Errorf("the table has %d rows, want %d", rows, want)
+					}
+				})
+			}
+		}
+	}
+}
+
+// An edit that is saved right before a rollback, or right after it, gets its
+// answer, and then the tab has what the notebook has.
+func TestLiveRollbackBesideAnEdit(t *testing.T) {
+	t.Parallel()
+	f := newBodyFixture(t)
+	source := historySource(t, f.in, 1)
+	tab := newLiveTab(t, f.writerFixture, "private")
+	tab.watch(f.page.ID, f.rows[0].ID, f.database.ID)
+	before, rounds, ids := 0, 30, proposer{}
+	if raceEnabled {
+		rounds = 6 // a rollback takes a second then
+	}
+	for n := range rounds {
+		ops := []Operation{textIn(f.page, "a", fmt.Sprint(n)), textIn(f.rows[0], "b", fmt.Sprint(n))}
+		for _, op := range ops {
+			op.(*CreateBlockOp).ProposedID = ids.newID(BlockKind)
+		}
+		edit := Action{N: Sequence(n + 1), ActionID: fmt.Sprint(n), Ops: ops}
+		frame := map[string]any{}
+		raw, err := EncodeAction(edit)
+		if err == nil {
+			err = json.Unmarshal(raw, &frame)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		frame["type"] = "action"
+		first := n%2 == 0 // the edit, or the rollback, which the tab has not heard of
+		saved := n%4 == 0 // surely before the rollback
+		if first {
+			was := f.sequence(t)
+			liveSend(t, tab.ws, frame)
+			for saved && f.sequence(t) == was {
+				time.Sleep(time.Millisecond)
+			}
+			time.Sleep(time.Duration(n%10) * 200 * time.Microsecond)
+		}
+		if _, err := f.in.Rollback(t.Context(), source, "Person"); err != nil {
+			t.Fatal(err)
+		}
+		if !first {
+			liveSend(t, tab.ws, frame)
+		}
+		for resynced, answered := false, false; !resynced || !answered; {
+			switch tab.receive() {
+			case "resync":
+				resynced = true
+			case "ack":
+				answered = true
+			}
+		}
+		tab.settle()
+		tab.until(f.sequence(t))
+		for _, scope := range tab.watched {
+			if err := tab.check(scope); err != nil {
+				t.Fatalf("round %d: %v", n, err)
+			}
+		}
+		got := tab.bodyText(f.rows[0].ID)
+		if !first && !slices.Equal(got, []string{fmt.Sprint(n)}) {
+			t.Fatalf("round %d: the edit after the rollback left %q", n, got)
+		}
+		if saved && len(got) != 0 {
+			t.Fatalf("round %d: the rollback left %q of an edit from before", n, got)
+		}
+		if first && len(got) == 0 {
+			before++
+		}
+	}
+	t.Logf("%d of %d edits that were sent first were saved before the rollback", before, rounds/2)
 }
 
 // A tab can watch a row that is gone, and hears when it comes back.
