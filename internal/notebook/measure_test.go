@@ -62,6 +62,9 @@ func TestWriterMeasureDistinctHashesAndLargeFileList(t *testing.T) {
 	t.Parallel()
 	s := writerOutboxStore(t)
 	if err := s.transaction(t.Context(), func(tx *sql.Tx) error {
+		if m, err := measureContent(t.Context(), tx); err != nil || m.FullListBytes != int64(len(`[]`)) {
+			return fmt.Errorf("empty file list: %+v %w", m, err)
+		}
 		shared := contentHash([]byte("shared"))
 		unimported := contentHash([]byte("pending"))
 		for i := 0; i < 900; i++ {

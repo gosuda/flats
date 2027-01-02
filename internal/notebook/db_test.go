@@ -461,6 +461,54 @@ func TestStoreProjectionDisagreement(t *testing.T) {
 	}
 }
 
+// An item whose tables contradict each other is not read, also not beside
+// items that are in order.
+func TestStoreContradictions(t *testing.T) {
+	t.Parallel()
+	f := newNotebookExample(t)
+	for _, tc := range []struct {
+		query string
+		item  Ref
+		want  string
+	}{
+		{`UPDATE items SET kind='page' WHERE id=?`, f.rows[0], "kind mismatch"},
+		{`UPDATE items SET own_version='99' WHERE id=?`, f.rows[0], "own version mismatch"},
+		{`INSERT INTO group_versions(item_id,group_key,property_id,version) VALUES(?,'place','','99')`, f.rows[0], "own version mismatch"},
+		{`INSERT INTO group_versions(item_id,group_key,property_id,version) VALUES(?,'place','','x')`, f.rows[0], "decimal"},
+		{`UPDATE items SET deleted_seq='99' WHERE id=?`, f.rows[0], "deletion stamp"},
+		{`UPDATE items SET alive=0 WHERE id=?`, f.rows[0], "deletion stamp"},
+		{`UPDATE items SET alive=0,deleted_seq='1',inc='2' WHERE id=?`, f.rows[0], "deletion stamp"},
+		{`DELETE FROM rows WHERE id=?`, f.rows[0], "no rows"},
+		{`UPDATE rows SET position='zz' WHERE id=?`, f.rows[0], "disagrees"},
+		{`UPDATE blocks SET parent=NULL WHERE id=?`, f.item, "disagrees"},
+		{`UPDATE databases SET block='x' WHERE id=?`, f.database, "disagrees"},
+		{`UPDATE properties SET name_key='x' WHERE id=?`, f.tag, "disagrees"},
+		{`UPDATE options SET alive=0 WHERE id=?`, f.red, "disagrees"},
+		{`DELETE FROM orders WHERE owner_id=?`, f.database, "order"},
+		{`UPDATE cells SET value='{}' WHERE row_id=?`, f.rows[0], ""},
+	} {
+		f.within(func(tx *sql.Tx) error {
+			ctx := t.Context()
+			if err := execute(ctx, tx, `SAVEPOINT contradiction`); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, tc.query, tc.item.ID); err != nil {
+				return fmt.Errorf("%s: %w", tc.query, err)
+			}
+			if _, err := loadRecord(ctx, tx, tc.item.ID); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("%s: %v, want %s", tc.query, err, tc.want)
+			}
+			if _, err := loadRecords(ctx, tx, []ID{f.child.ID, tc.item.ID, f.rows[1].ID}); err == nil {
+				t.Errorf("%s: read beside other items", tc.query)
+			}
+			if records, err := loadRecords(ctx, tx, []ID{f.child.ID, f.rows[1].ID, vocabID(PageKind, 99)}); err != nil || len(records) != 2 {
+				t.Errorf("%s: the other items: %d %v", tc.query, len(records), err)
+			}
+			return execute(ctx, tx, `ROLLBACK TO contradiction`, `RELEASE contradiction`)
+		})
+	}
+}
+
 func TestStoreTombstoneAggregateReopen(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), dbName)

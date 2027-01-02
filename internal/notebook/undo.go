@@ -566,16 +566,18 @@ func pruneUndo(ctx context.Context, tx *sql.Tx, budget int64) error {
 }
 
 func undoEdit(ctx context.Context, tx *sql.Tx, opts editOptions, redo bool) (undoSummary, error) {
-	before, err := beginUndoAdmission(ctx, tx)
-	if err != nil {
+	if _, err := tx.ExecContext(ctx, `SAVEPOINT notebook_undo_action`); err != nil {
 		return undoSummary{}, err
 	}
-	opts.admissionBefore = before
-	summary, err := undoEditsUnchecked(ctx, tx, opts, redo)
-	return finishUndoAdmission(ctx, tx, before, summary, opts, err)
+	summary, err := undoComponents(ctx, tx, opts, redo)
+	if err != nil {
+		return undoSummary{}, rollbackSavepoint(ctx, tx, "notebook_undo_action", err)
+	}
+	_, err = tx.ExecContext(ctx, `RELEASE notebook_undo_action`)
+	return summary, err
 }
 
-func undoEditsUnchecked(ctx context.Context, tx *sql.Tx, opts editOptions, redo bool) (undoSummary, error) {
+func undoComponents(ctx context.Context, tx *sql.Tx, opts editOptions, redo bool) (undoSummary, error) {
 	summary := undoSummary{Changes: map[ID]itemChange{}}
 	if err := closeUndoAction(ctx, tx, opts.Session, ""); err != nil {
 		return summary, err
@@ -658,18 +660,13 @@ func undoEditsUnchecked(ctx context.Context, tx *sql.Tx, opts editOptions, redo 
 			e.pageBefore = map[ID]Version{}
 			e.oldPlaces = map[ID]Item{}
 			savedEffects := maps.Clone(e.effects)
+			e.startStep()
 			err := applyUndoComponent(e, component)
 			if err == nil && hasDatabaseUndo(component) {
 				err = e.refreshChanges()
 			}
 			if err == nil {
-				err = e.validateStructure()
-			}
-			if err == nil {
-				err = e.validateDatabases()
-			}
-			if err == nil {
-				err = checkEditUsage(ctx, tx, opts.admissionBefore, opts.Limits)
+				err = e.finishComponent(opts.Limits)
 			}
 			if err != nil {
 				if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO notebook_undo_component`); rollbackErr != nil {

@@ -27,10 +27,7 @@ func dbTestApply(f *undoTestStore, browser bool, ops ...Operation) (editResult, 
 				return err
 			}
 		}
-		if err := e.validateStructure(); err != nil {
-			return err
-		}
-		if err := e.validateDatabases(); err != nil {
+		if err := e.finishStep(); err != nil {
 			return err
 		}
 		if err := e.refreshChanges(); err != nil {
@@ -247,7 +244,7 @@ func TestDBCopyAndCascade(t *testing.T) {
 		if err := e.copyDatabase(f.database.ID, owner, remap); err != nil {
 			return err
 		}
-		return e.validateDatabases()
+		return e.finishStep()
 	}); err != nil {
 		t.Fatal(err)
 	}

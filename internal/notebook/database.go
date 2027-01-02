@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -153,6 +154,25 @@ func (e *edit) dbRows(database ID) ([]itemRecord, error) {
 	return e.records(`SELECT r.id FROM rows r JOIN items i ON i.id=r.id WHERE r.database_id=? AND i.alive=1 ORDER BY r.position,r.id`, database)
 }
 
+// rowPlaces returns only the identity and the place of each row, in order.
+func (e *edit) rowPlaces(database ID) ([]itemRecord, error) {
+	var places []itemRecord
+	err := eachRow(e.ctx, e.tx, `SELECT r.id,i.inc,r.position FROM rows r JOIN items i ON i.id=r.id WHERE r.database_id=? AND i.alive=1 ORDER BY r.position,r.id`, func(rows *sql.Rows) error {
+		var id ID
+		var inc, position string
+		if err := rows.Scan(&id, &inc, &position); err != nil {
+			return err
+		}
+		n, err := parseDBDecimal(inc)
+		if err != nil {
+			return err
+		}
+		places = append(places, itemRecord{Item: Item{Ref: Ref{ID: id, Inc: Incarnation(n)}, Data: Row{Database: database, Position: position}}, Alive: true})
+		return nil
+	}, database)
+	return places, err
+}
+
 func (e *edit) dbOwner(record itemRecord) (ID, error) {
 	switch data := record.Item.Data.(type) {
 	case Database:
@@ -209,9 +229,10 @@ func (e *edit) dbBump(database ID) error {
 	if err != nil {
 		return err
 	}
+	before := owner
 	owner.Aggregate = max(owner.Aggregate, Version(e.seq))
 	owner.Item.Ver = max(owner.Item.Ver, owner.Aggregate)
-	if err := putRecord(e.ctx, e.tx, owner); err != nil {
+	if err := e.put(&before, owner); err != nil {
 		return err
 	}
 	e.noteEffect(owner)
@@ -546,12 +567,14 @@ func (e *edit) createRow(op *CreateRowOp) error {
 	if err != nil {
 		return err
 	}
-	rows, err := e.dbRows(owner.Item.ID())
-	if err != nil {
-		return err
-	}
-	if err := e.schemaLimit(len(rows), len(rows)+1, MaxRowsPerDatabase); err != nil {
-		return err
+	if !e.deferAdmission {
+		rows, err := e.rowPlaces(owner.Item.ID())
+		if err != nil {
+			return err
+		}
+		if err := e.schemaLimit(len(rows), len(rows)+1, MaxRowsPerDatabase); err != nil {
+			return err
+		}
 	}
 	position, err := e.dbPlace(owner.Item.ID(), op.Before, nil, nil)
 	if err != nil {
@@ -707,11 +730,12 @@ func (e *edit) dbSelectedRows(targets []Target) ([]itemRecord, error) {
 }
 
 func (e *edit) dbPlace(database ID, before, after *Target, exclude map[ID]bool) (string, error) {
-	rows, err := e.dbRows(database)
+	excluded := func(r itemRecord) bool { return exclude[r.Item.ID()] }
+	rows, err := e.rowPlaces(database)
 	if err != nil {
 		return "", err
 	}
-	rows = slices.DeleteFunc(rows, func(r itemRecord) bool { return exclude[r.Item.ID()] })
+	rows = slices.DeleteFunc(rows, excluded)
 	index := len(rows)
 	anchor := before
 	if after != nil {
@@ -745,6 +769,10 @@ func (e *edit) dbPlace(database ID, before, after *Target, exclude map[ID]bool) 
 	if err == nil && len(position) <= MaxPositionBytes {
 		return position, nil
 	}
+	if rows, err = e.dbRows(database); err != nil {
+		return "", err
+	}
+	rows = slices.DeleteFunc(rows, excluded)
 	positions := rebalancePositions(len(rows))
 	for i, record := range rows {
 		if e.oldPlaces == nil {
@@ -753,10 +781,11 @@ func (e *edit) dbPlace(database ID, before, after *Target, exclude map[ID]bool) 
 		if _, exists := e.oldPlaces[record.Item.ID()]; !exists {
 			e.oldPlaces[record.Item.ID()] = record.Item
 		}
+		before := record
 		row := record.Item.Data.(Row)
 		row.Position = positions[i]
 		record.Item.Data = row
-		if err := putRecord(e.ctx, e.tx, record); err != nil {
+		if err := e.put(&before, record); err != nil {
 			return "", err
 		}
 		e.noteEffect(record)
@@ -916,113 +945,230 @@ func (e *edit) copyDatabase(source ID, ownerCopy ID, remap map[ID]ID) error {
 	return e.write(owner, ContentGroup)
 }
 
-func (e *edit) validateDatabases() error {
-	databases, err := e.records(`SELECT id FROM items WHERE kind='database' AND alive=1 ORDER BY id`)
+// checkDatabases refuses an invalid database after a step. All databases were
+// valid before it. A row depends only on the properties and options of its
+// database, and the schema depends on no row.
+func (e *edit) checkDatabases(changed []itemStep) error {
+	schemas := map[ID]bool{} // true if the rows can have become invalid too
+	rows := map[ID][]itemRecord{}
+	for _, step := range changed {
+		for _, state := range step.states() {
+			switch data := state.Item.Data.(type) {
+			case Page:
+			case Block:
+				if data.Content.Kind == InlineDatabase {
+					schemas[data.Content.Database] = schemas[data.Content.Database]
+				}
+			case Row:
+				if state == step.now {
+					rows[data.Database] = append(rows[data.Database], *state)
+				}
+			default:
+				database, err := e.dbOwner(*state)
+				if err != nil {
+					return err
+				}
+				schemas[database] = schemas[database] || step.breaksCells()
+			}
+		}
+	}
+	databases, err := loadRecords(e.ctx, e.tx, slices.Concat(slices.Collect(maps.Keys(schemas)), slices.Collect(maps.Keys(rows))))
 	if err != nil {
 		return err
 	}
-	for _, record := range databases {
-		database := record.Item.Data.(Database)
-		owner, err := loadRecord(e.ctx, e.tx, database.Block)
+	for _, id := range slices.Sorted(maps.Keys(databases)) {
+		if !databases[id].Alive {
+			continue
+		}
+		var schema databaseSchema
+		all, whole := schemas[id]
+		if whole {
+			schema, err = e.checkSchema(databases[id])
+		} else {
+			schema, err = e.cellSchema(id, rows[id])
+		}
 		if err != nil {
 			return err
 		}
-		block, ok := owner.Item.Data.(Block)
-		if !ok || !owner.Alive || block.Content.Kind != InlineDatabase || block.Content.Database != record.Item.ID() {
-			return invalidStructure()
-		}
-		properties, err := e.dbMembers(record.Item.ID(), PropertyKind)
-		if err != nil {
-			return err
-		}
-		defs := map[ID]PropertyDef{}
-		options := map[ID]map[ID]bool{}
-		title := ID("")
-		for _, property := range properties {
-			data := property.Item.Data.(Property)
-			defs[property.Item.ID()] = data.Definition
-			if data.Definition.Type == TitleType {
-				if title != "" {
-					return invalidStructure()
-				}
-				title = property.Item.ID()
-			}
-			options[property.Item.ID()] = map[ID]bool{}
-			for _, id := range data.OptionOrder {
-				option, err := loadRecord(e.ctx, e.tx, id)
-				if err != nil {
-					return err
-				}
-				if !option.Alive || option.Item.Data.(Option).Property != property.Item.ID() {
-					return invalidStructure()
-				}
-				options[property.Item.ID()][id] = true
-			}
-		}
-		if title == "" || len(database.PropertyOrder) != len(properties) || database.PropertyOrder[0] != title {
-			return invalidStructure()
-		}
-		for _, id := range database.PropertyOrder {
-			if _, ok := defs[id]; !ok {
-				return invalidStructure()
-			}
-		}
-		views, err := e.dbMembers(record.Item.ID(), ViewKind)
-		if err != nil {
-			return err
-		}
-		if len(views) == 0 || len(views) != len(database.ViewOrder) {
-			return invalidStructure()
-		}
-		for _, view := range views {
-			if !slices.Contains(database.ViewOrder, view.Item.ID()) {
-				return invalidStructure()
-			}
-			wire, err := view.Item.Data.(View).Definition.Wire(func(id ID) (Ref, error) { return Ref{ID: id, Inc: 1}, nil })
-			if err != nil {
+		if all {
+			if rows[id], err = e.dbRows(id); err != nil {
 				return err
 			}
-			if err := wire.ValidateSchema(defs); err != nil {
+		}
+		if err := schema.checkRows(rows[id]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// breaksCells reports whether rows that did not change can have become
+// invalid: a property lost something that a cell can name. The options that a
+// cell can name are those in the order of its property. What came takes nothing
+// away from a cell.
+func (s itemStep) breaksCells() bool {
+	if s.before == nil {
+		return false
+	}
+	before, ok := s.before.Item.Data.(Property)
+	if !ok || s.now == nil {
+		return ok
+	}
+	now := s.now.Item.Data.(Property)
+	return before.Database != now.Database || before.Definition.Type != now.Definition.Type ||
+		slices.ContainsFunc(before.OptionOrder, func(id ID) bool { return !slices.Contains(now.OptionOrder, id) })
+}
+
+// databaseSchema is what the cells of a row are checked against.
+type databaseSchema struct {
+	properties map[ID]PropertyDef
+	options    map[ID]map[ID]bool
+}
+
+func (s databaseSchema) add(property ID, data Property) {
+	s.properties[property] = data.Definition
+	s.options[property] = map[ID]bool{}
+	for _, id := range data.OptionOrder {
+		s.options[property][id] = true
+	}
+}
+
+func (s databaseSchema) checkRows(rows []itemRecord) error {
+	for _, row := range rows {
+		for property, cell := range row.Item.Data.(Row).Cells {
+			definition, ok := s.properties[property]
+			if !ok || definition.Type != cell.Type {
 				return invalidStructure()
 			}
-			for filter := range conditions(wire.Filter) {
-				typ := defs[filter.Property.Ref.ID].Type
-				if !filter.Op.NeedsValue() || typ != SelectType && typ != MultiSelectType {
-					continue
-				}
-				targets, err := filter.options()
-				if err != nil {
-					return err
-				}
-				for _, target := range targets {
-					if !options[filter.Property.Ref.ID][target.Ref.ID] {
-						return invalidStructure()
-					}
+			var options []ID
+			switch value := cell.Value.(type) {
+			case ID:
+				options = []ID{value}
+			case []ID:
+				options = value
+			}
+			for _, id := range options {
+				if !s.options[property][id] {
+					return invalidStructure()
 				}
 			}
 		}
-		rows, err := e.dbRows(record.Item.ID())
+	}
+	return nil
+}
+
+// cellSchema loads only the properties that the cells of the rows name.
+func (e *edit) cellSchema(database ID, rows []itemRecord) (databaseSchema, error) {
+	schema := databaseSchema{map[ID]PropertyDef{}, map[ID]map[ID]bool{}}
+	named := map[ID]bool{}
+	for _, row := range rows {
+		for property := range row.Item.Data.(Row).Cells {
+			named[property] = true
+		}
+	}
+	properties, err := loadRecords(e.ctx, e.tx, slices.Collect(maps.Keys(named)))
+	if err != nil {
+		return schema, err
+	}
+	for id, property := range properties {
+		if data := property.Item.Data.(Property); property.Alive && data.Database == database {
+			schema.add(id, data)
+		}
+	}
+	return schema, nil
+}
+
+// checkSchema checks the owner block, the properties, the options and the
+// views of a database.
+func (e *edit) checkSchema(record itemRecord) (databaseSchema, error) {
+	schema := databaseSchema{map[ID]PropertyDef{}, map[ID]map[ID]bool{}}
+	id, database := record.Item.ID(), record.Item.Data.(Database)
+	owner, err := loadRecord(e.ctx, e.tx, database.Block)
+	if err != nil {
+		return schema, err
+	}
+	block, ok := owner.Item.Data.(Block)
+	if !ok || !owner.Alive || block.Content.Kind != InlineDatabase || block.Content.Database != id {
+		return schema, invalidStructure()
+	}
+	properties, err := e.dbMembers(id, PropertyKind)
+	if err != nil {
+		return schema, err
+	}
+	title := ID("")
+	var ordered []ID
+	for _, property := range properties {
+		data := property.Item.Data.(Property)
+		schema.add(property.Item.ID(), data)
+		ordered = append(ordered, data.OptionOrder...)
+		if data.Definition.Type == TitleType {
+			if title != "" {
+				return schema, invalidStructure()
+			}
+			title = property.Item.ID()
+		}
+	}
+	options, err := loadRecords(e.ctx, e.tx, ordered)
+	if err != nil {
+		return schema, err
+	}
+	for _, property := range properties {
+		for _, id := range property.Item.Data.(Property).OptionOrder {
+			option, ok := options[id]
+			if !ok {
+				return schema, fmt.Errorf("notebook.db option %s: %w", id, sql.ErrNoRows)
+			}
+			if !option.Alive || option.Item.Data.(Option).Property != property.Item.ID() {
+				return schema, invalidStructure()
+			}
+		}
+	}
+	if title == "" || len(database.PropertyOrder) != len(properties) || database.PropertyOrder[0] != title {
+		return schema, invalidStructure()
+	}
+	for _, id := range database.PropertyOrder {
+		if _, ok := schema.properties[id]; !ok {
+			return schema, invalidStructure()
+		}
+	}
+	views, err := e.dbMembers(id, ViewKind)
+	if err != nil {
+		return schema, err
+	}
+	if len(views) == 0 || len(views) != len(database.ViewOrder) {
+		return schema, invalidStructure()
+	}
+	for _, view := range views {
+		if !slices.Contains(database.ViewOrder, view.Item.ID()) {
+			return schema, invalidStructure()
+		}
+		if err := schema.checkView(view.Item.Data.(View)); err != nil {
+			return schema, err
+		}
+	}
+	return schema, nil
+}
+
+func (s databaseSchema) checkView(view View) error {
+	wire, err := view.Definition.Wire(func(id ID) (Ref, error) { return Ref{ID: id, Inc: 1}, nil })
+	if err != nil {
+		return err
+	}
+	if err := wire.ValidateSchema(s.properties); err != nil {
+		return invalidStructure()
+	}
+	for filter := range conditions(wire.Filter) {
+		typ := s.properties[filter.Property.Ref.ID].Type
+		if !filter.Op.NeedsValue() || typ != SelectType && typ != MultiSelectType {
+			continue
+		}
+		targets, err := filter.options()
 		if err != nil {
 			return err
 		}
-		for _, row := range rows {
-			for property, cell := range row.Item.Data.(Row).Cells {
-				definition, ok := defs[property]
-				if !ok || definition.Type != cell.Type {
-					return invalidStructure()
-				}
-				switch value := cell.Value.(type) {
-				case ID:
-					if !options[property][value] {
-						return invalidStructure()
-					}
-				case []ID:
-					for _, id := range value {
-						if !options[property][id] {
-							return invalidStructure()
-						}
-					}
-				}
+		for _, target := range targets {
+			if !s.options[filter.Property.Ref.ID][target.Ref.ID] {
+				return invalidStructure()
 			}
 		}
 	}
@@ -1082,7 +1228,7 @@ func makeDatabaseUndoComponents(e *edit, changes map[ID]itemChange, neighbors ma
 
 func (e *edit) dbOldNeighbors(item Item, changes map[ID]itemChange) (map[ID]undoNeighbors, error) {
 	row := item.Data.(Row)
-	records, err := e.dbRows(row.Database)
+	records, err := e.rowPlaces(row.Database)
 	if err != nil {
 		return nil, err
 	}
@@ -1293,8 +1439,9 @@ func (e *edit) applyDatabaseUndoComponent(component undoComponent) error {
 				return err
 			}
 			staged[record.Item.ID()] = record
+			before := record
 			record.Alive, record.DeletedAt = false, e.seq
-			if err := putRecord(e.ctx, e.tx, record); err != nil {
+			if err := e.put(&before, record); err != nil {
 				return err
 			}
 		}
@@ -1482,7 +1629,7 @@ func (e *edit) applyDatabaseUndoComponent(component undoComponent) error {
 			return err
 		}
 	}
-	return e.validateDatabases()
+	return nil
 }
 
 type databaseRemapper struct{}

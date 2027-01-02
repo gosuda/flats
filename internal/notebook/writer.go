@@ -18,6 +18,7 @@ type writerWork struct {
 	fn      func(*sql.Tx) error
 	barrier func() error
 	action  *actionRequest
+	edits   bool // fn changes items through the edit code
 	done    chan error
 }
 
@@ -64,6 +65,32 @@ func (in *Instance) write(ctx context.Context, fn func(*sql.Tx) error) error {
 	return in.execute(ctx, &writerWork{fn: fn})
 }
 
+func (in *Instance) edit(ctx context.Context, fn func(*sql.Tx) error) error {
+	return in.execute(ctx, &writerWork{fn: fn, edits: true})
+}
+
+// repairFiles synchronizes all content files before the first edit after
+// opening and after a rollback. An edit replaces only the files of what it
+// changes, so it relies on the others. Only the writer calls this.
+func (in *Instance) repairFiles() error {
+	if in.filesCurrent {
+		return nil
+	}
+	err := in.db.transaction(in.ctx, func(tx *sql.Tx) error {
+		seq, err := nextSequence(in.ctx, tx)
+		if err != nil {
+			return err
+		}
+		return syncContentFiles(in.ctx, tx, seq)
+	})
+	if err != nil {
+		in.log.Warn("notebook content files", "err", err)
+		return unavailable("storage")
+	}
+	in.filesCurrent = true
+	return nil
+}
+
 func (in *Instance) runWriter() {
 	defer in.workers.Done()
 	defer close(in.done)
@@ -103,6 +130,12 @@ func (in *Instance) runWriter() {
 		if err := work.ctx.Err(); err != nil {
 			work.done <- err
 			continue
+		}
+		if work.action != nil || work.edits {
+			if err := in.repairFiles(); err != nil {
+				work.done <- err
+				continue
+			}
 		}
 		if work.action != nil {
 			next = in.groupCommit(work)

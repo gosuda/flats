@@ -186,7 +186,7 @@ func TestEditMarkdownCurrentDestinationDepth(t *testing.T) {
 		if err := e.markdownToBlocks(&MarkdownToBlocksOp{Place: Placement{Page: editTarget(page), Parent: &Target{Tmp: "destination"}}, Markdown: "- first\n  - second\n    - third"}); err != nil {
 			return err
 		}
-		return e.validateStructure()
+		return e.finishStep()
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -347,7 +347,7 @@ func TestEditMarkdownBrowserProposedIDs(t *testing.T) {
 				if err := e.markdownToBlocks(&MarkdownToBlocksOp{Place: Placement{Page: editTarget(page)}, Markdown: "| Name | Note |\n| --- | --- |\n| Alice | hello |", ProposedIDs: proposed}); err != nil {
 					return err
 				}
-				return e.validateStructure()
+				return e.finishStep()
 			})
 			if tc != "exact" {
 				if err == nil {

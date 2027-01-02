@@ -13,18 +13,18 @@ func databaseAdmissionAction(t *testing.T, f *schemaTestStore, limits editLimits
 	t.Helper()
 	f.seq++
 	return f.s.transaction(t.Context(), func(tx *sql.Tx) error {
-		before, err := measureEditUsage(t.Context(), tx)
-		if err != nil {
+		// The fixtures put their items beside the edit code.
+		if err := syncContentFiles(t.Context(), tx, f.seq); err != nil {
 			return err
 		}
 		e := &edit{ctx: t.Context(), tx: tx, seq: f.seq, refs: map[string]Ref{}, changes: map[ID]itemChange{}, deferAdmission: true}
 		if err := fn(e); err != nil {
 			return err
 		}
-		if err := e.validateDatabases(); err != nil {
+		if err := e.finishStep(); err != nil {
 			return err
 		}
-		return checkEditUsage(t.Context(), tx, before, &limits)
+		return e.finishAction(&limits)
 	})
 }
 
@@ -69,7 +69,7 @@ func TestDatabaseAdmissionCanonicalOwnedBytes(t *testing.T) {
 	page := vocabID(PageKind, 1)
 	var pageBytes, rowBytes int64
 	if err := f.s.transaction(t.Context(), func(tx *sql.Tx) error {
-		sources, err := contentSources(t.Context(), tx)
+		sources, err := contentSources(t.Context(), tx, nil)
 		if err != nil {
 			return err
 		}
